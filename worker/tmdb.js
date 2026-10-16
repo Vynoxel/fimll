@@ -72,7 +72,7 @@ export function tmdb(env, key) {
     // Thông tin đầy đủ (đã chuẩn hoá) của một phim lẻ hoặc một phần của phim bộ.
     async details(type, id, season) {
       if (type === "movie") {
-        const d = await get(`/movie/${id}`, { language: "vi-VN", append_to_response: "credits,release_dates,videos", include_video_language: "vi,en,null" });
+        const d = await get(`/movie/${id}`, { language: "vi-VN", append_to_response: "credits,release_dates,videos,external_ids", include_video_language: "vi,en,null" });
         let overview = d.overview;
         if (!overview) overview = (await get(`/movie/${id}`, { language: "en-US" })).overview;
         const rel = d.release_dates?.results || [];
@@ -85,11 +85,12 @@ export function tmdb(env, key) {
           age: MOVIE_AGE[cert] || null,
           castInfo: await castList(d.credits?.cast, (c) => c.character),
           trailer: trailerOf(d.videos),
+          imdbId: d.imdb_id || d.external_ids?.imdb_id || null,
           poster: imgUrl(d.poster_path, "w500"), backdrop: imgUrl(d.backdrop_path, "w1280"),
           episodes: [],
         };
       }
-      const d = await get(`/tv/${id}`, { language: "vi-VN", append_to_response: "aggregate_credits,content_ratings,videos", include_video_language: "vi,en,null" });
+      const d = await get(`/tv/${id}`, { language: "vi-VN", append_to_response: "aggregate_credits,content_ratings,videos,external_ids", include_video_language: "vi,en,null" });
       let overview = d.overview;
       if (!overview) overview = (await get(`/tv/${id}`, { language: "en-US" })).overview;
       const seasons = (d.seasons || []).filter((s) => s.season_number > 0);
@@ -105,6 +106,7 @@ export function tmdb(env, key) {
         age: TV_AGE[cert] || null,
         castInfo: await castList(d.aggregate_credits?.cast, (c) => c.roles?.[0]?.character),
         trailer: trailerOf(d.videos),
+        imdbId: d.external_ids?.imdb_id || null,
         totalEpisodes: s?.episodes?.length || seasons.find((x) => x.season_number === sn)?.episode_count || null,
         status: d.status === "Ended" || d.status === "Canceled" || (d.in_production === false && d.status !== "Returning Series") ? "done" : "ongoing",
         poster: imgUrl(s?.poster_path || d.poster_path, "w500"), backdrop: imgUrl(d.backdrop_path, "w1280"),

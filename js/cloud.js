@@ -398,8 +398,6 @@ window.Cloud = (() => {
           <p class="muted">${esc(reason || "Nhập mật khẩu để xem và tải lên phim của bạn trên mọi thiết bị.")}</p>
           <input name="username" placeholder="Tên đăng nhập" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus />
           <input type="password" name="password" placeholder="Mật khẩu" autocomplete="current-password" required />
-          <p class="muted small login-hint">Chủ trang đăng nhập bằng tên <b>admin</b> và mật khẩu FIMLL_PASSWORD.
-            Chưa có tài khoản? Hãy nhờ chủ trang tạo cho bạn.</p>
           <button class="btn btn-red">Đăng nhập</button>
           <p class="form-error" id="login-error"></p>
         </form>
@@ -731,6 +729,22 @@ window.Cloud = (() => {
           ${tmdbSecret ? "" : `</form>`}
           <p class="form-error" id="tmdb-error"></p>
         </div>
+        <h2 class="section" style="margin-top:32px">Điểm IMDb</h2>
+        <div class="tmdb-box">
+          ${omdbOn ? `<p>✓ Đã kết nối <b>OMDb</b>${omdbSecret ? " (dùng Secret <code>OMDB_KEY</code> của Worker)" : ""}.
+              Khi tự tìm thông tin hoặc bấm “↻ Cập nhật lại các phim đã liên kết”, phim sẽ có điểm IMDb chính thức và số lượt chấm.</p>` : `
+            <p class="muted">Không bắt buộc. Có khoá OMDb (miễn phí, 1.000 lượt/ngày) thì trang phim hiện <b>điểm IMDb thật</b>
+              thay cho điểm TMDB.</p>
+            <ol class="steps">
+              <li>Vào <a href="https://www.omdbapi.com/apikey.aspx" target="_blank" rel="noopener">omdbapi.com/apikey.aspx</a>, chọn <b>FREE</b>, điền email.</li>
+              <li>Mở email, bấm link kích hoạt rồi chép khoá (8 ký tự) dán vào ô dưới.</li>
+            </ol>`}
+          ${omdbSecret ? "" : `<form id="omdb-form" class="tmdb-form">
+            <input name="key" type="password" autocomplete="off" placeholder="${omdbOn ? "Dán khoá mới để thay (để trống + Lưu để xoá)" : "Dán khoá OMDb"}" />
+            <button class="btn btn-red btn-sm">${omdbOn ? "Lưu" : "Kiểm tra & lưu"}</button>
+          </form>`}
+          <p class="form-error" id="omdb-error"></p>
+        </div>
         <h2 class="section" style="margin-top:32px">Nguồn lưu phim</h2>
         <p class="muted" style="max-width:760px;margin:-8px 0 24px">
           Phim tải lên được lưu vào Cloudflare R2. Có thể thêm nhiều bucket R2 để tăng dung lượng; khi đó phim
@@ -909,9 +923,9 @@ window.Cloud = (() => {
   const uploadVPoster = async (path, file) => api(path, { method: "PUT", body: await toCover(file, 900) });
 
   // ----- Tự tìm thông tin phim (TMDB) -----
-  let tmdbOn = null, tmdbSecret = false;
+  let tmdbOn = null, tmdbSecret = false, omdbOn = false, omdbSecret = false;
   const loadSettings = async () => {
-    try { const r = await api("/api/settings"); tmdbOn = r.tmdb; tmdbSecret = r.tmdbSecret; } catch { tmdbOn = false; }
+    try { const r = await api("/api/settings"); tmdbOn = r.tmdb; tmdbSecret = r.tmdbSecret; omdbOn = r.omdb; omdbSecret = r.omdbSecret; } catch { tmdbOn = false; }
     return tmdbOn;
   };
   const autoLookupOn = () => { try { return localStorage.getItem("fimll:autoLookup") !== "0"; } catch { return true; } };
@@ -1210,6 +1224,16 @@ window.Cloud = (() => {
         F().closeModal();
         F().toast("Đã đổi mật khẩu");
       } catch (e2) { err.textContent = e2.message; }
+      return;
+    }
+    if (form.id === "omdb-form") {
+      e.preventDefault();
+      try {
+        const r = await post("/api/settings", { omdbKey: form.elements.key.value.trim() }, "PUT");
+        omdbOn = r.omdb;
+        F().toast(r.message || (r.omdb ? "Đã lưu" : "Đã xoá khoá OMDb"));
+        F().rerender();
+      } catch (err) { document.getElementById("omdb-error").textContent = err.message; }
       return;
     }
     if (form.id === "tmdb-form") {
@@ -1627,6 +1651,7 @@ window.Cloud = (() => {
     parseName,
     isReady: () => ready,
     authed: () => !!status?.authed,
+    online: () => !!status,
     canEdit,
     user: () => status?.user || null,
     renderUsers,

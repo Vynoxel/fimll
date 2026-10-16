@@ -4,6 +4,7 @@
 const MOVIES = [
   {
     id: "big-buck-bunny",
+    credit: "© Blender Foundation · peach.blender.org — giấy phép CC BY 3.0",
     title: "Big Buck Bunny",
     year: 2008,
     duration: "10 phút",
@@ -17,6 +18,7 @@ const MOVIES = [
   },
   {
     id: "tears-of-steel",
+    credit: "© Blender Foundation · mango.blender.org — giấy phép CC BY 3.0",
     title: "Tears of Steel",
     year: 2012,
     duration: "12 phút",
@@ -30,6 +32,7 @@ const MOVIES = [
   },
   {
     id: "elephants-dream",
+    credit: "© Blender Foundation / Netherlands Media Art Institute — giấy phép CC BY 2.5",
     title: "Elephants Dream",
     year: 2006,
     duration: "11 phút",
@@ -43,6 +46,7 @@ const MOVIES = [
   },
   {
     id: "sintel",
+    credit: "© Blender Foundation · durian.blender.org — giấy phép CC BY 3.0",
     title: "Sintel (Trailer)",
     year: 2010,
     duration: "1 phút",
@@ -56,6 +60,7 @@ const MOVIES = [
   },
   {
     id: "big-buck-bunny-trailer",
+    credit: "© Blender Foundation · peach.blender.org — giấy phép CC BY 3.0",
     title: "Big Buck Bunny (Trailer)",
     year: 2008,
     duration: "33 giây",
@@ -67,6 +72,7 @@ const MOVIES = [
   },
   {
     id: "cycles-reel",
+    credit: "Video thử nghiệm công khai (Blender Cycles)",
     title: "Cycles Demo Reel 2015",
     year: 2015,
     duration: "1 phút",
@@ -78,6 +84,7 @@ const MOVIES = [
   },
   {
     id: "oceans",
+    credit: "Video thử nghiệm công khai (Video.js)",
     title: "Oceans",
     year: 2010,
     duration: "47 giây",
@@ -89,6 +96,7 @@ const MOVIES = [
   },
   {
     id: "jellyfish",
+    credit: "Video thử nghiệm công khai",
     title: "Jellyfish",
     year: 2016,
     duration: "10 giây",

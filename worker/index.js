@@ -6,6 +6,7 @@ import { s3 } from "./s3.js";
 import { gdrive } from "./gdrive.js";
 import { r2binding, importLegacy, R2B_ID } from "./r2binding.js";
 import { tmdb } from "./tmdb.js";
+import { omdb } from "./omdb.js";
 import * as auth from "./auth.js";
 
 const CHUNK = 50 * 1024 * 1024; // bội số của 256 KiB (Google Drive) và ≥ 5 MB (S3); < 100 MB/request của Workers
@@ -77,6 +78,10 @@ async function db(env) {
       env.DB.prepare(`CREATE TABLE IF NOT EXISTS series (
         name TEXT PRIMARY KEY, description TEXT, poster BLOB, updated INTEGER NOT NULL)`),
       ...auth.SCHEMA.map((sql) => env.DB.prepare(sql)),
+      env.DB.prepare(`CREATE TABLE IF NOT EXISTS comments (
+        id TEXT PRIMARY KEY, title TEXT NOT NULL, user_id TEXT NOT NULL, author TEXT NOT NULL,
+        kind TEXT NOT NULL, stars INTEGER, text TEXT NOT NULL, spoiler INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL)`),
+      env.DB.prepare("CREATE INDEX IF NOT EXISTS comments_title ON comments (title, created)"),
       env.DB.prepare(`CREATE TABLE IF NOT EXISTS profiles (
         id TEXT PRIMARY KEY, name TEXT NOT NULL, color TEXT NOT NULL, kids INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL)`),
       env.DB.prepare(`CREATE TABLE IF NOT EXISTS profile_state (
@@ -212,6 +217,9 @@ function cleanMeta(m) {
       photo: /^https?:\/\/[^\s"'<>]{5,300}$/.test(String(c?.photo || "")) ? String(c.photo) : null,
     })).filter((c) => c.name) : null,
     trailer: /^[A-Za-z0-9_-]{6,20}$/.test(String(m.trailer || "")) ? String(m.trailer) : null,
+    imdbId: /^tt\d{5,10}$/.test(String(m.imdbId || "")) ? String(m.imdbId) : null,
+    imdbRating: (() => { const r = Math.round(Number(m.imdbRating) * 10) / 10; return r > 0 && r <= 10 ? r : null; })(),
+    imdbVotes: int(m.imdbVotes, 0, 1e9),
     tmdbId: int(m.tmdbId, 1, 1e9),
     tmdbType: m.tmdbType === "tv" || m.tmdbType === "movie" ? m.tmdbType : null,
   };
@@ -222,12 +230,13 @@ function cleanMeta(m) {
 const parseMeta = (t) => { try { return t ? JSON.parse(t) : null; } catch { return null; } };
 
 // Ghi thông tin tìm được từ TMDB vào một phim lẻ hoặc một bộ phim (và các tập của bộ).
-async function applyLookup(d, t, body) {
+async function applyLookup(d, t, body, o2 = null) {
   const o = { info: true, poster: true, backdrop: true, episodes: true, stills: false, rename: false, ...(body.options || {}) };
   const info = await t.details(body.tmdbType === "movie" ? "movie" : "tv", Number(body.tmdbId), Number(body.season) || null)
     .catch((e) => { throw new HttpError(502, e.message); });
   const now = Date.now();
   const target = body.target || {};
+  const imdb = o2 && info.imdbId ? await o2.rating(info.imdbId).catch(() => null) : null;
   const newMeta = (old) => cleanMeta({
     ...(old || {}),
     ...(o.info ? {
@@ -237,8 +246,10 @@ async function applyLookup(d, t, body) {
       ...(info.type === "tv" ? { season: info.season, totalEpisodes: info.totalEpisodes, status: info.status } : {}),
     } : {}),
     tmdbId: info.id, tmdbType: info.type,
+    imdbId: info.imdbId || old?.imdbId || null,
+    ...(imdb ? { imdbRating: imdb.rating, imdbVotes: imdb.votes } : {}),
   });
-  const done = [];
+  const done = imdb ? [`điểm IMDb ${imdb.rating}`] : [];
   const [posterImg, backdropImg] = await Promise.all([
     o.poster ? t.image(info.poster) : null, o.backdrop ? t.image(info.backdrop) : null,
   ]);
@@ -305,6 +316,16 @@ async function applyLookup(d, t, body) {
 
 // Khoá TMDB: Secret TMDB_KEY của Worker (an toàn nhất) hoặc khoá dán trong Cài đặt (lưu ở D1).
 const tmdbKey = async (env, d) => env.TMDB_KEY || (await getSetting(d, "tmdb_key")) || "";
+const omdbKey = async (env, d) => env.OMDB_KEY || (await getSetting(d, "omdb_key")) || "";
+
+// Bình luận & đánh giá của một phim, mới nhất trước.
+async function listComments(d, url, user) {
+  const title = String(url.searchParams.get("title") || "").slice(0, 120);
+  const rows = (await d.prepare(`SELECT id, user_id, author, kind, stars, text, spoiler, created FROM comments
+      WHERE title = ? ORDER BY created DESC LIMIT 300`).bind(title).all()).results;
+  return rows.map((r) => ({ id: r.id, author: r.author, kind: r.kind, stars: r.stars, text: r.text,
+    spoiler: !!r.spoiler, created: r.created, mine: !!user && r.user_id === user.id }));
+}
 
 // ---------- Tài khoản ----------
 const publicUser = (u) => (u ? { username: u.username, role: u.role, owner: !!u.owner } : null);
@@ -420,6 +441,11 @@ async function handleApi(request, env, url) {
       return { ...pv, locked: true };
     }));
   }
+  // Bình luận cho khách: chỉ đọc, và chỉ khi danh sách phim đang công khai.
+  if (path === "/api/public/comments" && method === "GET") {
+    if (!(await publicCatalogOn(env))) throw new HttpError(403, "Đăng nhập để xem bình luận");
+    return json(await listComments(await db(env), url, null));
+  }
   if (!env.FIMLL_PASSWORD) throw new HttpError(503, "Chưa đặt mật khẩu FIMLL_PASSWORD cho Worker.");
 
   if (path === "/api/login" && method === "POST") {
@@ -437,8 +463,42 @@ async function handleApi(request, env, url) {
   if (!user) throw new HttpError(401, "Cần đăng nhập");
   // Tài khoản "chỉ xem": chỉ được đọc danh sách phim và quản lý hồ sơ / mật khẩu của chính mình.
   const viewerOk = (method === "GET" && ["/api/videos", "/api/series", "/api/likes", "/api/settings", "/api/me"].includes(path)) ||
-    path.startsWith("/api/profiles") || path.startsWith("/api/account/");
+    path.startsWith("/api/profiles") || path.startsWith("/api/account/") || path.startsWith("/api/comments");
   if (user.role !== "admin" && !viewerOk) throw new HttpError(403, "Tài khoản của bạn chỉ có quyền xem, không sửa được.");
+
+  // ----- Bình luận & đánh giá -----
+  if (path === "/api/comments" && method === "GET") {
+    return json(await listComments(d, url, user));
+  }
+  if (path === "/api/comments" && method === "POST") {
+    const body = await readJson(request);
+    const title = String(body.title || "").slice(0, 120);
+    const text = String(body.text || "").trim().slice(0, 2000);
+    const kind = body.kind === "review" ? "review" : "comment";
+    const stars = kind === "review" ? Math.round(Number(body.stars)) : null;
+    if (!title) throw new HttpError(400, "Thiếu phim");
+    if (kind === "review" && !(stars >= 1 && stars <= 10)) throw new HttpError(400, "Hãy chọn số sao (1–10)");
+    if (kind === "comment" && !text) throw new HttpError(400, "Hãy viết bình luận");
+    const recent = (await d.prepare("SELECT COUNT(*) AS n FROM comments WHERE user_id = ? AND created > ?")
+      .bind(user.id, Date.now() - 3_600_000).first()).n;
+    if (recent >= 60) throw new HttpError(429, "Bạn bình luận nhanh quá, thử lại sau ít phút");
+    const author = (String(body.author || "").trim().slice(0, 30) || user.username) + (body.author ? ` (${user.username})` : "");
+    if (kind === "review") { // mỗi người một đánh giá cho mỗi phim: viết lại thì thay bản cũ
+      await d.prepare("DELETE FROM comments WHERE title = ? AND user_id = ? AND kind = 'review'").bind(title, user.id).run();
+    }
+    const id = newId();
+    await d.prepare("INSERT INTO comments (id, title, user_id, author, kind, stars, text, spoiler, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .bind(id, title, user.id, author, kind, stars, text, body.spoiler ? 1 : 0, Date.now()).run();
+    return json({ id });
+  }
+  const cm = path.match(/^\/api\/comments\/([a-z0-9]{12})$/);
+  if (cm && method === "DELETE") {
+    const c = await d.prepare("SELECT user_id FROM comments WHERE id = ?").bind(cm[1]).first();
+    if (!c) throw new HttpError(404, "Không tìm thấy bình luận");
+    if (c.user_id !== user.id && user.role !== "admin") throw new HttpError(403, "Bạn chỉ xoá được bình luận của mình");
+    await d.prepare("DELETE FROM comments WHERE id = ?").bind(cm[1]).run();
+    return json({ ok: true });
+  }
 
   // ----- Tài khoản -----
   if (path === "/api/me" && method === "GET") return json(publicUser(user));
@@ -736,7 +796,8 @@ async function handleApi(request, env, url) {
   // Thông tin bộ phim: mô tả và ảnh bìa riêng cho cả bộ.
   if (path === "/api/series" && method === "GET") return json(await seriesList(d));
   if (path === "/api/settings" && method === "GET") {
-    return json({ publicCatalog: await publicCatalogOn(env), tmdb: !!(await tmdbKey(env, d)), tmdbSecret: !!env.TMDB_KEY });
+    return json({ publicCatalog: await publicCatalogOn(env), tmdb: !!(await tmdbKey(env, d)), tmdbSecret: !!env.TMDB_KEY,
+      omdb: !!(await omdbKey(env, d)), omdbSecret: !!env.OMDB_KEY });
   }
   if (path === "/api/settings" && method === "PUT") {
     const body = await readJson(request);
@@ -749,7 +810,15 @@ async function handleApi(request, env, url) {
         await setSetting(d, "tmdb_key", key);
       } else await setSetting(d, "tmdb_key", "");
     }
-    return json({ publicCatalog: await publicCatalogOn(env), tmdb: !!(await tmdbKey(env, d)), tmdbSecret: !!env.TMDB_KEY, message });
+    if ("omdbKey" in body) {
+      const key = String(body.omdbKey || "").trim();
+      if (key) {
+        message = await omdb(env, key).test().catch((e) => { throw new HttpError(400, e.message); });
+        await setSetting(d, "omdb_key", key);
+      } else await setSetting(d, "omdb_key", "");
+    }
+    return json({ publicCatalog: await publicCatalogOn(env), tmdb: !!(await tmdbKey(env, d)), tmdbSecret: !!env.TMDB_KEY,
+      omdb: !!(await omdbKey(env, d)), omdbSecret: !!env.OMDB_KEY, message });
   }
 
   // ----- Tự tìm thông tin phim (TMDB) -----
@@ -765,7 +834,7 @@ async function handleApi(request, env, url) {
       return json(results);
     }
     if (path === "/api/lookup/apply" && method === "POST") {
-      return json(await applyLookup(d, t, await readJson(request)));
+      return json(await applyLookup(d, t, await readJson(request), await omdbKey(env, d) ? omdb(env, await omdbKey(env, d)) : null));
     }
   }
   if (path === "/api/series" && method === "PUT") {

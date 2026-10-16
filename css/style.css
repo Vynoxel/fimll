@@ -907,3 +907,66 @@ label.circle-btn { cursor: pointer; }
   .top-right { gap: 10px; }
   #login-btn { padding: .4em .8em; font-size: .8rem; }
 }
+
+/* ---------- Thang điểm IMDb ---------- */
+.score-meter { display: flex; flex-wrap: wrap; gap: 12px; margin: 18px 0 6px; }
+.score-card {
+  display: flex; align-items: center; gap: 12px; padding: 10px 16px 10px 10px; min-width: 220px;
+  background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.1); border-radius: 10px; color: inherit;
+}
+a.score-card:hover { background: rgba(255,255,255,.1); }
+.score-card[hidden] { display: none; }
+.gauge-wrap { position: relative; width: 58px; height: 58px; flex: none; }
+.gauge { width: 100%; height: 100%; transform: rotate(-90deg); }
+.gauge circle { fill: none; stroke-width: 6; }
+.gauge-track { stroke: rgba(255,255,255,.14); }
+.gauge-fill { stroke-linecap: round; transition: stroke-dasharray .6s; }
+.gauge-num { position: absolute; inset: 0; display: grid; place-items: center; font-weight: 800; font-size: 1.05rem; }
+.score-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.score-src { font-size: .72rem; font-weight: 800; letter-spacing: .04em; color: var(--muted-2); }
+.score-src.imdb { background: #f5c518; color: #000; padding: 1px 6px; border-radius: 3px; align-self: flex-start; }
+.score-src.tmdb { color: #01b4e4; }
+.score-src.nc { color: var(--red, #e50914); }
+.score-bar { display: block; height: 4px; border-radius: 2px; background: rgba(255,255,255,.12); margin-top: 4px; overflow: hidden; }
+.score-bar i { display: block; height: 100%; border-radius: 2px; }
+
+/* ---------- Bình luận & đánh giá ---------- */
+.comments { padding: 10px var(--gutter) 48px; max-width: 980px; }
+.c-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
+.c-top h2 { display: flex; align-items: center; gap: 8px; font-size: 1.3rem; margin: 0; }
+.c-top h2 .i { width: 22px; height: 22px; }
+.seg { display: inline-flex; border: 1px solid rgba(255,255,255,.25); border-radius: 999px; padding: 3px; }
+.seg button { background: none; border: 0; color: var(--muted-2); padding: 6px 16px; border-radius: 999px; font: inherit; font-size: .9rem; cursor: pointer; }
+.seg button[aria-selected="true"] { background: #fff; color: #000; font-weight: 700; }
+.c-form { background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.1); border-radius: 10px; padding: 12px; margin-bottom: 18px; }
+.c-form textarea {
+  width: 100%; box-sizing: border-box; resize: vertical; min-height: 72px; background: rgba(0,0,0,.35); color: #fff;
+  border: 1px solid rgba(255,255,255,.18); border-radius: 6px; padding: 10px; font: inherit;
+}
+.c-form textarea:focus { outline: none; border-color: #fff; }
+.c-as { margin-bottom: 8px; }
+.c-actions { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-top: 8px; flex-wrap: wrap; }
+.c-check { display: flex; gap: 6px; align-items: center; font-size: .85rem; color: var(--muted-2); cursor: pointer; }
+.star-pick { display: flex; align-items: center; gap: 2px; flex-wrap: wrap; margin-bottom: 8px; }
+.star-pick button { background: none; border: 0; font-size: 1.5rem; line-height: 1; padding: 2px; color: rgba(255,255,255,.25); cursor: pointer; }
+.star-pick button.on { color: #f5c518; }
+.star-pick button:hover { transform: scale(1.15); }
+.star-pick .small { margin-left: 8px; }
+.c-sort { display: flex; justify-content: flex-end; margin-bottom: 8px; }
+.c-sort select { margin-left: 6px; background: #222; color: #fff; border: 1px solid #444; border-radius: 4px; padding: 3px 6px; }
+.c-list { list-style: none; margin: 0; padding: 0; }
+.c-item { display: flex; gap: 12px; padding: 14px 0; border-top: 1px solid rgba(255,255,255,.08); }
+.c-item .mini-avatar { width: 36px; height: 36px; flex: none; font-size: 1rem; }
+.c-body { flex: 1; min-width: 0; }
+.c-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.c-you { font-size: .7rem; background: rgba(255,255,255,.15); padding: 1px 6px; border-radius: 3px; }
+.c-del { margin-left: auto; background: none; border: 0; color: var(--muted-2); cursor: pointer; padding: 4px; }
+.c-del .i { width: 16px; height: 16px; }
+.c-del:hover { color: #fff; }
+.c-stars { margin-top: 2px; color: #f5c518; font-size: .9rem; }
+.c-stars b { color: #fff; }
+.c-text { margin: 6px 0 0; line-height: 1.5; overflow-wrap: anywhere; }
+.c-spoiler { margin-top: 6px; background: rgba(229,9,20,.15); color: #ffb3b3; border: 1px dashed rgba(229,9,20,.5);
+  border-radius: 6px; padding: 6px 10px; cursor: pointer; font: inherit; font-size: .85rem; }
+.c-login, .c-empty { padding: 12px 0; }
+.c-login .btn { margin-right: 6px; }

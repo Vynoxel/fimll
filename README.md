@@ -27,6 +27,15 @@ hoặc Cloudflare Workers (thêm mục Phim của tôi để tải phim lên).
   - **Diễn viên có ảnh và tên vai**; tên Hàn/Trung/Nhật tự đổi sang chữ Latin (kèm tên gốc).
   - Nút **Trailer** (YouTube) trên trang phim; nút **↻ Cập nhật từ TMDB** (tập mới, trạng thái, điểm) và cập nhật hàng loạt.
   - **Tự nhập khi tải phim lên** (bật/tắt trong Cài đặt): bộ / phim mới tự tìm; tập mới của bộ đã liên kết tự có tên tập.
+- **Thang điểm IMDb**: trang phim có vòng điểm màu theo mức (xanh ≥ 8, vàng ≥ 6.5…), kèm nhận xét và số lượt chấm,
+  bấm vào mở trang IMDb. Muốn có **điểm IMDb chính thức**: lấy khoá miễn phí ở omdbapi.com/apikey.aspx (gói FREE,
+  1.000 lượt/ngày), dán vào Cài đặt → "Điểm IMDb" (hoặc Secret `OMDB_KEY`), rồi bấm "↻ Cập nhật lại các phim đã liên kết".
+  Chưa có khoá thì hiện điểm TMDB. Bên cạnh là **điểm Net&Chill** — trung bình đánh giá của người xem trên trang.
+- **Bình luận & đánh giá**: dưới trang phim có mục "Đánh giá (n)" với hai thẻ Bình luận / Đánh giá. Đánh giá chấm 1–10 sao
+  (mỗi người một đánh giá cho mỗi phim, gửi lại thì thay), có thể đánh dấu **tiết lộ nội dung** để ẩn, sắp xếp mới/cũ/điểm cao.
+  Tên hiện theo hồ sơ đang dùng. Người viết xoá được bình luận của mình, quản trị xoá được mọi bình luận.
+  Tài khoản chỉ xem cũng bình luận được; khách chỉ đọc (khi danh sách phim công khai).
+- Hàng **"Điểm cao — đáng xem"** trên trang chủ.
 - **Đổi ảnh tập phim**: trong tab Tập phim → "Đổi ảnh tập" (hoặc tắt Rút gọn), mỗi tập có nút chọn ảnh từ máy
   và nút "Lấy ảnh từ phim" (tự chụp một khung hình); nút "Tạo ảnh cho N tập chưa có ảnh" làm hàng loạt.
 - **🔔 Thông báo tập mới** cho các bộ phim trong Danh sách hoặc đang xem; mở bộ phim là đánh dấu đã biết.
