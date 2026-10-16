@@ -1,6 +1,7 @@
-# Fimll — Trang web xem phim
+# Net & Chill — Trang web xem phim
 
-Trang xem phim tĩnh (HTML/CSS/JS thuần, không cần build).
+Trang xem phim HTML/CSS/JS thuần, không cần build. Chạy được trên GitHub Pages (phần phim có sẵn)
+hoặc Cloudflare Workers (thêm mục Phim của tôi để tải phim lên).
 
 ## Tính năng
 - Giao diện kiểu dịch vụ xem phim trực tuyến: ảnh lớn đầu trang, hàng phim trượt ngang, Top 10,
@@ -9,6 +10,11 @@ Trang xem phim tĩnh (HTML/CSS/JS thuần, không cần build).
 - Cửa sổ chi tiết phim, trang xem phim với trình phát video
 - **Xem tiếp**: tự lưu vị trí đang xem và phát lại từ đó
 - **Danh sách của tôi**: lưu phim muốn xem trong trình duyệt (localStorage)
+- **Phim bộ**: tải lên "Ten phim tap 1.mp4", "Ten.Phim.S01E02.mkv"… sẽ tự gom thành một bộ có danh sách tập,
+  bấm Phát sẽ phát tập đang xem dở / tập tiếp theo, hết tập tự chuyển tập sau 5 giây (sửa được tên bộ và số tập)
+- **Phím tắt khi xem**: Space/K phát-dừng, ←/→ (J/L) tua 10 giây, ↑/↓ âm lượng, F toàn màn hình, M tắt tiếng,
+  N tập tiếp; trên điện thoại chạm 2 lần vào cạnh trái/phải để tua
+- **Cài như ứng dụng** (PWA) trên điện thoại, máy tính, TV: trình duyệt → "Thêm vào màn hình chính" / "Cài đặt ứng dụng"
 - Giao diện tối, tương thích điện thoại
 
 ## Chạy thử
@@ -50,7 +56,7 @@ Có mật khẩu: chỉ người biết mật khẩu mới xem và tải phim đ
 ### Nguồn lưu phim: Cloudflare R2
 Phim tải lên được lưu trong **Cloudflare R2**: 10 GB miễn phí, xem phim không tính phí băng thông
 (cần thêm thẻ khi bật R2). Ô "Giới hạn dung lượng" mặc định 10 GB để không bao giờ mất phí;
-khi đầy, Fimll báo trước khi tải chứ không tải dở.
+khi đầy, Net & Chill báo trước khi tải chứ không tải dở.
 
 Có thể thêm nhiều bucket R2; khi đó phim được tự chia vào bucket đang rảnh, còn trống nhiều nhất, và tải song song.
 Ngoài ra vẫn có thể **thêm phim bằng liên kết** trực tiếp tới file .mp4 (không tốn dung lượng).
@@ -64,7 +70,7 @@ Phim luôn đi qua Worker (có kiểm tra đăng nhập), nên bucket để ch�
 2. Bucket → **Settings** → chép dòng **S3 API** (`https://<account-id>.r2.cloudflarestorage.com/fimll-phim`).
 3. Trang R2 → **Manage API tokens** → **Create Account API token**: quyền **Object Read & Write**,
    chỉ bucket `fimll-phim`, TTL Forever → chép **Access Key ID** và **Secret Access Key** (chỉ hiện một lần).
-4. Fimll → Cài đặt nguồn lưu → Cloudflare R2: dán endpoint (để trống ô bucket) và hai khoá → Kiểm tra & thêm.
+4. Net & Chill → Cài đặt nguồn lưu → Cloudflare R2: dán endpoint (để trống ô bucket) và hai khoá → Kiểm tra & thêm.
 
 ### Dùng
 - Kéo thả hoặc chọn nhiều video cùng lúc; mỗi phim chia phần 50 MB, tự thử lại khi rớt mạng, có thể huỷ.
@@ -90,3 +96,8 @@ Sửa `js/data.js` hoặc `js/classics.js`, mỗi phim gồm: `id`, `title`, `ye
 ## Bản quyền nội dung mẫu
 Các phim Big Buck Bunny, Elephants Dream, Sintel, Tears of Steel, Cycles Demo Reel
 thuộc Blender Foundation, phát hành theo giấy phép CC BY. Chỉ nên thêm video mà bạn có quyền phát.
+
+## Ghi chú kỹ thuật
+Tên Worker trên Cloudflare (`fimll`), database D1 (`fimll`) và các khoá lưu trong trình duyệt giữ tên cũ
+để bản đang chạy tự cập nhật mà không mất dữ liệu. Muốn đổi địa chỉ `*.workers.dev`, đổi tên Worker trong
+Cloudflare (Settings → General) rồi sửa `name` trong `wrangler.jsonc` cho khớp.

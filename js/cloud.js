@@ -17,9 +17,9 @@ window.Cloud = (() => {
         limitGb: "Giới hạn dung lượng (GB)" },
       placeholders: { endpoint: "https://<account-id>.r2.cloudflarestorage.com" },
       defaults: { limitGb: "10" },
-      hints: { limitGb: "Khi R2 đạt mức này, Fimll ngừng nhận phim mới để không phát sinh phí. Giữ 10 để luôn miễn phí." },
+      hints: { limitGb: "Khi R2 đạt mức này, Net & Chill ngừng nhận phim mới để không phát sinh phí. Giữ 10 để luôn miễn phí." },
       steps: [
-        "Cloudflare Dashboard → R2 → <b>Create bucket</b> (ví dụ <code>fimll</code>).",
+        "Cloudflare Dashboard → R2 → <b>Create bucket</b> (ví dụ <code>net-chill</code>).",
         "R2 → <b>Manage API tokens</b> → Create API token, quyền <b>Object Read &amp; Write</b> → chép Access Key ID và Secret Access Key.",
         "Endpoint xem ở bucket → Settings → S3 API (dán cả đường dẫn có tên bucket cũng được).",
       ],
@@ -108,15 +108,69 @@ window.Cloud = (() => {
     return readyPromise;
   }
 
+  // Đoán phim bộ / số tập từ tên file:
+  //   "Thanh tra mau muc tap 12.mp4"  → bộ "Thanh tra mau muc", tập 12
+  //   "Hoc.Vien.S01E03.1080p.mkv"     → bộ "Hoc Vien", tập 3 (mùa 2 trở đi thêm "Mùa N")
+  //   "Phim hay - Ep 05.mp4"          → bộ "Phim hay", tập 5
+  function parseName(filename) {
+    let base = filename.replace(/\.[^.]+$/, "").replace(/[._]+/g, " ").replace(/\s+/g, " ").trim();
+    base = base.replace(/\s*[\[(]?(2160|1080|720|480)p[\])]?.*$/i, "").trim();
+    let m = base.match(/^(.*?)[\s-]*S(\d{1,2})\s*E(\d{1,4})\b/i);
+    if (m && m[1]) {
+      const season = Number(m[2]);
+      const series = m[1].replace(/[\s-]+$/, "") + (season > 1 ? ` Mùa ${season}` : "");
+      return { title: base, series, episode: Number(m[3]) };
+    }
+    m = base.match(/^(.*?)[\s-]*\b(?:tập|tap|ep|episode|e)\s*(\d{1,4})\b/i);
+    if (m && m[1].trim()) return { title: base, series: m[1].replace(/[\s-]+$/, ""), episode: Number(m[2]) };
+    return { title: base, series: null, episode: null };
+  }
+
   function toMovie(v) {
     const date = new Date(v.created).toLocaleDateString("vi-VN");
     return {
       id: "u-" + v.id, cloudId: v.id, title: v.title, mine: true,
+      series: v.series, episode: v.episode,
+      label: v.series ? `${v.series} · Tập ${v.episode ?? "?"}` : v.title,
       year: new Date(v.created).getFullYear(), duration: fmtDur(v.duration), rating: null,
-      genres: ["Phim của tôi"],
+      genres: [v.series ? "Phim bộ" : "Phim lẻ", "Phim của tôi"],
       description: `Tải lên ngày ${date} · Lưu trên ${v.storageName}${v.size ? " · " + fmtSize(v.size) : ""}`,
       video: v.video, poster: v.thumb, subtitle: v.subtitle, storageName: v.storageName, size: v.size,
+      created: v.created,
     };
+  }
+
+  const slug = (s) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/gi, "d")
+    .toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "bo-phim";
+
+  // Phim lẻ + mỗi bộ phim gom thành một mục (kèm danh sách tập), mới nhất trước.
+  function library() {
+    const items = [];
+    const shows = new Map();
+    for (const m of videos.map(toMovie)) {
+      if (!m.series) { items.push(m); continue; }
+      const key = m.series.toLowerCase();
+      if (!shows.has(key)) {
+        const show = {
+          id: "s-" + slug(m.series), show: true, mine: true, title: m.series, episodes: [],
+          genres: ["Phim bộ", "Phim của tôi"], rating: null, created: 0,
+        };
+        shows.set(key, show);
+        items.push(show);
+      }
+      shows.get(key).episodes.push(m);
+    }
+    for (const show of shows.values()) {
+      show.episodes.sort((a, b) => (a.episode ?? 1e9) - (b.episode ?? 1e9) || a.created - b.created);
+      show.episodes.forEach((e) => { e.showId = show.id; });
+      const first = show.episodes[0];
+      show.poster = (show.episodes.find((e) => e.poster) || first).poster;
+      show.created = Math.max(...show.episodes.map((e) => e.created));
+      show.year = new Date(first.created).getFullYear();
+      show.duration = `${show.episodes.length} tập`;
+      show.description = `${show.episodes.length} tập · tập mới nhất tải lên ngày ${new Date(show.created).toLocaleDateString("vi-VN")}`;
+    }
+    return items.sort((a, b) => b.created - a.created);
   }
 
   // ---------- Đọc ảnh bìa & thời lượng từ file trước khi tải lên ----------
@@ -207,9 +261,9 @@ window.Cloud = (() => {
       const { thumb, duration } = await probe(file);
       if (job.cancelled) return remove();
       const ext = ((file.name.match(/\.([a-z0-9]{1,5})$/i) || [])[1] || "mp4").toLowerCase();
-      const title = file.name.replace(/\.[^.]+$/, "").replace(/[._]+/g, " ").trim();
+      const { title, series, episode } = parseName(file.name);
       job.start = await post("/api/upload/start", {
-        title, ext, type: file.type || "video/" + ext, size: file.size, duration,
+        title, series, episode, ext, type: file.type || "video/" + ext, size: file.size, duration,
       }).finally(() => { job.onStarted?.(); job.onStarted = null; });
       const { uploadId, chunkSize } = job.start;
       job.target = job.start.storageName;
@@ -300,7 +354,7 @@ window.Cloud = (() => {
       return true;
     }
     if (!status) {
-      messagePage(app, "Phim của tôi", "Tính năng tải phim cần chạy Fimll trên Cloudflare Workers. Xem hướng dẫn trong README.");
+      messagePage(app, "Phim của tôi", "Tính năng tải phim cần chạy Net & Chill trên Cloudflare Workers. Xem hướng dẫn trong README.");
       return true;
     }
     if (!status.configured) {
@@ -322,7 +376,7 @@ window.Cloud = (() => {
       await loadStorages();
       return F().rerender();
     }
-    const movies = videos.map(toMovie);
+    const movies = library();
     app.innerHTML = `
       <div class="page" data-page="mine">
         <div class="page-head">
@@ -473,9 +527,34 @@ window.Cloud = (() => {
           Liên kết chia sẻ của Google Drive, TeraBox, Mega… không phải link trực tiếp nên sẽ không phát được.</p>
         <label class="field"><span>Đường dẫn video</span><input name="url" type="url" required placeholder="https://…/phim.mp4" /></label>
         <label class="field"><span>Tên phim</span><input name="title" maxlength="200" placeholder="Tự lấy từ tên file nếu để trống" /></label>
+        <label class="field"><span>Thuộc bộ phim (không bắt buộc)</span><input name="series" maxlength="200" placeholder="Ví dụ: Thanh tra mẫu mực" /></label>
+        <label class="field"><span>Tập số</span><input name="episode" type="number" min="1" max="9999" /></label>
         <p class="form-error" id="link-error"></p>
         <div class="btns">
           <button class="btn btn-red btn-sm" type="submit">Thêm</button>
+          <button class="btn btn-gray btn-sm" type="button" data-close>Huỷ</button>
+        </div>
+      </form>`, { narrow: true });
+  }
+
+  function editForm(v) {
+    if (!v) return;
+    const seriesNames = [...new Set(videos.map((x) => x.series).filter(Boolean))];
+    F().openModal(`
+      <form class="form-pad" id="edit-form" data-id="${v.id}">
+        <h2>Sửa thông tin phim</h2>
+        <label class="field"><span>Tên phim / tên tập</span>
+          <input name="title" required maxlength="200" value="${esc(v.title)}" /></label>
+        <label class="field"><span>Thuộc bộ phim</span>
+          <input name="series" maxlength="200" list="series-list" value="${esc(v.series || "")}"
+            placeholder="Để trống nếu là phim lẻ" />
+          <datalist id="series-list">${seriesNames.map((n) => `<option value="${esc(n)}"></option>`).join("")}</datalist>
+          <small>Các tập cùng tên bộ phim sẽ được gom lại, sắp theo số tập.</small></label>
+        <label class="field"><span>Tập số</span>
+          <input name="episode" type="number" min="1" max="9999" value="${v.episode ?? ""}" /></label>
+        <p class="form-error" id="edit-error"></p>
+        <div class="btns">
+          <button class="btn btn-red btn-sm" type="submit">Lưu</button>
           <button class="btn btn-gray btn-sm" type="button" data-close>Huỷ</button>
         </div>
       </form>`, { narrow: true });
@@ -486,7 +565,7 @@ window.Cloud = (() => {
       <p><span class="label">Lưu trên:</span> ${esc(m.storageName)}</p>
       ${m.size ? `<p><span class="label">Dung lượng:</span> ${fmtSize(m.size)}</p>` : ""}
       <div class="manage">
-        <button class="btn btn-gray btn-sm" data-cloud="rename" data-id="${m.cloudId}">${F().icon("edit")} Đổi tên</button>
+        <button class="btn btn-gray btn-sm" data-cloud="edit-video" data-id="${m.cloudId}">${F().icon("edit")} Sửa thông tin</button>
         <label class="btn btn-gray btn-sm">${F().icon("cc")} ${m.subtitle ? "Đổi phụ đề" : "Thêm phụ đề"}
           <input type="file" accept=".srt,.vtt" hidden data-cloud-sub="${m.cloudId}" />
         </label>
@@ -553,10 +632,28 @@ window.Cloud = (() => {
       }
     }
 
+    if (form.id === "edit-form") {
+      e.preventDefault();
+      const id = form.dataset.id;
+      try {
+        await post(`/api/videos/${id}`, {
+          title: form.elements.title.value.trim(),
+          series: form.elements.series.value.trim(),
+          episode: form.elements.episode.value,
+        }, "PATCH");
+        F().closeModal();
+        await afterChange("Đã lưu thông tin phim");
+      } catch (err) { document.getElementById("edit-error").textContent = err.message; }
+      return;
+    }
+
     if (form.id === "link-form") {
       e.preventDefault();
       try {
-        await post("/api/videos/link", { url: form.url.value.trim(), title: form.title.value.trim() });
+        await post("/api/videos/link", {
+          url: form.url.value.trim(), title: form.elements.title.value.trim(),
+          series: form.elements.series.value.trim(), episode: form.elements.episode.value,
+        });
         F().closeModal();
         await afterChange("Đã thêm phim");
       } catch (err) { document.getElementById("link-error").textContent = err.message; }
@@ -583,7 +680,7 @@ window.Cloud = (() => {
         await loadStorages();
         F().rerender();
       } else if (action === "remove-storage") {
-        if (!confirm("Xoá nguồn lưu này khỏi Fimll? (File trên nguồn lưu không bị xoá)")) return;
+        if (!confirm("Xoá nguồn lưu này khỏi Net & Chill? (File trên nguồn lưu không bị xoá)")) return;
         await api(`/api/storages/${id}`, { method: "DELETE" });
         await loadStorages();
         F().rerender();
@@ -596,19 +693,14 @@ window.Cloud = (() => {
           queue.splice(queue.indexOf(job), 1);
           paintUploads();
         }
-      } else if (action === "rename") {
-        const v = videos.find((x) => x.id === id);
-        const title = prompt("Tên phim mới:", v?.title || "");
-        if (!title || !title.trim()) return;
-        await post(`/api/videos/${id}`, { title: title.trim() }, "PATCH");
-        await afterChange("Đã đổi tên");
-        F().openInfo("u-" + id);
+      } else if (action === "edit-video") {
+        editForm(videos.find((x) => x.id === id));
       } else if (action === "remove-sub") {
         await api(`/api/videos/${id}/subtitle`, { method: "DELETE" });
         await afterChange("Đã bỏ phụ đề");
         F().openInfo("u-" + id);
       } else if (action === "delete") {
-        if (!confirm("Xoá phim này khỏi Fimll và khỏi nguồn lưu? Không thể hoàn tác.")) return;
+        if (!confirm("Xoá phim này khỏi Net & Chill và khỏi nguồn lưu? Không thể hoàn tác.")) return;
         btn.disabled = true;
         await api(`/api/videos/${id}`, { method: "DELETE" });
         F().closeModal();
@@ -673,7 +765,9 @@ window.Cloud = (() => {
 
   init();
   return {
-    movies: () => (status?.authed ? videos.map(toMovie) : []),
+    movies: () => (status?.authed ? library() : []),
+    episodes: () => (status?.authed ? library().flatMap((m) => (m.show ? m.episodes : [])) : []),
+    parseName,
     isReady: () => ready,
     whenReady: () => readyPromise,
     renderMine, renderSettings, manageHtml, logout,

@@ -48,13 +48,31 @@
     return next.includes(id);
   };
   const getProgress = () => store.get("fimll:progress", {});
+  const getWatched = () => store.get("fimll:watched", []);
+  const markWatched = (id) => {
+    const w = getWatched();
+    if (!w.includes(id)) store.set("fimll:watched", [id, ...w].slice(0, 2000));
+  };
   const saveProgress = (id, time, duration) => {
     if (!duration || !Number.isFinite(duration)) return;
+    if (time / duration > 0.95) markWatched(id);
     const all = getProgress();
     if (time / duration > 0.95 || time < 5) delete all[id];
     else all[id] = { time, duration, updated: Date.now() };
     store.set("fimll:progress", all);
   };
+  // Tập nên phát khi bấm "Phát" một bộ phim: tập đang xem dở gần nhất, nếu không thì tập đầu tiên chưa xem.
+  function nextEpisodeOf(show) {
+    const progress = getProgress();
+    const watching = show.episodes.filter((e) => progress[e.id])
+      .sort((a, b) => progress[b.id].updated - progress[a.id].updated)[0];
+    if (watching) return watching;
+    const watched = getWatched();
+    const lastSeen = show.episodes.reduce((i, e, idx) => (watched.includes(e.id) ? idx : i), -1);
+    return show.episodes[lastSeen + 1] || show.episodes[0];
+  }
+  const playHref = (m) => "#/watch/" + (m.show ? nextEpisodeOf(m).id : m.id);
+
   const progressPct = (id) => {
     const p = getProgress()[id];
     return p ? Math.min(100, (p.time / p.duration) * 100) : 0;
@@ -66,7 +84,7 @@
   const normalize = (s) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/đ/gi, "d").toLowerCase();
   const hueOf = (s) => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7);
   const catalog = () => [...Cloud.movies(), ...MOVIES];
-  const byId = (id) => catalog().find((m) => m.id === id);
+  const byId = (id) => catalog().find((m) => m.id === id) || Cloud.episodes().find((m) => m.id === id);
 
   const bgAttr = (m, cls = "thumb") => m.poster
     ? `class="${cls}" style="background-image:url('${esc(m.poster)}')"`
@@ -100,7 +118,8 @@
     return `
       <button class="card" data-card="${m.id}" aria-label="${esc(m.title)}">
         <div ${bgAttr(m)}>
-          <div class="card-label"${p ? ' style="padding-bottom:14px"' : ""}>${esc(m.title)}</div>
+          ${m.show ? `<span class="card-badge">${m.episodes.length} tập</span>` : ""}
+          <div class="card-label"${p ? ' style="padding-bottom:14px"' : ""}>${esc(m.label || m.title)}</div>
           ${p ? `<div class="card-progress"><i style="width:${p}%"></i></div>` : ""}
         </div>
       </button>`;
@@ -162,7 +181,7 @@
             <div class="meta billboard-meta">${metaInline(hero)}</div>
             <p class="billboard-desc">${esc(hero.description)}</p>
             <div class="btns">
-              <a class="btn btn-white" href="#/watch/${hero.id}">${icon("play")} Phát</a>
+              <a class="btn btn-white" href="${playHref(hero)}">${icon("play")} Phát</a>
               <button class="btn btn-gray" data-info="${hero.id}">${icon("info")} Thông tin khác</button>
             </div>
           </div>
@@ -171,7 +190,7 @@
       <div class="rows">
         ${row("Xem tiếp", continueList)}
         ${row("Phim của tôi", Cloud.movies())}
-        ${row("Top 10 phim trên Fimll hôm nay", top, { top10: true })}
+        ${row("Top 10 phim trên Net & Chill hôm nay", top, { top10: true })}
         ${row("Danh sách của tôi", favs)}
         ${row("Phim kinh điển miễn phí", all.filter((m) => m.classic))}
         ${genreRows.map(([g, list]) => row(g, list)).join("")}
@@ -235,7 +254,7 @@
       <div ${bgAttr(m)} data-card-open="${m.id}"></div>
       <div class="preview-body">
         <div class="btns">
-          <a class="circle-btn white" href="#/watch/${m.id}" aria-label="Phát">${icon("play")}</a>
+          <a class="circle-btn white" href="${playHref(m)}" aria-label="Phát">${icon("play")}</a>
           ${favBtn(m)}
           <button class="circle-btn push" data-info="${m.id}" aria-label="Thông tin khác" title="Thông tin khác">${icon("down")}</button>
         </div>
@@ -299,10 +318,32 @@
       </div>
     </div>`;
 
+  const episodeRow = (ep, current) => {
+    const p = progressPct(ep.id);
+    return `
+      <div class="episode${current ? " current" : ""}" data-play-ep="${ep.id}">
+        <span class="ep-num">${ep.episode ?? "–"}</span>
+        <div ${bgAttr(ep, "ep-thumb")}>
+          <span class="ep-play">${icon("play")}</span>
+          ${p ? `<div class="card-progress"><i style="width:${p}%"></i></div>` : ""}
+        </div>
+        <div class="ep-info">
+          <div class="ep-title"><b>${esc(ep.title)}</b><span class="muted">${esc(ep.duration || "")}</span></div>
+          <p class="muted">${getWatched().includes(ep.id) ? "Đã xem · " : ""}${esc(ep.description)}</p>
+        </div>
+        <div class="ep-actions">
+          <button class="circle-btn" data-cloud="edit-video" data-id="${ep.cloudId}" title="Sửa thông tin" aria-label="Sửa thông tin">${icon("edit")}</button>
+          <button class="circle-btn" data-cloud="delete" data-id="${ep.cloudId}" title="Xoá tập này" aria-label="Xoá tập này">${icon("trash")}</button>
+        </div>
+      </div>`;
+  };
+
   function openInfo(id) {
     const m = byId(id);
     if (!m) return;
-    const similar = catalog()
+    if (m.showId) return openInfo(m.showId); // một tập → mở cả bộ phim
+    const next = m.show ? nextEpisodeOf(m) : null;
+    const similar = m.show ? [] : catalog()
       .filter((x) => x.id !== m.id && x.genres.some((g) => m.genres.includes(g)))
       .sort((a, b) => (b.rating || 0) - (a.rating || 0))
       .slice(0, 9);
@@ -312,7 +353,8 @@
         <div class="mhero-info">
           <h2>${esc(m.title)}</h2>
           <div class="btns">
-            <a class="btn btn-white" href="#/watch/${m.id}">${icon("play")} Phát</a>
+            <a class="btn btn-white" href="${playHref(m)}">${icon("play")} ${
+              next ? (getProgress()[next.id] ? "Xem tiếp" : "Phát") + ` tập ${next.episode ?? ""}` : "Phát"}</a>
             ${favBtn(m)}
           </div>
         </div>
@@ -326,9 +368,12 @@
           <div class="mright">
             <p><span class="label">Thể loại:</span> ${m.genres.map(esc).join(", ")}</p>
             ${m.source ? `<p><span class="label">Nguồn:</span> <a href="${esc(m.source)}" target="_blank" rel="noopener">Internet Archive ↗</a></p>` : ""}
-            ${m.mine ? Cloud.manageHtml(m) : ""}
+            ${m.mine && !m.show ? Cloud.manageHtml(m) : ""}
           </div>
         </div>
+        ${m.show ? `
+          <div class="ep-head"><h3>Các tập</h3><span class="muted">${m.episodes.length} tập</span></div>
+          <div class="episodes">${m.episodes.map((ep) => episodeRow(ep, ep === next)).join("")}</div>` : ""}
         ${similar.length ? `<h3>Phim tương tự</h3><div class="similar">${similar.map(simCard).join("")}</div>` : ""}
       </div>`);
   }
@@ -347,6 +392,8 @@
       return;
     }
     document.body.classList.add("watching");
+    const show = m.showId ? byId(m.showId) : null;
+    const nextEp = show ? show.episodes[show.episodes.indexOf(show.episodes.find((e) => e.id === m.id)) + 1] : null;
     app.innerHTML = `
       <div class="player-page" id="player">
         <video autoplay controls playsinline preload="metadata" src="${esc(m.video)}" ${m.poster ? `poster="${esc(m.poster)}"` : ""}>
@@ -354,8 +401,12 @@
         </video>
         <div class="player-top">
           <button class="player-back" data-back aria-label="Quay lại">${icon("back")}</button>
-          <div class="player-title">Đang xem <b>${esc(m.title)}</b></div>
+          <div class="player-title">${show
+            ? `<b>${esc(show.title)}</b> · Tập ${m.episode ?? "?"}<span class="muted"> — ${esc(m.title)}</span>`
+            : `Đang xem <b>${esc(m.title)}</b>`}</div>
+          ${nextEp ? `<a class="btn btn-gray btn-sm player-next" href="#/watch/${nextEp.id}">Tập tiếp ${icon("right")}</a>` : ""}
         </div>
+        <div class="osd" hidden></div>
         <div class="player-msg" hidden></div>
         <div class="up-next" hidden></div>
       </div>`;
@@ -397,17 +448,18 @@
     let countdown;
     video.addEventListener("ended", () => {
       saveProgress(m.id, video.duration, video.duration);
-      const next = catalog().find((x) => x.id !== m.id && !getProgress()[x.id] &&
-        x.genres.some((g) => m.genres.includes(g))) || catalog().find((x) => x.id !== m.id);
+      markWatched(m.id);
+      const next = show ? nextEp : catalog().find((x) => x.id !== m.id && !x.show && !getProgress()[x.id] &&
+        x.genres.some((g) => m.genres.includes(g))) || catalog().find((x) => x.id !== m.id && !x.show);
       if (!next) return;
       const box = page.querySelector(".up-next");
-      let left = 10;
+      let left = show ? 5 : 10;
       const paint = () => {
         box.innerHTML = `
           <div ${bgAttr(next)}></div>
           <div class="up-next-body">
-            <div class="muted">Phim tiếp theo sau ${left} giây</div>
-            <b>${esc(next.title)}</b>
+            <div class="muted">${show ? "Tập tiếp theo" : "Phim tiếp theo"} sau ${left} giây</div>
+            <b>${esc(next.label || next.title)}</b>
             <div class="btns">
               <a class="btn btn-white btn-sm" href="#/watch/${next.id}">${icon("play")} Phát ngay</a>
               <button class="btn btn-gray btn-sm" data-cancel-next>Huỷ</button>
@@ -425,7 +477,58 @@
       });
     });
 
+    // Hiện thông báo nhỏ giữa màn hình (tua, âm lượng…)
+    const osd = page.querySelector(".osd");
+    let osdTimer;
+    const flash = (text) => {
+      osd.textContent = text;
+      osd.hidden = false;
+      clearTimeout(osdTimer);
+      osdTimer = setTimeout(() => { osd.hidden = true; }, 700);
+    };
+    const seek = (delta) => {
+      video.currentTime = Math.max(0, Math.min(video.duration || 0, video.currentTime + delta));
+      flash(delta < 0 ? `⏪ ${-delta} giây` : `${delta} giây ⏩`);
+    };
+
+    // Phím tắt: Space/K phát-dừng, ←/J lùi 10s, →/L tới 10s, ↑↓ âm lượng, F toàn màn hình, M tắt tiếng, N tập tiếp
+    const onKey = (e) => {
+      if (e.ctrlKey || e.metaKey || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName)) return;
+      const k = e.key.toLowerCase();
+      const handled = {
+        " ": () => { video.paused ? video.play() : video.pause(); flash(video.paused ? "⏸" : "▶"); },
+        k: () => { video.paused ? video.play() : video.pause(); flash(video.paused ? "⏸" : "▶"); },
+        arrowleft: () => seek(-10), j: () => seek(-10),
+        arrowright: () => seek(10), l: () => seek(10),
+        arrowup: () => { video.volume = Math.min(1, video.volume + 0.1); video.muted = false; flash(`🔊 ${Math.round(video.volume * 100)}%`); },
+        arrowdown: () => { video.volume = Math.max(0, video.volume - 0.1); flash(`🔉 ${Math.round(video.volume * 100)}%`); },
+        m: () => { video.muted = !video.muted; flash(video.muted ? "🔇 Tắt tiếng" : "🔊 Bật tiếng"); },
+        f: () => (document.fullscreenElement ? document.exitFullscreen() : page.requestFullscreen?.())?.catch?.(() => {}),
+        n: () => { if (nextEp) location.hash = "#/watch/" + nextEp.id; },
+      }[k];
+      if (!handled) return;
+      e.preventDefault();
+      e.stopPropagation();
+      handled();
+      wake();
+    };
+    window.addEventListener("keydown", onKey, true);
+
+    // Chạm 2 lần vào nửa trái / phải màn hình để lùi / tới 10 giây (điện thoại)
+    let lastTap = 0;
+    video.addEventListener("touchend", (e) => {
+      const now = Date.now();
+      const x = e.changedTouches[0].clientX / innerWidth;
+      if (now - lastTap < 300 && (x < 0.35 || x > 0.65)) {
+        e.preventDefault();
+        seek(x < 0.35 ? -10 : 10);
+        lastTap = 0;
+      } else lastTap = now;
+    });
+
     leaveWatch = () => {
+      window.removeEventListener("keydown", onKey, true);
+      clearTimeout(osdTimer);
       clearInterval(countdown);
       clearTimeout(idleTimer);
       saveProgress(m.id, video.currentTime, video.duration);
@@ -504,6 +607,8 @@
 
     const info = t.closest("[data-info], [data-card-open]");
     if (info) { openInfo(info.dataset.info || info.dataset.cardOpen); return; }
+    const ep = t.closest("[data-play-ep]");
+    if (ep && !t.closest("button, a, label")) { location.hash = "#/watch/" + ep.dataset.playEp; return; }
     const sim = t.closest("[data-sim]");
     if (sim && !t.closest("a, button")) { openInfo(sim.dataset.sim); return; }
     const c = t.closest(".card[data-card]");
@@ -573,4 +678,8 @@
 
   window.Fimll = { esc, icon, toast, card, openModal, closeModal, openInfo, rerender, byId };
   route();
+
+  if ("serviceWorker" in navigator && /^https?:$/.test(location.protocol)) {
+    addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(() => {}));
+  }
 })();

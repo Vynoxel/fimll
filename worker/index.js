@@ -84,11 +84,16 @@ async function db(env) {
       env.DB.prepare(`CREATE TABLE IF NOT EXISTS videos (
         id TEXT PRIMARY KEY, title TEXT NOT NULL, duration REAL, size INTEGER, type TEXT,
         storage TEXT NOT NULL, ref TEXT, url TEXT, status TEXT NOT NULL,
-        thumb BLOB, subtitle TEXT, created INTEGER NOT NULL, updated INTEGER NOT NULL)`),
+        thumb BLOB, subtitle TEXT, created INTEGER NOT NULL, updated INTEGER NOT NULL,
+        series TEXT, episode INTEGER)`),
       env.DB.prepare(`CREATE TABLE IF NOT EXISTS uploads (
         id TEXT PRIMARY KEY, video TEXT NOT NULL, state TEXT NOT NULL, created INTEGER NOT NULL)`),
       env.DB.prepare(`CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT)`),
     ]);
+    // Nâng cấp cơ sở dữ liệu cũ: thêm cột phim bộ / số tập nếu chưa có.
+    const cols = (await env.DB.prepare("PRAGMA table_info(videos)").all()).results.map((c) => c.name);
+    if (!cols.includes("series")) await env.DB.prepare("ALTER TABLE videos ADD COLUMN series TEXT").run();
+    if (!cols.includes("episode")) await env.DB.prepare("ALTER TABLE videos ADD COLUMN episode INTEGER").run();
     schemaReady = true;
   }
   return env.DB;
@@ -150,9 +155,18 @@ function cleanConfig(provider, input, previous = {}) {
   return config;
 }
 
+// Tên bộ phim (tối đa 200 ký tự) và số tập (1–9999); rỗng nghĩa là phim lẻ.
+function seriesFields(body) {
+  const series = String(body.series ?? "").trim().slice(0, MAX_TITLE) || null;
+  const ep = Number(body.episode);
+  const episode = series && Number.isInteger(ep) && ep >= 1 && ep <= 9999 ? ep : null;
+  return { series, episode };
+}
+
 function publicVideo(v, storageNames) {
   return {
     id: v.id, title: v.title, duration: v.duration, size: v.size, type: v.type,
+    series: v.series || null, episode: v.episode ?? null,
     storage: v.storage, storageName: v.storage === "link" ? "Liên kết" : storageNames[v.storage] || "?",
     created: v.created,
     video: `/media/${v.id}/video?v=${v.updated}`,
@@ -250,7 +264,7 @@ async function handleApi(request, env, url) {
 
   // ----- Phim -----
   if (path === "/api/videos" && method === "GET") {
-    const rows = (await d.prepare(`SELECT id, title, duration, size, type, storage, created, updated,
+    const rows = (await d.prepare(`SELECT id, title, duration, size, type, storage, created, updated, series, episode,
         thumb IS NOT NULL AS has_thumb, subtitle IS NOT NULL AS has_sub
         FROM videos WHERE status = 'ready' ORDER BY created DESC`).all()).results;
     const names = Object.fromEntries((await d.prepare("SELECT id, name FROM storages").all()).results.map((s) => [s.id, s.name]));
@@ -265,9 +279,10 @@ async function handleApi(request, env, url) {
     const title = String(body.title || "").trim().slice(0, MAX_TITLE) ||
       decodeURIComponent(link.pathname.split("/").pop() || "Phim").replace(/\.[^.]+$/, "");
     const id = newId(), now = Date.now();
-    await d.prepare(`INSERT INTO videos (id, title, duration, storage, url, status, created, updated)
-        VALUES (?, ?, ?, 'link', ?, 'ready', ?, ?)`)
-      .bind(id, title, Number(body.duration) || null, link.href, now, now).run();
+    const { series, episode } = seriesFields(body);
+    await d.prepare(`INSERT INTO videos (id, title, duration, storage, url, status, created, updated, series, episode)
+        VALUES (?, ?, ?, 'link', ?, 'ready', ?, ?, ?, ?)`)
+      .bind(id, title, Number(body.duration) || null, link.href, now, now, series, episode).run();
     return json({ id });
   }
 
@@ -310,9 +325,10 @@ async function handleApi(request, env, url) {
     const state = await provider.start(storage.config, { key, type, size })
       .catch((e) => { throw new HttpError(502, e.message); });
     await d.batch([
-      d.prepare(`INSERT INTO videos (id, title, duration, size, type, storage, ref, status, created, updated)
-          VALUES (?, ?, ?, ?, ?, ?, ?, 'uploading', ?, ?)`)
-        .bind(id, title, Number(body.duration) || null, size, type, storageId, key, now, now),
+      d.prepare(`INSERT INTO videos (id, title, duration, size, type, storage, ref, status, created, updated, series, episode)
+          VALUES (?, ?, ?, ?, ?, ?, ?, 'uploading', ?, ?, ?, ?)`)
+        .bind(id, title, Number(body.duration) || null, size, type, storageId, key, now, now,
+          ...Object.values(seriesFields(body))),
       d.prepare("INSERT INTO uploads (id, video, state, created) VALUES (?, ?, ?, ?)")
         .bind(uploadId, id, JSON.stringify({ ...state, size, storage: storageId }), now),
     ]);
@@ -371,7 +387,8 @@ async function handleApi(request, env, url) {
       const body = await readJson(request);
       const title = String(body.title || "").trim().slice(0, MAX_TITLE);
       if (!title) throw new HttpError(400, "Tên phim không được để trống");
-      await touch("UPDATE videos SET title = ?, updated = ? WHERE id = ?", title);
+      const { series, episode } = seriesFields(body);
+      await touch("UPDATE videos SET title = ?, series = ?, episode = ?, updated = ? WHERE id = ?", title, series, episode);
       return json({ ok: true });
     }
     if (!sub && method === "DELETE") {
