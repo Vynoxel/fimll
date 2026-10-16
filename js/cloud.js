@@ -1227,6 +1227,27 @@ window.Cloud = (() => {
     async setIntro(name, t) { await setIntro(name, t); await afterChange(t ? `Đã đặt mốc mở đầu ${fmtClock(t)}` : "Đã bỏ mốc mở đầu"); },
     whenReady: () => readyPromise,
     renderMine, renderSettings, renderNew, manageHtml, logout,
+    // Đổi ảnh một tập bằng ảnh chọn từ máy
+    async setEpisodeThumb(cloudId, file) {
+      await uploadCover(cloudId, file);
+      await afterChange("Đã đổi ảnh tập phim");
+    },
+    // Tự lấy một khung hình trong phim làm ảnh (mặc định ở 20% thời lượng).
+    async autoThumb(movie, { at = 0.2, quiet = false } = {}) {
+      const v = document.createElement("video");
+      v.muted = true; v.preload = "auto"; v.playsInline = true; v.src = movie.video;
+      await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error("Tải phim quá lâu, thử lại sau")), 30000);
+        v.onloadedmetadata = () => { v.currentTime = Math.min(Math.max(1, (v.duration || 10) * at), (v.duration || 10) - 0.5); };
+        v.onseeked = () => { clearTimeout(timer); resolve(); };
+        v.onerror = () => { clearTimeout(timer); reject(new Error("Trình duyệt không đọc được phim này")); };
+      });
+      try { await uploadCover(movie.cloudId, v); }
+      catch (err) { throw err.name === "SecurityError" ? new Error("Phim thêm bằng liên kết ngoài không lấy ảnh được") : err; }
+      finally { v.removeAttribute("src"); v.load(); }
+      if (!quiet) await afterChange("Đã lấy ảnh từ phim");
+    },
+    reload: () => afterChange(),
     // Chụp khung hình đang xem làm ảnh bìa của phim / tập (và của cả bộ nếu muốn).
     async captureCover(movie, videoEl, { forSeries = false } = {}) {
       if (forSeries && movie.series) await uploadSeriesCover(movie.series, videoEl);

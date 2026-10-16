@@ -788,3 +788,30 @@ body.choosing .nav, body.choosing .top-right, body.choosing .menu-toggle { visib
 .acc-item:hover { background: #2c2c2c; }
 .acc-item span { flex: 1; }
 .acc-item svg.i:last-child { color: var(--muted-2); }
+
+/* ---------- Thông báo tập mới ---------- */
+.bell-wrap { position: relative; }
+.bell { position: relative; }
+.bell-count {
+  position: absolute; top: -4px; right: -6px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px;
+  background: var(--accent); color: #fff; font-size: .7rem; font-weight: 800; display: grid; place-items: center;
+}
+.bell-menu { right: -8px; width: min(340px, 90vw); max-height: 60vh; overflow: auto; }
+.bell-item { display: flex !important; gap: 12px; align-items: center; padding: 10px 14px !important; }
+.bell-item:hover { background: rgba(255,255,255,.06); text-decoration: none !important; }
+.bell-thumb { flex: 0 0 96px; aspect-ratio: 16 / 9; border-radius: 4px; background: #333 center / cover no-repeat; }
+.bell-thumb.noimg { background-image: linear-gradient(135deg, hsl(var(--hue) 55% 22%), hsl(calc(var(--hue) + 40) 60% 42%)); }
+.bell-empty { padding: 14px 16px; color: var(--text-2); }
+/* ---------- Lịch sử xem ---------- */
+.hist-list { display: grid; gap: 10px; }
+.hist-row { display: grid; grid-template-columns: 180px 1fr auto; gap: 16px; align-items: center; background: var(--surface-2); border-radius: 8px; padding: 10px; }
+.hist-thumb { position: relative; aspect-ratio: 16 / 9; border-radius: 6px; background: #333 center / cover no-repeat; overflow: hidden; display: block; }
+.hist-thumb.noimg { background-image: linear-gradient(135deg, hsl(var(--hue) 55% 22%), hsl(calc(var(--hue) + 40) 60% 42%)); }
+.hist-thumb:hover .ep-play { opacity: 1; }
+.hist-info { min-width: 0; }
+.hist-info b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hist-info .muted { font-size: .85rem; margin-top: 4px; }
+@media (max-width: 599px) { .hist-row { grid-template-columns: 120px 1fr auto; gap: 10px; } }
+.btn-random svg.i { font-size: 1.3em; }
+@media (max-width: 599px) { .btn-random span { display: none; } .btn-random { padding: .55em .9em; } }
+label.circle-btn { cursor: pointer; }

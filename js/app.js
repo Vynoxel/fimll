@@ -31,6 +31,9 @@
     thumbs2: '<g transform="translate(-1 3) scale(.75)"><path d="M2 21h4V9H2zm20-11a2 2 0 0 0-2-2h-6.3l.9-4.6v-.3c0-.4-.2-.8-.4-1.1L13.2 1 6.6 7.6C6.2 8 6 8.5 6 9v10a2 2 0 0 0 2 2h9c.8 0 1.5-.5 1.8-1.2l3-7.1c.1-.2.2-.5.2-.7z"/></g><g transform="translate(7 -1) scale(.75)"><path d="M2 21h4V9H2zm20-11a2 2 0 0 0-2-2h-6.3l.9-4.6v-.3c0-.4-.2-.8-.4-1.1L13.2 1 6.6 7.6C6.2 8 6 8.5 6 9v10a2 2 0 0 0 2 2h9c.8 0 1.5-.5 1.8-1.2l3-7.1c.1-.2.2-.5.2-.7z"/></g>',
     clock: '<path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1 5v5.4l4 2.4-1 1.7-5-3V7z"/>',
     lock: '<path d="M17 9V7A5 5 0 0 0 7 7v2H5v13h14V9zM9 7a3 3 0 0 1 6 0v2H9zm3 6a2 2 0 0 1 1 3.7V19h-2v-2.3A2 2 0 0 1 12 13z"/>',
+    image: '<path d="M21 19V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14c0 1.1.9 2 2 2h14a2 2 0 0 0 2-2zM8.5 13.5l2.5 3 3.5-4.5 4.5 6H5z"/>',
+    dice: '<path d="M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm2.5 3a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zm9 0a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zM12 10.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zM7.5 15a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zm9 0a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3z"/>',
+    bell: '<path d="M12 22a2 2 0 0 0 2-2h-4a2 2 0 0 0 2 2zm6-6V11c0-3.1-1.6-5.6-4.5-6.3V4a1.5 1.5 0 0 0-3 0v.7C7.6 5.4 6 7.9 6 11v5l-2 2v1h16v-1z"/>',
     heart: '<path d="M12 21.4 10.6 20C5.4 15.4 2 12.3 2 8.5 2 5.4 4.4 3 7.5 3c1.7 0 3.4.8 4.5 2.1A6 6 0 0 1 16.5 3C19.6 3 22 5.4 22 8.5c0 3.8-3.4 6.9-8.6 11.5z"/>',
     send: '<path d="M2 21 23 12 2 3v7l15 2-15 2z"/>',
     star: '<path d="M12 17.3 18.2 21l-1.6-7L22 9.2l-7.2-.6L12 2 9.2 8.6 2 9.2 7.5 14l-1.7 7z"/>',
@@ -280,6 +283,7 @@
             <div class="btns">
               <a class="btn btn-white" href="${playHref(hero)}">${icon("play")} Phát</a>
               <button class="btn btn-gray" data-info="${hero.id}">${icon("info")} Thông tin khác</button>
+              <button class="btn btn-gray btn-random" data-random title="Chọn giúp một phim bạn chưa xem">${icon("dice")}<span>Ngẫu nhiên</span></button>
             </div>
           </div>
           <div class="billboard-badge">${hero.genres[0] ? esc(hero.genres[0]) : ""}</div>
@@ -467,6 +471,9 @@
         <button class="circle-btn ep-seen${getWatched().includes(ep.id) ? " on" : ""}" data-toggle-watched="${ep.id}"
           title="${getWatched().includes(ep.id) ? "Đánh dấu chưa xem" : "Đánh dấu đã xem"}">${icon("check")}</button>
         <div class="ep-actions"${Cloud.authed() ? "" : " hidden"}>
+          <label class="circle-btn" title="Đổi ảnh tập (chọn từ máy)" aria-label="Đổi ảnh tập">${icon("image")}
+            <input type="file" accept="image/jpeg,image/png,image/webp,image/*" hidden data-ep-thumb="${ep.cloudId}" /></label>
+          <button class="circle-btn" data-ep-autothumb="${ep.id}" title="Lấy ảnh từ phim" aria-label="Lấy ảnh từ phim">${icon("camera")}</button>
           <button class="circle-btn" data-cloud="edit-video" data-id="${ep.cloudId}" title="Sửa thông tin" aria-label="Sửa thông tin">${icon("edit")}</button>
           <button class="circle-btn" data-cloud="delete" data-id="${ep.cloudId}" title="Xoá tập này" aria-label="Xoá tập này">${icon("trash")}</button>
         </div>
@@ -558,6 +565,10 @@
         <button class="sub-chip${subOn && withSub ? " on" : ""}" data-sub-toggle ${withSub ? "" : "disabled"}
           title="${withSub ? "Bật / tắt phụ đề mặc định khi xem" : "Chưa có tập nào có phụ đề"}">
           ${icon("cc")} ${withSub ? `Phụ đề ${subOn ? "bật" : "tắt"} (${withSub}/${eps.length} tập)` : "Chưa có phụ đề"}</button>
+        ${Cloud.authed() && !P.isKids() && eps.some((e) => !e.poster) ? `
+          <button class="sub-chip" data-bulk-thumbs="${m.id}">${icon("camera")} Tạo ảnh cho ${eps.filter((e) => !e.poster).length} tập chưa có ảnh</button>` : ""}
+        ${Cloud.authed() && !P.isKids() && compact ? `
+          <button class="sub-chip" data-ep-compact-off title="Hiện danh sách chi tiết để đổi ảnh từng tập">${icon("image")} Đổi ảnh tập</button>` : ""}
         ${pages > 1 ? Array.from({ length: pages }, (_, i) => `
           <button class="chip${i === epPage ? " active" : ""}" data-ep-page="${i}">Tập ${i * PAGE + 1}–${Math.min(eps.length, (i + 1) * PAGE)}</button>`).join("") : ""}
       </div>
@@ -1038,9 +1049,97 @@
       ${P.online() ? `<button data-switch-profile="">Đổi hồ sơ…</button>` : ""}
       <hr />
       ${P.isKids() ? "" : `<a href="#/mine">Phim của tôi</a><a href="#/settings">Cài đặt nguồn lưu</a><hr />`}
+      <a href="#/history">Lịch sử xem</a>
       <a href="#/playback">Cài đặt phát</a>
       <button data-action="logout">Đăng xuất</button>`;
     if (P.isKids()) $("#profile-menu").insertAdjacentHTML("afterbegin", `<div class="menu-note">Đang dùng hồ sơ trẻ em</div>`);
+  }
+
+  // ---------- Lịch sử xem ----------
+  const ago = (t) => {
+    const s = (Date.now() - t) / 1000;
+    if (s < 60) return "vừa xong";
+    if (s < 3600) return `${Math.floor(s / 60)} phút trước`;
+    if (s < 86400) return `${Math.floor(s / 3600)} giờ trước`;
+    if (s < 86400 * 30) return `${Math.floor(s / 86400)} ngày trước`;
+    return new Date(t).toLocaleDateString("vi-VN");
+  };
+  function renderHistory() {
+    const prog = Object.entries(getProgress()).sort((a, b) => b[1].updated - a[1].updated)
+      .map(([id, e]) => [byId(id), e]).filter(([m]) => m);
+    const inProg = new Set(prog.map(([m]) => m.id));
+    const done = getWatched().map(byId).filter((m) => m && !inProg.has(m.id));
+    const row = (m, e) => `
+      <div class="hist-row">
+        <a ${bgAttr(m, "hist-thumb")} href="${playHref(m)}" aria-label="Phát ${esc(m.label || m.title)}">
+          <span class="ep-play">${icon("play")}</span>
+          ${e ? `<i class="card-progress"><i style="width:${progressPct(m.id)}%"></i></i>` : ""}</a>
+        <div class="hist-info">
+          <a href="#/title/${encodeURIComponent(m.showId || m.id)}"><b>${esc(m.label || m.title)}</b></a>
+          <div class="muted">${e ? `Đang xem · còn ${fmtTime(e.duration - e.time)} · ${ago(e.updated)}` : "Đã xem hết"}</div>
+        </div>
+        <button class="circle-btn" data-hist-remove="${m.id}" title="Xoá khỏi lịch sử" aria-label="Xoá khỏi lịch sử">${icon("close")}</button>
+      </div>`;
+    app.innerHTML = `
+      <div class="page history">
+        <div class="page-head"><h1>Lịch sử xem</h1>
+          ${prog.length || done.length ? `<button class="btn btn-gray btn-sm" data-hist-clear>${icon("trash")} Xoá toàn bộ lịch sử</button>` : ""}</div>
+        ${prog.length ? `<h2 class="section">Đang xem</h2><div class="hist-list">${prog.map(([m, e]) => row(m, e)).join("")}</div>` : ""}
+        ${done.length ? `<h2 class="section" style="margin-top:28px">Đã xem</h2><div class="hist-list">${done.map((m) => row(m)).join("")}</div>` : ""}
+        ${prog.length || done.length ? "" : `<p class="empty">Chưa có lịch sử xem.</p>`}
+      </div>`;
+  }
+
+  // ---------- Xem ngẫu nhiên ----------
+  function playRandom() {
+    const watched = getWatched();
+    const pool = catalog().filter((m) => ratingOf(m.id) !== 1 && !watched.includes(m.id) &&
+      !(m.show && m.episodes.every((e) => watched.includes(e.id))) && !(m.show ? m.episodes[0]?.locked : m.locked));
+    if (!pool.length) return toast("Bạn đã xem hết rồi!");
+    const aff = affinity();
+    const ranked = pool.map((m) => [m, (matchOf(m, aff) ?? (m.rating || 6) * 10) + Math.random() * 25]).sort((a, b) => b[1] - a[1]);
+    const pick = ranked[Math.floor(Math.random() * Math.min(5, ranked.length))][0];
+    toast(`🎲 Xem ngẫu nhiên: ${pick.title}`);
+    location.hash = playHref(pick);
+  }
+
+  // ---------- Thông báo tập mới ----------
+  // Theo dõi các bộ phim trong Danh sách hoặc đã xem ít nhất một tập; ghi nhớ số tập đã biết theo từng hồ sơ.
+  const seenKey = () => `fimll:p:${P.active()?.id || "local"}:seenEps`;
+  function newEpisodeNotices() {
+    const seen = store.get(seenKey(), {});
+    const watched = getWatched(), favs = getFavs(), prog = getProgress();
+    let changed = false;
+    const notices = [];
+    for (const m of catalog().filter((x) => x.show)) {
+      const follows = favs.includes(m.id) || m.episodes.some((e) => watched.includes(e.id) || prog[e.id]);
+      if (!follows) continue;
+      if (seen[m.id] == null) { seen[m.id] = m.episodes.length; changed = true; continue; }
+      const fresh = m.episodes.length - seen[m.id];
+      if (fresh > 0) notices.push([m, fresh]);
+    }
+    if (changed) store.set(seenKey(), seen);
+    return notices;
+  }
+  function markShowSeen(m) {
+    if (!m?.show) return;
+    const seen = store.get(seenKey(), {});
+    if (seen[m.id] !== m.episodes.length) { seen[m.id] = m.episodes.length; store.set(seenKey(), seen); }
+  }
+  function paintBell() {
+    const bell = $("#bell");
+    if (!bell) return;
+    const notices = Cloud.movies().length ? newEpisodeNotices() : [];
+    bell.hidden = !Cloud.movies().length || P.isKids();
+    const total = notices.reduce((n, [, k]) => n + k, 0);
+    bell.querySelector(".bell-count").textContent = total || "";
+    bell.querySelector(".bell-count").hidden = !total;
+    $("#bell-menu").innerHTML = notices.length
+      ? notices.map(([m, k]) => `
+          <a href="#/title/${encodeURIComponent(m.id)}" class="bell-item">
+            <span ${bgAttr(m, "bell-thumb")}></span>
+            <span><b>${esc(m.title)}</b><br /><small class="muted">${k} tập mới · đã có ${m.episodes.length} tập</small></span></a>`).join("")
+      : `<div class="bell-empty">Chưa có tập mới.<br /><small class="muted">Thêm bộ phim vào Danh sách để được báo khi có tập mới.</small></div>`;
   }
 
   // ---------- Thanh điều hướng dưới (điện thoại) + trang Tài khoản ----------
@@ -1078,6 +1177,8 @@
           ${P.online() ? `<button class="acc-item" data-switch-profile="">${icon("user")}<span>Đổi hồ sơ</span>${icon("right")}</button>` : ""}
           ${P.online() ? link("#/profiles", "edit", "Quản lý hồ sơ") : ""}
           ${link("#/list", "plus", "Danh sách của tôi")}
+          ${link("#/history", "clock", "Lịch sử xem")}
+          <button class="acc-item" data-random>${icon("dice")}<span>Xem ngẫu nhiên</span>${icon("right")}</button>
           ${authed && !P.isKids() ? link("#/mine", "upload", "Phim của tôi") : ""}
           ${authed && !P.isKids() ? link("#/settings", "gear", "Cài đặt") : ""}
           ${link("#/playback", "play", "Cài đặt phát")}
@@ -1107,6 +1208,11 @@
       </div>`;
   }
   document.addEventListener("change", (e) => {
+    if (e.target.matches("[data-ep-thumb]") && e.target.files[0]) {
+      toast("Đang tải ảnh lên…");
+      Cloud.setEpisodeThumb(e.target.dataset.epThumb, e.target.files[0]).catch((err) => toast(err.message, { error: true }));
+      return;
+    }
     if (e.target.matches("[data-ep-compact]")) { store.set("fimll:epCompact", e.target.checked); rerender(); return; }
     if (e.target.matches("[data-season]")) { location.hash = "#/title/" + encodeURIComponent(e.target.value); return; }
     if (!e.target.matches("[data-pref]")) return;
@@ -1138,15 +1244,18 @@
     }
     document.body.classList.toggle("choosing", (P.needsChoice() && page !== "profiles") || page === "profiles");
     paintBottomNav(page || "home");
+    paintBell();
     if (P.needsChoice() && page !== "profiles") { currentPage = "who"; renderWho(); return; }
     if (P.isKids() && ["mine", "settings", "new"].includes(page)) { location.replace("#/"); return; }
     if (page === "login") Cloud.renderLoginPage(app, arg);
     else if (page === "playback") renderPlayback();
     else if (page === "account") renderAccount();
+    else if (page === "history") renderHistory();
     else if (page === "profiles") renderWho(true);
     else if (page === "title") {
       if (lastTitle !== arg) { titleTab = null; epPage = 0; lastTitle = arg; loadLikes(); }
       renderTitle(arg);
+      markShowSeen(byId(arg));
     }
     else if (page === "watch") renderWatch(arg);
     else if (page === "classics") renderClassics();
@@ -1174,7 +1283,8 @@
 
   // Phim của tôi thay đổi → vẽ lại trang đang mở (giữ vị trí cuộn)
   document.addEventListener("cloud:change", () => {
-    if (["home", "list", "mine", "new", "title"].includes(currentPage) && modal.hidden) rerender();
+    paintBell();
+    if (["home", "list", "mine", "new", "title", "history"].includes(currentPage) && modal.hidden) rerender();
   });
 
   // ---------- Sự kiện ----------
@@ -1198,6 +1308,54 @@
 
     const info = t.closest("[data-info], [data-card-open]");
     if (info) { openInfo(info.dataset.info || info.dataset.cardOpen); return; }
+    if (t.closest("[data-random]")) { playRandom(); return; }
+    if (t.closest("#bell")) {
+      const menu = $("#bell-menu");
+      menu.hidden = !menu.hidden;
+      return;
+    }
+    if (!t.closest("#bell-menu")) $("#bell-menu").hidden = true;
+    const hr = t.closest("[data-hist-remove]");
+    if (hr) {
+      const id = hr.dataset.histRemove;
+      clearProgress([id]);
+      P.set("watched", getWatched().filter((x) => x !== id));
+      rerender();
+      return;
+    }
+    if (t.closest("[data-hist-clear]")) {
+      if (!confirm("Xoá toàn bộ lịch sử xem của hồ sơ này (Xem tiếp và Đã xem)?")) return;
+      clearProgress(Object.keys(getProgress()));
+      P.set("watched", []);
+      toast("Đã xoá lịch sử xem");
+      rerender();
+      return;
+    }
+    const auto = t.closest("[data-ep-autothumb]");
+    if (auto) {
+      const ep = byId(auto.dataset.epAutothumb);
+      auto.disabled = true;
+      toast("Đang lấy ảnh từ phim…");
+      Cloud.autoThumb(ep).catch((err) => toast(err.message, { error: true })).finally(() => { auto.disabled = false; });
+      return;
+    }
+    const bulk = t.closest("[data-bulk-thumbs]");
+    if (bulk) {
+      const show = byId(bulk.dataset.bulkThumbs);
+      const todo = show.episodes.filter((e) => !e.poster);
+      bulk.disabled = true;
+      (async () => {
+        let ok = 0;
+        for (const [i, ep] of todo.entries()) {
+          toast(`Đang tạo ảnh ${i + 1}/${todo.length}…`);
+          try { await Cloud.autoThumb(ep, { quiet: true }); ok++; } catch (err) { toast(`Tập ${ep.episode ?? "?"}: ${err.message}`, { error: true }); }
+        }
+        await Cloud.reload();
+        toast(`Đã tạo ảnh cho ${ok}/${todo.length} tập`);
+      })();
+      return;
+    }
+    if (t.closest("[data-ep-compact-off]")) { store.set("fimll:epCompact", false); rerender(); return; }
     const tab = t.closest("[data-tab]");
     if (tab) { titleTab = tab.dataset.tab; rerender(); return; }
     const pg = t.closest("[data-ep-page]");
@@ -1395,6 +1553,7 @@
   });
   document.addEventListener("profiles:change", () => {
     paintProfileChrome();
+    paintBell();
     if (currentPage !== "watch" && modal.hidden) rerender();
   });
 

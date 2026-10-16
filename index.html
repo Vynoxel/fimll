@@ -30,6 +30,12 @@
         <button class="icon-btn" id="search-toggle" aria-label="Tìm kiếm"></button>
         <input id="search" type="search" placeholder="Tên phim, thể loại…" autocomplete="off" aria-label="Tìm phim" />
       </div>
+      <div class="bell-wrap">
+        <button class="icon-btn bell" id="bell" aria-label="Thông báo tập mới" hidden>
+          <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22a2 2 0 0 0 2-2h-4a2 2 0 0 0 2 2zm6-6V11c0-3.1-1.6-5.6-4.5-6.3V4a1.5 1.5 0 0 0-3 0v.7C7.6 5.4 6 7.9 6 11v5l-2 2v1h16v-1z"/></svg>
+          <span class="bell-count" hidden></span></button>
+        <div class="dropdown bell-menu" id="bell-menu" hidden></div>
+      </div>
       <a class="btn btn-red btn-sm" id="login-btn" href="#/login" hidden>Đăng nhập</a>
       <div class="profile" id="profile" hidden>
         <button class="avatar" id="avatar" aria-haspopup="menu" aria-expanded="false" aria-label="Tài khoản">F</button>

@@ -18,6 +18,11 @@ hoặc Cloudflare Workers (thêm mục Phim của tôi để tải phim lên).
   tab **Tập phim** (chọn Phần của cùng bộ, công tắc Rút gọn: lưới "▶ Tập 01" hoặc danh sách có ảnh, chia trang
   50 tập, ô bật/tắt phụ đề mặc định, đánh dấu đã xem), **Hình ảnh** (bấm để phóng to), **Diễn viên**
   (bấm tên để tìm phim khác), **Đề xuất**. Các phần được nhận theo tên "… Phần 2 / Mùa 2" hoặc ô Phần trong Thông tin phim.
+- **Đổi ảnh tập phim**: trong tab Tập phim → "Đổi ảnh tập" (hoặc tắt Rút gọn), mỗi tập có nút chọn ảnh từ máy
+  và nút "Lấy ảnh từ phim" (tự chụp một khung hình); nút "Tạo ảnh cho N tập chưa có ảnh" làm hàng loạt.
+- **🔔 Thông báo tập mới** cho các bộ phim trong Danh sách hoặc đang xem; mở bộ phim là đánh dấu đã biết.
+- **Lịch sử xem** (`#/history`): Đang xem / Đã xem kèm thời gian, xoá từng phim hoặc toàn bộ.
+- **🎲 Xem ngẫu nhiên**: chọn giúp một phim hợp gu bạn chưa xem rồi phát luôn (nút trên ảnh lớn và trong Tài khoản).
 - **Thanh điều hướng dưới cùng** trên điện thoại: Trang chủ · Tìm kiếm · Mới cập nhật · Tài khoản (trang Tài khoản gom
   đổi hồ sơ, danh sách, phim của tôi, cài đặt, đăng xuất).
 - **Tự động phát**: vào xem là phim chạy ngay; nếu trình duyệt chặn phát có tiếng (thường trên điện thoại) thì phát
