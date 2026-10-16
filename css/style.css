@@ -164,3 +164,31 @@ main { flex: 1; }
 .source { color: var(--muted); font-size: .85rem; }
 .source:hover { color: var(--text); }
 .footer a { color: inherit; text-decoration: underline; }
+
+/* Phim của tôi */
+.nav a[hidden] { display: none; }
+.muted { color: var(--muted); }
+.mine-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.btn-sm { padding: 6px 14px; font-size: .85rem; }
+.btn.danger:hover { background: rgba(229,9,20,.35); }
+.login { max-width: 420px; }
+.login-form { display: flex; gap: 10px; flex-wrap: wrap; }
+.login-form input {
+  flex: 1; min-width: 180px; padding: 10px 14px; border-radius: 6px;
+  border: 1px solid #333; background: var(--surface); color: var(--text); font: inherit;
+}
+.form-error { color: #ff6b73; min-height: 1.5em; }
+.dropzone {
+  display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center;
+  padding: 28px 16px; margin-bottom: 16px; border: 2px dashed #3a3a48; border-radius: var(--radius);
+  background: var(--surface); cursor: pointer; transition: border-color .2s, background .2s;
+}
+.dropzone:hover, .dropzone.over { border-color: var(--accent); background: var(--surface-2); }
+.dropzone .muted { font-size: .85rem; }
+.upload-item { background: var(--surface); border-radius: 8px; padding: 10px 14px; margin-bottom: 10px; }
+.upload-name { font-weight: 600; font-size: .9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.upload-bar { height: 6px; background: #2a2a35; border-radius: 3px; margin: 8px 0 4px; overflow: hidden; }
+.upload-bar i { display: block; height: 100%; background: var(--accent); transition: width .2s; }
+.upload-state { color: var(--muted); font-size: .8rem; }
+.upload-item.failed .upload-state { color: #ff6b73; }
+.player::cue { background: rgba(0,0,0,.7); font-size: 1.1em; }

@@ -1,0 +1,16 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "fimll",
+  "main": "worker/index.js",
+  "compatibility_date": "2026-09-01",
+  "assets": {
+    "directory": ".",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/*", "/media/*"]
+  },
+  "r2_buckets": [
+    { "binding": "MEDIA", "bucket_name": "fimll-media" }
+  ]
+  // Mật khẩu: đặt secret FIMLL_PASSWORD (Dashboard → Worker → Settings → Variables and Secrets,
+  // hoặc lệnh `npx wrangler secret put FIMLL_PASSWORD`).
+}

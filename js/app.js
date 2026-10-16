@@ -191,6 +191,7 @@
       a.classList.toggle("active", a.dataset.nav === (page || "home")));
     if (page === "watch") renderWatch(decodeURIComponent(id || ""));
     else if (page === "favorites") renderFavorites();
+    else if (page === "mine") { app.dataset.view = ""; window.FimllMine.render(app, id && decodeURIComponent(id)); }
     else if (searchInput.value.trim()) renderSearch(searchInput.value);
     else renderHome();
     window.scrollTo(0, 0);
