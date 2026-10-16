@@ -93,7 +93,8 @@
       </section>
       ${section("Xem tiếp", continueList)}
       ${section("Nổi bật", featured)}
-      ${section("Đánh giá cao", [...MOVIES].sort((a, b) => b.rating - a.rating).slice(0, 8))}
+      ${section("Phim kinh điển miễn phí", MOVIES.filter((m) => m.classic))}
+      ${section("Đánh giá cao", [...MOVIES].sort((a, b) => b.rating - a.rating).slice(0, 10))}
       <div class="chips">
         ${["Tất cả", ...allGenres].map((g) =>
           `<button class="chip ${g === activeGenre ? "active" : ""}" data-genre="${esc(g)}">${esc(g)}</button>`).join("")}
@@ -131,6 +132,7 @@
             <h1>${esc(m.title)}</h1>
             ${metaHtml(m)}
             <p>${esc(m.description)}</p>
+            ${m.source ? `<a class="source" href="${m.source}" target="_blank" rel="noopener">Nguồn: Internet Archive ↗</a>` : ""}
           </div>
           <div class="btns">
             <button class="btn btn-ghost ${isFav(m.id) ? "on" : ""}" data-fav="${m.id}">${isFav(m.id) ? "♥ Đã thích" : "♡ Yêu thích"}</button>

@@ -160,3 +160,7 @@ main { flex: 1; }
   .row { grid-auto-columns: 70%; }
   .grid { grid-template-columns: repeat(2, 1fr); gap: 10px; }
 }
+
+.source { color: var(--muted); font-size: .85rem; }
+.source:hover { color: var(--text); }
+.footer a { color: inherit; text-decoration: underline; }

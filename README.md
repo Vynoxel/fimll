@@ -17,8 +17,20 @@ python3 -m http.server 8000
 ```
 Hoặc mở trực tiếp `index.html`. Có thể đăng lên GitHub Pages mà không cần cấu hình thêm.
 
+## Phim kinh điển miễn phí
+`js/classics.js` có 20 phim kinh điển phát trực tiếp từ Internet Archive (Nosferatu, Metropolis,
+The General, Sherlock Jr., His Girl Friday, Battleship Potemkin…). Chỉ chọn phim phát hành từ
+1950 trở về trước, đã hết thời hạn bảo hộ 75 năm theo luật Việt Nam và thuộc phạm vi công cộng ở Mỹ,
+cùng Sita Sings the Blues (tác giả phát hành tự do).
+
+Tìm thêm phim: lấy ID từ đường dẫn `archive.org/details/<ID>` rồi chạy
+```bash
+python3 tools/archive_fetch.py <ID> [<ID> ...]
+```
+Script in ra đường dẫn mp4 phù hợp nhất, thời lượng, năm và giấy phép để chép vào `js/classics.js`.
+
 ## Thêm phim
-Sửa `js/data.js`, mỗi phim gồm: `id`, `title`, `year`, `duration`, `rating`, `genres`,
+Sửa `js/data.js` hoặc `js/classics.js`, mỗi phim gồm: `id`, `title`, `year`, `duration`, `rating`, `genres`,
 `description`, `video` (URL file .mp4), `poster` (ảnh 16:9), `featured` (tùy chọn).
 
 ## Bản quyền nội dung mẫu
