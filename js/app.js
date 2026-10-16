@@ -481,7 +481,7 @@
             <button class="ep-more" data-ep-menu aria-label="Tuỳ chọn tập ${ep.episode ?? ""}" aria-haspopup="menu">${icon("more")}</button>
             <div class="dropdown ep-menu" role="menu" hidden>
               <button data-toggle-watched="${ep.id}">${icon("check")} ${seen ? "Đánh dấu chưa xem" : "Đánh dấu đã xem"}</button>
-              ${Cloud.authed() && !P.isKids() ? `
+              ${Cloud.canEdit() && !P.isKids() ? `
                 <label>${icon("image")} Đổi ảnh tập
                   <input type="file" accept="image/jpeg,image/png,image/webp,image/*" hidden data-ep-thumb="${ep.cloudId}" /></label>
                 <button data-ep-autothumb="${ep.id}">${icon("camera")} Lấy ảnh từ phim</button>
@@ -508,7 +508,7 @@
         </div>
         <button class="circle-btn ep-seen${getWatched().includes(ep.id) ? " on" : ""}" data-toggle-watched="${ep.id}"
           title="${getWatched().includes(ep.id) ? "Đánh dấu chưa xem" : "Đánh dấu đã xem"}">${icon("check")}</button>
-        <div class="ep-actions"${Cloud.authed() ? "" : " hidden"}>
+        <div class="ep-actions"${Cloud.canEdit() ? "" : " hidden"}>
           <label class="circle-btn" title="Đổi ảnh tập (chọn từ máy)" aria-label="Đổi ảnh tập">${icon("image")}
             <input type="file" accept="image/jpeg,image/png,image/webp,image/*" hidden data-ep-thumb="${ep.cloudId}" /></label>
           <button class="circle-btn" data-ep-autothumb="${ep.id}" title="Lấy ảnh từ phim" aria-label="Lấy ảnh từ phim">${icon("camera")}</button>
@@ -568,7 +568,7 @@
               ${c.character ? `<small class="cast-role">vai ${esc(c.character)}</small>` : ""}
             </button>`).join("")}</div>
            <p class="muted small">Bấm vào tên để tìm các phim khác có diễn viên này.</p>`
-        : `<p class="empty">Chưa có thông tin diễn viên.${m.mine && Cloud.authed() ? " Thêm trong Sửa → Thông tin phim → Diễn viên." : ""}</p>`,
+        : `<p class="empty">Chưa có thông tin diễn viên.${m.mine && Cloud.canEdit() ? " Thêm trong Sửa → Thông tin phim → Diễn viên." : ""}</p>`,
       similar: () => similar.length ? `<div class="grid">${similar.map(card).join("")}</div>` : `<p class="empty">Chưa có phim đề xuất.</p>`,
     }[titleTab];
     return `
@@ -607,9 +607,9 @@
         <button class="sub-chip${subOn && withSub ? " on" : ""}" data-sub-toggle ${withSub ? "" : "disabled"}
           title="${withSub ? "Bật / tắt phụ đề mặc định khi xem" : "Chưa có tập nào có phụ đề"}">
           ${icon("cc")} ${withSub ? `Phụ đề ${subOn ? "bật" : "tắt"} (${withSub}/${eps.length} tập)` : "Chưa có phụ đề"}</button>
-        ${Cloud.authed() && !P.isKids() && eps.some((e) => !e.poster) ? `
+        ${Cloud.canEdit() && !P.isKids() && eps.some((e) => !e.poster) ? `
           <button class="sub-chip" data-bulk-thumbs="${m.id}">${icon("camera")} Tạo ảnh cho ${eps.filter((e) => !e.poster).length} tập chưa có ảnh</button>` : ""}
-        ${Cloud.authed() && !P.isKids() && compact ? `
+        ${Cloud.canEdit() && !P.isKids() && compact ? `
           <button class="sub-chip" data-ep-compact-off title="Hiện tập dạng ảnh lớn — đổi ảnh trong nút ⋮ của từng tập">${icon("image")} Đổi ảnh tập</button>` : ""}
         ${pages > 1 ? Array.from({ length: pages }, (_, i) => `
           <button class="chip${i === epPage ? " active" : ""}" data-ep-page="${i}">Tập ${i * PAGE + 1}–${Math.min(eps.length, (i + 1) * PAGE)}</button>`).join("") : ""}
@@ -705,12 +705,12 @@
               <p class="title-desc">${esc(m.description)}</p>
               ${m.source ? `<p class="muted">Nguồn: <a href="${esc(m.source)}" target="_blank" rel="noopener"><u>Internet Archive ↗</u></a></p>` : ""}
               ${m.meta?.tmdbId ? `<p class="muted small">Thông tin phim từ <a href="https://www.themoviedb.org/${m.meta.tmdbType}/${m.meta.tmdbId}" target="_blank" rel="noopener"><u>TMDB ↗</u></a></p>` : ""}
-              ${m.mine && !m.show && Cloud.authed() ? `<div class="title-manage">${Cloud.manageHtml(m)}</div>` : ""}
-              ${m.show && !P.isKids() && Cloud.authed() ? `
+              ${m.mine && !m.show && Cloud.canEdit() ? `<div class="title-manage">${Cloud.manageHtml(m)}</div>` : ""}
+              ${m.show && !P.isKids() && Cloud.canEdit() ? `
                 <div class="manage">
                   <button class="btn btn-gray btn-sm" data-cloud="edit-item" data-item="${m.id}">${icon("edit")} Sửa bộ phim</button>
                 </div>` : ""}
-              ${m.mine && !P.isKids() && Cloud.authed() ? `
+              ${m.mine && !P.isKids() && Cloud.canEdit() ? `
                 <div class="manage">
                   ${m.meta?.tmdbId
                     ? `<button class="btn btn-gray btn-sm" data-resync="${m.id}" title="Lấy thêm tập mới, trạng thái, điểm, diễn viên">↻ Cập nhật từ TMDB</button>`
@@ -753,7 +753,7 @@
             ? `<b>${esc(show.title)}</b> · Tập ${m.episode ?? "?"}<span class="muted"> — ${esc(m.title)}</span>`
             : `Đang xem <b>${esc(m.title)}</b>`}</div>
           <div class="player-tools">
-            ${m.mine ? `
+            ${m.mine && Cloud.canEdit() ? `
               <div class="cap-wrap">
                 <button class="btn btn-gray btn-sm" data-capture title="Chụp khung hình đang xem làm ảnh bìa">${icon("camera")} Chụp làm ảnh bìa</button>
                 ${show ? `
@@ -762,7 +762,7 @@
                     <button data-capture-target="series">Ảnh bìa cho cả bộ “${esc(show.title)}”</button>
                   </div>` : ""}
               </div>` : ""}
-            ${show && !P.isKids() ? `<button class="btn btn-gray btn-sm" data-mark-intro title="Đánh dấu: phần mở đầu kết thúc ở thời điểm đang xem">${icon("skip")} Mốc mở đầu</button>` : ""}
+            ${show && !P.isKids() && Cloud.canEdit() ? `<button class="btn btn-gray btn-sm" data-mark-intro title="Đánh dấu: phần mở đầu kết thúc ở thời điểm đang xem">${icon("skip")} Mốc mở đầu</button>` : ""}
             <div class="cap-wrap">
               <button class="btn btn-gray btn-sm" data-sleep title="Hẹn giờ tắt">${icon("moon")}<span data-sleep-label></span></button>
               <div class="dropdown cap-menu sleep-menu" hidden>
@@ -1098,7 +1098,8 @@
       ${P.online() ? `<a href="#/profiles">Quản lý hồ sơ</a>` : ""}
       ${P.online() ? `<button data-switch-profile="">Đổi hồ sơ…</button>` : ""}
       <hr />
-      ${P.isKids() ? "" : `<a href="#/mine">Phim của tôi</a><a href="#/settings">Cài đặt nguồn lưu</a><hr />`}
+      ${P.isKids() || !Cloud.canEdit() ? "" : `<a href="#/mine">Phim của tôi</a><a href="#/settings">Cài đặt</a><a href="#/users">Quản lý tài khoản</a><hr />`}
+      <a href="#/account">Tài khoản: ${esc(Cloud.user()?.username || "")}</a>
       <a href="#/history">Lịch sử xem</a>
       <a href="#/playback">Cài đặt phát</a>
       <button data-action="logout">Đăng xuất</button>`;
@@ -1217,7 +1218,8 @@
       <div class="page account">
         <div class="acc-head">
           ${a ? `<span class="who-avatar sm" style="background:${a.color}">${esc(a.name[0].toUpperCase())}</span>
-                 <div><b>${esc(a.name)}</b><div class="muted">${a.kids ? "Hồ sơ trẻ em" : "Hồ sơ đang dùng"}</div></div>`
+                 <div><b>${esc(a.name)}</b><div class="muted">${a.kids ? "Hồ sơ trẻ em" : "Hồ sơ đang dùng"}
+                   · ${esc(Cloud.user()?.username || "")} (${Cloud.canEdit() ? "Quản trị" : "Chỉ xem"})</div></div>`
               : `<span class="who-avatar sm add">${icon("user")}</span>
                  <div><b>${authed ? "Đã đăng nhập" : "Khách"}</b><div class="muted">${authed ? "" : "Đăng nhập để xem phim của bạn"}</div></div>`}
         </div>
@@ -1229,8 +1231,11 @@
           ${link("#/list", "plus", "Danh sách của tôi")}
           ${link("#/history", "clock", "Lịch sử xem")}
           <button class="acc-item" data-random>${icon("dice")}<span>Xem ngẫu nhiên</span>${icon("right")}</button>
-          ${authed && !P.isKids() ? link("#/mine", "upload", "Phim của tôi") : ""}
-          ${authed && !P.isKids() ? link("#/settings", "gear", "Cài đặt") : ""}
+          ${authed && !P.isKids() && Cloud.canEdit() ? link("#/mine", "upload", "Phim của tôi") : ""}
+          ${authed && !P.isKids() && Cloud.canEdit() ? link("#/settings", "gear", "Cài đặt") : ""}
+          ${authed && !P.isKids() && Cloud.canEdit() ? link("#/users", "user", "Quản lý tài khoản") : ""}
+          ${authed ? `<button class="acc-item" data-cloud="change-password">${icon("lock")}<span>Đổi mật khẩu</span>${icon("right")}</button>` : ""}
+          ${authed ? `<button class="acc-item" data-cloud="logout-all">${icon("close")}<span>Đăng xuất mọi thiết bị</span>${icon("right")}</button>` : ""}
           ${link("#/playback", "play", "Cài đặt phát")}
           ${authed ? `<button class="acc-item" data-action="logout">${icon("back")}<span>Đăng xuất</span>${icon("right")}</button>` : ""}
         </div>
@@ -1301,6 +1306,7 @@
     else if (page === "playback") renderPlayback();
     else if (page === "account") renderAccount();
     else if (page === "history") renderHistory();
+    else if (page === "users") Cloud.renderUsers(app);
     else if (page === "profiles") renderWho(true);
     else if (page === "title") {
       if (lastTitle !== arg) { titleTab = null; epPage = 0; lastTitle = arg; loadLikes(); }

@@ -110,6 +110,15 @@ Phim tải lên được lưu trong **Cloudflare R2** (10 GB miễn phí, xem ph
 Khoá truy cập được giữ trong D1 trên Worker của bạn và không bao giờ gửi lại trình duyệt.
 Phim luôn đi qua Worker (có kiểm tra đăng nhập), nên bucket để chế độ riêng tư.
 
+### Tài khoản
+- **Chủ trang**: tên đăng nhập `admin` + mật khẩu Secret `FIMLL_PASSWORD` (đổi mật khẩu trong Cloudflare).
+- **Quản lý tài khoản** (menu tài khoản → Quản lý tài khoản): tạo tài khoản cho người nhà với quyền
+  **Chỉ xem** (xem phim, hồ sơ/danh sách/lịch sử riêng, không tải lên hay sửa được gì — máy chủ chặn mọi thao tác sửa)
+  hoặc **Quản trị** (toàn quyền). Đặt lại mật khẩu, khoá/mở khoá, đăng xuất khỏi mọi máy, xoá.
+- Mỗi người tự **đổi mật khẩu** và **đăng xuất mọi thiết bị** trong trang Tài khoản.
+- Mật khẩu băm PBKDF2-SHA256 (100.000 vòng), phiên đăng nhập 30 ngày lưu dạng băm trong D1;
+  sai 8 lần liên tiếp thì tạm chặn 15 phút. Hồ sơ người xem tách riêng theo từng tài khoản.
+
 ### Quản lý phim của tôi
 - **Đổi tên, mô tả, ảnh bìa**: rê chuột (hoặc chạm) vào thẻ phim → biểu tượng bút. Chọn ảnh từ máy (JPEG/PNG/WebP,
   tự thu nhỏ). Với bộ phim: đổi tên bộ, mô tả và ảnh bìa riêng cho cả bộ, hoặc tách thành phim lẻ.

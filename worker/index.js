@@ -6,8 +6,8 @@ import { s3 } from "./s3.js";
 import { gdrive } from "./gdrive.js";
 import { r2binding, importLegacy, R2B_ID } from "./r2binding.js";
 import { tmdb } from "./tmdb.js";
+import * as auth from "./auth.js";
 
-const COOKIE = "fimll_auth";
 const CHUNK = 50 * 1024 * 1024; // bội số của 256 KiB (Google Drive) và ≥ 5 MB (S3); < 100 MB/request của Workers
 const ID_RE = /^[a-z0-9]{12}$/;
 const EXT_RE = /^[a-z0-9]{1,5}$/;
@@ -33,28 +33,9 @@ class HttpError extends Error {
 }
 
 const enc = new TextEncoder();
-async function sha256(text) {
-  const buf = await crypto.subtle.digest("SHA-256", enc.encode(text));
-  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
-}
-const tokenFor = (password) => sha256("fimll-v1:" + password);
-function timingSafeEqual(a, b) {
-  if (a.length !== b.length) return false;
-  let diff = 0;
-  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  return diff === 0;
-}
-function getCookie(request, name) {
-  for (const part of (request.headers.get("cookie") || "").split(/;\s*/)) {
-    const i = part.indexOf("=");
-    if (i > 0 && part.slice(0, i) === name) return part.slice(i + 1);
-  }
-  return null;
-}
 async function isAuthed(request, env) {
-  if (!env.FIMLL_PASSWORD) return false;
-  const token = getCookie(request, COOKIE);
-  return !!token && timingSafeEqual(token, await tokenFor(env.FIMLL_PASSWORD));
+  if (!env.FIMLL_PASSWORD || !env.DB) return false;
+  return !!(await auth.currentUser(request, env, await db(env)));
 }
 const newId = () =>
   [...crypto.getRandomValues(new Uint8Array(12))].map((b) => "abcdefghijklmnopqrstuvwxyz0123456789"[b % 36]).join("");
@@ -95,6 +76,7 @@ async function db(env) {
       env.DB.prepare(`CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT)`),
       env.DB.prepare(`CREATE TABLE IF NOT EXISTS series (
         name TEXT PRIMARY KEY, description TEXT, poster BLOB, updated INTEGER NOT NULL)`),
+      ...auth.SCHEMA.map((sql) => env.DB.prepare(sql)),
       env.DB.prepare(`CREATE TABLE IF NOT EXISTS profiles (
         id TEXT PRIMARY KEY, name TEXT NOT NULL, color TEXT NOT NULL, kids INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL)`),
       env.DB.prepare(`CREATE TABLE IF NOT EXISTS profile_state (
@@ -106,6 +88,8 @@ async function db(env) {
     if (!cols.includes("series")) await env.DB.prepare("ALTER TABLE videos ADD COLUMN series TEXT").run();
     if (!cols.includes("episode")) await env.DB.prepare("ALTER TABLE videos ADD COLUMN episode INTEGER").run();
     if (!cols.includes("description")) await env.DB.prepare("ALTER TABLE videos ADD COLUMN description TEXT").run();
+    const pcols = (await env.DB.prepare("PRAGMA table_info(profiles)").all()).results.map((c) => c.name);
+    if (!pcols.includes("owner")) await env.DB.prepare("ALTER TABLE profiles ADD COLUMN owner TEXT").run();
     const scols = (await env.DB.prepare("PRAGMA table_info(series)").all()).results.map((c) => c.name);
     if (!scols.includes("intro_end")) await env.DB.prepare("ALTER TABLE series ADD COLUMN intro_end REAL").run();
     if (!scols.includes("meta")) await env.DB.prepare("ALTER TABLE series ADD COLUMN meta TEXT").run();
@@ -322,6 +306,14 @@ async function applyLookup(d, t, body) {
 // Khoá TMDB: Secret TMDB_KEY của Worker (an toàn nhất) hoặc khoá dán trong Cài đặt (lưu ở D1).
 const tmdbKey = async (env, d) => env.TMDB_KEY || (await getSetting(d, "tmdb_key")) || "";
 
+// ---------- Tài khoản ----------
+const publicUser = (u) => (u ? { username: u.username, role: u.role, owner: !!u.owner } : null);
+const asHttp = (e) => { throw new HttpError(e.status || 500, e.message); };
+function withCookies(res, cookies) {
+  for (const c of cookies) res.headers.append("set-cookie", c);
+  return res;
+}
+
 // ---------- Hồ sơ ----------
 const MAX_PROFILES = 5;
 const COLORS = ["#e50914", "#2f80ed", "#27ae60", "#f2994a", "#9b51e0", "#eb5757", "#00b8d9", "#f2c94c"];
@@ -412,6 +404,7 @@ async function handleApi(request, env, url) {
     return json({
       enabled: true, configured: !!env.FIMLL_PASSWORD, db: !!env.DB, authed: await isAuthed(request, env),
       publicCatalog: env.DB ? await publicCatalogOn(env) : false,
+      user: env.DB && env.FIMLL_PASSWORD ? publicUser(await auth.currentUser(request, env, await db(env))) : null,
     });
   }
 
@@ -430,23 +423,37 @@ async function handleApi(request, env, url) {
   if (!env.FIMLL_PASSWORD) throw new HttpError(503, "Chưa đặt mật khẩu FIMLL_PASSWORD cho Worker.");
 
   if (path === "/api/login" && method === "POST") {
-    const { password } = await readJson(request);
-    const expected = await tokenFor(env.FIMLL_PASSWORD);
-    if (typeof password !== "string" || !timingSafeEqual(await tokenFor(password), expected)) {
-      await new Promise((r) => setTimeout(r, 400));
-      throw new HttpError(401, "Sai mật khẩu");
-    }
-    const secure = url.protocol === "https:" ? "; Secure" : "";
-    return json({ ok: true }, 200, {
-      "set-cookie": `${COOKIE}=${expected}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000${secure}`,
-    });
+    const d = await db(env);
+    const r = await auth.login(request, env, d, url, await readJson(request)).catch(asHttp);
+    return withCookies(json({ ok: true, user: r.user }), r.cookies);
   }
   if (path === "/api/logout" && method === "POST") {
-    return json({ ok: true }, 200, { "set-cookie": `${COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0` });
+    const d = await db(env);
+    return withCookies(json({ ok: true }), await auth.logout(request, d, url));
   }
 
-  if (!(await isAuthed(request, env))) throw new HttpError(401, "Cần đăng nhập");
   const d = await db(env);
+  const user = await auth.currentUser(request, env, d);
+  if (!user) throw new HttpError(401, "Cần đăng nhập");
+  // Tài khoản "chỉ xem": chỉ được đọc danh sách phim và quản lý hồ sơ / mật khẩu của chính mình.
+  const viewerOk = (method === "GET" && ["/api/videos", "/api/series", "/api/likes", "/api/settings", "/api/me"].includes(path)) ||
+    path.startsWith("/api/profiles") || path.startsWith("/api/account/");
+  if (user.role !== "admin" && !viewerOk) throw new HttpError(403, "Tài khoản của bạn chỉ có quyền xem, không sửa được.");
+
+  // ----- Tài khoản -----
+  if (path === "/api/me" && method === "GET") return json(publicUser(user));
+  if (path === "/api/account/password" && method === "POST") {
+    await auth.changeOwnPassword(d, user, await readJson(request)).catch(asHttp);
+    return json({ ok: true });
+  }
+  if (path === "/api/account/logout-all" && method === "POST") {
+    return withCookies(json({ ok: true }), await auth.logout(request, d, url, { all: true, user }));
+  }
+  if (path === "/api/users" && method === "GET") return json(await auth.listUsers(d));
+  if (path === "/api/users" && method === "POST") return json(await auth.createUser(d, await readJson(request), newId).catch(asHttp));
+  const um0 = path.match(/^\/api\/users\/([a-z0-9]{12})$/);
+  if (um0 && method === "PATCH") { await auth.updateUser(d, um0[1], await readJson(request)).catch(asHttp); return json({ ok: true }); }
+  if (um0 && method === "DELETE") { await auth.deleteUser(d, um0[1]); return json({ ok: true }); }
 
   // ----- Nguồn lưu -----
   if (path === "/api/storages" && method === "GET") {
@@ -520,23 +527,23 @@ async function handleApi(request, env, url) {
 
   // ----- Hồ sơ người xem -----
   if (path === "/api/profiles" && method === "GET") {
-    return json((await d.prepare("SELECT id, name, color, kids FROM profiles ORDER BY created").all()).results
-      .map((p) => ({ ...p, kids: !!p.kids })));
+    return json((await d.prepare("SELECT id, name, color, kids FROM profiles WHERE COALESCE(owner, 'owner') = ? ORDER BY created")
+      .bind(user.id).all()).results.map((p) => ({ ...p, kids: !!p.kids })));
   }
   if (path === "/api/profiles" && method === "POST") {
     const body = await readJson(request);
-    const count = (await d.prepare("SELECT COUNT(*) AS n FROM profiles").first()).n;
+    const count = (await d.prepare("SELECT COUNT(*) AS n FROM profiles WHERE COALESCE(owner, 'owner') = ?").bind(user.id).first()).n;
     if (count >= MAX_PROFILES) throw new HttpError(400, `Tối đa ${MAX_PROFILES} hồ sơ`);
     const p = profileFields(body);
     const id = newId();
-    await d.prepare("INSERT INTO profiles (id, name, color, kids, created) VALUES (?, ?, ?, ?, ?)")
-      .bind(id, p.name, p.color, p.kids, Date.now()).run();
+    await d.prepare("INSERT INTO profiles (id, name, color, kids, created, owner) VALUES (?, ?, ?, ?, ?, ?)")
+      .bind(id, p.name, p.color, p.kids, Date.now(), user.id).run();
     return json({ id, ...p, kids: !!p.kids });
   }
   const pm = path.match(/^\/api\/profiles\/([a-z0-9]{12})(\/state)?$/);
   if (pm) {
     const [, pid, state] = pm;
-    const prof = await d.prepare("SELECT id FROM profiles WHERE id = ?").bind(pid).first();
+    const prof = await d.prepare("SELECT id FROM profiles WHERE id = ? AND COALESCE(owner, 'owner') = ?").bind(pid, user.id).first();
     if (!prof) throw new HttpError(404, "Không tìm thấy hồ sơ");
     if (!state && method === "PATCH") {
       const p = profileFields(await readJson(request));

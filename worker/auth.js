@@ -1,0 +1,192 @@
+// Tài khoản & phiên đăng nhập của Net & Chill.
+// - Chủ trang: tên "admin" + mật khẩu FIMLL_PASSWORD (Secret của Worker), luôn có quyền quản trị.
+// - Tài khoản khác do chủ trang tạo: quyền "admin" (quản trị) hoặc "viewer" (chỉ xem).
+// - Mật khẩu băm PBKDF2-SHA256 (100.000 vòng, muối ngẫu nhiên); phiên là token ngẫu nhiên, chỉ lưu bản băm trong D1.
+
+const enc = new TextEncoder();
+const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+const unhex = (s) => new Uint8Array(s.match(/../g).map((h) => parseInt(h, 16)));
+const sha256 = async (s) => hex(await crypto.subtle.digest("SHA-256", enc.encode(s)));
+export const SESSION_COOKIE = "ncs";
+const LEGACY_COOKIE = "fimll_auth";
+const SESSION_DAYS = 30;
+const ITER = 100_000;
+export const OWNER = { id: "owner", username: "admin", role: "admin", owner: true };
+
+export function timingSafeEqual(a, b) {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+export async function hashPassword(pw, saltHex) {
+  const salt = saltHex ? unhex(saltHex) : crypto.getRandomValues(new Uint8Array(16));
+  const key = await crypto.subtle.importKey("raw", enc.encode(pw), "PBKDF2", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt, iterations: ITER }, key, 256);
+  return `pbkdf2$${ITER}$${hex(salt)}$${hex(bits)}`;
+}
+async function verifyPassword(pw, stored) {
+  const [, , salt] = String(stored || "").split("$");
+  if (!salt) return false;
+  return timingSafeEqual(await hashPassword(pw, salt), stored);
+}
+
+function getCookie(request, name) {
+  for (const part of (request.headers.get("cookie") || "").split(/;\s*/)) {
+    const i = part.indexOf("=");
+    if (i > 0 && part.slice(0, i) === name) return part.slice(i + 1);
+  }
+  return null;
+}
+const cookie = (url, name, value, maxAge) =>
+  `${name}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${url.protocol === "https:" ? "; Secure" : ""}`;
+
+export const SCHEMA = [
+  `CREATE TABLE IF NOT EXISTS users (
+    id TEXT PRIMARY KEY, username TEXT NOT NULL UNIQUE, pass TEXT NOT NULL, role TEXT NOT NULL,
+    disabled INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL, last_login INTEGER)`,
+  `CREATE TABLE IF NOT EXISTS sessions (
+    id TEXT PRIMARY KEY, user_id TEXT NOT NULL, created INTEGER NOT NULL, expires INTEGER NOT NULL, agent TEXT)`,
+  `CREATE TABLE IF NOT EXISTS login_fail (key TEXT PRIMARY KEY, count INTEGER NOT NULL, first INTEGER NOT NULL)`,
+];
+
+// Người dùng của request (lưu tạm theo request để không truy vấn lại).
+const cache = new WeakMap();
+export async function currentUser(request, env, d) {
+  if (cache.has(request)) return cache.get(request);
+  let user = null;
+  const legacy = getCookie(request, LEGACY_COOKIE);
+  if (legacy && env.FIMLL_PASSWORD && timingSafeEqual(legacy, await sha256("fimll-v1:" + env.FIMLL_PASSWORD))) user = OWNER;
+  const token = getCookie(request, SESSION_COOKIE);
+  if (!user && token && d && /^[a-f0-9]{64}$/.test(token)) {
+    const s = await d.prepare("SELECT user_id, expires FROM sessions WHERE id = ?").bind(await sha256(token)).first();
+    if (s && s.expires > Date.now()) {
+      if (s.user_id === OWNER.id) user = env.FIMLL_PASSWORD ? OWNER : null;
+      else {
+        const u = await d.prepare("SELECT id, username, role, disabled FROM users WHERE id = ?").bind(s.user_id).first();
+        if (u && !u.disabled) user = { id: u.id, username: u.username, role: u.role === "admin" ? "admin" : "viewer" };
+      }
+    }
+  }
+  cache.set(request, user);
+  return user;
+}
+
+async function createSession(d, request, url, userId) {
+  const token = hex(crypto.getRandomValues(new Uint8Array(32)));
+  const now = Date.now();
+  await d.prepare("INSERT INTO sessions (id, user_id, created, expires, agent) VALUES (?, ?, ?, ?, ?)")
+    .bind(await sha256(token), userId, now, now + SESSION_DAYS * 86_400_000, (request.headers.get("user-agent") || "").slice(0, 200)).run();
+  // Dọn phiên hết hạn
+  await d.prepare("DELETE FROM sessions WHERE expires < ?").bind(now).run();
+  return [cookie(url, SESSION_COOKIE, token, SESSION_DAYS * 86400), cookie(url, LEGACY_COOKIE, "", 0)];
+}
+
+const USERNAME_RE = /^[a-z0-9._-]{2,32}$/;
+const cleanUsername = (u) => String(u || "").trim().toLowerCase();
+function checkNewPassword(pw) {
+  if (typeof pw !== "string" || pw.length < 6) throw Object.assign(new Error("Mật khẩu cần ít nhất 6 ký tự"), { status: 400 });
+  if (pw.length > 200) throw Object.assign(new Error("Mật khẩu quá dài"), { status: 400 });
+}
+
+// Đăng nhập: chặn tạm 15 phút sau 8 lần sai liên tiếp (theo tên đăng nhập + IP).
+export async function login(request, env, d, url, body) {
+  const username = cleanUsername(body.username) || "admin";
+  const password = typeof body.password === "string" ? body.password : "";
+  const ip = request.headers.get("cf-connecting-ip") || "local";
+  const key = `${username}|${ip}`;
+  const now = Date.now();
+  const fail = await d.prepare("SELECT count, first FROM login_fail WHERE key = ?").bind(key).first();
+  if (fail && fail.count >= 8 && now - fail.first < 15 * 60_000) {
+    throw Object.assign(new Error("Đăng nhập sai quá nhiều lần. Thử lại sau 15 phút."), { status: 429 });
+  }
+  let user = null;
+  if (username === "admin" && env.FIMLL_PASSWORD && timingSafeEqual(await sha256(password), await sha256(env.FIMLL_PASSWORD))) {
+    user = OWNER;
+  } else {
+    const u = await d.prepare("SELECT id, username, pass, role, disabled FROM users WHERE username = ?").bind(username).first();
+    if (u && (await verifyPassword(password, u.pass))) {
+      if (u.disabled) throw Object.assign(new Error("Tài khoản đang bị khoá. Hãy liên hệ chủ trang."), { status: 403 });
+      user = { id: u.id, username: u.username, role: u.role };
+      await d.prepare("UPDATE users SET last_login = ? WHERE id = ?").bind(now, u.id).run();
+    }
+  }
+  if (!user) {
+    const fresh = !fail || now - fail.first >= 15 * 60_000;
+    await d.prepare(`INSERT INTO login_fail (key, count, first) VALUES (?, 1, ?)
+        ON CONFLICT(key) DO UPDATE SET count = ${fresh ? 1 : "count + 1"}, first = ${fresh ? "excluded.first" : "first"}`)
+      .bind(key, now).run();
+    await new Promise((r) => setTimeout(r, 400));
+    throw Object.assign(new Error("Sai tên đăng nhập hoặc mật khẩu"), { status: 401 });
+  }
+  await d.prepare("DELETE FROM login_fail WHERE key = ?").bind(key).run();
+  const cookies = await createSession(d, request, url, user.id);
+  return { user: { username: user.username, role: user.role, owner: !!user.owner }, cookies };
+}
+
+export async function logout(request, d, url, { all = false, user = null } = {}) {
+  const token = getCookie(request, SESSION_COOKIE);
+  if (all && user) await d.prepare("DELETE FROM sessions WHERE user_id = ?").bind(user.id).run();
+  else if (token && /^[a-f0-9]{64}$/.test(token)) await d.prepare("DELETE FROM sessions WHERE id = ?").bind(await sha256(token)).run();
+  return [cookie(url, SESSION_COOKIE, "", 0), cookie(url, LEGACY_COOKIE, "", 0)];
+}
+
+export async function changeOwnPassword(d, user, body) {
+  if (user.owner) {
+    throw Object.assign(new Error("Mật khẩu chủ trang là Secret FIMLL_PASSWORD — đổi trong Cloudflare (Worker → Settings → Variables and Secrets)."), { status: 400 });
+  }
+  const u = await d.prepare("SELECT pass FROM users WHERE id = ?").bind(user.id).first();
+  if (!u || !(await verifyPassword(String(body.current || ""), u.pass))) throw Object.assign(new Error("Mật khẩu hiện tại không đúng"), { status: 400 });
+  checkNewPassword(body.next);
+  await d.prepare("UPDATE users SET pass = ? WHERE id = ?").bind(await hashPassword(body.next), user.id).run();
+}
+
+// ----- Quản lý tài khoản (chỉ quản trị) -----
+export async function listUsers(d) {
+  const rows = (await d.prepare(`SELECT u.id, u.username, u.role, u.disabled, u.created, u.last_login,
+      (SELECT COUNT(*) FROM sessions s WHERE s.user_id = u.id AND s.expires > ?) AS sessions
+      FROM users u ORDER BY u.created`).bind(Date.now()).all()).results;
+  return rows.map((r) => ({ ...r, disabled: !!r.disabled }));
+}
+
+export async function createUser(d, body, newId) {
+  const username = cleanUsername(body.username);
+  if (!USERNAME_RE.test(username)) throw Object.assign(new Error("Tên đăng nhập 2–32 ký tự: chữ thường không dấu, số, dấu . _ -"), { status: 400 });
+  if (username === "admin") throw Object.assign(new Error("Tên “admin” dành cho chủ trang"), { status: 400 });
+  checkNewPassword(body.password);
+  const exists = await d.prepare("SELECT 1 FROM users WHERE username = ?").bind(username).first();
+  if (exists) throw Object.assign(new Error("Tên đăng nhập đã có người dùng"), { status: 409 });
+  const id = newId();
+  const role = body.role === "admin" ? "admin" : "viewer";
+  await d.prepare("INSERT INTO users (id, username, pass, role, disabled, created) VALUES (?, ?, ?, ?, 0, ?)")
+    .bind(id, username, await hashPassword(body.password), role, Date.now()).run();
+  return { id, username, role };
+}
+
+export async function updateUser(d, id, body) {
+  const u = await d.prepare("SELECT id FROM users WHERE id = ?").bind(id).first();
+  if (!u) throw Object.assign(new Error("Không tìm thấy tài khoản"), { status: 404 });
+  if ("role" in body) await d.prepare("UPDATE users SET role = ? WHERE id = ?").bind(body.role === "admin" ? "admin" : "viewer", id).run();
+  if ("disabled" in body) {
+    await d.prepare("UPDATE users SET disabled = ? WHERE id = ?").bind(body.disabled ? 1 : 0, id).run();
+    if (body.disabled) await d.prepare("DELETE FROM sessions WHERE user_id = ?").bind(id).run();
+  }
+  if (body.password) {
+    checkNewPassword(body.password);
+    await d.batch([
+      d.prepare("UPDATE users SET pass = ? WHERE id = ?").bind(await hashPassword(body.password), id),
+      d.prepare("DELETE FROM sessions WHERE user_id = ?").bind(id),
+    ]);
+  }
+  if (body.logoutAll) await d.prepare("DELETE FROM sessions WHERE user_id = ?").bind(id).run();
+}
+
+export async function deleteUser(d, id) {
+  await d.batch([
+    d.prepare("DELETE FROM sessions WHERE user_id = ?").bind(id),
+    d.prepare("DELETE FROM profile_state WHERE profile IN (SELECT id FROM profiles WHERE owner = ?)").bind(id),
+    d.prepare("DELETE FROM profiles WHERE owner = ?").bind(id),
+    d.prepare("DELETE FROM users WHERE id = ?").bind(id),
+  ]);
+}

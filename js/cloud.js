@@ -94,12 +94,15 @@ window.Cloud = (() => {
     api(path, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body ?? {}) });
 
   // Khách (chưa đăng nhập) chỉ thấy danh sách khi chủ trang bật "danh sách phim công khai".
+  const canEdit = () => !!status?.authed && status?.user?.role === "admin";
   const guestMode = () => !!status && !status.authed && !!status.publicCatalog;
   const canSee = () => !!status?.authed || guestMode();
 
   function updateChrome() {
     // "Phim của tôi" là trang quản lý → chỉ khi đã đăng nhập (hoặc chưa bật công khai: hiện để dẫn tới đăng nhập)
-    document.querySelector('[data-nav="mine"]')?.toggleAttribute("hidden", !status || (!status.authed && guestMode()));
+    // "Phim của tôi" là trang quản lý → chỉ tài khoản quản trị (hoặc chưa đăng nhập & không công khai: dẫn tới đăng nhập)
+    document.querySelector('[data-nav="mine"]')?.toggleAttribute("hidden",
+      !status || (status.authed ? !canEdit() : guestMode()));
     document.querySelector('[data-nav="new"]')?.toggleAttribute("hidden", !canSee());
     document.getElementById("profile")?.toggleAttribute("hidden", !status?.authed);
     document.getElementById("login-btn")?.toggleAttribute("hidden", !status || !!status.authed);
@@ -393,7 +396,10 @@ window.Cloud = (() => {
         <form class="login-box" id="login-form" data-next="${esc(next)}">
           <h1>Đăng nhập</h1>
           <p class="muted">${esc(reason || "Nhập mật khẩu để xem và tải lên phim của bạn trên mọi thiết bị.")}</p>
-          <input type="password" name="password" placeholder="Mật khẩu" autocomplete="current-password" required autofocus />
+          <input name="username" placeholder="Tên đăng nhập" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus />
+          <input type="password" name="password" placeholder="Mật khẩu" autocomplete="current-password" required />
+          <p class="muted small login-hint">Chủ trang đăng nhập bằng tên <b>admin</b> và mật khẩu FIMLL_PASSWORD.
+            Chưa có tài khoản? Hãy nhờ chủ trang tạo cho bạn.</p>
           <button class="btn btn-red">Đăng nhập</button>
           <p class="form-error" id="login-error"></p>
         </form>
@@ -421,6 +427,10 @@ window.Cloud = (() => {
       return true;
     }
     if (!status.authed) { renderLogin(app); return true; }
+    if (!canEdit()) {
+      messagePage(app, "Không có quyền", `Tài khoản <b>${esc(status.user?.username || "")}</b> chỉ có quyền xem phim, không quản lý được phim hay cài đặt.`);
+      return true;
+    }
     return false;
   }
 
@@ -1131,8 +1141,9 @@ window.Cloud = (() => {
       const btn = form.querySelector("button");
       btn.disabled = true;
       try {
-        await post("/api/login", { password: form.password.value });
+        const r = await post("/api/login", { username: form.elements.username.value.trim(), password: form.elements.password.value });
         status.authed = true;
+        status.user = r.user;
         await loadVideos();
         updateChrome();
         emit();
@@ -1180,6 +1191,27 @@ window.Cloud = (() => {
     }
 
     if (form.id === "lookup-form") { e.preventDefault(); runSearch(form); return; }
+    if (form.id === "user-form") {
+      e.preventDefault();
+      try {
+        await post("/api/users", { username: form.elements.username.value, password: form.elements.password.value, role: form.elements.role.value });
+        F().closeModal();
+        F().toast(`Đã tạo tài khoản “${form.elements.username.value.trim().toLowerCase()}”`);
+        F().rerender();
+      } catch (err) { document.getElementById("user-error").textContent = err.message; }
+      return;
+    }
+    if (form.id === "password-form") {
+      e.preventDefault();
+      const err = document.getElementById("password-error");
+      if (form.elements.next.value !== form.elements.again.value) { err.textContent = "Hai mật khẩu mới không khớp"; return; }
+      try {
+        await post("/api/account/password", { current: form.elements.current.value, next: form.elements.next.value });
+        F().closeModal();
+        F().toast("Đã đổi mật khẩu");
+      } catch (e2) { err.textContent = e2.message; }
+      return;
+    }
     if (form.id === "tmdb-form") {
       e.preventDefault();
       const errBox = document.getElementById("tmdb-error");
@@ -1318,7 +1350,33 @@ window.Cloud = (() => {
     const action = btn.dataset.cloud;
     const id = btn.dataset.id;
     try {
-      if (action === "add-link") linkForm();
+      if (action === "user-add") userForm();
+      else if (action === "change-password") passwordForm();
+      else if (action === "logout-all") {
+        if (!confirm("Đăng xuất tài khoản này trên tất cả thiết bị (kể cả máy này)?")) return;
+        await post("/api/account/logout-all");
+        status.authed = false; status.user = null; videos = [];
+        updateChrome(); emit(); location.hash = "#/login";
+      } else if (action === "user-reset") {
+        const pw = prompt(`Mật khẩu mới cho “${btn.dataset.name}” (ít nhất 6 ký tự):`);
+        if (!pw) return;
+        await post(`/api/users/${id}`, { password: pw }, "PATCH");
+        F().toast("Đã đặt lại mật khẩu (tài khoản bị đăng xuất khỏi mọi máy)");
+      } else if (action === "user-lock") {
+        await post(`/api/users/${id}`, { disabled: btn.dataset.on === "1" }, "PATCH");
+        F().toast(btn.dataset.on === "1" ? "Đã khoá tài khoản" : "Đã mở khoá");
+        F().rerender();
+      } else if (action === "user-kick") {
+        await post(`/api/users/${id}`, { logoutAll: true }, "PATCH");
+        F().toast("Đã đăng xuất tài khoản khỏi mọi máy");
+        F().rerender();
+      } else if (action === "user-del") {
+        if (!confirm(`Xoá tài khoản “${btn.dataset.name}” cùng hồ sơ, danh sách và lịch sử xem của tài khoản đó?`)) return;
+        await api(`/api/users/${id}`, { method: "DELETE" });
+        F().toast("Đã xoá tài khoản");
+        F().rerender();
+      }
+      else if (action === "add-link") linkForm();
       else if (action === "edit-item") {
         const m = library().find((x) => x.id === btn.dataset.item);
         if (m?.show) seriesForm(m);
@@ -1391,6 +1449,14 @@ window.Cloud = (() => {
   });
 
   document.addEventListener("change", async (e) => {
+    if (e.target.matches("[data-user-role]")) {
+      try {
+        await post(`/api/users/${e.target.dataset.userRole}`, { role: e.target.value }, "PATCH");
+        F().toast(e.target.value === "admin" ? "Đã chuyển thành Quản trị" : "Đã chuyển thành Chỉ xem");
+        F().rerender();
+      } catch (err) { F().toast(err.message, { error: true }); }
+      return;
+    }
     if (e.target.matches("[data-auto-lookup]")) {
       try { localStorage.setItem("fimll:autoLookup", e.target.checked ? "1" : "0"); } catch {}
       F().toast(e.target.checked ? "Sẽ tự nhập thông tin khi tải phim lên" : "Đã tắt tự nhập khi tải lên");
@@ -1461,9 +1527,84 @@ window.Cloud = (() => {
     if (queue.some((j) => !j.error)) { e.preventDefault(); e.returnValue = ""; }
   });
 
+  // ----- Quản lý tài khoản (quản trị) -----
+  async function renderUsers(app) {
+    if (await gate(app)) return;
+    let users = [];
+    try { users = await api("/api/users"); } catch (err) { return messagePage(app, "Quản lý tài khoản", esc(err.message)); }
+    const when = (t) => (t ? new Date(t).toLocaleString("vi-VN") : "chưa đăng nhập");
+    app.innerHTML = `
+      <div class="page users">
+        <div class="page-head"><h1>Quản lý tài khoản</h1>
+          <button class="btn btn-red btn-sm" data-cloud="user-add">${F().icon("plus")} Thêm tài khoản</button></div>
+        <p class="muted" style="max-width:760px;margin-top:-8px">
+          <b>Chỉ xem</b>: xem phim, có hồ sơ / danh sách / lịch sử riêng, không tải lên hay sửa được gì.
+          <b>Quản trị</b>: toàn quyền như chủ trang. Chủ trang (<b>admin</b>) đổi mật khẩu trong Cloudflare (Secret FIMLL_PASSWORD).</p>
+        <div class="user-list">
+          <div class="user-row owner">
+            <span class="user-avatar" style="background:#e50914">A</span>
+            <div class="user-info"><b>admin</b> <span class="role-pill admin">Chủ trang</span><div class="muted small">Mật khẩu: Secret FIMLL_PASSWORD</div></div>
+          </div>
+          ${users.map((u) => `
+            <div class="user-row${u.disabled ? " disabled" : ""}">
+              <span class="user-avatar" style="--hue:${[...u.username].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7)}">${esc(u.username[0].toUpperCase())}</span>
+              <div class="user-info">
+                <b>${esc(u.username)}</b>
+                <span class="role-pill ${u.role}">${u.role === "admin" ? "Quản trị" : "Chỉ xem"}</span>
+                ${u.disabled ? `<span class="role-pill locked">Đã khoá</span>` : ""}
+                <div class="muted small">Đăng nhập gần nhất: ${when(u.last_login)} · ${u.sessions} thiết bị đang đăng nhập</div>
+              </div>
+              <div class="user-actions">
+                <select class="select" data-user-role="${u.id}" aria-label="Quyền">
+                  <option value="viewer" ${u.role === "viewer" ? "selected" : ""}>Chỉ xem</option>
+                  <option value="admin" ${u.role === "admin" ? "selected" : ""}>Quản trị</option>
+                </select>
+                <button class="btn btn-gray btn-sm" data-cloud="user-reset" data-id="${u.id}" data-name="${esc(u.username)}">Đặt lại mật khẩu</button>
+                <button class="btn btn-gray btn-sm" data-cloud="user-lock" data-id="${u.id}" data-on="${u.disabled ? 0 : 1}">${u.disabled ? "Mở khoá" : "Khoá"}</button>
+                ${u.sessions ? `<button class="btn btn-gray btn-sm" data-cloud="user-kick" data-id="${u.id}">Đăng xuất mọi máy</button>` : ""}
+                <button class="btn btn-gray btn-sm" data-cloud="user-del" data-id="${u.id}" data-name="${esc(u.username)}">${F().icon("trash")} Xoá</button>
+              </div>
+            </div>`).join("")}
+        </div>
+        ${users.length ? "" : `<p class="empty">Chưa có tài khoản nào khác. Bấm “Thêm tài khoản” để tạo tài khoản chỉ xem cho người nhà.</p>`}
+      </div>`;
+  }
+
+  function userForm() {
+    F().openModal(`
+      <form class="form-pad" id="user-form">
+        <h2>Thêm tài khoản</h2>
+        <label class="field"><span>Tên đăng nhập</span>
+          <input name="username" required minlength="2" maxlength="32" pattern="[a-zA-Z0-9._\\-]+" autocapitalize="none" placeholder="vd: me, bo, be-na" />
+          <small>Chữ không dấu, số, dấu . _ - (2–32 ký tự)</small></label>
+        <label class="field"><span>Mật khẩu</span><input name="password" type="text" required minlength="6" autocomplete="new-password" /></label>
+        <label class="field"><span>Quyền</span>
+          <select name="role" class="select" style="width:100%">
+            <option value="viewer">Chỉ xem — xem phim, không sửa được gì</option>
+            <option value="admin">Quản trị — toàn quyền</option>
+          </select></label>
+        <p class="form-error" id="user-error"></p>
+        <div class="btns"><button class="btn btn-red btn-sm">Tạo tài khoản</button>
+          <button type="button" class="btn btn-gray btn-sm" data-close>Huỷ</button></div>
+      </form>`, { narrow: true });
+  }
+
+  function passwordForm() {
+    F().openModal(`
+      <form class="form-pad" id="password-form">
+        <h2>Đổi mật khẩu</h2>
+        <label class="field"><span>Mật khẩu hiện tại</span><input name="current" type="password" required autocomplete="current-password" /></label>
+        <label class="field"><span>Mật khẩu mới</span><input name="next" type="password" required minlength="6" autocomplete="new-password" /></label>
+        <label class="field"><span>Nhập lại mật khẩu mới</span><input name="again" type="password" required minlength="6" autocomplete="new-password" /></label>
+        <p class="form-error" id="password-error"></p>
+        <div class="btns"><button class="btn btn-red btn-sm">Đổi mật khẩu</button>
+          <button type="button" class="btn btn-gray btn-sm" data-close>Huỷ</button></div>
+      </form>`, { narrow: true });
+  }
+
   async function logout() {
     await post("/api/logout").catch(() => {});
-    if (status) status.authed = false;
+    if (status) { status.authed = false; status.user = null; }
     videos = []; storages = null;
     if (guestMode()) await loadVideos();
     updateChrome();
@@ -1486,6 +1627,9 @@ window.Cloud = (() => {
     parseName,
     isReady: () => ready,
     authed: () => !!status?.authed,
+    canEdit,
+    user: () => status?.user || null,
+    renderUsers,
     async setIntro(name, t) { await setIntro(name, t); await afterChange(t ? `Đã đặt mốc mở đầu ${fmtClock(t)}` : "Đã bỏ mốc mở đầu"); },
     whenReady: () => readyPromise,
     renderMine, renderSettings, renderNew, manageHtml, logout,

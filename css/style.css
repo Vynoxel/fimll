@@ -884,3 +884,26 @@ label.circle-btn { cursor: pointer; }
   .ep-card-text b { font-size: .98rem; }
   .ep-dur { font-size: .7rem; }
 }
+
+/* ---------- Tài khoản ---------- */
+.login-hint { margin: 8px 0 0; line-height: 1.5; }
+.user-list { display: grid; gap: 10px; }
+.user-row { display: grid; grid-template-columns: 48px 1fr; gap: 14px; align-items: center; background: var(--surface-2); border-radius: 8px; padding: 14px 16px; }
+.user-row.disabled { opacity: .6; }
+.user-avatar {
+  width: 48px; height: 48px; border-radius: 8px; display: grid; place-items: center; font-weight: 800; font-size: 1.3rem;
+  background: linear-gradient(135deg, hsl(var(--hue, 0) 50% 35%), hsl(calc(var(--hue, 0) + 40) 55% 50%));
+}
+.user-info b { margin-right: 6px; }
+.role-pill { font-size: .72rem; font-weight: 700; padding: 2px 8px; border-radius: 10px; margin-right: 4px; }
+.role-pill.admin { background: rgba(229,9,20,.2); color: #ff7b82; }
+.role-pill.viewer { background: rgba(47,128,237,.2); color: #8ab8ff; }
+.role-pill.locked { background: rgba(255,255,255,.12); color: var(--muted); }
+.user-actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; }
+@media (min-width: 900px) { .user-row { grid-template-columns: 48px 1fr auto; } .user-actions { grid-column: auto; } }
+.menu-toggle { white-space: nowrap; }
+@media (max-width: 420px) {
+  .topbar { gap: 10px; }
+  .top-right { gap: 10px; }
+  #login-btn { padding: .4em .8em; font-size: .8rem; }
+}
