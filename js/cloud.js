@@ -1,0 +1,656 @@
+// Phần "đám mây" của Fimll: đăng nhập, Phim của tôi (tải lên / liên kết), cài đặt nguồn lưu.
+// Chỉ hoạt động khi trang chạy trên Cloudflare Worker (có /api/status); trên GitHub Pages tự ẩn.
+window.Cloud = (() => {
+  const F = () => window.Fimll;
+  let status = null;
+  let ready = false;
+  let videos = [];
+  let storages = null;
+  let readyPromise;
+
+  const PRESETS = {
+    r2: {
+      kind: "s3", label: "Cloudflare R2", logo: "R2", color: "#f38020",
+      free: "10 GB miễn phí", note: "Xem phim không tính phí băng thông. Cloudflare yêu cầu thêm thẻ khi bật R2.",
+      fields: ["endpoint", "bucket", "accessKeyId", "secretAccessKey"],
+      labels: { endpoint: "S3 API endpoint", accessKeyId: "Access Key ID", secretAccessKey: "Secret Access Key" },
+      placeholders: { endpoint: "https://<account-id>.r2.cloudflarestorage.com" },
+      steps: [
+        "Cloudflare Dashboard → R2 → <b>Create bucket</b> (ví dụ <code>fimll</code>).",
+        "R2 → <b>Manage API tokens</b> → Create API token, quyền <b>Object Read &amp; Write</b> → chép Access Key ID và Secret Access Key.",
+        "Endpoint xem ở bucket → Settings → S3 API (dán cả đường dẫn có tên bucket cũng được).",
+      ],
+    },
+    b2: {
+      kind: "s3", label: "Backblaze B2", logo: "B2", color: "#e21e29",
+      free: "10 GB miễn phí", note: "Không cần thẻ. Băng thông miễn phí tới 3 lần dung lượng đang lưu mỗi tháng.",
+      fields: ["endpoint", "bucket", "accessKeyId", "secretAccessKey"],
+      labels: { endpoint: "Endpoint", accessKeyId: "keyID", secretAccessKey: "applicationKey" },
+      placeholders: { endpoint: "s3.us-west-004.backblazeb2.com" },
+      steps: [
+        "Đăng ký tại <a href=\"https://www.backblaze.com/sign-up/cloud-storage\" target=\"_blank\" rel=\"noopener\">backblaze.com</a> → <b>Buckets → Create a Bucket</b> (chọn Private).",
+        "Chép <b>Endpoint</b> hiển thị trong bucket.",
+        "<b>Application Keys → Add a New Application Key</b>, quyền Read and Write → chép keyID và applicationKey.",
+      ],
+    },
+    gdrive: {
+      kind: "gdrive", label: "Google Drive", logo: "GD", color: "#1fa463",
+      free: "15 GB miễn phí", note: "Dùng chung dung lượng với Gmail. Cần tạo OAuth client một lần.",
+      fields: ["clientId", "clientSecret", "refreshToken", "folderId"],
+      labels: { clientId: "Client ID", clientSecret: "Client Secret", refreshToken: "Refresh token", folderId: "ID thư mục (không bắt buộc)" },
+      placeholders: { folderId: "Để trống để lưu ở thư mục gốc" },
+      steps: [
+        "<a href=\"https://console.cloud.google.com\" target=\"_blank\" rel=\"noopener\">Google Cloud Console</a> → tạo project → bật <b>Google Drive API</b>.",
+        "<b>OAuth consent screen</b>: External, thêm email của bạn, rồi bấm <b>Publish app</b> (để refresh token không hết hạn sau 7 ngày).",
+        "<b>Credentials → Create OAuth client ID</b> → Web application, Redirect URI: <code>https://developers.google.com/oauthplayground</code>.",
+        "Mở <a href=\"https://developers.google.com/oauthplayground\" target=\"_blank\" rel=\"noopener\">OAuth Playground</a> → ⚙ <b>Use your own OAuth credentials</b> → scope <code>https://www.googleapis.com/auth/drive.file</code> → Authorize → <b>Exchange</b> → chép Refresh token.",
+      ],
+    },
+    s3: {
+      kind: "s3", label: "S3 khác", logo: "S3", color: "#6b7280",
+      free: "Tuỳ nhà cung cấp", note: "MinIO, Wasabi, iDrive e2, Storj, AWS S3… bất kỳ dịch vụ tương thích S3.",
+      fields: ["endpoint", "region", "bucket", "accessKeyId", "secretAccessKey", "prefix"],
+      labels: { endpoint: "Endpoint", region: "Region", accessKeyId: "Access Key ID", secretAccessKey: "Secret Access Key", prefix: "Thư mục trong bucket" },
+      placeholders: { endpoint: "https://s3.example.com", region: "us-east-1", prefix: "fimll/" },
+      steps: [],
+    },
+  };
+  const FIELD_LABELS = { bucket: "Tên bucket" };
+  const SECRET_FIELDS = ["secretAccessKey", "clientSecret", "refreshToken"];
+  const presetOf = (s) => (s.kind === "gdrive" ? "gdrive" : PRESETS[s.config.preset] ? s.config.preset : "s3");
+
+  // ---------- Tiện ích ----------
+  const esc = (s) => F().esc(s);
+  const fmtSize = (b) => (!b ? "" : b >= 1e9 ? (b / 1e9).toFixed(2) + " GB" : Math.max(1, Math.round(b / 1e6)) + " MB");
+  const fmtDur = (s) => {
+    if (!s) return "";
+    if (s < 60) return `${Math.round(s)} giây`;
+    const h = Math.floor(s / 3600), m = Math.round((s % 3600) / 60);
+    return h ? `${h} giờ ${m} phút` : `${m} phút`;
+  };
+  const emit = () => document.dispatchEvent(new CustomEvent("cloud:change"));
+
+  async function api(path, opts = {}) {
+    const res = await fetch(path, { credentials: "same-origin", ...opts });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw Object.assign(new Error(data.error || "Lỗi " + res.status), { status: res.status });
+    return data;
+  }
+  const post = (path, body, method = "POST") =>
+    api(path, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body ?? {}) });
+
+  function updateChrome() {
+    document.querySelector('[data-nav="mine"]')?.toggleAttribute("hidden", !status);
+    document.getElementById("profile")?.toggleAttribute("hidden", !status?.authed);
+  }
+
+  async function loadVideos() {
+    try { videos = await api("/api/videos"); }
+    catch (e) { if (e.status === 401 && status) status.authed = false; videos = []; }
+  }
+  async function loadStorages() {
+    try { storages = await api("/api/storages"); } catch { storages = []; }
+    return storages;
+  }
+
+  function init() {
+    readyPromise = (async () => {
+      try { status = await api("/api/status"); } catch { status = null; }
+      if (status?.authed) await loadVideos();
+      ready = true;
+      updateChrome();
+      emit();
+    })();
+    return readyPromise;
+  }
+
+  function toMovie(v) {
+    const date = new Date(v.created).toLocaleDateString("vi-VN");
+    return {
+      id: "u-" + v.id, cloudId: v.id, title: v.title, mine: true,
+      year: new Date(v.created).getFullYear(), duration: fmtDur(v.duration), rating: null,
+      genres: ["Phim của tôi"],
+      description: `Tải lên ngày ${date} · Lưu trên ${v.storageName}${v.size ? " · " + fmtSize(v.size) : ""}`,
+      video: v.video, poster: v.thumb, subtitle: v.subtitle, storageName: v.storageName, size: v.size,
+    };
+  }
+
+  // ---------- Đọc ảnh bìa & thời lượng từ file trước khi tải lên ----------
+  function probe(file) {
+    return new Promise((resolve) => {
+      const v = document.createElement("video");
+      const url = URL.createObjectURL(file);
+      let done = false;
+      const finish = (thumb, duration) => {
+        if (done) return;
+        done = true;
+        URL.revokeObjectURL(url);
+        v.removeAttribute("src"); v.load();
+        resolve({ thumb, duration: Number.isFinite(duration) ? duration : null });
+      };
+      v.muted = true; v.preload = "metadata"; v.src = url;
+      v.onloadedmetadata = () => { v.currentTime = Math.min((v.duration || 0) * 0.1, 90); };
+      v.onseeked = () => {
+        try {
+          const c = document.createElement("canvas");
+          c.width = 640;
+          c.height = Math.round(640 * (v.videoHeight / v.videoWidth || 9 / 16));
+          c.getContext("2d").drawImage(v, 0, 0, c.width, c.height);
+          c.toBlob((b) => finish(b, v.duration), "image/jpeg", 0.8);
+        } catch { finish(null, v.duration); }
+      };
+      v.onerror = () => finish(null, null);
+      setTimeout(() => finish(null, v.duration), 15000);
+    });
+  }
+
+  // ---------- Hàng đợi tải lên (từng phim một) ----------
+  const queue = [];
+  let running = false;
+
+  function enqueue(files, storageId) {
+    for (const file of files) {
+      if (!file.size) continue;
+      queue.push({ key: Math.random().toString(36).slice(2), file, storageId, pct: 0, state: "Đang chờ…" });
+    }
+    paintUploads();
+    pump();
+  }
+
+  async function pump() {
+    if (running) return;
+    const job = queue.find((j) => !j.error && !j.cancelled);
+    if (!job) return;
+    running = true;
+    await runJob(job);
+    running = false;
+    pump();
+  }
+
+  function putPart(job, url, blob, onProgress) {
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      job.xhr = xhr;
+      xhr.open("PUT", url);
+      xhr.upload.onprogress = (e) => onProgress(e.loaded);
+      xhr.onload = () => {
+        let data = {};
+        try { data = JSON.parse(xhr.responseText); } catch {}
+        xhr.status < 300 ? resolve(data) : reject(Object.assign(new Error(data.error || "Lỗi " + xhr.status), { status: xhr.status }));
+      };
+      xhr.onerror = () => reject(new Error("Mất kết nối mạng"));
+      xhr.onabort = () => reject(Object.assign(new Error("Đã huỷ"), { cancelled: true }));
+      xhr.send(blob);
+    });
+  }
+
+  async function runJob(job) {
+    const { file } = job;
+    const remove = () => { queue.splice(queue.indexOf(job), 1); paintUploads(); };
+    try {
+      job.state = "Đang chuẩn bị…"; paintUploads();
+      const { thumb, duration } = await probe(file);
+      if (job.cancelled) return remove();
+      const ext = ((file.name.match(/\.([a-z0-9]{1,5})$/i) || [])[1] || "mp4").toLowerCase();
+      const title = file.name.replace(/\.[^.]+$/, "").replace(/[._]+/g, " ").trim();
+      job.start = await post("/api/upload/start", {
+        title, ext, type: file.type || "video/" + ext, size: file.size, duration, storage: job.storageId,
+      });
+      const { uploadId, chunkSize } = job.start;
+      const total = Math.ceil(file.size / chunkSize);
+      const t0 = Date.now();
+      for (let n = 1; n <= total; n++) {
+        const offset = (n - 1) * chunkSize;
+        const blob = file.slice(offset, Math.min(file.size, offset + chunkSize));
+        let lastErr;
+        for (let attempt = 0; attempt < 4; attempt++) {
+          if (job.cancelled) throw Object.assign(new Error("Đã huỷ"), { cancelled: true });
+          try {
+            await putPart(job, `/api/upload/${uploadId}/part?n=${n}`, blob, (loaded) => {
+              const done = offset + loaded;
+              job.pct = (done / file.size) * 100;
+              const speed = done / Math.max(1, (Date.now() - t0) / 1000);
+              const left = (file.size - done) / Math.max(1, speed);
+              job.state = `${job.pct.toFixed(0)}% · ${(speed / 1e6).toFixed(1)} MB/s · còn ${fmtDur(left) || "vài giây"}`;
+              paintUploads();
+            });
+            lastErr = null;
+            break;
+          } catch (e) {
+            if (e.cancelled || e.status === 400 || e.status === 404) throw e;
+            lastErr = e;
+            job.state = `Lỗi mạng, thử lại (${attempt + 1}/3)…`; paintUploads();
+            await new Promise((r) => setTimeout(r, 2000 * (attempt + 1)));
+          }
+        }
+        if (lastErr) throw lastErr;
+      }
+      job.state = "Đang hoàn tất…"; paintUploads();
+      await post(`/api/upload/${uploadId}/complete`);
+      if (thumb) await api(`/api/videos/${job.start.id}/thumb`, { method: "PUT", body: thumb }).catch(() => {});
+      remove();
+      await loadVideos();
+      emit();
+      F().toast(`Đã tải lên “${title}”`);
+    } catch (e) {
+      if (job.start) post(`/api/upload/${job.start.uploadId}/abort`).catch(() => {});
+      if (e.cancelled || job.cancelled) return remove();
+      if (e.status === 401) { status.authed = false; updateChrome(); emit(); }
+      job.error = true;
+      job.state = "Lỗi: " + e.message;
+      paintUploads();
+    }
+  }
+
+  function uploadsHtml() {
+    return queue.map((j) => `
+      <div class="upload-item ${j.error ? "failed" : ""}">
+        <div class="upload-name">${esc(j.file.name)} <span class="muted">· ${fmtSize(j.file.size)}</span></div>
+        <button class="btn btn-gray btn-sm" data-cloud="${j.error ? "dismiss" : "cancel"}" data-job="${j.key}">
+          ${j.error ? "Đóng" : "Huỷ"}</button>
+        <div class="upload-bar"><i style="width:${j.pct.toFixed(1)}%"></i></div>
+        <div class="upload-state">${esc(j.state)}</div>
+      </div>`).join("");
+  }
+  function paintUploads() {
+    const box = document.getElementById("uploads");
+    if (box) box.innerHTML = uploadsHtml();
+  }
+
+  // ---------- Trang ----------
+  function messagePage(app, title, text) {
+    app.innerHTML = `<div class="page"><h1>${esc(title)}</h1><p class="empty">${text}</p></div>`;
+  }
+
+  function renderLogin(app) {
+    app.innerHTML = `
+      <div class="login-wrap" style="--login-bg:url('images/metropolis.jpg')">
+        <form class="login-box" id="login-form">
+          <h1>Đăng nhập</h1>
+          <p class="muted">Nhập mật khẩu để xem và tải lên phim của bạn trên mọi thiết bị.</p>
+          <input type="password" name="password" placeholder="Mật khẩu" autocomplete="current-password" required autofocus />
+          <button class="btn btn-red">Đăng nhập</button>
+          <p class="form-error" id="login-error"></p>
+        </form>
+      </div>`;
+  }
+
+  // Trả về true nếu trang đã được hiển thị (chưa sẵn sàng / chưa đăng nhập / lỗi cấu hình).
+  async function gate(app) {
+    if (!ready) {
+      app.innerHTML = `<div class="page"><p class="empty">Đang tải…</p></div>`;
+      await readyPromise;
+      F().rerender();
+      return true;
+    }
+    if (!status) {
+      messagePage(app, "Phim của tôi", "Tính năng tải phim cần chạy Fimll trên Cloudflare Workers. Xem hướng dẫn trong README.");
+      return true;
+    }
+    if (!status.configured) {
+      messagePage(app, "Phim của tôi", "Máy chủ chưa đặt mật khẩu. Hãy thêm secret <code>FIMLL_PASSWORD</code> cho Worker (xem README).");
+      return true;
+    }
+    if (!status.db) {
+      messagePage(app, "Phim của tôi", "Worker chưa gắn cơ sở dữ liệu D1 (binding <code>DB</code>). Xem README.");
+      return true;
+    }
+    if (!status.authed) { renderLogin(app); return true; }
+    return false;
+  }
+
+  async function renderMine(app) {
+    if (await gate(app)) return;
+    if (!storages) {
+      app.innerHTML = `<div class="page"><p class="empty">Đang tải…</p></div>`;
+      await loadStorages();
+      return F().rerender();
+    }
+    const def = storages.find((s) => s.isDefault) || storages[0];
+    const movies = videos.map(toMovie);
+    app.innerHTML = `
+      <div class="page" data-page="mine">
+        <div class="page-head">
+          <h1>Phim của tôi</h1>
+          <div class="toolbar">
+            ${storages.length ? `
+              <label class="muted">Lưu vào
+                <select class="select" id="upload-target">
+                  ${storages.map((s) => `<option value="${s.id}" ${s.id === def.id ? "selected" : ""}>${esc(s.name)}</option>`).join("")}
+                </select>
+              </label>
+              <label class="btn btn-red btn-sm">${F().icon("upload")} Tải phim lên
+                <input type="file" id="file-input" accept="video/*,.mkv,.mov" multiple hidden />
+              </label>` : ""}
+            <button class="btn btn-gray btn-sm" data-cloud="add-link">${F().icon("link")} Thêm bằng liên kết</button>
+            <a class="btn btn-gray btn-sm" href="#/settings">${F().icon("gear")} Nguồn lưu</a>
+          </div>
+        </div>
+        ${storages.length ? "" : `
+          <div class="callout">
+            <span>Chưa có nguồn lưu để tải phim lên. Thêm Cloudflare R2, Backblaze B2 hoặc Google Drive — đều có gói miễn phí.</span>
+            <a class="btn btn-white btn-sm" href="#/settings">Thêm nguồn lưu</a>
+          </div>`}
+        <div class="uploads" id="uploads">${uploadsHtml()}</div>
+        ${movies.length
+          ? `<div class="grid">${movies.map((m) => F().card(m)).join("")}</div>`
+          : `<p class="empty">Chưa có phim nào.${storages.length ? " Kéo thả video vào trang này hoặc bấm “Tải phim lên”." : ""}</p>`}
+      </div>`;
+  }
+
+  function storageCard(s) {
+    const p = PRESETS[presetOf(s)];
+    const detail = s.kind === "gdrive"
+      ? (s.config.folderId ? "Thư mục " + s.config.folderId : "Thư mục gốc của Drive")
+      : `${s.config.bucket} · ${(s.config.endpoint || "").replace(/^https?:\/\//, "")}`;
+    return `
+      <div class="storage-card">
+        <div class="storage-head">
+          <span class="storage-logo" style="background:${p.color}">${p.logo}</span>
+          <div><b>${esc(s.name)}</b><small>${p.label}</small></div>
+          ${s.isDefault ? `<span class="badge">Mặc định</span>` : ""}
+        </div>
+        <div class="storage-detail">${esc(detail)}</div>
+        <div class="btns">
+          ${s.isDefault ? "" : `<button class="btn btn-gray btn-sm" data-cloud="default" data-id="${s.id}">Đặt mặc định</button>`}
+          <button class="btn btn-gray btn-sm" data-cloud="test" data-id="${s.id}">Kiểm tra</button>
+          <button class="btn btn-gray btn-sm" data-cloud="edit" data-id="${s.id}">Sửa</button>
+          <button class="btn btn-gray btn-sm" data-cloud="remove-storage" data-id="${s.id}">Xoá</button>
+        </div>
+      </div>`;
+  }
+
+  async function renderSettings(app) {
+    if (await gate(app)) return;
+    if (!storages) {
+      app.innerHTML = `<div class="page"><p class="empty">Đang tải…</p></div>`;
+      await loadStorages();
+      return F().rerender();
+    }
+    app.innerHTML = `
+      <div class="page">
+        <div class="page-head"><h1>Nguồn lưu phim</h1></div>
+        <p class="muted" style="max-width:760px;margin:-8px 0 24px">
+          Phim bạn tải lên được lưu ở nguồn mặc định (có thể chọn nguồn khác khi tải lên). Có thể dùng nhiều nguồn cùng lúc
+          để cộng dồn dung lượng miễn phí. Khoá truy cập được giữ trên máy chủ của bạn và không bao giờ gửi lại trình duyệt.
+        </p>
+        ${storages.length ? `<div class="storages">${storages.map(storageCard).join("")}</div>` : ""}
+        <h2 class="section">Thêm nguồn lưu</h2>
+        <div class="providers">
+          ${Object.entries(PRESETS).map(([key, p]) => `
+            <button class="provider" data-cloud="add-storage" data-preset="${key}">
+              <span class="storage-head"><span class="storage-logo" style="background:${p.color}">${p.logo}</span><b>${p.label}</b></span>
+              <span class="free">${p.free}</span>
+              <small>${p.note}</small>
+            </button>`).join("")}
+          <button class="provider" disabled title="Không hỗ trợ">
+            <span class="storage-head"><span class="storage-logo" style="background:#3b82f6">TB</span><b>TeraBox</b></span>
+            <span class="muted">Không hỗ trợ</span>
+            <small>TeraBox không có API công khai để phát video trực tiếp: link tải cần đăng nhập, bị giới hạn tốc độ và hết hạn liên tục.</small>
+          </button>
+        </div>
+      </div>`;
+  }
+
+  function storageForm(presetKey, existing) {
+    const p = PRESETS[presetKey];
+    const val = (f) => (existing ? existing.config[f] || "" : "");
+    const field = (f) => {
+      const secret = SECRET_FIELDS.includes(f);
+      return `
+        <label class="field"><span>${p.labels[f] || FIELD_LABELS[f] || f}</span>
+          <input name="${f}" ${secret ? 'type="password" autocomplete="off"' : 'autocomplete="off"'}
+            value="${secret ? "" : esc(val(f))}"
+            placeholder="${esc(secret && existing ? "Để trống để giữ nguyên" : p.placeholders?.[f] || "")}"
+            ${!existing && !["folderId", "prefix", "region", "bucket"].includes(f) ? "required" : ""} />
+        </label>`;
+    };
+    F().openModal(`
+      <form class="form-pad" id="storage-form" data-preset="${presetKey}" ${existing ? `data-id="${existing.id}"` : ""}>
+        <h2>${existing ? "Sửa" : "Thêm"} ${p.label}</h2>
+        ${p.steps.length ? `<ol class="steps">${p.steps.map((s) => `<li>${s}</li>`).join("")}</ol>` : ""}
+        <label class="field"><span>Tên hiển thị</span>
+          <input name="name" value="${esc(existing ? existing.name : p.label)}" maxlength="80" />
+        </label>
+        ${p.fields.map(field).join("")}
+        <p class="form-error" id="storage-error"></p>
+        <div class="btns">
+          <button class="btn btn-red btn-sm" type="submit">${existing ? "Lưu" : "Kiểm tra & thêm"}</button>
+          <button class="btn btn-gray btn-sm" type="button" data-close>Huỷ</button>
+        </div>
+      </form>`, { narrow: true });
+  }
+
+  function normalizeConfig(presetKey, c) {
+    const p = PRESETS[presetKey];
+    if (p.kind !== "s3") return c;
+    let ep = (c.endpoint || "").trim();
+    if (ep && !/^https?:\/\//i.test(ep)) ep = "https://" + ep;
+    try {
+      const u = new URL(ep);
+      const path = u.pathname.replace(/^\/+|\/+$/g, "");
+      if (path && !c.bucket) c.bucket = path.split("/")[0];
+      ep = u.origin;
+    } catch {}
+    c.endpoint = ep;
+    if (presetKey === "r2") c.region = "auto";
+    if (presetKey === "b2" && !c.region) c.region = (ep.match(/s3\.([a-z0-9-]+)\.backblazeb2\.com/i) || [])[1] || "";
+    if (!c.region) c.region = "us-east-1";
+    c.preset = presetKey;
+    return c;
+  }
+
+  function linkForm() {
+    F().openModal(`
+      <form class="form-pad" id="link-form">
+        <h2>Thêm phim bằng liên kết</h2>
+        <p class="muted">Dán đường dẫn trực tiếp tới file video (.mp4, .webm…), ví dụ từ Internet Archive hoặc máy chủ của bạn.
+          Liên kết chia sẻ của Google Drive, TeraBox, Mega… không phải link trực tiếp nên sẽ không phát được.</p>
+        <label class="field"><span>Đường dẫn video</span><input name="url" type="url" required placeholder="https://…/phim.mp4" /></label>
+        <label class="field"><span>Tên phim</span><input name="title" maxlength="200" placeholder="Tự lấy từ tên file nếu để trống" /></label>
+        <p class="form-error" id="link-error"></p>
+        <div class="btns">
+          <button class="btn btn-red btn-sm" type="submit">Thêm</button>
+          <button class="btn btn-gray btn-sm" type="button" data-close>Huỷ</button>
+        </div>
+      </form>`, { narrow: true });
+  }
+
+  function manageHtml(m) {
+    return `
+      <p><span class="label">Lưu trên:</span> ${esc(m.storageName)}</p>
+      ${m.size ? `<p><span class="label">Dung lượng:</span> ${fmtSize(m.size)}</p>` : ""}
+      <div class="manage">
+        <button class="btn btn-gray btn-sm" data-cloud="rename" data-id="${m.cloudId}">${F().icon("edit")} Đổi tên</button>
+        <label class="btn btn-gray btn-sm">${F().icon("cc")} ${m.subtitle ? "Đổi phụ đề" : "Thêm phụ đề"}
+          <input type="file" accept=".srt,.vtt" hidden data-cloud-sub="${m.cloudId}" />
+        </label>
+        ${m.subtitle ? `<button class="btn btn-gray btn-sm" data-cloud="remove-sub" data-id="${m.cloudId}">Bỏ phụ đề</button>` : ""}
+        <button class="btn btn-gray btn-sm" data-cloud="delete" data-id="${m.cloudId}">${F().icon("trash")} Xoá</button>
+      </div>`;
+  }
+
+  async function afterChange(message) {
+    await loadVideos();
+    emit();
+    if (message) F().toast(message);
+  }
+
+  // ---------- Sự kiện ----------
+  document.addEventListener("submit", async (e) => {
+    const form = e.target;
+    if (form.id === "login-form") {
+      e.preventDefault();
+      const btn = form.querySelector("button");
+      btn.disabled = true;
+      try {
+        await post("/api/login", { password: form.password.value });
+        status.authed = true;
+        await loadVideos();
+        updateChrome();
+        emit();
+        F().rerender();
+      } catch (err) {
+        document.getElementById("login-error").textContent = err.message;
+        btn.disabled = false;
+      }
+    }
+
+    if (form.id === "storage-form") {
+      e.preventDefault();
+      const presetKey = form.dataset.preset;
+      const p = PRESETS[presetKey];
+      const config = {};
+      for (const f of p.fields) config[f] = form.elements[f].value.trim();
+      normalizeConfig(presetKey, config);
+      const btn = form.querySelector('[type="submit"]');
+      const errBox = document.getElementById("storage-error");
+      if (p.kind === "s3" && !config.bucket) {
+        errBox.textContent = "Thiếu tên bucket (nhập vào ô Tên bucket hoặc dán endpoint có kèm tên bucket).";
+        return;
+      }
+      btn.disabled = true;
+      btn.textContent = "Đang kiểm tra kết nối…";
+      errBox.textContent = "";
+      try {
+        const body = { kind: p.kind, name: form.elements.name.value.trim(), config };
+        const res = form.dataset.id
+          ? await post(`/api/storages/${form.dataset.id}`, body, "PUT")
+          : await post("/api/storages", body);
+        F().closeModal();
+        F().toast(res.message || "Đã lưu");
+        await loadStorages();
+        F().rerender();
+      } catch (err) {
+        errBox.textContent = err.message;
+        btn.disabled = false;
+        btn.textContent = form.dataset.id ? "Lưu" : "Kiểm tra & thêm";
+      }
+    }
+
+    if (form.id === "link-form") {
+      e.preventDefault();
+      try {
+        await post("/api/videos/link", { url: form.url.value.trim(), title: form.title.value.trim() });
+        F().closeModal();
+        await afterChange("Đã thêm phim");
+      } catch (err) { document.getElementById("link-error").textContent = err.message; }
+    }
+  });
+
+  document.addEventListener("click", async (e) => {
+    const btn = e.target.closest("[data-cloud]");
+    if (!btn) return;
+    const action = btn.dataset.cloud;
+    const id = btn.dataset.id;
+    try {
+      if (action === "add-link") linkForm();
+      else if (action === "add-storage") storageForm(btn.dataset.preset);
+      else if (action === "edit") {
+        const s = storages.find((x) => x.id === id);
+        storageForm(presetOf(s), s);
+      } else if (action === "test") {
+        btn.disabled = true;
+        const res = await post(`/api/storages/${id}/test`).finally(() => { btn.disabled = false; });
+        F().toast(res.message);
+      } else if (action === "default") {
+        await post(`/api/storages/${id}/default`);
+        await loadStorages();
+        F().rerender();
+      } else if (action === "remove-storage") {
+        if (!confirm("Xoá nguồn lưu này khỏi Fimll? (File trên nguồn lưu không bị xoá)")) return;
+        await api(`/api/storages/${id}`, { method: "DELETE" });
+        await loadStorages();
+        F().rerender();
+      } else if (action === "cancel" || action === "dismiss") {
+        const job = queue.find((j) => j.key === btn.dataset.job);
+        if (!job) return;
+        job.cancelled = true;
+        job.xhr?.abort();
+        if (action === "dismiss" || !running || queue[0] !== job) {
+          queue.splice(queue.indexOf(job), 1);
+          paintUploads();
+        }
+      } else if (action === "rename") {
+        const v = videos.find((x) => x.id === id);
+        const title = prompt("Tên phim mới:", v?.title || "");
+        if (!title || !title.trim()) return;
+        await post(`/api/videos/${id}`, { title: title.trim() }, "PATCH");
+        await afterChange("Đã đổi tên");
+        F().openInfo("u-" + id);
+      } else if (action === "remove-sub") {
+        await api(`/api/videos/${id}/subtitle`, { method: "DELETE" });
+        await afterChange("Đã bỏ phụ đề");
+        F().openInfo("u-" + id);
+      } else if (action === "delete") {
+        if (!confirm("Xoá phim này khỏi Fimll và khỏi nguồn lưu? Không thể hoàn tác.")) return;
+        btn.disabled = true;
+        await api(`/api/videos/${id}`, { method: "DELETE" });
+        F().closeModal();
+        await afterChange("Đã xoá phim");
+      }
+    } catch (err) {
+      F().toast(err.message, { error: true });
+    }
+  });
+
+  document.addEventListener("change", async (e) => {
+    if (e.target.id === "file-input") {
+      enqueue([...e.target.files], document.getElementById("upload-target")?.value);
+      e.target.value = "";
+    }
+    const subId = e.target.dataset?.cloudSub;
+    if (subId && e.target.files[0]) {
+      try {
+        await api(`/api/videos/${subId}/subtitle`, { method: "PUT", body: await e.target.files[0].text() });
+        await afterChange("Đã lưu phụ đề");
+        F().openInfo("u-" + subId);
+      } catch (err) { F().toast(err.message, { error: true }); }
+    }
+  });
+
+  // Kéo thả video vào trang Phim của tôi
+  let dragDepth = 0, overlay = null;
+  const canDrop = () => document.querySelector('[data-page="mine"]') && document.getElementById("upload-target");
+  document.addEventListener("dragenter", (e) => {
+    if (!canDrop() || !e.dataTransfer?.types.includes("Files")) return;
+    dragDepth++;
+    if (!overlay) {
+      overlay = document.createElement("div");
+      overlay.className = "drop-overlay";
+      overlay.textContent = "Thả video để tải lên";
+      document.body.append(overlay);
+    }
+  });
+  document.addEventListener("dragover", (e) => { if (overlay) e.preventDefault(); });
+  const clearOverlay = () => { dragDepth = 0; overlay?.remove(); overlay = null; };
+  document.addEventListener("dragleave", () => { if (overlay && --dragDepth <= 0) clearOverlay(); });
+  document.addEventListener("drop", (e) => {
+    if (!overlay) return;
+    e.preventDefault();
+    clearOverlay();
+    const files = [...e.dataTransfer.files].filter((f) => f.type.startsWith("video/") || /\.(mkv|mp4|mov|webm|m4v)$/i.test(f.name));
+    if (files.length) enqueue(files, document.getElementById("upload-target").value);
+  });
+
+  window.addEventListener("beforeunload", (e) => {
+    if (queue.some((j) => !j.error)) { e.preventDefault(); e.returnValue = ""; }
+  });
+
+  async function logout() {
+    await post("/api/logout").catch(() => {});
+    if (status) status.authed = false;
+    videos = []; storages = null;
+    updateChrome();
+    emit();
+    location.hash = "#/";
+  }
+
+  init();
+  return {
+    movies: () => (status?.authed ? videos.map(toMovie) : []),
+    isReady: () => ready,
+    whenReady: () => readyPromise,
+    renderMine, renderSettings, manageHtml, logout,
+  };
+})();

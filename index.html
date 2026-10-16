@@ -3,37 +3,55 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#141414" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Crect width=%2232%22 height=%2232%22 rx=%226%22 fill=%22%23141414%22/%3E%3Ctext x=%2216%22 y=%2224%22 font-family=%22Arial Black,Arial%22 font-weight=%22900%22 font-size=%2222%22 text-anchor=%22middle%22 fill=%22%23e50914%22%3EF%3C/text%3E%3C/svg%3E" />
   <title>Fimll — Xem phim trực tuyến</title>
-  <meta name="description" content="Fimll — trang xem phim trực tuyến miễn phí." />
+  <meta name="description" content="Fimll — xem phim kinh điển miễn phí và phim của riêng bạn trên mọi thiết bị." />
   <link rel="stylesheet" href="css/style.css" />
 </head>
 <body>
-  <header class="topbar">
-    <a href="#/" class="logo">FIM<span>LL</span></a>
-    <nav class="nav">
+  <header class="topbar" id="topbar">
+    <a href="#/" class="logo" aria-label="Fimll — Trang chủ">Fimll</a>
+    <button class="menu-toggle" id="menu-toggle" aria-expanded="false" aria-controls="nav">Duyệt ▾</button>
+    <nav class="nav" id="nav">
       <a href="#/" data-nav="home">Trang chủ</a>
-      <a href="#/favorites" data-nav="favorites">Yêu thích</a>
+      <a href="#/classics" data-nav="classics">Phim kinh điển</a>
       <a href="#/mine" data-nav="mine" hidden>Phim của tôi</a>
+      <a href="#/list" data-nav="list">Danh sách của tôi</a>
     </nav>
-    <div class="search">
-      <input id="search" type="search" placeholder="Tìm phim..." autocomplete="off" aria-label="Tìm phim" />
+    <div class="top-right">
+      <div class="search" id="searchbox">
+        <button class="icon-btn" id="search-toggle" aria-label="Tìm kiếm"></button>
+        <input id="search" type="search" placeholder="Tên phim, thể loại…" autocomplete="off" aria-label="Tìm phim" />
+      </div>
+      <div class="profile" id="profile" hidden>
+        <button class="avatar" id="avatar" aria-haspopup="menu" aria-expanded="false" aria-label="Tài khoản">F</button>
+        <div class="dropdown" id="profile-menu" role="menu" hidden>
+          <a href="#/mine" role="menuitem">Phim của tôi</a>
+          <a href="#/settings" role="menuitem">Cài đặt nguồn lưu</a>
+          <hr />
+          <button data-action="logout" role="menuitem">Đăng xuất khỏi Fimll</button>
+        </div>
+      </div>
     </div>
   </header>
 
   <main id="app"></main>
 
   <div id="modal" class="modal" hidden>
-    <div class="modal-backdrop" data-close></div>
-    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="modal-title"></div>
+    <div class="modal-card" role="dialog" aria-modal="true"></div>
   </div>
+  <div id="preview" class="preview" hidden></div>
+  <div id="toast" class="toast" role="status" hidden></div>
 
   <footer class="footer">
-    <p>Fimll — dự án demo. Phim mẫu: Blender Foundation (CC BY), phim thuộc phạm vi công cộng từ <a href="https://archive.org" target="_blank" rel="noopener">Internet Archive</a> và các video thử nghiệm công khai.</p>
+    <p>Fimll — dự án cá nhân. Phim mẫu: Blender Foundation (CC BY), phim thuộc phạm vi công cộng từ
+      <a href="https://archive.org" target="_blank" rel="noopener">Internet Archive</a> và các video thử nghiệm công khai.</p>
   </footer>
 
   <script src="js/data.js"></script>
   <script src="js/classics.js"></script>
-  <script src="js/mine.js"></script>
+  <script src="js/cloud.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

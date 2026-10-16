@@ -1,51 +1,63 @@
-// Fimll — Cloudflare Worker: đăng nhập, tải phim lên R2 và phát phim (hỗ trợ tua/Range).
-// Trang tĩnh (index.html, css, js, images) do Workers Static Assets phục vụ;
-// Worker chỉ chạy cho /api/* và /media/* (xem wrangler.jsonc).
+// Fimll — Cloudflare Worker: đăng nhập, quản lý nguồn lưu, tải phim lên và phát phim (hỗ trợ tua/Range).
+// Trang tĩnh do Workers Static Assets phục vụ; Worker chỉ chạy cho /api/* và /media/* (xem wrangler.jsonc).
+// Thư viện phim và cấu hình nguồn lưu nằm trong D1; file phim nằm ở nguồn lưu người dùng chọn.
+
+import { s3 } from "./s3.js";
+import { gdrive } from "./gdrive.js";
 
 const COOKIE = "fimll_auth";
+const CHUNK = 50 * 1024 * 1024; // bội số của 256 KiB (Google Drive) và ≥ 5 MB (S3); < 100 MB/request của Workers
 const ID_RE = /^[a-z0-9]{12}$/;
 const EXT_RE = /^[a-z0-9]{1,5}$/;
-const VIDEO_KEY_RE = /^videos\/[a-z0-9]{12}\/video\.[a-z0-9]{1,5}$/;
 const MAX_TITLE = 200;
 
+const KINDS = {
+  s3: { label: "Lưu trữ S3" },
+  gdrive: { label: "Google Drive" },
+};
+const providerFor = (kind, env) => (kind === "s3" ? s3 : kind === "gdrive" ? gdrive(env) : null);
+
+// ---------- Tiện ích ----------
 const json = (data, status = 200, headers = {}) =>
   new Response(JSON.stringify(data), {
     status,
-    headers: { "content-type": "application/json; charset=utf-8", ...headers },
+    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...headers },
   });
 const err = (status, message) => json({ error: message }, status);
+class HttpError extends Error {
+  constructor(status, message) { super(message); this.status = status; }
+}
 
+const enc = new TextEncoder();
 async function sha256(text) {
-  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  const buf = await crypto.subtle.digest("SHA-256", enc.encode(text));
   return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
-const tokenFor = (env) => sha256("fimll-v1:" + env.FIMLL_PASSWORD);
-
+const tokenFor = (password) => sha256("fimll-v1:" + password);
 function timingSafeEqual(a, b) {
   if (a.length !== b.length) return false;
   let diff = 0;
   for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
   return diff === 0;
 }
-
 function getCookie(request, name) {
-  const header = request.headers.get("cookie") || "";
-  for (const part of header.split(/;\s*/)) {
+  for (const part of (request.headers.get("cookie") || "").split(/;\s*/)) {
     const i = part.indexOf("=");
     if (i > 0 && part.slice(0, i) === name) return part.slice(i + 1);
   }
   return null;
 }
-
 async function isAuthed(request, env) {
+  if (!env.FIMLL_PASSWORD) return false;
   const token = getCookie(request, COOKIE);
-  return !!token && timingSafeEqual(token, await tokenFor(env));
+  return !!token && timingSafeEqual(token, await tokenFor(env.FIMLL_PASSWORD));
 }
+const newId = () =>
+  [...crypto.getRandomValues(new Uint8Array(12))].map((b) => "abcdefghijklmnopqrstuvwxyz0123456789"[b % 36]).join("");
 
-const newId = () => {
-  const bytes = crypto.getRandomValues(new Uint8Array(12));
-  return [...bytes].map((b) => "abcdefghijklmnopqrstuvwxyz0123456789"[b % 36]).join("");
-};
+async function readJson(request) {
+  try { return await request.json(); } catch { throw new HttpError(400, "Dữ liệu gửi lên không hợp lệ"); }
+}
 
 // Chuyển phụ đề .srt sang .vtt (trình duyệt chỉ đọc WebVTT).
 function toVtt(text) {
@@ -54,155 +66,327 @@ function toVtt(text) {
   return "WEBVTT\n\n" + text.replace(/(\d{2}:\d{2}:\d{2}),(\d{3})/g, "$1.$2") + "\n";
 }
 
-const safeDecode = (s) => { try { return decodeURIComponent(s); } catch { return s; } };
-
-async function listVideos(env) {
-  const groups = new Map();
-  let cursor;
-  do {
-    const page = await env.MEDIA.list({ prefix: "videos/", cursor, include: ["customMetadata", "httpMetadata"] });
-    for (const obj of page.objects) {
-      const [, id, file] = obj.key.split("/");
-      if (!groups.has(id)) groups.set(id, { id });
-      const g = groups.get(id);
-      if (file.startsWith("video.")) {
-        const meta = obj.customMetadata || {};
-        Object.assign(g, {
-          title: meta.title ? safeDecode(meta.title) : file,
-          duration: Number(meta.duration) || null,
-          size: obj.size,
-          uploaded: obj.uploaded,
-          video: `/media/${id}/${file}`,
-          type: obj.httpMetadata?.contentType || "",
-        });
-      } else if (file === "thumb.jpg") g.thumb = `/media/${id}/thumb.jpg?v=${obj.etag}`;
-      else if (file === "sub.vtt") g.subtitle = `/media/${id}/sub.vtt?v=${obj.etag}`;
-    }
-    cursor = page.truncated ? page.cursor : undefined;
-  } while (cursor);
-  return [...groups.values()]
-    .filter((g) => g.video)
-    .sort((a, b) => new Date(b.uploaded) - new Date(a.uploaded));
+// Body có độ dài cố định để chuyển tiếp từng phần lên nguồn lưu mà không bị chunked encoding.
+function sized(body, length) {
+  const { readable, writable } = new FixedLengthStream(length);
+  body.pipeTo(writable).catch(() => {});
+  return readable;
 }
 
-async function serveMedia(request, env, key) {
-  const range = request.headers.get("range");
-  const obj = await env.MEDIA.get(key, range ? { range: request.headers } : {});
-  if (!obj) return err(404, "Không tìm thấy");
-  const headers = new Headers();
-  obj.writeHttpMetadata(headers);
-  headers.set("etag", obj.httpEtag);
-  headers.set("accept-ranges", "bytes");
-  headers.set("cache-control", "private, max-age=3600");
-  if (key.endsWith(".vtt")) headers.set("content-type", "text/vtt; charset=utf-8");
-  if (range && obj.range) {
-    const start = obj.range.offset ?? obj.size - obj.range.suffix;
-    const length = obj.range.length ?? obj.size - start;
-    headers.set("content-range", `bytes ${start}-${start + length - 1}/${obj.size}`);
-    headers.set("content-length", String(length));
-    return new Response(request.method === "HEAD" ? null : obj.body, { status: 206, headers });
+// ---------- Cơ sở dữ liệu ----------
+let schemaReady = false;
+async function db(env) {
+  if (!env.DB) throw new HttpError(503, "Chưa gắn cơ sở dữ liệu D1 (binding DB). Xem README.");
+  if (!schemaReady) {
+    await env.DB.batch([
+      env.DB.prepare(`CREATE TABLE IF NOT EXISTS storages (
+        id TEXT PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL, config TEXT NOT NULL, created INTEGER NOT NULL)`),
+      env.DB.prepare(`CREATE TABLE IF NOT EXISTS videos (
+        id TEXT PRIMARY KEY, title TEXT NOT NULL, duration REAL, size INTEGER, type TEXT,
+        storage TEXT NOT NULL, ref TEXT, url TEXT, status TEXT NOT NULL,
+        thumb BLOB, subtitle TEXT, created INTEGER NOT NULL, updated INTEGER NOT NULL)`),
+      env.DB.prepare(`CREATE TABLE IF NOT EXISTS uploads (
+        id TEXT PRIMARY KEY, video TEXT NOT NULL, state TEXT NOT NULL, created INTEGER NOT NULL)`),
+      env.DB.prepare(`CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT)`),
+    ]);
+    schemaReady = true;
   }
-  headers.set("content-length", String(obj.size));
-  return new Response(request.method === "HEAD" ? null : obj.body, { headers });
+  return env.DB;
+}
+const getSetting = async (d, key) =>
+  (await d.prepare("SELECT value FROM settings WHERE key = ?").bind(key).first())?.value ?? null;
+const setSetting = (d, key, value) =>
+  d.prepare("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+    .bind(key, value).run();
+
+async function loadStorage(d, id) {
+  const row = await d.prepare("SELECT * FROM storages WHERE id = ?").bind(id).first();
+  if (!row) throw new HttpError(404, "Không tìm thấy nguồn lưu");
+  return { ...row, config: JSON.parse(row.config) };
 }
 
+function publicStorage(row, defaultId, provider) {
+  const config = {};
+  for (const f of provider.fields) {
+    if (provider.secrets.includes(f)) config[f] = row.config[f] ? "••••••" : "";
+    else config[f] = row.config[f] || "";
+  }
+  return { id: row.id, kind: row.kind, name: row.name, config, isDefault: row.id === defaultId, created: row.created };
+}
+
+function cleanConfig(provider, input, previous = {}) {
+  const config = {};
+  for (const f of provider.fields) {
+    let v = typeof input?.[f] === "string" ? input[f].trim() : "";
+    // Ô bí mật để trống (hoặc còn dấu ••••) nghĩa là giữ giá trị cũ.
+    if (provider.secrets.includes(f) && (!v || /^•+$/.test(v))) v = previous[f] || "";
+    if (v) config[f] = v.slice(0, 2000);
+  }
+  return config;
+}
+
+function publicVideo(v, storageNames) {
+  return {
+    id: v.id, title: v.title, duration: v.duration, size: v.size, type: v.type,
+    storage: v.storage, storageName: v.storage === "link" ? "Liên kết" : storageNames[v.storage] || "?",
+    created: v.created,
+    video: `/media/${v.id}/video?v=${v.updated}`,
+    thumb: v.has_thumb ? `/media/${v.id}/thumb.jpg?v=${v.updated}` : null,
+    subtitle: v.has_sub ? `/media/${v.id}/sub.vtt?v=${v.updated}` : null,
+  };
+}
+
+// ---------- API ----------
 async function handleApi(request, env, url) {
   const path = url.pathname;
   const method = request.method;
 
   if (path === "/api/status") {
-    return json({ enabled: true, configured: !!env.FIMLL_PASSWORD, authed: env.FIMLL_PASSWORD ? await isAuthed(request, env) : false });
+    return json({ enabled: true, configured: !!env.FIMLL_PASSWORD, db: !!env.DB, authed: await isAuthed(request, env) });
   }
-  if (!env.FIMLL_PASSWORD) return err(503, "Chưa đặt mật khẩu FIMLL_PASSWORD cho Worker.");
+  if (!env.FIMLL_PASSWORD) throw new HttpError(503, "Chưa đặt mật khẩu FIMLL_PASSWORD cho Worker.");
 
   if (path === "/api/login" && method === "POST") {
-    const { password } = await request.json().catch(() => ({}));
-    if (typeof password !== "string" || !timingSafeEqual(await sha256("fimll-v1:" + password), await tokenFor(env))) {
-      return err(401, "Sai mật khẩu");
+    const { password } = await readJson(request);
+    const expected = await tokenFor(env.FIMLL_PASSWORD);
+    if (typeof password !== "string" || !timingSafeEqual(await tokenFor(password), expected)) {
+      await new Promise((r) => setTimeout(r, 400));
+      throw new HttpError(401, "Sai mật khẩu");
     }
     const secure = url.protocol === "https:" ? "; Secure" : "";
     return json({ ok: true }, 200, {
-      "set-cookie": `${COOKIE}=${await tokenFor(env)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000${secure}`,
+      "set-cookie": `${COOKIE}=${expected}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000${secure}`,
     });
   }
   if (path === "/api/logout" && method === "POST") {
     return json({ ok: true }, 200, { "set-cookie": `${COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0` });
   }
 
-  if (!(await isAuthed(request, env))) return err(401, "Cần đăng nhập");
+  if (!(await isAuthed(request, env))) throw new HttpError(401, "Cần đăng nhập");
+  const d = await db(env);
 
-  if (path === "/api/videos" && method === "GET") return json(await listVideos(env));
-
-  // Tải lên nhiều phần (multipart) để vượt giới hạn 100 MB mỗi request của Workers.
-  if (path === "/api/upload/start" && method === "POST") {
-    const body = await request.json().catch(() => ({}));
-    const title = String(body.title || "").trim().slice(0, MAX_TITLE) || "Không tên";
-    const ext = String(body.ext || "").toLowerCase();
-    if (!EXT_RE.test(ext)) return err(400, "Đuôi file không hợp lệ");
+  // ----- Nguồn lưu -----
+  if (path === "/api/storages" && method === "GET") {
+    const rows = (await d.prepare("SELECT * FROM storages ORDER BY created").all()).results;
+    const def = await getSetting(d, "default_storage");
+    return json(rows.map((r) => publicStorage({ ...r, config: JSON.parse(r.config) }, def, providerFor(r.kind, env))));
+  }
+  if (path === "/api/storages" && method === "POST") {
+    const body = await readJson(request);
+    const provider = providerFor(body.kind, env);
+    if (!provider) throw new HttpError(400, "Loại nguồn lưu không hỗ trợ");
+    const config = cleanConfig(provider, body.config);
+    try { provider.validate(config); } catch (e) { throw new HttpError(400, e.message); }
+    const message = await provider.test(config).catch((e) => { throw new HttpError(400, e.message); });
     const id = newId();
-    const key = `videos/${id}/video.${ext}`;
-    const upload = await env.MEDIA.createMultipartUpload(key, {
-      httpMetadata: { contentType: String(body.type || "application/octet-stream").slice(0, 100) },
-      customMetadata: {
-        title: encodeURIComponent(title),
-        duration: String(Number(body.duration) || ""),
-      },
-    });
-    return json({ id, key, uploadId: upload.uploadId });
+    const name = String(body.name || "").trim().slice(0, 80) || KINDS[body.kind].label;
+    await d.prepare("INSERT INTO storages (id, kind, name, config, created) VALUES (?, ?, ?, ?, ?)")
+      .bind(id, body.kind, name, JSON.stringify(config), Date.now()).run();
+    if (!(await getSetting(d, "default_storage"))) await setSetting(d, "default_storage", id);
+    return json({ id, message });
   }
-  if (path === "/api/upload/part" && method === "PUT") {
-    const key = url.searchParams.get("key") || "";
-    const uploadId = url.searchParams.get("uploadId") || "";
-    const part = Number(url.searchParams.get("part"));
-    if (!VIDEO_KEY_RE.test(key) || !uploadId || !(part >= 1 && part <= 10000)) return err(400, "Tham số không hợp lệ");
-    const upload = env.MEDIA.resumeMultipartUpload(key, uploadId);
-    const uploaded = await upload.uploadPart(part, request.body);
-    return json(uploaded);
-  }
-  if (path === "/api/upload/complete" && method === "POST") {
-    const { key, uploadId, parts } = await request.json().catch(() => ({}));
-    if (!VIDEO_KEY_RE.test(key || "") || !uploadId || !Array.isArray(parts)) return err(400, "Tham số không hợp lệ");
-    await env.MEDIA.resumeMultipartUpload(key, uploadId).complete(parts);
-    return json({ ok: true });
-  }
-  if (path === "/api/upload/abort" && method === "POST") {
-    const { key, uploadId } = await request.json().catch(() => ({}));
-    if (VIDEO_KEY_RE.test(key || "") && uploadId) {
-      await env.MEDIA.resumeMultipartUpload(key, uploadId).abort().catch(() => {});
+  const sm = path.match(/^\/api\/storages\/([a-z0-9]{12})(?:\/(test|default))?$/);
+  if (sm) {
+    const [, id, action] = sm;
+    const row = await loadStorage(d, id);
+    const provider = providerFor(row.kind, env);
+    if (action === "test" && method === "POST") {
+      return json({ message: await provider.test(row.config).catch((e) => { throw new HttpError(400, e.message); }) });
     }
-    return json({ ok: true });
+    if (action === "default" && method === "POST") {
+      await setSetting(d, "default_storage", id);
+      return json({ ok: true });
+    }
+    if (!action && method === "PUT") {
+      const body = await readJson(request);
+      const config = cleanConfig(provider, body.config, row.config);
+      try { provider.validate(config); } catch (e) { throw new HttpError(400, e.message); }
+      const message = await provider.test(config).catch((e) => { throw new HttpError(400, e.message); });
+      const name = String(body.name || "").trim().slice(0, 80) || row.name;
+      await d.prepare("UPDATE storages SET name = ?, config = ? WHERE id = ?").bind(name, JSON.stringify(config), id).run();
+      return json({ ok: true, message });
+    }
+    if (!action && method === "DELETE") {
+      const used = (await d.prepare("SELECT COUNT(*) AS n FROM videos WHERE storage = ?").bind(id).first()).n;
+      if (used) throw new HttpError(409, `Nguồn này đang chứa ${used} phim. Hãy xoá các phim đó trước.`);
+      await d.prepare("DELETE FROM storages WHERE id = ?").bind(id).run();
+      if ((await getSetting(d, "default_storage")) === id) {
+        const next = await d.prepare("SELECT id FROM storages ORDER BY created LIMIT 1").first();
+        await setSetting(d, "default_storage", next?.id || "");
+      }
+      return json({ ok: true });
+    }
   }
 
-  const m = path.match(/^\/api\/videos\/([a-z0-9]{12})(?:\/(thumb|subtitle|title))?$/);
-  if (m && ID_RE.test(m[1])) {
-    const [, id, sub] = m;
-    const prefix = `videos/${id}/`;
-    const exists = await env.MEDIA.list({ prefix, limit: 10 });
-    const videoObj = exists.objects.find((o) => o.key.startsWith(prefix + "video."));
-    if (!videoObj) return err(404, "Không tìm thấy phim");
+  // ----- Phim -----
+  if (path === "/api/videos" && method === "GET") {
+    const rows = (await d.prepare(`SELECT id, title, duration, size, type, storage, created, updated,
+        thumb IS NOT NULL AS has_thumb, subtitle IS NOT NULL AS has_sub
+        FROM videos WHERE status = 'ready' ORDER BY created DESC`).all()).results;
+    const names = Object.fromEntries((await d.prepare("SELECT id, name FROM storages").all()).results.map((s) => [s.id, s.name]));
+    return json(rows.map((v) => publicVideo(v, names)));
+  }
 
+  if (path === "/api/videos/link" && method === "POST") {
+    const body = await readJson(request);
+    let link;
+    try { link = new URL(String(body.url || "")); } catch { throw new HttpError(400, "Liên kết không hợp lệ"); }
+    if (!/^https?:$/.test(link.protocol)) throw new HttpError(400, "Liên kết phải bắt đầu bằng http:// hoặc https://");
+    const title = String(body.title || "").trim().slice(0, MAX_TITLE) ||
+      decodeURIComponent(link.pathname.split("/").pop() || "Phim").replace(/\.[^.]+$/, "");
+    const id = newId(), now = Date.now();
+    await d.prepare(`INSERT INTO videos (id, title, duration, storage, url, status, created, updated)
+        VALUES (?, ?, ?, 'link', ?, 'ready', ?, ?)`)
+      .bind(id, title, Number(body.duration) || null, link.href, now, now).run();
+    return json({ id });
+  }
+
+  // Tải lên nhiều phần: start → part (tuần tự) → complete
+  if (path === "/api/upload/start" && method === "POST") {
+    const body = await readJson(request);
+    const storageId = body.storage || (await getSetting(d, "default_storage"));
+    if (!storageId) throw new HttpError(400, "Chưa có nguồn lưu nào. Hãy thêm nguồn lưu trong Cài đặt.");
+    const storage = await loadStorage(d, storageId);
+    const provider = providerFor(storage.kind, env);
+    const ext = String(body.ext || "").toLowerCase();
+    if (!EXT_RE.test(ext)) throw new HttpError(400, "Đuôi file không hợp lệ");
+    const size = Number(body.size);
+    if (!(size > 0)) throw new HttpError(400, "Kích thước file không hợp lệ");
+    const type = String(body.type || "video/" + ext).slice(0, 100);
+    const title = String(body.title || "").trim().slice(0, MAX_TITLE) || "Không tên";
+    const id = newId(), uploadId = newId(), now = Date.now();
+    const key = provider.keyFor(storage.config, id, ext);
+    const state = await provider.start(storage.config, { key, type, size })
+      .catch((e) => { throw new HttpError(502, e.message); });
+    await d.batch([
+      d.prepare(`INSERT INTO videos (id, title, duration, size, type, storage, ref, status, created, updated)
+          VALUES (?, ?, ?, ?, ?, ?, ?, 'uploading', ?, ?)`)
+        .bind(id, title, Number(body.duration) || null, size, type, storageId, key, now, now),
+      d.prepare("INSERT INTO uploads (id, video, state, created) VALUES (?, ?, ?, ?)")
+        .bind(uploadId, id, JSON.stringify({ ...state, size, storage: storageId }), now),
+    ]);
+    return json({ id, uploadId, chunkSize: CHUNK });
+  }
+
+  const um = path.match(/^\/api\/upload\/([a-z0-9]{12})\/(part|complete|abort)$/);
+  if (um) {
+    const [, uploadId, action] = um;
+    const up = await d.prepare("SELECT * FROM uploads WHERE id = ?").bind(uploadId).first();
+    if (!up) throw new HttpError(404, "Không tìm thấy phiên tải lên");
+    const state = JSON.parse(up.state);
+    const storage = await loadStorage(d, state.storage);
+    const provider = providerFor(storage.kind, env);
+
+    if (action === "part" && method === "PUT") {
+      const n = Number(url.searchParams.get("n"));
+      const total = Math.ceil(state.size / CHUNK);
+      if (!(Number.isInteger(n) && n >= 1 && n <= total)) throw new HttpError(400, "Số thứ tự phần không hợp lệ");
+      const offset = (n - 1) * CHUNK;
+      const length = Math.min(CHUNK, state.size - offset);
+      if (Number(request.headers.get("content-length")) !== length || !request.body) {
+        throw new HttpError(400, `Phần ${n} phải dài đúng ${length} byte`);
+      }
+      const next = await provider.part(storage.config, state, { n, offset, length, body: sized(request.body, length) })
+        .catch((e) => { throw new HttpError(502, e.message); });
+      await d.prepare("UPDATE uploads SET state = ? WHERE id = ?").bind(JSON.stringify(next), uploadId).run();
+      return json({ ok: true });
+    }
+    if (action === "complete" && method === "POST") {
+      const ref = await provider.complete(storage.config, state).catch((e) => { throw new HttpError(502, e.message); });
+      await d.batch([
+        d.prepare("UPDATE videos SET ref = ?, status = 'ready', updated = ? WHERE id = ?").bind(ref, Date.now(), up.video),
+        d.prepare("DELETE FROM uploads WHERE id = ?").bind(uploadId),
+      ]);
+      return json({ id: up.video });
+    }
+    if (action === "abort" && method === "POST") {
+      await provider.abort(storage.config, state);
+      await d.batch([
+        d.prepare("DELETE FROM videos WHERE id = ? AND status = 'uploading'").bind(up.video),
+        d.prepare("DELETE FROM uploads WHERE id = ?").bind(uploadId),
+      ]);
+      return json({ ok: true });
+    }
+  }
+
+  const vm = path.match(/^\/api\/videos\/([a-z0-9]{12})(?:\/(thumb|subtitle))?$/);
+  if (vm && ID_RE.test(vm[1])) {
+    const [, id, sub] = vm;
+    const v = await d.prepare("SELECT id, storage, ref FROM videos WHERE id = ?").bind(id).first();
+    if (!v) throw new HttpError(404, "Không tìm thấy phim");
+    const touch = (sql, ...args) => d.prepare(sql).bind(...args, Date.now(), id).run();
+
+    if (!sub && method === "PATCH") {
+      const body = await readJson(request);
+      const title = String(body.title || "").trim().slice(0, MAX_TITLE);
+      if (!title) throw new HttpError(400, "Tên phim không được để trống");
+      await touch("UPDATE videos SET title = ?, updated = ? WHERE id = ?", title);
+      return json({ ok: true });
+    }
     if (!sub && method === "DELETE") {
-      await env.MEDIA.delete(exists.objects.map((o) => o.key));
+      if (v.storage !== "link" && v.ref) {
+        const storage = await loadStorage(d, v.storage).catch(() => null);
+        if (storage) {
+          await providerFor(storage.kind, env).remove(storage.config, v.ref)
+            .catch((e) => { throw new HttpError(502, e.message); });
+        }
+      }
+      await d.prepare("DELETE FROM videos WHERE id = ?").bind(id).run();
       return json({ ok: true });
     }
     if (sub === "thumb" && method === "PUT") {
       const buf = await request.arrayBuffer();
-      if (buf.byteLength > 2_000_000) return err(413, "Ảnh quá lớn");
-      await env.MEDIA.put(prefix + "thumb.jpg", buf, { httpMetadata: { contentType: "image/jpeg" } });
+      if (buf.byteLength > 500_000) throw new HttpError(413, "Ảnh bìa quá lớn");
+      await touch("UPDATE videos SET thumb = ?, updated = ? WHERE id = ?", buf);
       return json({ ok: true });
     }
     if (sub === "subtitle" && method === "PUT") {
       const text = await request.text();
-      if (text.length > 5_000_000) return err(413, "Phụ đề quá lớn");
-      await env.MEDIA.put(prefix + "sub.vtt", toVtt(text), { httpMetadata: { contentType: "text/vtt; charset=utf-8" } });
+      if (text.length > 1_500_000) throw new HttpError(413, "Phụ đề quá lớn");
+      await touch("UPDATE videos SET subtitle = ?, updated = ? WHERE id = ?", toVtt(text));
       return json({ ok: true });
     }
     if (sub === "subtitle" && method === "DELETE") {
-      await env.MEDIA.delete(prefix + "sub.vtt");
+      await touch("UPDATE videos SET subtitle = NULL, updated = ? WHERE id = ?");
       return json({ ok: true });
     }
   }
-  return err(404, "Không tìm thấy");
+  throw new HttpError(404, "Không tìm thấy");
+}
+
+// ---------- Phát phim ----------
+async function handleMedia(request, env, url) {
+  if (!(await isAuthed(request, env))) throw new HttpError(401, "Cần đăng nhập");
+  const m = url.pathname.match(/^\/media\/([a-z0-9]{12})\/(video|thumb\.jpg|sub\.vtt)$/);
+  if (!m) throw new HttpError(404, "Không tìm thấy");
+  const [, id, what] = m;
+  const d = await db(env);
+  const v = await d.prepare("SELECT * FROM videos WHERE id = ? AND status = 'ready'").bind(id).first();
+  if (!v) throw new HttpError(404, "Không tìm thấy phim");
+  const cache = { "cache-control": "private, max-age=86400" };
+
+  if (what === "thumb.jpg") {
+    if (!v.thumb) throw new HttpError(404, "Chưa có ảnh bìa");
+    return new Response(new Uint8Array(v.thumb), { headers: { "content-type": "image/jpeg", ...cache } });
+  }
+  if (what === "sub.vtt") {
+    if (!v.subtitle) throw new HttpError(404, "Chưa có phụ đề");
+    return new Response(v.subtitle, { headers: { "content-type": "text/vtt; charset=utf-8", ...cache } });
+  }
+  if (v.storage === "link") return Response.redirect(v.url, 302);
+
+  const storage = await loadStorage(d, v.storage);
+  const upstream = await providerFor(storage.kind, env).serve(storage.config, v.ref, request);
+  if (!upstream.ok) throw new HttpError(upstream.status === 404 ? 404 : 502, `Nguồn lưu trả về lỗi ${upstream.status}`);
+  const headers = new Headers();
+  for (const h of ["content-length", "content-range", "etag", "last-modified"]) {
+    const val = upstream.headers.get(h);
+    if (val) headers.set(h, val);
+  }
+  headers.set("content-type", v.type || upstream.headers.get("content-type") || "video/mp4");
+  headers.set("accept-ranges", "bytes");
+  headers.set("cache-control", "private, max-age=3600");
+  return new Response(request.method === "HEAD" ? null : upstream.body, { status: upstream.status, headers });
 }
 
 export default {
@@ -210,15 +394,11 @@ export default {
     const url = new URL(request.url);
     try {
       if (url.pathname.startsWith("/api/")) return await handleApi(request, env, url);
-      if (url.pathname.startsWith("/media/")) {
-        if (!env.FIMLL_PASSWORD || !(await isAuthed(request, env))) return err(401, "Cần đăng nhập");
-        const mm = url.pathname.match(/^\/media\/([a-z0-9]{12})\/(video\.[a-z0-9]{1,5}|thumb\.jpg|sub\.vtt)$/);
-        if (!mm) return err(404, "Không tìm thấy");
-        return await serveMedia(request, env, `videos/${mm[1]}/${mm[2]}`);
-      }
+      if (url.pathname.startsWith("/media/")) return await handleMedia(request, env, url);
       return env.ASSETS.fetch(request);
     } catch (e) {
-      return err(500, "Lỗi máy chủ: " + (e && e.message ? e.message : e));
+      if (e instanceof HttpError) return err(e.status, e.message);
+      return err(500, "Lỗi máy chủ: " + (e?.message || e));
     }
   },
 };

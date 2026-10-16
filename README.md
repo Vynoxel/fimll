@@ -3,11 +3,12 @@
 Trang xem phim tĩnh (HTML/CSS/JS thuần, không cần build).
 
 ## Tính năng
-- Banner phim nổi bật, các hàng phim cuộn ngang (Nổi bật, Đánh giá cao, Xem tiếp)
+- Giao diện kiểu dịch vụ xem phim trực tuyến: ảnh lớn đầu trang, hàng phim trượt ngang, Top 10,
+  khung xem trước khi rê chuột, cửa sổ thông tin kèm phim tương tự, trình phát toàn màn hình tự gợi ý phim tiếp theo
 - Lọc theo thể loại, tìm kiếm không dấu (phím tắt `/`)
 - Cửa sổ chi tiết phim, trang xem phim với trình phát video
 - **Xem tiếp**: tự lưu vị trí đang xem và phát lại từ đó
-- **Yêu thích**: lưu danh sách phim trong trình duyệt (localStorage)
+- **Danh sách của tôi**: lưu phim muốn xem trong trình duyệt (localStorage)
 - Giao diện tối, tương thích điện thoại
 
 ## Chạy thử
@@ -30,38 +31,68 @@ python3 tools/archive_fetch.py <ID> [<ID> ...]
 Script in ra đường dẫn mp4 phù hợp nhất, thời lượng, năm và giấy phép để chép vào `js/classics.js`.
 
 ## Phim của tôi — tải phim lên, xem trên mọi máy
-Mục **Phim của tôi** cho phép tải video từ máy lên và xem lại trên điện thoại, TV, máy tính khác.
-Phim lưu trên **Cloudflare R2**, trang chạy trên **Cloudflare Workers**, không cần bật máy nào.
+Mục **Phim của tôi** cho phép tải video lên và xem lại trên điện thoại, TV, máy tính khác.
+Trang chạy trên **Cloudflare Workers** (miễn phí, không cần thẻ), không cần bật máy nào.
 Có mật khẩu: chỉ người biết mật khẩu mới xem và tải phim được. (Trên GitHub Pages mục này tự ẩn.)
 
 ### Cài đặt lần đầu (làm hoàn toàn trên web)
 1. Tạo tài khoản miễn phí tại <https://dash.cloudflare.com>.
-2. Vào **R2 Object Storage**, bật R2 (Cloudflare yêu cầu thêm thẻ thanh toán, nhưng dưới 10 GB thì không mất phí),
-   rồi **Create bucket** với tên `fimll-media`.
-3. Vào **Workers & Pages → Create → Import a repository**, kết nối GitHub và chọn repo `fimll`.
+2. Vào **Workers & Pages → Create → Import a repository**, kết nối GitHub, chọn repo `fimll`, nhánh `main`.
    Để trống build command; deploy command giữ mặc định `npx wrangler deploy`.
-   Cloudflare sẽ tự triển khai lại mỗi khi có commit mới trên nhánh đã chọn.
-4. Mở Worker vừa tạo → **Settings → Variables and Secrets → Add**: loại *Secret*,
-   tên `FIMLL_PASSWORD`, giá trị là mật khẩu bạn muốn. Lưu lại.
-5. Mở địa chỉ `https://fimll.<tên-tài-khoản>.workers.dev`, chọn **Phim của tôi**, nhập mật khẩu.
+   Lần triển khai đầu, Cloudflare tự tạo cơ sở dữ liệu D1 tên `fimll` để lưu thư viện phim.
+   Từ đó mỗi commit mới trên `main` sẽ tự được triển khai lại.
+3. Mở Worker vừa tạo → **Settings → Variables and Secrets → Add**: loại *Secret*,
+   tên `FIMLL_PASSWORD`, giá trị là mật khẩu bạn muốn.
+4. Mở `https://fimll.<tên-tài-khoản>.workers.dev`, chọn **Phim của tôi**, đăng nhập.
+5. Vào **Cài đặt nguồn lưu** (bấm ảnh đại diện góc phải) và thêm ít nhất một nguồn lưu.
+   Trang có hướng dẫn từng bước và tự kiểm tra kết nối trước khi lưu.
 
-(Hoặc dùng dòng lệnh: `npx wrangler r2 bucket create fimll-media`, `npx wrangler secret put FIMLL_PASSWORD`, `npx wrangler deploy`.)
+### Nguồn lưu phim được hỗ trợ
+Có thể thêm nhiều nguồn cùng lúc để cộng dồn dung lượng miễn phí, chọn nguồn mặc định,
+và chọn nguồn cho từng lần tải lên.
+
+| Nguồn | Miễn phí | Ghi chú |
+|---|---|---|
+| Cloudflare R2 | 10 GB | Xem phim không tính phí băng thông. Cần thêm thẻ khi bật R2. |
+| Backblaze B2 | 10 GB | Không cần thẻ. Băng thông miễn phí tới 3 lần dung lượng đang lưu mỗi tháng. |
+| Google Drive | 15 GB | Dùng chung với Gmail. Cần tạo OAuth client một lần (các bước bên dưới). |
+| S3 khác | tuỳ nơi | MinIO, Wasabi, iDrive e2, Storj, AWS S3… |
+| Liên kết trực tiếp | — | Thêm phim bằng đường dẫn tới file .mp4 có sẵn, không tốn dung lượng. |
+
+**TeraBox không được hỗ trợ**: TeraBox không có API công khai để phát video trực tiếp; link tải cần
+đăng nhập, bị giới hạn tốc độ và hết hạn liên tục, nên không thể dùng làm nguồn phát ổn định.
+
+Khoá truy cập nguồn lưu được giữ trong D1 trên Worker của bạn và không bao giờ gửi lại trình duyệt.
+Phim luôn đi qua Worker (có kiểm tra đăng nhập), nên bucket có thể để chế độ riêng tư.
+
+#### Lấy refresh token Google Drive
+1. [Google Cloud Console](https://console.cloud.google.com) → tạo project → **APIs & Services → Library** → bật **Google Drive API**.
+2. **OAuth consent screen**: chọn External, điền tên ứng dụng và email, thêm email của bạn vào Test users,
+   rồi bấm **Publish app**. Nếu để ở chế độ Testing, refresh token sẽ hết hạn sau 7 ngày.
+3. **Credentials → Create credentials → OAuth client ID** → Web application.
+   Thêm Authorized redirect URI: `https://developers.google.com/oauthplayground`. Chép Client ID và Client Secret.
+4. Mở [OAuth 2.0 Playground](https://developers.google.com/oauthplayground) → biểu tượng ⚙ →
+   tick **Use your own OAuth credentials**, dán Client ID/Secret.
+5. Ô "Input your own scopes" nhập `https://www.googleapis.com/auth/drive.file` → **Authorize APIs** → đăng nhập
+   (bỏ qua cảnh báo "Google hasn't verified this app" vì đây là ứng dụng của chính bạn) →
+   **Exchange authorization code for tokens** → chép **Refresh token**.
+6. Dán Client ID, Client Secret, Refresh token vào Fimll. Quyền `drive.file` chỉ cho Fimll thấy các file do chính nó tạo.
 
 ### Dùng
-- Kéo thả hoặc chọn nhiều video cùng lúc. File lớn được chia phần 50 MB, tự thử lại khi rớt mạng.
-- Ảnh bìa và thời lượng được tạo tự động; có thể thêm phụ đề `.srt`/`.vtt` ở trang xem phim.
+- Kéo thả hoặc chọn nhiều video cùng lúc; phim được tải lần lượt, chia phần 50 MB, tự thử lại khi rớt mạng, có thể huỷ.
+- Ảnh bìa và thời lượng được tạo tự động; đổi tên, thêm phụ đề `.srt`/`.vtt`, xoá phim trong cửa sổ thông tin phim.
 - Định dạng nên dùng: **MP4 (H.264 + AAC)**, phát được trên mọi thiết bị, kể cả iPhone.
   MKV/HEVC có thể không phát trên một số trình duyệt; chuyển đổi bằng HandBrake (preset "Fast 1080p30").
 - Đăng nhập được nhớ 30 ngày trên mỗi thiết bị. Đổi mật khẩu sẽ đăng xuất mọi thiết bị.
+- Chỉ tải lên phim bạn có quyền sử dụng; điều khoản của các dịch vụ lưu trữ cấm nội dung vi phạm bản quyền.
 
-### Giới hạn gói miễn phí
-- R2: 10 GB lưu trữ miễn phí (khoảng 5–10 phim 1080p), xem không tính phí băng thông; vượt mức khoảng 0,015 USD/GB/tháng.
-- Workers: 100.000 request/ngày, dư cho dùng cá nhân.
+### Giới hạn gói miễn phí của Cloudflare
+- Workers: 100.000 request/ngày; D1: 5 GB. Đều dư cho dùng cá nhân.
 
 ### Chạy thử trên máy
 ```bash
 echo 'FIMLL_PASSWORD=matkhau' > .dev.vars
-npx wrangler dev        # mở http://localhost:8787, R2 được giả lập cục bộ
+npx wrangler dev        # mở http://localhost:8787 (D1 được giả lập cục bộ)
 ```
 
 ## Thêm phim

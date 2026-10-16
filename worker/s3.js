@@ -1,0 +1,136 @@
+// Nguồn lưu tương thích S3: Cloudflare R2, Backblaze B2, MinIO, Wasabi, iDrive e2…
+// Tự ký request AWS Signature V4 bằng Web Crypto, không cần thư viện ngoài.
+
+const enc = new TextEncoder();
+const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+const sha256Hex = async (s) => hex(await crypto.subtle.digest("SHA-256", enc.encode(s)));
+async function hmac(key, data) {
+  const k = await crypto.subtle.importKey("raw", typeof key === "string" ? enc.encode(key) : key,
+    { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return crypto.subtle.sign("HMAC", k, enc.encode(data));
+}
+export const rfc3986 = (s) =>
+  encodeURIComponent(s).replace(/[!'()*]/g, (c) => "%" + c.charCodeAt(0).toString(16).toUpperCase());
+
+export async function signS3({ method, url, accessKeyId, secretAccessKey, region }) {
+  const u = new URL(url);
+  const amzDate = new Date().toISOString().replace(/[:-]|\.\d{3}/g, "");
+  const date = amzDate.slice(0, 8);
+  const h = { host: u.host, "x-amz-content-sha256": "UNSIGNED-PAYLOAD", "x-amz-date": amzDate };
+  const names = Object.keys(h).sort();
+  const canonicalHeaders = names.map((n) => `${n}:${h[n]}\n`).join("");
+  const canonicalUri = u.pathname.split("/").map((seg) => rfc3986(decodeURIComponent(seg))).join("/");
+  const canonicalQuery = [...u.searchParams]
+    .map(([k, v]) => [rfc3986(k), rfc3986(v)])
+    .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] < b[1] ? -1 : 1))
+    .map(([k, v]) => `${k}=${v}`).join("&");
+  const creq = [method, canonicalUri, canonicalQuery, canonicalHeaders, names.join(";"), "UNSIGNED-PAYLOAD"].join("\n");
+  const scope = `${date}/${region}/s3/aws4_request`;
+  const sts = ["AWS4-HMAC-SHA256", amzDate, scope, await sha256Hex(creq)].join("\n");
+  let key = await hmac("AWS4" + secretAccessKey, date);
+  key = await hmac(key, region);
+  key = await hmac(key, "s3");
+  key = await hmac(key, "aws4_request");
+  const sig = hex(await hmac(key, sts));
+  return {
+    "x-amz-content-sha256": h["x-amz-content-sha256"],
+    "x-amz-date": amzDate,
+    authorization: `AWS4-HMAC-SHA256 Credential=${accessKeyId}/${scope}, SignedHeaders=${names.join(";")}, Signature=${sig}`,
+  };
+}
+
+const xmlEsc = (s) => String(s).replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
+const xmlTag = (text, tag) => text.match(new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`))?.[1];
+
+function objectUrl(c, key, query) {
+  const base = `${c.endpoint.replace(/\/+$/, "")}/${rfc3986(c.bucket)}`;
+  const path = key ? "/" + key.split("/").map(rfc3986).join("/") : "";
+  return base + path + (query ? "?" + new URLSearchParams(query).toString() : "");
+}
+
+async function s3fetch(c, method, key, { query, headers = {}, body } = {}) {
+  const url = objectUrl(c, key, query);
+  const signed = await signS3({
+    method, url, accessKeyId: c.accessKeyId, secretAccessKey: c.secretAccessKey, region: c.region || "auto",
+  });
+  return fetch(url, { method, headers: { ...signed, ...headers }, body });
+}
+
+async function ensureOk(res, what) {
+  if (res.ok) return res;
+  const text = await res.text().catch(() => "");
+  const code = xmlTag(text, "Code") || "";
+  const msg = xmlTag(text, "Message") || "";
+  throw new Error(`${what} thất bại (${res.status} ${code}) ${msg}`.trim());
+}
+
+export const s3 = {
+  kind: "s3",
+  // Trường cấu hình; secret: không bao giờ gửi lại trình duyệt.
+  fields: ["endpoint", "region", "bucket", "accessKeyId", "secretAccessKey", "prefix", "preset"],
+  secrets: ["secretAccessKey"],
+
+  validate(c) {
+    for (const f of ["endpoint", "bucket", "accessKeyId", "secretAccessKey"]) {
+      if (!c[f]) throw new Error(`Thiếu ${f}`);
+    }
+    // http chỉ được phép với localhost (MinIO chạy thử trên máy).
+    if (!/^https:\/\/[^/\s]+\/?$/.test(c.endpoint) && !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/?$/.test(c.endpoint)) {
+      throw new Error("Endpoint phải có dạng https://tên-miền (không kèm tên bucket)");
+    }
+  },
+
+  async test(c) {
+    await ensureOk(await s3fetch(c, "GET", "", { query: { "list-type": "2", "max-keys": "1" } }), "Kết nối bucket");
+    return "Kết nối thành công tới bucket " + c.bucket;
+  },
+
+  keyFor(c, id, ext) {
+    return `${(c.prefix || "fimll/").replace(/^\/+/, "")}${id}.${ext}`;
+  },
+
+  async start(c, { key, type }) {
+    const res = await ensureOk(await s3fetch(c, "POST", key, { query: { uploads: "" }, headers: { "content-type": type } }), "Bắt đầu tải lên");
+    const uploadId = xmlTag(await res.text(), "UploadId");
+    if (!uploadId) throw new Error("Không nhận được UploadId");
+    return { key, uploadId, parts: [] };
+  },
+
+  async part(c, state, { n, body, length }) {
+    const res = await ensureOk(await s3fetch(c, "PUT", state.key, {
+      query: { partNumber: String(n), uploadId: state.uploadId },
+      headers: { "content-length": String(length) }, body,
+    }), `Tải phần ${n}`);
+    const parts = state.parts.filter((p) => p.n !== n);
+    parts.push({ n, etag: res.headers.get("etag") });
+    return { ...state, parts };
+  },
+
+  async complete(c, state) {
+    const xml = "<CompleteMultipartUpload>" + [...state.parts].sort((a, b) => a.n - b.n)
+      .map((p) => `<Part><PartNumber>${p.n}</PartNumber><ETag>${xmlEsc(p.etag)}</ETag></Part>`).join("") +
+      "</CompleteMultipartUpload>";
+    const res = await ensureOk(await s3fetch(c, "POST", state.key, {
+      query: { uploadId: state.uploadId }, headers: { "content-type": "application/xml" }, body: xml,
+    }), "Hoàn tất tải lên");
+    const text = await res.text();
+    if (text.includes("<Error>")) throw new Error("Hoàn tất tải lên thất bại: " + (xmlTag(text, "Message") || text.slice(0, 200)));
+    return state.key;
+  },
+
+  async abort(c, state) {
+    await s3fetch(c, "DELETE", state.key, { query: { uploadId: state.uploadId } }).catch(() => {});
+  },
+
+  async serve(c, ref, request) {
+    const headers = {};
+    const range = request.headers.get("range");
+    if (range) headers.range = range;
+    return s3fetch(c, request.method === "HEAD" ? "HEAD" : "GET", ref, { headers });
+  },
+
+  async remove(c, ref) {
+    const res = await s3fetch(c, "DELETE", ref);
+    if (!res.ok && res.status !== 404) await ensureOk(res, "Xoá file");
+  },
+};

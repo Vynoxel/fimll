@@ -1,14 +1,39 @@
 (() => {
-  const app = document.getElementById("app");
-  const modal = document.getElementById("modal");
+  const $ = (s, r = document) => r.querySelector(s);
+  const app = $("#app");
+  const modal = $("#modal");
   const modalCard = modal.querySelector(".modal-card");
-  const searchInput = document.getElementById("search");
+  const preview = $("#preview");
+  const searchInput = $("#search");
+  const searchBox = $("#searchbox");
+  const topbar = $("#topbar");
+
+  // ---------- Biểu tượng ----------
+  const ICONS = {
+    play: '<path d="M6 3.5v17l14-8.5z"/>',
+    plus: '<path d="M11 4h2v7h7v2h-7v7h-2v-7H4v-2h7z"/>',
+    check: '<path d="M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z"/>',
+    info: '<path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 2a8 8 0 1 1 0 16 8 8 0 0 1 0-16zm-1 6h2v8h-2zm0-4h2v2h-2z"/>',
+    down: '<path d="m12 15.6-7-7L6.4 7.2l5.6 5.6 5.6-5.6L19 8.6z"/>',
+    left: '<path d="M15.4 5.4 14 4l-8 8 8 8 1.4-1.4L8.8 12z"/>',
+    right: '<path d="M8.6 5.4 10 4l8 8-8 8-1.4-1.4 6.6-6.6z"/>',
+    search: '<path d="M10 2a8 8 0 0 1 6.3 12.9l5.4 5.4-1.4 1.4-5.4-5.4A8 8 0 1 1 10 2zm0 2a6 6 0 1 0 0 12 6 6 0 0 0 0-12z"/>',
+    back: '<path d="M20 11H7.8l5.6-5.6L12 4l-8 8 8 8 1.4-1.4L7.8 13H20z"/>',
+    close: '<path d="M6.4 5 5 6.4l5.6 5.6L5 17.6 6.4 19l5.6-5.6 5.6 5.6 1.4-1.4-5.6-5.6L19 6.4 17.6 5 12 10.6z"/>',
+    upload: '<path d="M11 16V7.8l-3.6 3.6L6 10l6-6 6 6-1.4 1.4L13 7.8V16zm-7 4v-4h2v2h12v-2h2v4z"/>',
+    link: '<path d="M10.6 13.4a1 1 0 0 1 0-1.4l3-3a1 1 0 1 1 1.4 1.4l-3 3a1 1 0 0 1-1.4 0zM7 17a3 3 0 0 1-2.1-5.1l2.5-2.5 1.4 1.4-2.5 2.5a1 1 0 0 0 1.4 1.4l2.5-2.5 1.4 1.4-2.5 2.5A3 3 0 0 1 7 17zm8.6-2.6-1.4-1.4 2.5-2.5a1 1 0 0 0-1.4-1.4l-2.5 2.5-1.4-1.4 2.5-2.5a3 3 0 1 1 4.2 4.2z"/>',
+    gear: '<path d="M19.4 13a7.5 7.5 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.4 7.4 0 0 0-1.7-1L15 3.3h-4l-.4 2.6a7.4 7.4 0 0 0-1.7 1l-2.5-1-2 3.5L6.6 11a7.5 7.5 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1a7.4 7.4 0 0 0 1.7 1l.4 2.6h4l.4-2.6a7.4 7.4 0 0 0 1.7-1l2.5 1 2-3.5zM12 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z"/>',
+    edit: '<path d="M3 17.2V21h3.8l11-11-3.8-3.8zM20.7 7a1 1 0 0 0 0-1.4l-2.3-2.3a1 1 0 0 0-1.4 0l-1.8 1.8 3.8 3.8z"/>',
+    trash: '<path d="M6 19a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V7H6zM19 4h-3.5l-1-1h-5l-1 1H5v2h14z"/>',
+    cc: '<path d="M19 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2zm-8 7H9.5v-.5h-2v3h2V13H11v1a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1v-4a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1zm7 0h-1.5v-.5h-2v3h2V13H18v1a1 1 0 0 1-1 1h-3a1 1 0 0 1-1-1v-4a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1z"/>',
+  };
+  const icon = (n) => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] || ""}</svg>`;
+  $("#search-toggle").innerHTML = icon("search");
 
   // ---------- Lưu trữ cục bộ ----------
   const store = {
     get(key, fallback) {
-      try { return JSON.parse(localStorage.getItem(key)) ?? fallback; }
-      catch { return fallback; }
+      try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; }
     },
     set(key, value) {
       try { localStorage.setItem(key, JSON.stringify(value)); } catch {}
@@ -18,131 +43,325 @@
   const isFav = (id) => getFavs().includes(id);
   const toggleFav = (id) => {
     const favs = getFavs();
-    const next = favs.includes(id) ? favs.filter((f) => f !== id) : [...favs, id];
+    const next = favs.includes(id) ? favs.filter((f) => f !== id) : [id, ...favs];
     store.set("fimll:favs", next);
     return next.includes(id);
   };
-  // progress: { [id]: { time, duration, updated } }
   const getProgress = () => store.get("fimll:progress", {});
   const saveProgress = (id, time, duration) => {
+    if (!duration || !Number.isFinite(duration)) return;
     const all = getProgress();
-    if (duration && time / duration > 0.95) delete all[id];
+    if (time / duration > 0.95 || time < 5) delete all[id];
     else all[id] = { time, duration, updated: Date.now() };
     store.set("fimll:progress", all);
   };
-
-  // ---------- Tiện ích ----------
-  const byId = (id) => MOVIES.find((m) => m.id === id);
-  const esc = (s) => String(s).replace(/[&<>"']/g, (c) =>
-    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-  const normalize = (s) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/đ/gi, "d").toLowerCase();
-  const allGenres = [...new Set(MOVIES.flatMap((m) => m.genres))];
-
-  const metaHtml = (m) => `
-    <div class="meta">
-      <span class="rating">★ ${m.rating.toFixed(1)}</span>
-      <span>${m.year}</span><span>${esc(m.duration)}</span>
-      ${m.genres.map((g) => `<span class="tag">${esc(g)}</span>`).join("")}
-    </div>`;
-
-  const cardHtml = (m) => {
-    const p = getProgress()[m.id];
-    const pct = p && p.duration ? Math.min(100, (p.time / p.duration) * 100) : 0;
-    return `
-      <button class="card" data-open="${m.id}" aria-label="${esc(m.title)}">
-        <div class="thumb" style="background-image:url('${m.poster}')">
-          <div class="play-icon">▶</div>
-          ${pct ? `<div class="progress"><i style="width:${pct}%"></i></div>` : ""}
-        </div>
-        <div class="card-body">
-          <div class="card-title">${esc(m.title)}</div>
-          <div class="card-sub">${m.year} · ${esc(m.genres.join(", "))}</div>
-        </div>
-      </button>`;
+  const progressPct = (id) => {
+    const p = getProgress()[id];
+    return p ? Math.min(100, (p.time / p.duration) * 100) : 0;
   };
 
-  const section = (title, movies, layout = "row") =>
-    movies.length
-      ? `<section class="section"><h2>${esc(title)}</h2><div class="${layout}">${movies.map(cardHtml).join("")}</div></section>`
-      : "";
+  // ---------- Tiện ích ----------
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) =>
+    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const normalize = (s) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/đ/gi, "d").toLowerCase();
+  const hueOf = (s) => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7);
+  const catalog = () => [...Cloud.movies(), ...MOVIES];
+  const byId = (id) => catalog().find((m) => m.id === id);
 
-  // ---------- Các trang ----------
-  let activeGenre = "Tất cả";
+  const bgAttr = (m, cls = "thumb") => m.poster
+    ? `class="${cls}" style="background-image:url('${esc(m.poster)}')"`
+    : `class="${cls} noimg" data-hue style="--hue:${hueOf(m.title)}"`;
 
+  const metaInline = (m) => `
+    ${m.rating ? `<span class="score">★ ${m.rating.toFixed(1)}</span>` : ""}
+    ${m.year ? `<span>${m.year}</span>` : ""}
+    ${m.duration ? `<span>${esc(m.duration)}</span>` : ""}
+    <span class="tag">${m.mine ? "Của tôi" : m.classic ? "Kinh điển" : "HD"}</span>`;
+  const genresHtml = (m) => `<div class="genres">${m.genres.map((g) => `<span>${esc(g)}</span>`).join("")}</div>`;
+
+  const favBtn = (m) => {
+    const on = isFav(m.id);
+    return `<button class="circle-btn" data-fav="${m.id}" aria-label="${on ? "Bỏ khỏi danh sách" : "Thêm vào Danh sách của tôi"}"
+      title="${on ? "Bỏ khỏi danh sách" : "Thêm vào Danh sách của tôi"}">${icon(on ? "check" : "plus")}</button>`;
+  };
+
+  function toast(message, { error = false } = {}) {
+    const t = $("#toast");
+    t.textContent = message;
+    t.classList.toggle("error", error);
+    t.hidden = false;
+    clearTimeout(toast.timer);
+    toast.timer = setTimeout(() => { t.hidden = true; }, 3500);
+  }
+
+  // ---------- Thẻ phim & hàng phim ----------
+  function card(m) {
+    const p = progressPct(m.id);
+    return `
+      <button class="card" data-card="${m.id}" aria-label="${esc(m.title)}">
+        <div ${bgAttr(m)}>
+          <div class="card-label"${p ? ' style="padding-bottom:14px"' : ""}>${esc(m.title)}</div>
+          ${p ? `<div class="card-progress"><i style="width:${p}%"></i></div>` : ""}
+        </div>
+      </button>`;
+  }
+  const top10Card = (m, i) => `
+    <button class="card top10" data-card="${m.id}" aria-label="Top ${i + 1}: ${esc(m.title)}">
+      <span class="rank" aria-hidden="true">${i + 1}</span>
+      <span ${bgAttr(m, "poster")}></span>
+    </button>`;
+
+  function row(title, items, { top10 = false } = {}) {
+    if (!items.length) return "";
+    return `
+      <section class="row">
+        <h2 class="row-title">${esc(title)}</h2>
+        <div class="slider">
+          <button class="slider-btn prev disabled" data-slide="-1" aria-label="Xem trước">${icon("left")}</button>
+          <div class="slider-track">${items.map((m, i) => (top10 ? top10Card(m, i) : card(m))).join("")}</div>
+          <button class="slider-btn next" data-slide="1" aria-label="Xem tiếp">${icon("right")}</button>
+        </div>
+      </section>`;
+  }
+
+  function updateSlider(track) {
+    const slider = track.parentElement;
+    slider.querySelector(".prev").classList.toggle("disabled", track.scrollLeft <= 2);
+    slider.querySelector(".next").classList.toggle("disabled",
+      track.scrollLeft + track.clientWidth >= track.scrollWidth - 2);
+  }
+  const updateSliders = () => document.querySelectorAll(".slider-track").forEach(updateSlider);
+  document.addEventListener("scroll", (e) => {
+    if (e.target.classList?.contains("slider-track")) updateSlider(e.target);
+  }, true);
+
+  // ---------- Trang chủ ----------
+  let heroId = null;
   function renderHome() {
-    const featured = MOVIES.filter((m) => m.featured);
-    const hero = featured[Math.floor(Math.random() * featured.length)];
+    const all = catalog();
+    const featured = all.filter((m) => m.featured && m.poster);
+    if (!heroId || !byId(heroId)) heroId = featured[Math.floor(Math.random() * featured.length)]?.id;
+    const hero = byId(heroId);
+
     const progress = getProgress();
     const continueList = Object.entries(progress)
       .sort((a, b) => b[1].updated - a[1].updated)
       .map(([id]) => byId(id)).filter(Boolean);
-
-    const filtered = activeGenre === "Tất cả" ? MOVIES : MOVIES.filter((m) => m.genres.includes(activeGenre));
+    const favs = getFavs().map(byId).filter(Boolean);
+    const public_ = all.filter((m) => !m.mine);
+    const top = [...public_].sort((a, b) => b.rating - a.rating).slice(0, 10);
+    const genre = (g) => all.filter((m) => m.genres.includes(g));
+    const genreRows = ["Hoạt hình", "Hài hước", "Kinh dị", "Khoa học viễn tưởng", "Phim noir", "Phim câm", "Thiên nhiên", "Ngắn"]
+      .map((g) => [g, genre(g)]).filter(([, list]) => list.length >= 3);
 
     app.innerHTML = `
-      <section class="hero" style="background-image:url('${hero.poster}')">
-        <div class="hero-content">
-          <h1>${esc(hero.title)}</h1>
-          ${metaHtml(hero)}
-          <p>${esc(hero.description)}</p>
-          <div class="btns">
-            <a class="btn btn-primary" href="#/watch/${hero.id}">▶ Xem ngay</a>
-            <button class="btn btn-ghost" data-open="${hero.id}">ⓘ Chi tiết</button>
+      ${hero ? `
+        <section class="billboard" style="background-image:url('${esc(hero.poster)}')">
+          <div class="billboard-info">
+            <h1 class="billboard-title">${esc(hero.title)}</h1>
+            <div class="meta billboard-meta">${metaInline(hero)}</div>
+            <p class="billboard-desc">${esc(hero.description)}</p>
+            <div class="btns">
+              <a class="btn btn-white" href="#/watch/${hero.id}">${icon("play")} Phát</a>
+              <button class="btn btn-gray" data-info="${hero.id}">${icon("info")} Thông tin khác</button>
+            </div>
           </div>
-        </div>
-      </section>
-      ${section("Xem tiếp", continueList)}
-      ${section("Nổi bật", featured)}
-      ${section("Phim kinh điển miễn phí", MOVIES.filter((m) => m.classic))}
-      ${section("Đánh giá cao", [...MOVIES].sort((a, b) => b.rating - a.rating).slice(0, 10))}
-      <div class="chips">
-        ${["Tất cả", ...allGenres].map((g) =>
-          `<button class="chip ${g === activeGenre ? "active" : ""}" data-genre="${esc(g)}">${esc(g)}</button>`).join("")}
-      </div>
-      ${section(activeGenre === "Tất cả" ? "Tất cả phim" : activeGenre, filtered, "grid")}
-    `;
+          <div class="billboard-badge">${hero.genres[0] ? esc(hero.genres[0]) : ""}</div>
+        </section>` : `<div style="height:calc(var(--header-h) + 20px)"></div>`}
+      <div class="rows">
+        ${row("Xem tiếp", continueList)}
+        ${row("Phim của tôi", Cloud.movies())}
+        ${row("Top 10 phim trên Fimll hôm nay", top, { top10: true })}
+        ${row("Danh sách của tôi", favs)}
+        ${row("Phim kinh điển miễn phí", all.filter((m) => m.classic))}
+        ${genreRows.map(([g, list]) => row(g, list)).join("")}
+      </div>`;
+    updateSliders();
+  }
+
+  // ---------- Trang lưới ----------
+  let classicGenre = "Tất cả";
+  function renderClassics() {
+    const classics = MOVIES.filter((m) => m.classic);
+    const genres = ["Tất cả", ...new Set(classics.flatMap((m) => m.genres))];
+    const list = classicGenre === "Tất cả" ? classics : classics.filter((m) => m.genres.includes(classicGenre));
+    app.innerHTML = `
+      <div class="page">
+        <div class="page-head"><h1>Phim kinh điển</h1></div>
+        <div class="chips">${genres.map((g) =>
+          `<button class="chip ${g === classicGenre ? "active" : ""}" data-genre="${esc(g)}">${esc(g)}</button>`).join("")}</div>
+        <div class="grid">${list.map(card).join("")}</div>
+      </div>`;
+  }
+
+  function renderList() {
+    const favs = getFavs().map(byId).filter(Boolean);
+    app.innerHTML = `
+      <div class="page">
+        <div class="page-head"><h1>Danh sách của tôi</h1></div>
+        ${favs.length ? `<div class="grid">${favs.map(card).join("")}</div>`
+          : `<p class="empty">Bạn chưa thêm phim nào. Bấm ${icon("plus")} trên một bộ phim để lưu vào đây.</p>`}
+      </div>`;
   }
 
   function renderSearch(q) {
     const nq = normalize(q.trim());
-    const results = MOVIES.filter((m) =>
+    const results = catalog().filter((m) =>
       normalize([m.title, m.description, ...m.genres].join(" ")).includes(nq));
-    app.innerHTML = results.length
-      ? section(`Kết quả cho “${q}” (${results.length})`, results, "grid")
-      : `<section class="section"><p class="empty">Không tìm thấy phim nào cho “${esc(q)}”.</p></section>`;
-  }
-
-  function renderFavorites() {
-    const favs = getFavs().map(byId).filter(Boolean);
-    app.innerHTML = favs.length
-      ? section("Phim yêu thích", favs, "grid")
-      : `<section class="section"><h2>Phim yêu thích</h2><p class="empty">Bạn chưa thêm phim nào vào danh sách yêu thích.</p></section>`;
-  }
-
-  function renderWatch(id) {
-    const m = byId(id);
-    if (!m) { location.hash = "#/"; return; }
-    const related = MOVIES.filter((x) => x.id !== m.id && x.genres.some((g) => m.genres.includes(g))).slice(0, 8);
     app.innerHTML = `
-      <div class="watch">
-        <a class="back" href="#/">← Quay lại</a>
-        <video class="player" controls autoplay playsinline preload="metadata" poster="${m.poster}" src="${m.video}"></video>
-        <div class="watch-info">
-          <div>
-            <h1>${esc(m.title)}</h1>
-            ${metaHtml(m)}
-            <p>${esc(m.description)}</p>
-            ${m.source ? `<a class="source" href="${m.source}" target="_blank" rel="noopener">Nguồn: Internet Archive ↗</a>` : ""}
-          </div>
+      <div class="page">
+        ${results.length
+          ? `<p class="muted">Kết quả cho “${esc(q)}”</p><div class="grid">${results.map(card).join("")}</div>`
+          : `<p class="empty">Không tìm thấy phim nào cho “${esc(q)}”.<br/>Thử tên phim hoặc thể loại khác.</p>`}
+      </div>`;
+  }
+
+  // ---------- Khung xem trước khi rê chuột ----------
+  const canHover = matchMedia("(hover: hover) and (pointer: fine)").matches;
+  let hoverTimer = null;
+  let previewCard = null;
+
+  function showPreview(c) {
+    const m = byId(c.dataset.card);
+    if (!m || !c.isConnected) return;
+    const r = c.getBoundingClientRect();
+    const w = Math.max(r.width * 1.45, 320);
+    const imgH = (w * 9) / 16;
+    const left = Math.min(Math.max(12, r.left + r.width / 2 - w / 2), innerWidth - w - 12);
+    const top = Math.max(r.top + r.height / 2 - imgH / 2, 8) + scrollY;
+    preview.style.cssText = `left:${left + scrollX}px;top:${top}px;width:${w}px;` +
+      `transform-origin:${r.left + r.width / 2 - left}px ${r.top + r.height / 2 - (top - scrollY)}px`;
+    preview.innerHTML = `
+      <div ${bgAttr(m)} data-card-open="${m.id}"></div>
+      <div class="preview-body">
+        <div class="btns">
+          <a class="circle-btn white" href="#/watch/${m.id}" aria-label="Phát">${icon("play")}</a>
+          ${favBtn(m)}
+          <button class="circle-btn push" data-info="${m.id}" aria-label="Thông tin khác" title="Thông tin khác">${icon("down")}</button>
+        </div>
+        <div class="preview-title">${esc(m.title)}</div>
+        <div class="meta">${metaInline(m)}</div>
+        ${genresHtml(m)}
+      </div>`;
+    preview.hidden = false;
+    previewCard = c;
+    requestAnimationFrame(() => preview.classList.add("show"));
+  }
+  function hidePreview() {
+    clearTimeout(hoverTimer);
+    if (!previewCard) return;
+    previewCard = null;
+    preview.classList.remove("show");
+    setTimeout(() => { if (!previewCard) preview.hidden = true; }, 250);
+  }
+  if (canHover) {
+    document.addEventListener("mouseover", (e) => {
+      const c = e.target.closest(".card[data-card]");
+      if (c && c !== previewCard) {
+        clearTimeout(hoverTimer);
+        hoverTimer = setTimeout(() => showPreview(c), 450);
+      }
+    });
+    document.addEventListener("mouseout", (e) => {
+      const c = e.target.closest(".card[data-card]");
+      if (c && !c.contains(e.relatedTarget)) clearTimeout(hoverTimer);
+    });
+    preview.addEventListener("mouseleave", hidePreview);
+  }
+  window.addEventListener("scroll", () => {
+    hidePreview();
+    topbar.classList.toggle("solid", scrollY > 10);
+  }, { passive: true });
+
+  // ---------- Cửa sổ thông tin phim ----------
+  function openModal(html, { narrow = false } = {}) {
+    hidePreview();
+    modalCard.className = "modal-card" + (narrow ? " narrow" : "");
+    modalCard.innerHTML = html;
+    modal.hidden = false;
+    modal.scrollTop = 0;
+    document.body.style.overflow = "hidden";
+    modalCard.querySelector("input, .btn-white")?.focus();
+  }
+  function closeModal() {
+    if (modal.hidden) return;
+    modal.hidden = true;
+    document.body.style.overflow = "";
+  }
+
+  const simCard = (m) => `
+    <div class="sim-card" data-sim="${m.id}">
+      <div ${bgAttr(m)}><span class="dur">${esc(m.duration || "")}</span></div>
+      <div class="sim-body">
+        <div class="sim-head"><div><b>${esc(m.title)}</b><div class="meta">${m.year ? `<span>${m.year}</span>` : ""}${
+          m.rating ? `<span class="score">★ ${m.rating.toFixed(1)}</span>` : ""}</div></div>${favBtn(m)}</div>
+        <p>${esc(m.description)}</p>
+      </div>
+    </div>`;
+
+  function openInfo(id) {
+    const m = byId(id);
+    if (!m) return;
+    const similar = catalog()
+      .filter((x) => x.id !== m.id && x.genres.some((g) => m.genres.includes(g)))
+      .sort((a, b) => (b.rating || 0) - (a.rating || 0))
+      .slice(0, 9);
+    openModal(`
+      <button class="modal-close" data-close aria-label="Đóng">${icon("close")}</button>
+      <div ${bgAttr(m, "mhero")}>
+        <div class="mhero-info">
+          <h2>${esc(m.title)}</h2>
           <div class="btns">
-            <button class="btn btn-ghost ${isFav(m.id) ? "on" : ""}" data-fav="${m.id}">${isFav(m.id) ? "♥ Đã thích" : "♡ Yêu thích"}</button>
+            <a class="btn btn-white" href="#/watch/${m.id}">${icon("play")} Phát</a>
+            ${favBtn(m)}
           </div>
         </div>
       </div>
-      ${section("Phim liên quan", related)}
-    `;
+      <div class="mbody">
+        <div class="mcols">
+          <div>
+            <div class="meta">${metaInline(m)}</div>
+            <p>${esc(m.description)}</p>
+          </div>
+          <div class="mright">
+            <p><span class="label">Thể loại:</span> ${m.genres.map(esc).join(", ")}</p>
+            ${m.source ? `<p><span class="label">Nguồn:</span> <a href="${esc(m.source)}" target="_blank" rel="noopener">Internet Archive ↗</a></p>` : ""}
+            ${m.mine ? Cloud.manageHtml(m) : ""}
+          </div>
+        </div>
+        ${similar.length ? `<h3>Phim tương tự</h3><div class="similar">${similar.map(simCard).join("")}</div>` : ""}
+      </div>`);
+  }
 
-    const video = app.querySelector("video");
+  // ---------- Trình phát ----------
+  let leaveWatch = null;
+  function renderWatch(id) {
+    const m = byId(id);
+    if (!m) {
+      if (id.startsWith("u-") && !Cloud.isReady()) {
+        app.innerHTML = `<div class="page"><p class="empty">Đang tải…</p></div>`;
+        Cloud.whenReady().then(route);
+        return;
+      }
+      app.innerHTML = `<div class="page"><p class="empty">Không tìm thấy phim. <a href="#/"><u>Về trang chủ</u></a></p></div>`;
+      return;
+    }
+    document.body.classList.add("watching");
+    app.innerHTML = `
+      <div class="player-page" id="player">
+        <video autoplay controls playsinline preload="metadata" src="${esc(m.video)}" ${m.poster ? `poster="${esc(m.poster)}"` : ""}>
+          ${m.subtitle ? `<track kind="subtitles" srclang="vi" label="Tiếng Việt" src="${esc(m.subtitle)}" default />` : ""}
+        </video>
+        <div class="player-top">
+          <button class="player-back" data-back aria-label="Quay lại">${icon("back")}</button>
+          <div class="player-title">Đang xem <b>${esc(m.title)}</b></div>
+        </div>
+        <div class="player-msg" hidden></div>
+        <div class="up-next" hidden></div>
+      </div>`;
+
+    const page = $("#player");
+    const video = page.querySelector("video");
     const saved = getProgress()[m.id];
     video.addEventListener("loadedmetadata", () => {
       if (saved && saved.time > 5 && saved.time < video.duration - 5) video.currentTime = saved.time;
@@ -154,95 +373,204 @@
       saveProgress(m.id, video.currentTime, video.duration);
     });
     video.addEventListener("pause", () => saveProgress(m.id, video.currentTime, video.duration));
-    video.addEventListener("ended", () => saveProgress(m.id, video.duration, video.duration));
+    video.addEventListener("error", () => {
+      const msg = page.querySelector(".player-msg");
+      msg.hidden = false;
+      msg.innerHTML = `<h2>Không phát được phim này</h2><p class="muted">${m.mine
+        ? "Có thể trình duyệt không hỗ trợ định dạng của file (nên dùng MP4 H.264), hoặc nguồn lưu đang lỗi."
+        : "Máy chủ chứa phim có thể đang bận. Hãy thử lại sau ít phút."}</p>`;
+    });
+
+    // Ẩn thanh tiêu đề khi không di chuột
+    let idleTimer;
+    const wake = () => {
+      page.classList.remove("idle");
+      clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => { if (!video.paused) page.classList.add("idle"); }, 3000);
+    };
+    page.addEventListener("mousemove", wake);
+    page.addEventListener("touchstart", wake, { passive: true });
+    video.addEventListener("pause", wake);
+    wake();
+
+    // Hết phim → gợi ý phim tiếp theo, tự phát sau 10 giây
+    let countdown;
+    video.addEventListener("ended", () => {
+      saveProgress(m.id, video.duration, video.duration);
+      const next = catalog().find((x) => x.id !== m.id && !getProgress()[x.id] &&
+        x.genres.some((g) => m.genres.includes(g))) || catalog().find((x) => x.id !== m.id);
+      if (!next) return;
+      const box = page.querySelector(".up-next");
+      let left = 10;
+      const paint = () => {
+        box.innerHTML = `
+          <div ${bgAttr(next)}></div>
+          <div class="up-next-body">
+            <div class="muted">Phim tiếp theo sau ${left} giây</div>
+            <b>${esc(next.title)}</b>
+            <div class="btns">
+              <a class="btn btn-white btn-sm" href="#/watch/${next.id}">${icon("play")} Phát ngay</a>
+              <button class="btn btn-gray btn-sm" data-cancel-next>Huỷ</button>
+            </div>
+          </div>`;
+      };
+      paint();
+      box.hidden = false;
+      countdown = setInterval(() => {
+        left--;
+        if (left <= 0) { clearInterval(countdown); location.hash = "#/watch/" + next.id; } else paint();
+      }, 1000);
+      box.addEventListener("click", (e) => {
+        if (e.target.closest("[data-cancel-next]")) { clearInterval(countdown); box.hidden = true; }
+      });
+    });
+
+    leaveWatch = () => {
+      clearInterval(countdown);
+      clearTimeout(idleTimer);
+      saveProgress(m.id, video.currentTime, video.duration);
+      video.removeAttribute("src");
+      video.load();
+    };
   }
 
-  // ---------- Modal chi tiết ----------
-  function openModal(id) {
-    const m = byId(id);
-    if (!m) return;
-    modalCard.innerHTML = `
-      <button class="modal-close" data-close aria-label="Đóng">✕</button>
-      <div class="modal-hero" style="background-image:url('${m.poster}')"></div>
-      <div class="modal-body">
-        <h2 id="modal-title">${esc(m.title)}</h2>
-        ${metaHtml(m)}
-        <p>${esc(m.description)}</p>
-        <div class="btns">
-          <a class="btn btn-primary" href="#/watch/${m.id}">▶ Xem ngay</a>
-          <button class="btn btn-ghost ${isFav(m.id) ? "on" : ""}" data-fav="${m.id}">${isFav(m.id) ? "♥ Đã thích" : "♡ Yêu thích"}</button>
-        </div>
-      </div>`;
-    modal.hidden = false;
-    document.body.style.overflow = "hidden";
-    modalCard.querySelector(".btn-primary").focus();
-  }
-  function closeModal() {
-    modal.hidden = true;
-    document.body.style.overflow = "";
-  }
-
-  // ---------- Router ----------
+  // ---------- Điều hướng ----------
+  let navDepth = 0;
+  let currentPage = "";
   function route() {
     closeModal();
+    hidePreview();
+    if (leaveWatch) { leaveWatch(); leaveWatch = null; }
+    document.body.classList.remove("watching");
+    $("#nav").classList.remove("open");
+
     const hash = location.hash.replace(/^#\/?/, "");
-    const [page, id] = hash.split("/");
-    document.querySelectorAll("[data-nav]").forEach((a) =>
-      a.classList.toggle("active", a.dataset.nav === (page || "home")));
-    if (page === "watch") renderWatch(decodeURIComponent(id || ""));
-    else if (page === "favorites") renderFavorites();
-    else if (page === "mine") { app.dataset.view = ""; window.FimllMine.render(app, id && decodeURIComponent(id)); }
-    else if (searchInput.value.trim()) renderSearch(searchInput.value);
+    const [page, ...rest] = hash.split("/");
+    const arg = decodeURIComponent(rest.join("/"));
+    currentPage = page || "home";
+    document.querySelectorAll("[data-nav]").forEach((a) => a.classList.toggle("active", a.dataset.nav === currentPage));
+    topbar.classList.toggle("solid", scrollY > 10);
+
+    if (page !== "search" && searchInput.value) {
+      searchInput.value = "";
+      searchBox.classList.remove("open");
+    }
+    if (page === "watch") renderWatch(arg);
+    else if (page === "classics") renderClassics();
+    else if (page === "list") renderList();
+    else if (page === "search") {
+      if (!searchInput.value) { searchInput.value = arg; searchBox.classList.add("open"); }
+      renderSearch(arg);
+    } else if (page === "mine") Cloud.renderMine(app);
+    else if (page === "settings") Cloud.renderSettings(app);
     else renderHome();
-    window.scrollTo(0, 0);
   }
+
+  function rerender() {
+    const y = scrollY;
+    route();
+    scrollTo(0, y);
+  }
+
+  window.addEventListener("hashchange", () => {
+    navDepth++;
+    route();
+    if (!location.hash.startsWith("#/watch")) scrollTo(0, 0);
+  });
+
+  // Phim của tôi thay đổi → vẽ lại trang đang mở (giữ vị trí cuộn)
+  document.addEventListener("cloud:change", () => {
+    if (["home", "list", "mine"].includes(currentPage) && modal.hidden) rerender();
+  });
 
   // ---------- Sự kiện ----------
   document.addEventListener("click", (e) => {
-    const fav = e.target.closest("[data-fav]");
-    if (fav) {
-      const on = toggleFav(fav.dataset.fav);
-      document.querySelectorAll(`[data-fav="${fav.dataset.fav}"]`).forEach((b) => {
-        b.classList.toggle("on", on);
-        b.textContent = on ? "♥ Đã thích" : "♡ Yêu thích";
-      });
-      if (location.hash === "#/favorites" && modal.hidden) renderFavorites();
-      return;
-    }
-    const open = e.target.closest("[data-open]");
-    if (open) { openModal(open.dataset.open); return; }
-    if (e.target.closest("[data-close]")) {
-      closeModal();
-      if (location.hash === "#/favorites") renderFavorites();
-      return;
-    }
-    const chip = e.target.closest("[data-genre]");
-    if (chip) {
-      activeGenre = chip.dataset.genre;
-      const y = window.scrollY;
-      renderHome();
-      window.scrollTo(0, y);
-    }
-  });
+    const t = e.target;
+    if (t === modal || t.closest("[data-close]")) { closeModal(); return; }
 
-  document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && !modal.hidden) closeModal();
-    if (e.key === "/" && document.activeElement !== searchInput) {
-      e.preventDefault();
+    const fav = t.closest("[data-fav]");
+    if (fav) {
+      const id = fav.dataset.fav;
+      const on = toggleFav(id);
+      document.querySelectorAll(`[data-fav="${CSS.escape(id)}"]`).forEach((b) => {
+        b.innerHTML = icon(on ? "check" : "plus");
+        b.setAttribute("aria-label", on ? "Bỏ khỏi danh sách" : "Thêm vào Danh sách của tôi");
+        b.title = b.getAttribute("aria-label");
+      });
+      toast(on ? "Đã thêm vào Danh sách của tôi" : "Đã bỏ khỏi Danh sách của tôi");
+      if (currentPage === "list" && modal.hidden) rerender();
+      return;
+    }
+
+    const info = t.closest("[data-info], [data-card-open]");
+    if (info) { openInfo(info.dataset.info || info.dataset.cardOpen); return; }
+    const sim = t.closest("[data-sim]");
+    if (sim && !t.closest("a, button")) { openInfo(sim.dataset.sim); return; }
+    const c = t.closest(".card[data-card]");
+    if (c) { openInfo(c.dataset.card); return; }
+
+    const slide = t.closest("[data-slide]");
+    if (slide) {
+      const track = slide.parentElement.querySelector(".slider-track");
+      track.scrollBy({ left: Number(slide.dataset.slide) * (track.clientWidth - 40), behavior: "smooth" });
+      return;
+    }
+    const chip = t.closest("[data-genre]");
+    if (chip) { classicGenre = chip.dataset.genre; renderClassics(); return; }
+
+    if (t.closest("[data-back]")) {
+      if (navDepth > 0) history.back();
+      else location.hash = "#/";
+      return;
+    }
+    if (t.closest('[data-action="logout"]')) { Cloud.logout(); return; }
+
+    const menu = $("#profile-menu");
+    if (t.closest("#avatar")) {
+      menu.hidden = !menu.hidden;
+      $("#avatar").setAttribute("aria-expanded", String(!menu.hidden));
+    } else if (!t.closest("#profile-menu")) menu.hidden = true;
+    else if (t.closest("a")) menu.hidden = true;
+
+    if (t.closest("#menu-toggle")) {
+      const nav = $("#nav");
+      nav.classList.toggle("open");
+      $("#menu-toggle").setAttribute("aria-expanded", String(nav.classList.contains("open")));
+    }
+    if (t.closest("#search-toggle")) {
+      searchBox.classList.add("open");
       searchInput.focus();
     }
   });
 
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      if (!modal.hidden) closeModal();
+      else if (document.activeElement === searchInput) searchInput.blur();
+    }
+    if (e.key === "/" && !/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName)) {
+      e.preventDefault();
+      searchBox.classList.add("open");
+      searchInput.focus();
+    }
+  });
+
+  searchInput.addEventListener("blur", () => { if (!searchInput.value) searchBox.classList.remove("open"); });
   let searchTimer;
   searchInput.addEventListener("input", () => {
     clearTimeout(searchTimer);
     searchTimer = setTimeout(() => {
       const q = searchInput.value.trim();
-      if (location.hash && location.hash !== "#/") { location.hash = "#/"; return; }
-      q ? renderSearch(q) : renderHome();
-    }, 200);
+      if (q) {
+        const target = "#/search/" + encodeURIComponent(q);
+        if (location.hash.startsWith("#/search")) { history.replaceState(null, "", target); renderSearch(q); currentPage = "search"; }
+        else location.hash = target;
+      } else if (location.hash.startsWith("#/search")) location.hash = "#/";
+    }, 250);
   });
 
-  window.addEventListener("hashchange", route);
+  window.addEventListener("resize", updateSliders);
+
+  window.Fimll = { esc, icon, toast, card, openModal, closeModal, openInfo, rerender, byId };
   route();
 })();

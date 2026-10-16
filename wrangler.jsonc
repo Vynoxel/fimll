@@ -8,9 +8,11 @@
     "binding": "ASSETS",
     "run_worker_first": ["/api/*", "/media/*"]
   },
-  "r2_buckets": [
-    { "binding": "MEDIA", "bucket_name": "fimll-media" }
+  // Cơ sở dữ liệu lưu thư viện phim và cấu hình nguồn lưu.
+  // Không cần database_id: Wrangler tự tạo database khi triển khai lần đầu.
+  "d1_databases": [
+    { "binding": "DB", "database_name": "fimll" }
   ]
-  // Mật khẩu: đặt secret FIMLL_PASSWORD (Dashboard → Worker → Settings → Variables and Secrets,
-  // hoặc lệnh `npx wrangler secret put FIMLL_PASSWORD`).
+  // Mật khẩu: secret FIMLL_PASSWORD (Dashboard → Worker → Settings → Variables and Secrets).
+  // Nguồn lưu phim (R2, Backblaze B2, Google Drive…) cài đặt ngay trong trang: Cài đặt → Nguồn lưu.
 }
