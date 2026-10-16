@@ -14,6 +14,13 @@ hoặc Cloudflare Workers (thêm mục Phim của tôi để tải phim lên).
   bấm Phát sẽ phát tập đang xem dở / tập tiếp theo, hết tập tự chuyển tập sau 5 giây (sửa được tên bộ và số tập)
 - **Phím tắt khi xem**: Space/K phát-dừng, ←/→ (J/L) tua 10 giây, ↑/↓ âm lượng, F toàn màn hình, M tắt tiếng,
   N tập tiếp, < / > đổi tốc độ (0.75x–2x, nhớ tốc độ và âm lượng giữa các lần xem); trên điện thoại chạm 2 lần vào cạnh trái/phải để tua
+- **Tự động phát**: vào xem là phim chạy ngay; nếu trình duyệt chặn phát có tiếng (thường trên điện thoại) thì phát
+  không tiếng kèm nút "Bấm để bật tiếng". Xem tiếp có thông báo "Đang xem tiếp từ 12:34" + nút Xem từ đầu.
+  Trên điện thoại tự vào toàn màn hình và xoay ngang.
+- **Xem trước ở trang chủ**: ảnh lớn đầu trang tự chạy một đoạn phim không tiếng (có nút bật tiếng, cuộn đi thì dừng).
+- **Hẹn giờ tắt** khi xem: 15 / 30 / 60 phút hoặc hết tập này.
+- **Cài đặt phát** (`#/playback`, trong menu tài khoản và chân trang): bật/tắt tự phát tập tiếp, xem trước,
+  toàn màn hình trên điện thoại — lưu theo từng thiết bị.
 - **Danh sách phim cho khách** (Cài đặt → "Ai được xem gì", mặc định bật): người chưa đăng nhập thấy tên, ảnh bìa,
   mô tả, danh sách tập như trang chủ dịch vụ xem phim, nhưng bấm Phát sẽ được đưa tới trang đăng nhập rồi quay lại
   đúng phim. File phim và phụ đề luôn chỉ phát cho người đã đăng nhập. Tắt công tắc để danh sách về riêng tư.

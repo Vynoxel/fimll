@@ -31,6 +31,9 @@
     thumbs2: '<g transform="translate(-1 3) scale(.75)"><path d="M2 21h4V9H2zm20-11a2 2 0 0 0-2-2h-6.3l.9-4.6v-.3c0-.4-.2-.8-.4-1.1L13.2 1 6.6 7.6C6.2 8 6 8.5 6 9v10a2 2 0 0 0 2 2h9c.8 0 1.5-.5 1.8-1.2l3-7.1c.1-.2.2-.5.2-.7z"/></g><g transform="translate(7 -1) scale(.75)"><path d="M2 21h4V9H2zm20-11a2 2 0 0 0-2-2h-6.3l.9-4.6v-.3c0-.4-.2-.8-.4-1.1L13.2 1 6.6 7.6C6.2 8 6 8.5 6 9v10a2 2 0 0 0 2 2h9c.8 0 1.5-.5 1.8-1.2l3-7.1c.1-.2.2-.5.2-.7z"/></g>',
     clock: '<path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1 5v5.4l4 2.4-1 1.7-5-3V7z"/>',
     lock: '<path d="M17 9V7A5 5 0 0 0 7 7v2H5v13h14V9zM9 7a3 3 0 0 1 6 0v2H9zm3 6a2 2 0 0 1 1 3.7V19h-2v-2.3A2 2 0 0 1 12 13z"/>',
+    moon: '<path d="M12.3 2a10 10 0 1 0 9.7 12.6A8 8 0 0 1 12.3 2z"/>',
+    volOff: '<path d="M3 9v6h4l5 5V4L7 9zm13.6 3 2.7-2.7-1.4-1.4-2.7 2.7-2.7-2.7-1.4 1.4 2.7 2.7-2.7 2.7 1.4 1.4 2.7-2.7 2.7 2.7 1.4-1.4z"/>',
+    volOn: '<path d="M3 9v6h4l5 5V4L7 9zm13.5 3A4.5 4.5 0 0 0 14 8v8a4.5 4.5 0 0 0 2.5-4zM14 3.2v2.1a7 7 0 0 1 0 13.4v2.1a9 9 0 0 0 0-17.6z"/>',
     skip: '<path d="M5 5v14l9-7zm9 7v7h2V5h-2z"/>',
     user: '<path d="M12 12a5 5 0 1 0 0-10 5 5 0 0 0 0 10zm0 2c-4.4 0-9 2.2-9 5v3h18v-3c0-2.8-4.6-5-9-5z"/>',
     cc: '<path d="M19 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2zm-8 7H9.5v-.5h-2v3h2V13H11v1a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1v-4a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1zm7 0h-1.5v-.5h-2v3h2V13H18v1a1 1 0 0 1-1 1h-3a1 1 0 0 1-1-1v-4a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1z"/>',
@@ -39,6 +42,14 @@
   $("#search-toggle").innerHTML = icon("search");
 
   // ---------- Lưu trữ cục bộ ----------
+  const PREF_DEFAULTS = { autoNext: true, previews: true, mobileFullscreen: true };
+  const getPrefs = () => ({ ...PREF_DEFAULTS, ...store.get("fimll:prefs", {}) });
+  const isTouch = matchMedia("(pointer: coarse)").matches;
+  const fmtTime = (t) => {
+    t = Math.max(0, Math.floor(t));
+    const h = Math.floor(t / 3600), mm = Math.floor((t % 3600) / 60), ss = String(t % 60).padStart(2, "0");
+    return h ? `${h}:${String(mm).padStart(2, "0")}:${ss}` : `${mm}:${ss}`;
+  };
   const store = {
     get(key, fallback) {
       try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; }
@@ -267,6 +278,7 @@
             </div>
           </div>
           <div class="billboard-badge">${hero.genres[0] ? esc(hero.genres[0]) : ""}</div>
+          <button class="circle-btn billboard-mute" data-preview-mute hidden aria-label="Bật tiếng xem trước">${icon("volOff")}</button>
         </section>` : `<div style="height:calc(var(--header-h) + 20px)"></div>`}
       <div class="rows">
         ${row("Xem tiếp", continueList)}
@@ -279,7 +291,47 @@
         ${genreRows.map(([g, list]) => row(g, list)).join("")}
       </div>`;
     updateSliders();
+    if (hero) startPreview(hero);
   }
+
+  // Sau vài giây, phát không tiếng một đoạn của phim ở ảnh lớn đầu trang (tắt được trong Cài đặt phát).
+  let previewTimer;
+  function startPreview(hero) {
+    clearTimeout(previewTimer);
+    const prefs = getPrefs();
+    const target = hero.show ? hero.episodes[0] : hero;
+    if (!prefs.previews || isTouch || !target?.video || target.locked || navigator.connection?.saveData) return;
+    previewTimer = setTimeout(() => {
+      const bb = document.querySelector(".billboard");
+      if (!bb || scrollY > innerHeight * 0.5) return;
+      const v = document.createElement("video");
+      v.className = "billboard-video";
+      v.muted = true; v.playsInline = true; v.preload = "auto"; v.src = target.video;
+      v.addEventListener("loadedmetadata", () => {
+        if (v.duration > 180) v.currentTime = v.duration * 0.12;
+        v.play().catch(() => v.remove());
+      }, { once: true });
+      v.addEventListener("playing", () => {
+        bb.classList.add("previewing");
+        const mute = bb.querySelector("[data-preview-mute]");
+        mute.hidden = false;
+        mute.onclick = () => {
+          v.muted = !v.muted;
+          mute.innerHTML = icon(v.muted ? "volOff" : "volOn");
+          mute.setAttribute("aria-label", v.muted ? "Bật tiếng xem trước" : "Tắt tiếng xem trước");
+        };
+      }, { once: true });
+      const stop = () => { bb.classList.remove("previewing"); bb.querySelector("[data-preview-mute]").hidden = true; setTimeout(() => v.remove(), 600); };
+      v.addEventListener("ended", stop);
+      v.addEventListener("error", () => v.remove());
+      setTimeout(() => { if (v.isConnected) stop(); }, 45_000);
+      bb.prepend(v);
+    }, 2500);
+  }
+  addEventListener("scroll", () => {
+    const v = document.querySelector(".billboard-video");
+    if (v) scrollY > innerHeight * 0.6 ? v.pause() : v.paused && v.play().catch(() => {});
+  }, { passive: true });
 
   // ---------- Trang lưới ----------
   let classicGenre = "Tất cả";
@@ -537,7 +589,7 @@
     const nextEp = show ? show.episodes[show.episodes.indexOf(show.episodes.find((e) => e.id === m.id)) + 1] : null;
     app.innerHTML = `
       <div class="player-page" id="player">
-        <video autoplay controls playsinline preload="metadata" src="${esc(m.video)}" ${m.poster ? `poster="${esc(m.poster)}"` : ""}>
+        <video controls playsinline preload="auto" src="${esc(m.video)}" ${m.poster ? `poster="${esc(m.poster)}"` : ""}>
           ${m.subtitle ? `<track kind="subtitles" srclang="vi" label="Tiếng Việt" src="${esc(m.subtitle)}" default />` : ""}
         </video>
         <div class="player-top">
@@ -556,6 +608,13 @@
                   </div>` : ""}
               </div>` : ""}
             ${show && !P.isKids() ? `<button class="btn btn-gray btn-sm" data-mark-intro title="Đánh dấu: phần mở đầu kết thúc ở thời điểm đang xem">${icon("skip")} Mốc mở đầu</button>` : ""}
+            <div class="cap-wrap">
+              <button class="btn btn-gray btn-sm" data-sleep title="Hẹn giờ tắt">${icon("moon")}<span data-sleep-label></span></button>
+              <div class="dropdown cap-menu sleep-menu" hidden>
+                ${[["0", "Tắt hẹn giờ"], ["15", "Sau 15 phút"], ["30", "Sau 30 phút"], ["60", "Sau 60 phút"], ["end", "Hết tập / phim này"]]
+                  .map(([v, l]) => `<button data-sleep-set="${v}">${l}</button>`).join("")}
+              </div>
+            </div>
             <button class="btn btn-gray btn-sm" data-speed title="Tốc độ phát (phím < >)">1x</button>
             ${nextEp ? `<a class="btn btn-gray btn-sm" href="#/watch/${nextEp.id}">Tập tiếp ${icon("right")}</a>` : ""}
           </div>
@@ -564,6 +623,10 @@
         ${show?.introEnd ? `<button class="btn btn-white skip-intro" data-skip-intro hidden>${icon("skip")} Bỏ qua phần mở đầu</button>` : ""}
         <div class="player-msg" hidden></div>
         <div class="up-next" hidden></div>
+        <button class="btn btn-white unmute-btn" data-unmute hidden>🔇 Bấm để bật tiếng</button>
+        <button class="big-play" data-big-play aria-label="Phát" hidden>${icon("play")}</button>
+        <div class="resume-note" hidden></div>
+        <div class="sleep-note" hidden></div>
       </div>`;
 
     const page = $("#player");
@@ -626,9 +689,49 @@
       setSpeed(SPEEDS[(i + 1) % SPEEDS.length]);
     });
     const saved = getProgress()[m.id];
+    const prefs = getPrefs();
+    const unmuteBtn = page.querySelector("[data-unmute]");
+    const bigPlay = page.querySelector("[data-big-play]");
+    const userMuted = video.muted; // người xem tự tắt tiếng từ lần trước → không hiện nút bật tiếng
+
+    // Tự động phát: thử phát có tiếng; trình duyệt chặn thì phát không tiếng + nút "Bật tiếng";
+    // bị chặn hẳn thì hiện nút ▶ lớn.
+    let started = false;
+    const autoplay = async () => {
+      if (started) return;
+      started = true;
+      try { await video.play(); return; } catch (e) { if (e.name !== "NotAllowedError") return; }
+      video.muted = true;
+      try {
+        await video.play();
+        if (!userMuted) unmuteBtn.hidden = false;
+      } catch { bigPlay.hidden = false; }
+    };
+    unmuteBtn.addEventListener("click", () => { video.muted = false; unmuteBtn.hidden = true; });
+    bigPlay.addEventListener("click", () => { bigPlay.hidden = true; video.play().catch(() => {}); });
+    video.addEventListener("playing", () => { bigPlay.hidden = true; });
+    video.addEventListener("volumechange", () => { if (!video.muted) unmuteBtn.hidden = true; });
+
+    // Điện thoại: tự vào toàn màn hình và xoay ngang (khi được trình duyệt cho phép)
+    const goFullscreen = () => {
+      if (!(isTouch && prefs.mobileFullscreen) || document.fullscreenElement || !page.requestFullscreen) return;
+      page.requestFullscreen().then(() => screen.orientation?.lock?.("landscape").catch(() => {})).catch(() => {});
+    };
+    goFullscreen();
+    video.addEventListener("play", goFullscreen, { once: true });
+
     video.addEventListener("loadedmetadata", () => {
-      if (saved && saved.time > 5 && saved.time < video.duration - 5) video.currentTime = saved.time;
+      if (saved && saved.time > 5 && saved.time < video.duration - 5) {
+        video.currentTime = saved.time;
+        const note = page.querySelector(".resume-note");
+        note.innerHTML = `Đang xem tiếp từ <b>${fmtTime(saved.time)}</b> <button class="btn btn-gray btn-sm" data-restart>Xem từ đầu</button>`;
+        note.hidden = false;
+        note.querySelector("[data-restart]").onclick = () => { video.currentTime = 0; note.hidden = true; video.play().catch(() => {}); };
+        setTimeout(() => { note.hidden = true; }, 7000);
+      }
+      autoplay();
     }, { once: true });
+    video.addEventListener("canplay", autoplay, { once: true });
     let last = 0;
     video.addEventListener("timeupdate", () => {
       if (Date.now() - last < 3000) return;
@@ -663,6 +766,7 @@
       markWatched(m.id);
       const next = show ? nextEp : catalog().find((x) => x.id !== m.id && !x.show && !getProgress()[x.id] &&
         x.genres.some((g) => m.genres.includes(g))) || catalog().find((x) => x.id !== m.id && !x.show);
+      if (sleepMode === "end") { showSleepNote(); return; }
       if (!next) return;
       const box = page.querySelector(".up-next");
       let left = show ? 5 : 10;
@@ -670,7 +774,7 @@
         box.innerHTML = `
           <div ${bgAttr(next)}></div>
           <div class="up-next-body">
-            <div class="muted">${show ? "Tập tiếp theo" : "Phim tiếp theo"} sau ${left} giây</div>
+            <div class="muted">${show ? "Tập tiếp theo" : "Phim tiếp theo"}${prefs.autoNext ? ` sau ${left} giây` : ""}</div>
             <b>${esc(next.label || next.title)}</b>
             <div class="btns">
               <a class="btn btn-white btn-sm" href="#/watch/${next.id}">${icon("play")} Phát ngay</a>
@@ -680,6 +784,7 @@
       };
       paint();
       box.hidden = false;
+      if (!prefs.autoNext) return;
       countdown = setInterval(() => {
         left--;
         if (left <= 0) { clearInterval(countdown); location.hash = "#/watch/" + next.id; } else paint();
@@ -688,6 +793,33 @@
         if (e.target.closest("[data-cancel-next]")) { clearInterval(countdown); box.hidden = true; }
       });
     });
+
+    // Hẹn giờ tắt: dừng phim sau N phút hoặc khi hết tập này
+    let sleepMode = "0", sleepTimer, sleepTick;
+    const sleepLabel = page.querySelector("[data-sleep-label]");
+    const sleepMenu = page.querySelector(".sleep-menu");
+    const showSleepNote = () => {
+      video.pause();
+      if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+      const n = page.querySelector(".sleep-note");
+      n.innerHTML = `${icon("moon")} Đã tạm dừng theo hẹn giờ. Chúc ngủ ngon!`;
+      n.hidden = false;
+      sleepMode = "0"; sleepLabel.textContent = "";
+    };
+    page.querySelector("[data-sleep]").addEventListener("click", (e) => { e.stopPropagation(); sleepMenu.hidden = !sleepMenu.hidden; });
+    sleepMenu.querySelectorAll("[data-sleep-set]").forEach((b) => b.addEventListener("click", () => {
+      sleepMenu.hidden = true;
+      clearTimeout(sleepTimer); clearInterval(sleepTick);
+      sleepMode = b.dataset.sleepSet;
+      if (sleepMode === "0") { sleepLabel.textContent = ""; flash("Đã tắt hẹn giờ"); return; }
+      if (sleepMode === "end") { sleepLabel.textContent = " Hết tập"; flash("Dừng khi hết tập này"); return; }
+      const until = Date.now() + Number(sleepMode) * 60_000;
+      const paintLeft = () => { sleepLabel.textContent = " " + Math.ceil((until - Date.now()) / 60_000) + "′"; };
+      paintLeft();
+      sleepTick = setInterval(paintLeft, 15_000);
+      sleepTimer = setTimeout(() => { clearInterval(sleepTick); showSleepNote(); }, until - Date.now());
+      flash(`Tắt sau ${sleepMode} phút`);
+    }));
 
     // Hiện thông báo nhỏ giữa màn hình (tua, âm lượng…)
     const osd = page.querySelector(".osd");
@@ -741,6 +873,9 @@
     });
 
     leaveWatch = () => {
+      clearTimeout(sleepTimer); clearInterval(sleepTick);
+      if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+      try { screen.orientation?.unlock?.(); } catch {}
       window.removeEventListener("keydown", onKey, true);
       clearTimeout(osdTimer);
       clearInterval(countdown);
@@ -809,9 +944,36 @@
       ${P.online() ? `<button data-switch-profile="">Đổi hồ sơ…</button>` : ""}
       <hr />
       ${P.isKids() ? "" : `<a href="#/mine">Phim của tôi</a><a href="#/settings">Cài đặt nguồn lưu</a><hr />`}
+      <a href="#/playback">Cài đặt phát</a>
       <button data-action="logout">Đăng xuất</button>`;
     if (P.isKids()) $("#profile-menu").insertAdjacentHTML("afterbegin", `<div class="menu-note">Đang dùng hồ sơ trẻ em</div>`);
   }
+
+  function renderPlayback() {
+    const p = getPrefs();
+    const row = (key, title, desc) => `
+      <label class="toggle-row">
+        <input type="checkbox" data-pref="${key}" ${p[key] ? "checked" : ""} />
+        <span><b>${title}</b><br /><small class="muted">${desc}</small></span>
+      </label>`;
+    app.innerHTML = `
+      <div class="page">
+        <div class="page-head"><h1>Cài đặt phát</h1></div>
+        <p class="muted" style="margin-top:-8px">Lưu riêng trên thiết bị này.</p>
+        <div class="pref-list">
+          ${row("autoNext", "Tự phát tập / phim tiếp theo", "Hết tập sẽ tự chuyển sang tập sau (5 giây) hoặc phim gợi ý (10 giây).")}
+          ${row("previews", "Tự phát xem trước ở trang chủ", "Ảnh lớn đầu trang tự chạy một đoạn phim không tiếng sau vài giây (chỉ trên máy tính).")}
+          ${row("mobileFullscreen", "Toàn màn hình khi xem trên điện thoại", "Vào xem là tự mở toàn màn hình và xoay ngang.")}
+        </div>
+        <p class="muted" style="margin-top:24px">Phím tắt khi xem: Space phát/dừng · ← → tua 10 giây · ↑ ↓ âm lượng · F toàn màn hình ·
+          M tắt tiếng · N tập tiếp · &lt; &gt; tốc độ.</p>
+      </div>`;
+  }
+  document.addEventListener("change", (e) => {
+    if (!e.target.matches("[data-pref]")) return;
+    store.set("fimll:prefs", { ...getPrefs(), [e.target.dataset.pref]: e.target.checked });
+    toast("Đã lưu");
+  });
 
   // ---------- Điều hướng ----------
   let navDepth = 0;
@@ -838,6 +1000,7 @@
     if (P.needsChoice() && page !== "profiles") { currentPage = "who"; renderWho(); return; }
     if (P.isKids() && ["mine", "settings", "new"].includes(page)) { location.replace("#/"); return; }
     if (page === "login") Cloud.renderLoginPage(app, arg);
+    else if (page === "playback") renderPlayback();
     else if (page === "profiles") renderWho(true);
     else if (page === "title") renderTitle(arg);
     else if (page === "watch") renderWatch(arg);
@@ -962,6 +1125,7 @@
       return;
     }
 
+    if (!t.closest(".cap-wrap")) document.querySelectorAll(".sleep-menu, .cap-menu").forEach((x) => { x.hidden = true; });
     const menu = $("#profile-menu");
     if (t.closest("#avatar")) {
       menu.hidden = !menu.hidden;
