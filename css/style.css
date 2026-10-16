@@ -358,7 +358,7 @@ body.watching .topbar, body.watching .footer { display: none; }
 .storage-head b { display: block; }
 .storage-head small { color: var(--muted); }
 .badge { background: var(--accent); color: #fff; font-size: .7rem; font-weight: 700; padding: 2px 8px; border-radius: 3px; margin-left: auto; }
-.storage-detail { color: var(--muted); font-size: .82rem; word-break: break-all; }
+.storage-detail { color: var(--muted); font-size: .82rem; overflow-wrap: anywhere; }
 .storage-card .btns { margin-top: auto; }
 .providers { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); }
 .provider {
@@ -413,3 +413,12 @@ h2.section { font-size: 1.3rem; margin: 0 0 14px; }
   .modal-card { border-radius: 0; min-height: 100%; }
   .up-next { right: 16px; bottom: 70px; }
 }
+
+.usage-row { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); margin-bottom: 24px; }
+.usage { background: var(--surface-2); border-radius: 6px; padding: 12px 14px; display: grid; gap: 8px; }
+.usage.flat { background: none; padding: 0; }
+.usage.flat .usage-head .storage-logo, .usage.flat .usage-head b { display: none; }
+.usage-head { display: flex; align-items: center; gap: 10px; font-size: .9rem; }
+.usage-head .muted { margin-left: auto; font-size: .85rem; }
+.storage-logo.sm { width: 28px; height: 28px; border-radius: 6px; font-size: .7rem; }
+.usage small { font-size: .78rem; }

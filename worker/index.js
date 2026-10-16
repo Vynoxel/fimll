@@ -105,6 +105,31 @@ async function loadStorage(d, id) {
   return { ...row, config: JSON.parse(row.config) };
 }
 
+// Dung lượng từng nguồn: đã dùng, giới hạn, còn trống, số phim đang tải lên.
+// R2/S3: tính từ thư viện, giới hạn theo limitGb (mặc định không giới hạn).
+// Google Drive: dung lượng thật của tài khoản + các phim đang tải dở.
+async function storageStats(d, env, rows) {
+  const sums = Object.fromEntries((await d.prepare(`SELECT storage,
+      COALESCE(SUM(size), 0) AS bytes,
+      COALESCE(SUM(CASE WHEN status = 'uploading' THEN size ELSE 0 END), 0) AS pending,
+      COALESCE(SUM(CASE WHEN status = 'uploading' THEN 1 ELSE 0 END), 0) AS active
+      FROM videos GROUP BY storage`).all()).results.map((r) => [r.storage, r]));
+  return Promise.all(rows.map(async (s) => {
+    const u = sums[s.id] || { bytes: 0, pending: 0, active: 0 };
+    let used = u.bytes;
+    let limit = Number(s.config.limitGb) > 0 ? Number(s.config.limitGb) * 1e9 : null;
+    if (s.kind === "gdrive") {
+      const q = await providerFor("gdrive", env).quota(s.config).catch(() => null);
+      if (q) {
+        used = q.usage + u.pending;
+        limit = limit ? Math.min(limit, q.limit) : q.limit;
+      }
+    }
+    const free = limit == null ? Infinity : Math.max(0, limit - used);
+    return { used, limit, free, active: u.active };
+  }));
+}
+
 function publicStorage(row, defaultId, provider) {
   const config = {};
   for (const f of provider.fields) {
@@ -167,9 +192,14 @@ async function handleApi(request, env, url) {
 
   // ----- Nguồn lưu -----
   if (path === "/api/storages" && method === "GET") {
-    const rows = (await d.prepare("SELECT * FROM storages ORDER BY created").all()).results;
+    const rows = (await d.prepare("SELECT * FROM storages ORDER BY created").all()).results
+      .map((r) => ({ ...r, config: JSON.parse(r.config) }));
     const def = await getSetting(d, "default_storage");
-    return json(rows.map((r) => publicStorage({ ...r, config: JSON.parse(r.config) }, def, providerFor(r.kind, env))));
+    const stats = await storageStats(d, env, rows);
+    return json(rows.map((r, i) => ({
+      ...publicStorage(r, def, providerFor(r.kind, env)),
+      usage: { used: stats[i].used, limit: stats[i].limit, active: stats[i].active },
+    })));
   }
   if (path === "/api/storages" && method === "POST") {
     const body = await readJson(request);
@@ -244,14 +274,35 @@ async function handleApi(request, env, url) {
   // Tải lên nhiều phần: start → part (tuần tự) → complete
   if (path === "/api/upload/start" && method === "POST") {
     const body = await readJson(request);
-    const storageId = body.storage || (await getSetting(d, "default_storage"));
-    if (!storageId) throw new HttpError(400, "Chưa có nguồn lưu nào. Hãy thêm nguồn lưu trong Cài đặt.");
-    const storage = await loadStorage(d, storageId);
-    const provider = providerFor(storage.kind, env);
     const ext = String(body.ext || "").toLowerCase();
     if (!EXT_RE.test(ext)) throw new HttpError(400, "Đuôi file không hợp lệ");
     const size = Number(body.size);
     if (!(size > 0)) throw new HttpError(400, "Kích thước file không hợp lệ");
+
+    // Dọn các lượt tải bị bỏ dở quá 1 ngày (đóng trình duyệt giữa chừng).
+    const stale = Date.now() - 86_400_000;
+    await d.batch([
+      d.prepare("DELETE FROM videos WHERE status = 'uploading' AND created < ?").bind(stale),
+      d.prepare("DELETE FROM uploads WHERE created < ?").bind(stale),
+    ]);
+
+    // Tự chia phim vào các nguồn: ưu tiên nguồn đang không bận tải phim khác (để các nguồn
+    // chạy song song), sau đó nguồn còn trống nhiều nhất; bỏ qua nguồn không đủ chỗ.
+    let storageId = body.storage;
+    if (!storageId) {
+      const rows = (await d.prepare("SELECT * FROM storages ORDER BY created").all()).results
+        .map((r) => ({ ...r, config: JSON.parse(r.config) }));
+      if (!rows.length) throw new HttpError(400, "Chưa có nguồn lưu nào. Hãy thêm nguồn lưu trong Cài đặt.");
+      const stats = await storageStats(d, env, rows);
+      const fits = rows.map((r, i) => ({ id: r.id, ...stats[i] })).filter((x) => x.free >= size);
+      if (!fits.length) {
+        throw new HttpError(507, `Các nguồn lưu không còn đủ chỗ cho file ${(size / 1e9).toFixed(2)} GB. Hãy xoá bớt phim hoặc thêm nguồn lưu.`);
+      }
+      fits.sort((a, b) => a.active - b.active || (b.free === a.free ? 0 : b.free > a.free ? 1 : -1));
+      storageId = fits[0].id;
+    }
+    const storage = await loadStorage(d, storageId);
+    const provider = providerFor(storage.kind, env);
     const type = String(body.type || "video/" + ext).slice(0, 100);
     const title = String(body.title || "").trim().slice(0, MAX_TITLE) || "Không tên";
     const id = newId(), uploadId = newId(), now = Date.now();
@@ -265,7 +316,7 @@ async function handleApi(request, env, url) {
       d.prepare("INSERT INTO uploads (id, video, state, created) VALUES (?, ?, ?, ?)")
         .bind(uploadId, id, JSON.stringify({ ...state, size, storage: storageId }), now),
     ]);
-    return json({ id, uploadId, chunkSize: CHUNK });
+    return json({ id, uploadId, chunkSize: CHUNK, storage: storageId, storageName: storage.name });
   }
 
   const um = path.match(/^\/api\/upload\/([a-z0-9]{12})\/(part|complete|abort)$/);

@@ -2,6 +2,7 @@
 // Tải lên theo phiên "resumable", phát phim qua files.get?alt=media có hỗ trợ Range.
 
 const tokens = new Map(); // clientId+refreshToken -> { token, exp }
+const quotas = new Map(); // clientId+refreshToken -> { value, exp }
 
 function urls(env) {
   return {
@@ -47,16 +48,31 @@ export function gdrive(env) {
       for (const f of ["clientId", "clientSecret", "refreshToken"]) if (!c[f]) throw new Error(`Thiếu ${f}`);
     },
 
-    async test(c) {
+    async about(c) {
       const t = await accessToken(c, env);
       const res = await ensureOk(await fetch(`${api}/drive/v3/about?fields=user(emailAddress),storageQuota`, {
         headers: { authorization: "Bearer " + t },
       }), "Kết nối Google Drive");
-      const d = await res.json();
+      return res.json();
+    },
+
+    async test(c) {
+      const d = await this.about(c);
       const q = d.storageQuota || {};
       const gb = (b) => (Number(b) / 1e9).toFixed(1);
       return `Đã kết nối ${d.user?.emailAddress || "Google Drive"}` +
         (q.limit ? ` — đã dùng ${gb(q.usage)}/${gb(q.limit)} GB` : "");
+    },
+
+    // Dung lượng thật của tài khoản Drive (dùng chung với Gmail, Google Photos). Lưu tạm 30 giây.
+    async quota(c) {
+      const cacheKey = c.clientId + "|" + c.refreshToken;
+      const hit = quotas.get(cacheKey);
+      if (hit && hit.exp > Date.now()) return hit.value;
+      const q = (await this.about(c)).storageQuota || {};
+      const value = q.limit ? { limit: Number(q.limit), usage: Number(q.usage) } : null;
+      quotas.set(cacheKey, { value, exp: Date.now() + 30_000 });
+      return value;
     },
 
     keyFor(c, id, ext) { return `fimll-${id}.${ext}`; },

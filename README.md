@@ -44,26 +44,34 @@ Có mật khẩu: chỉ người biết mật khẩu mới xem và tải phim đ
 3. Mở Worker vừa tạo → **Settings → Variables and Secrets → Add**: loại *Secret*,
    tên `FIMLL_PASSWORD`, giá trị là mật khẩu bạn muốn.
 4. Mở `https://fimll.<tên-tài-khoản>.workers.dev`, chọn **Phim của tôi**, đăng nhập.
-5. Vào **Cài đặt nguồn lưu** (bấm ảnh đại diện góc phải) và thêm ít nhất một nguồn lưu.
+5. Vào **Cài đặt nguồn lưu** (bấm ảnh đại diện góc phải), thêm Cloudflare R2 và Google Drive.
    Trang có hướng dẫn từng bước và tự kiểm tra kết nối trước khi lưu.
 
-### Nguồn lưu phim được hỗ trợ
-Có thể thêm nhiều nguồn cùng lúc để cộng dồn dung lượng miễn phí, chọn nguồn mặc định,
-và chọn nguồn cho từng lần tải lên.
+### Nguồn lưu phim: Cloudflare R2 + Google Drive chạy song song
+Thêm cả hai nguồn trong **Cài đặt nguồn lưu**. Không cần chọn nguồn khi tải phim: Fimll tự chia phim vào hai nguồn.
+
+- Tải nhiều phim cùng lúc thì hai nguồn **tải song song**, ví dụ phim A lên R2 trong khi phim B lên Drive.
+- Mỗi phim vào nguồn **đang rảnh**; nếu cả hai cùng rảnh thì vào nguồn **còn trống nhiều hơn**.
+- Nguồn không đủ chỗ cho file sẽ bị bỏ qua; hết chỗ cả hai thì Fimll báo trước khi tải.
+- Trang Phim của tôi hiện dung lượng đã dùng của từng nguồn.
 
 | Nguồn | Miễn phí | Ghi chú |
 |---|---|---|
-| Cloudflare R2 | 10 GB | Xem phim không tính phí băng thông. Cần thêm thẻ khi bật R2. |
-| Backblaze B2 | 10 GB | Không cần thẻ. Băng thông miễn phí tới 3 lần dung lượng đang lưu mỗi tháng. |
-| Google Drive | 15 GB | Dùng chung với Gmail. Cần tạo OAuth client một lần (các bước bên dưới). |
-| S3 khác | tuỳ nơi | MinIO, Wasabi, iDrive e2, Storj, AWS S3… |
-| Liên kết trực tiếp | — | Thêm phim bằng đường dẫn tới file .mp4 có sẵn, không tốn dung lượng. |
+| Cloudflare R2 | 10 GB | Mặc định giới hạn 10 GB để không bao giờ mất phí (đổi được trong ô "Giới hạn dung lượng"). Cần thêm thẻ khi bật R2. Xem phim không tính phí băng thông. |
+| Google Drive | 15 GB | Dùng chung với Gmail và Google Photos; Fimll đọc dung lượng trống thật từ Google. |
 
-**TeraBox không được hỗ trợ**: TeraBox không có API công khai để phát video trực tiếp; link tải cần
-đăng nhập, bị giới hạn tốc độ và hết hạn liên tục, nên không thể dùng làm nguồn phát ổn định.
+Ngoài ra vẫn có thể **thêm phim bằng liên kết** trực tiếp tới file .mp4 (không tốn dung lượng).
+TeraBox không được hỗ trợ: không có API công khai để phát video trực tiếp.
 
 Khoá truy cập nguồn lưu được giữ trong D1 trên Worker của bạn và không bao giờ gửi lại trình duyệt.
-Phim luôn đi qua Worker (có kiểm tra đăng nhập), nên bucket có thể để chế độ riêng tư.
+Phim luôn đi qua Worker (có kiểm tra đăng nhập), nên bucket để chế độ riêng tư.
+
+#### Tạo bucket và khoá Cloudflare R2
+1. Dashboard → **R2 Object Storage** → bật R2 → **Create bucket** (ví dụ `fimll-phim`, Location Automatic).
+2. Bucket → **Settings** → chép dòng **S3 API** (`https://<account-id>.r2.cloudflarestorage.com/fimll-phim`).
+3. Trang R2 → **Manage API tokens** → **Create Account API token**: quyền **Object Read & Write**,
+   chỉ bucket `fimll-phim`, TTL Forever → chép **Access Key ID** và **Secret Access Key** (chỉ hiện một lần).
+4. Fimll → Cài đặt nguồn lưu → Cloudflare R2: dán endpoint (để trống ô bucket) và hai khoá → Kiểm tra & thêm.
 
 #### Lấy refresh token Google Drive
 1. [Google Cloud Console](https://console.cloud.google.com) → tạo project → **APIs & Services → Library** → bật **Google Drive API**.
@@ -76,10 +84,12 @@ Phim luôn đi qua Worker (có kiểm tra đăng nhập), nên bucket có thể 
 5. Ô "Input your own scopes" nhập `https://www.googleapis.com/auth/drive.file` → **Authorize APIs** → đăng nhập
    (bỏ qua cảnh báo "Google hasn't verified this app" vì đây là ứng dụng của chính bạn) →
    **Exchange authorization code for tokens** → chép **Refresh token**.
-6. Dán Client ID, Client Secret, Refresh token vào Fimll. Quyền `drive.file` chỉ cho Fimll thấy các file do chính nó tạo.
+6. Dán Client ID, Client Secret, Refresh token vào Fimll, **để trống ID thư mục**.
+   Quyền `drive.file` chỉ cho Fimll thấy các file do chính nó tạo (tên dạng `fimll-xxxx.mp4` ở thư mục gốc);
+   đừng xoá các file này trên Drive nếu không phim trong Fimll sẽ hỏng.
 
 ### Dùng
-- Kéo thả hoặc chọn nhiều video cùng lúc; phim được tải lần lượt, chia phần 50 MB, tự thử lại khi rớt mạng, có thể huỷ.
+- Kéo thả hoặc chọn nhiều video cùng lúc; R2 và Drive tải song song, mỗi phim chia phần 50 MB, tự thử lại khi rớt mạng, có thể huỷ.
 - Ảnh bìa và thời lượng được tạo tự động; đổi tên, thêm phụ đề `.srt`/`.vtt`, xoá phim trong cửa sổ thông tin phim.
 - Định dạng nên dùng: **MP4 (H.264 + AAC)**, phát được trên mọi thiết bị, kể cả iPhone.
   MKV/HEVC có thể không phát trên một số trình duyệt; chuyển đổi bằng HandBrake (preset "Fast 1080p30").

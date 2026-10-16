@@ -12,9 +12,12 @@ window.Cloud = (() => {
     r2: {
       kind: "s3", label: "Cloudflare R2", logo: "R2", color: "#f38020",
       free: "10 GB miễn phí", note: "Xem phim không tính phí băng thông. Cloudflare yêu cầu thêm thẻ khi bật R2.",
-      fields: ["endpoint", "bucket", "accessKeyId", "secretAccessKey"],
-      labels: { endpoint: "S3 API endpoint", accessKeyId: "Access Key ID", secretAccessKey: "Secret Access Key" },
+      fields: ["endpoint", "bucket", "accessKeyId", "secretAccessKey", "limitGb"],
+      labels: { endpoint: "S3 API endpoint", accessKeyId: "Access Key ID", secretAccessKey: "Secret Access Key",
+        limitGb: "Giới hạn dung lượng (GB)" },
       placeholders: { endpoint: "https://<account-id>.r2.cloudflarestorage.com" },
+      defaults: { limitGb: "10" },
+      hints: { limitGb: "Khi R2 đạt mức này, phim mới sẽ tự chuyển sang Google Drive. Giữ 10 để không bao giờ mất phí." },
       steps: [
         "Cloudflare Dashboard → R2 → <b>Create bucket</b> (ví dụ <code>fimll</code>).",
         "R2 → <b>Manage API tokens</b> → Create API token, quyền <b>Object Read &amp; Write</b> → chép Access Key ID và Secret Access Key.",
@@ -56,6 +59,7 @@ window.Cloud = (() => {
     },
   };
   const FIELD_LABELS = { bucket: "Tên bucket" };
+  const ADDABLE = ["r2", "gdrive"]; // chỉ cho thêm R2 và Google Drive
   const SECRET_FIELDS = ["secretAccessKey", "clientSecret", "refreshToken"];
   const presetOf = (s) => (s.kind === "gdrive" ? "gdrive" : PRESETS[s.config.preset] ? s.config.preset : "s3");
 
@@ -144,27 +148,38 @@ window.Cloud = (() => {
     });
   }
 
-  // ---------- Hàng đợi tải lên (từng phim một) ----------
+  // ---------- Hàng đợi tải lên ----------
+  // Máy chủ tự chọn nguồn cho từng phim (ưu tiên nguồn đang rảnh, còn nhiều chỗ trống),
+  // nên có bao nhiêu nguồn thì tải song song bấy nhiêu phim: ví dụ phim A lên R2, phim B lên Drive.
   const queue = [];
-  let running = false;
+  let running = 0;
+  let starting = false;
 
-  function enqueue(files, storageId) {
+  function enqueue(files) {
     for (const file of files) {
       if (!file.size) continue;
-      queue.push({ key: Math.random().toString(36).slice(2), file, storageId, pct: 0, state: "Đang chờ…" });
+      queue.push({ key: Math.random().toString(36).slice(2), file, pct: 0, state: "Đang chờ…" });
     }
     paintUploads();
     pump();
   }
 
   async function pump() {
-    if (running) return;
-    const job = queue.find((j) => !j.error && !j.cancelled);
-    if (!job) return;
-    running = true;
-    await runJob(job);
-    running = false;
-    pump();
+    if (starting) return;
+    const parallel = Math.max(1, storages?.length || 1);
+    while (running < parallel) {
+      const job = queue.find((j) => !j.error && !j.cancelled && !j.begun);
+      if (!job) break;
+      job.begun = true;
+      running++;
+      // Chờ máy chủ chọn xong nguồn cho phim này rồi mới bắt đầu phim tiếp theo,
+      // để phim sau thấy nguồn kia đang bận và được chia sang nguồn khác.
+      starting = true;
+      const started = new Promise((resolve) => { job.onStarted = resolve; });
+      runJob(job).finally(() => { running--; job.onStarted?.(); pump(); });
+      await started;
+      starting = false;
+    }
   }
 
   function putPart(job, url, blob, onProgress) {
@@ -194,9 +209,10 @@ window.Cloud = (() => {
       const ext = ((file.name.match(/\.([a-z0-9]{1,5})$/i) || [])[1] || "mp4").toLowerCase();
       const title = file.name.replace(/\.[^.]+$/, "").replace(/[._]+/g, " ").trim();
       job.start = await post("/api/upload/start", {
-        title, ext, type: file.type || "video/" + ext, size: file.size, duration, storage: job.storageId,
-      });
+        title, ext, type: file.type || "video/" + ext, size: file.size, duration,
+      }).finally(() => { job.onStarted?.(); job.onStarted = null; });
       const { uploadId, chunkSize } = job.start;
+      job.target = job.start.storageName;
       const total = Math.ceil(file.size / chunkSize);
       const t0 = Date.now();
       for (let n = 1; n <= total; n++) {
@@ -211,7 +227,7 @@ window.Cloud = (() => {
               job.pct = (done / file.size) * 100;
               const speed = done / Math.max(1, (Date.now() - t0) / 1000);
               const left = (file.size - done) / Math.max(1, speed);
-              job.state = `${job.pct.toFixed(0)}% · ${(speed / 1e6).toFixed(1)} MB/s · còn ${fmtDur(left) || "vài giây"}`;
+              job.state = `→ ${job.target} · ${job.pct.toFixed(0)}% · ${(speed / 1e6).toFixed(1)} MB/s · còn ${fmtDur(left) || "vài giây"}`;
               paintUploads();
             });
             lastErr = null;
@@ -229,9 +245,9 @@ window.Cloud = (() => {
       await post(`/api/upload/${uploadId}/complete`);
       if (thumb) await api(`/api/videos/${job.start.id}/thumb`, { method: "PUT", body: thumb }).catch(() => {});
       remove();
-      await loadVideos();
+      await Promise.all([loadVideos(), loadStorages()]);
       emit();
-      F().toast(`Đã tải lên “${title}”`);
+      F().toast(`Đã tải “${title}” lên ${job.target}`);
     } catch (e) {
       if (job.start) post(`/api/upload/${job.start.uploadId}/abort`).catch(() => {});
       if (e.cancelled || job.cancelled) return remove();
@@ -306,7 +322,6 @@ window.Cloud = (() => {
       await loadStorages();
       return F().rerender();
     }
-    const def = storages.find((s) => s.isDefault) || storages[0];
     const movies = videos.map(toMovie);
     app.innerHTML = `
       <div class="page" data-page="mine">
@@ -314,12 +329,7 @@ window.Cloud = (() => {
           <h1>Phim của tôi</h1>
           <div class="toolbar">
             ${storages.length ? `
-              <label class="muted">Lưu vào
-                <select class="select" id="upload-target">
-                  ${storages.map((s) => `<option value="${s.id}" ${s.id === def.id ? "selected" : ""}>${esc(s.name)}</option>`).join("")}
-                </select>
-              </label>
-              <label class="btn btn-red btn-sm">${F().icon("upload")} Tải phim lên
+              <label class="btn btn-red btn-sm" id="upload-btn">${F().icon("upload")} Tải phim lên
                 <input type="file" id="file-input" accept="video/*,.mkv,.mov" multiple hidden />
               </label>` : ""}
             <button class="btn btn-gray btn-sm" data-cloud="add-link">${F().icon("link")} Thêm bằng liên kết</button>
@@ -328,13 +338,31 @@ window.Cloud = (() => {
         </div>
         ${storages.length ? "" : `
           <div class="callout">
-            <span>Chưa có nguồn lưu để tải phim lên. Thêm Cloudflare R2, Backblaze B2 hoặc Google Drive — đều có gói miễn phí.</span>
+            <span>Chưa có nguồn lưu để tải phim lên. Thêm Cloudflare R2 và Google Drive — đều có gói miễn phí.</span>
             <a class="btn btn-white btn-sm" href="#/settings">Thêm nguồn lưu</a>
           </div>`}
+        ${storages.length ? `<div class="usage-row">${storages.map(usageHtml).join("")}</div>` : ""}
         <div class="uploads" id="uploads">${uploadsHtml()}</div>
         ${movies.length
           ? `<div class="grid">${movies.map((m) => F().card(m)).join("")}</div>`
           : `<p class="empty">Chưa có phim nào.${storages.length ? " Kéo thả video vào trang này hoặc bấm “Tải phim lên”." : ""}</p>`}
+      </div>`;
+  }
+
+  function usageHtml(s) {
+    const p = PRESETS[presetOf(s)];
+    const u = s.usage || {};
+    const pct = u.limit ? Math.min(100, (u.used / u.limit) * 100) : 0;
+    const gb = (b) => (b / 1e9).toFixed(b >= 1e10 ? 0 : 1);
+    return `
+      <div class="usage" title="${esc(s.name)}">
+        <div class="usage-head">
+          <span class="storage-logo sm" style="background:${p.color}">${p.logo}</span>
+          <b>${esc(s.name)}</b>
+          <span class="muted">${u.limit ? `${gb(u.used)} / ${gb(u.limit)} GB` : u.used ? gb(u.used) + " GB" : ""}</span>
+        </div>
+        ${u.limit ? `<div class="upload-bar"><i style="width:${pct.toFixed(1)}%;background:${pct > 90 ? "#e87c03" : p.color}"></i></div>` : ""}
+        ${u.active ? `<small class="muted">Đang tải lên ${u.active} phim</small>` : ""}
       </div>`;
   }
 
@@ -348,11 +376,10 @@ window.Cloud = (() => {
         <div class="storage-head">
           <span class="storage-logo" style="background:${p.color}">${p.logo}</span>
           <div><b>${esc(s.name)}</b><small>${p.label}</small></div>
-          ${s.isDefault ? `<span class="badge">Mặc định</span>` : ""}
         </div>
-        <div class="storage-detail">${esc(detail)}</div>
+        <div class="storage-detail">${esc(detail)}${s.kind === "gdrive" ? " · dung lượng dùng chung với Gmail" : ""}</div>
+        ${usageHtml(s).replace('class="usage"', 'class="usage flat"')}
         <div class="btns">
-          ${s.isDefault ? "" : `<button class="btn btn-gray btn-sm" data-cloud="default" data-id="${s.id}">Đặt mặc định</button>`}
           <button class="btn btn-gray btn-sm" data-cloud="test" data-id="${s.id}">Kiểm tra</button>
           <button class="btn btn-gray btn-sm" data-cloud="edit" data-id="${s.id}">Sửa</button>
           <button class="btn btn-gray btn-sm" data-cloud="remove-storage" data-id="${s.id}">Xoá</button>
@@ -371,30 +398,26 @@ window.Cloud = (() => {
       <div class="page">
         <div class="page-head"><h1>Nguồn lưu phim</h1></div>
         <p class="muted" style="max-width:760px;margin:-8px 0 24px">
-          Phim bạn tải lên được lưu ở nguồn mặc định (có thể chọn nguồn khác khi tải lên). Có thể dùng nhiều nguồn cùng lúc
-          để cộng dồn dung lượng miễn phí. Khoá truy cập được giữ trên máy chủ của bạn và không bao giờ gửi lại trình duyệt.
+          Phim tải lên được tự động chia vào các nguồn: nguồn nào đang rảnh và còn nhiều chỗ trống sẽ nhận phim.
+          Khi tải nhiều phim, R2 và Google Drive tải song song. Khoá truy cập được giữ trên máy chủ của bạn
+          và không bao giờ gửi lại trình duyệt.
         </p>
         ${storages.length ? `<div class="storages">${storages.map(storageCard).join("")}</div>` : ""}
         <h2 class="section">Thêm nguồn lưu</h2>
         <div class="providers">
-          ${Object.entries(PRESETS).map(([key, p]) => `
+          ${ADDABLE.map((key) => [key, PRESETS[key]]).map(([key, p]) => `
             <button class="provider" data-cloud="add-storage" data-preset="${key}">
               <span class="storage-head"><span class="storage-logo" style="background:${p.color}">${p.logo}</span><b>${p.label}</b></span>
               <span class="free">${p.free}</span>
               <small>${p.note}</small>
             </button>`).join("")}
-          <button class="provider" disabled title="Không hỗ trợ">
-            <span class="storage-head"><span class="storage-logo" style="background:#3b82f6">TB</span><b>TeraBox</b></span>
-            <span class="muted">Không hỗ trợ</span>
-            <small>TeraBox không có API công khai để phát video trực tiếp: link tải cần đăng nhập, bị giới hạn tốc độ và hết hạn liên tục.</small>
-          </button>
         </div>
       </div>`;
   }
 
   function storageForm(presetKey, existing) {
     const p = PRESETS[presetKey];
-    const val = (f) => (existing ? existing.config[f] || "" : "");
+    const val = (f) => (existing ? existing.config[f] || "" : p.defaults?.[f] || "");
     const field = (f) => {
       const secret = SECRET_FIELDS.includes(f);
       return `
@@ -402,7 +425,9 @@ window.Cloud = (() => {
           <input name="${f}" ${secret ? 'type="password" autocomplete="off"' : 'autocomplete="off"'}
             value="${secret ? "" : esc(val(f))}"
             placeholder="${esc(secret && existing ? "Để trống để giữ nguyên" : p.placeholders?.[f] || "")}"
-            ${!existing && !["folderId", "prefix", "region", "bucket"].includes(f) ? "required" : ""} />
+            ${f === "limitGb" ? 'type="number" min="1" step="1"' : ""}
+            ${!existing && !["folderId", "prefix", "region", "bucket", "limitGb"].includes(f) ? "required" : ""} />
+          ${p.hints?.[f] ? `<small>${p.hints[f]}</small>` : ""}
         </label>`;
     };
     F().openModal(`
@@ -596,7 +621,7 @@ window.Cloud = (() => {
 
   document.addEventListener("change", async (e) => {
     if (e.target.id === "file-input") {
-      enqueue([...e.target.files], document.getElementById("upload-target")?.value);
+      enqueue([...e.target.files]);
       e.target.value = "";
     }
     const subId = e.target.dataset?.cloudSub;
@@ -611,7 +636,7 @@ window.Cloud = (() => {
 
   // Kéo thả video vào trang Phim của tôi
   let dragDepth = 0, overlay = null;
-  const canDrop = () => document.querySelector('[data-page="mine"]') && document.getElementById("upload-target");
+  const canDrop = () => document.querySelector('[data-page="mine"]') && document.getElementById("upload-btn");
   document.addEventListener("dragenter", (e) => {
     if (!canDrop() || !e.dataTransfer?.types.includes("Files")) return;
     dragDepth++;
@@ -630,7 +655,7 @@ window.Cloud = (() => {
     e.preventDefault();
     clearOverlay();
     const files = [...e.dataTransfer.files].filter((f) => f.type.startsWith("video/") || /\.(mkv|mp4|mov|webm|m4v)$/i.test(f.name));
-    if (files.length) enqueue(files, document.getElementById("upload-target").value);
+    if (files.length) enqueue(files);
   });
 
   window.addEventListener("beforeunload", (e) => {

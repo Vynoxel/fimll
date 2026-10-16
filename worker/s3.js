@@ -67,7 +67,7 @@ async function ensureOk(res, what) {
 export const s3 = {
   kind: "s3",
   // Trường cấu hình; secret: không bao giờ gửi lại trình duyệt.
-  fields: ["endpoint", "region", "bucket", "accessKeyId", "secretAccessKey", "prefix", "preset"],
+  fields: ["endpoint", "region", "bucket", "accessKeyId", "secretAccessKey", "prefix", "preset", "limitGb"],
   secrets: ["secretAccessKey"],
 
   validate(c) {
