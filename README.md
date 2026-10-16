@@ -14,8 +14,19 @@ hoặc Cloudflare Workers (thêm mục Phim của tôi để tải phim lên).
   bấm Phát sẽ phát tập đang xem dở / tập tiếp theo, hết tập tự chuyển tập sau 5 giây (sửa được tên bộ và số tập)
 - **Phím tắt khi xem**: Space/K phát-dừng, ←/→ (J/L) tua 10 giây, ↑/↓ âm lượng, F toàn màn hình, M tắt tiếng,
   N tập tiếp, < / > đổi tốc độ (0.75x–2x, nhớ tốc độ và âm lượng giữa các lần xem); trên điện thoại chạm 2 lần vào cạnh trái/phải để tua
+- **Hồ sơ người xem** (tối đa 5, màn hình "Ai đang xem?"): mỗi hồ sơ có Danh sách, Xem tiếp, lịch sử và đánh giá riêng,
+  **đồng bộ giữa các thiết bị** (xem dở trên điện thoại, mở máy tính xem tiếp). **Hồ sơ trẻ em** chỉ thấy phim
+  hoạt hình / gia đình, không thấy phim tải lên và trang quản lý.
+- **Đánh giá** 👎 / 👍 / 👍👍 → **% phù hợp** cho từng phim, hàng **Gợi ý cho bạn** và **Vì bạn đã thích…**;
+  phim "không thích" không còn được gợi ý.
+- **Bỏ qua phần mở đầu**: đặt mốc một lần cho cả bộ (nút "Mốc mở đầu" khi đang xem, hoặc trong Sửa bộ phim)
 - **Cài như ứng dụng** (PWA) trên điện thoại, máy tính, TV: trình duyệt → "Thêm vào màn hình chính" / "Cài đặt ứng dụng"
 - Giao diện tối, tương thích điện thoại
+
+## GitHub Pages và bản đầy đủ
+GitHub Pages chỉ phát file tĩnh, không có máy chủ, nên chỉ có phần phim kinh điển. Phim của tôi, hồ sơ, đồng bộ,
+Mới cập nhật cần bản chạy trên Cloudflare Workers (`https://fimll.<tên>.workers.dev`).
+Điền địa chỉ đó vào `fullSiteUrl` trong `js/config.js` để bản GitHub Pages hiện thanh dẫn sang bản đầy đủ.
 
 ## Chạy thử
 ```bash

@@ -188,6 +188,7 @@ window.Cloud = (() => {
       show.year = new Date(first.created).getFullYear();
       show.duration = `${show.episodes.length} tập`;
       show.userDescription = meta?.description || "";
+      show.introEnd = meta?.introEnd || null;
       show.description = meta?.description ||
         `${show.episodes.length} tập · tập mới nhất tải lên ngày ${new Date(show.created).toLocaleDateString("vi-VN")}`;
       if (show.created > RECENT) show.badge = show.episodes.length > 1 ? "Tập mới" : "Mới";
@@ -494,7 +495,7 @@ window.Cloud = (() => {
 
   function seriesForm(show) {
     F().openModal(`
-      <form class="form-pad" id="series-form" data-ids="${show.episodes.map((e) => e.cloudId).join(",")}" data-from="${esc(show.title)}">
+      <form class="form-pad" id="series-form" data-ids="${show.episodes.map((e) => e.cloudId).join(",")}" data-from="${esc(show.title)}" data-intro="${show.introEnd || ""}">
         <h2>Sửa bộ phim</h2>
         <label class="field"><span>Tên bộ phim</span>
           <input name="series" required maxlength="200" value="${esc(show.title)}" /></label>
@@ -502,6 +503,10 @@ window.Cloud = (() => {
           <textarea name="description" rows="3" maxlength="2000" placeholder="Nội dung bộ phim… (không bắt buộc)">${esc(show.userDescription || "")}</textarea></label>
         ${coverField(show.poster, show.customPoster ? "Đang dùng ảnh bìa riêng của bộ." : "Đang dùng ảnh của tập đầu. Chọn ảnh để đặt ảnh bìa riêng cho cả bộ.")}
         ${show.customPoster ? `<label class="check"><input type="checkbox" name="resetCover" /> Bỏ ảnh bìa riêng, dùng ảnh của tập đầu</label>` : ""}
+        <label class="field"><span>Phần mở đầu kết thúc lúc (phút:giây)</span>
+          <input name="introEnd" placeholder="Ví dụ 1:30 — để trống nếu không có" value="${show.introEnd ? fmtClock(show.introEnd) : ""}"
+            pattern="\\d{1,2}(:\\d{1,2})?" />
+          <small>Mỗi tập sẽ có nút “Bỏ qua phần mở đầu”. Cũng có thể đặt khi đang xem: nút “Mốc mở đầu”.</small></label>
         <p class="muted">${show.episodes.length} tập. Muốn đổi tên hoặc số của từng tập, mở bộ phim rồi bấm biểu tượng bút ở tập đó.</p>
         <p class="form-error" id="series-error"></p>
         <div class="btns">
@@ -513,6 +518,13 @@ window.Cloud = (() => {
   }
 
   const bulk = (action, ids, extra = {}) => post("/api/videos/bulk", { action, ids, ...extra });
+  const fmtClock = (t) => `${Math.floor(t / 60)}:${String(Math.round(t % 60)).padStart(2, "0")}`;
+  const parseClock = (v) => {
+    const m = String(v || "").trim().match(/^(\d{1,2})(?::(\d{1,2}))?$/);
+    if (!m) return null;
+    return m[2] === undefined ? Number(m[1]) * 60 : Number(m[1]) * 60 + Number(m[2]);
+  };
+  const setIntro = (name, introEnd) => post("/api/series/intro", { name, introEnd }, "PUT");
 
   // Trang "Mới cập nhật": phim và tập mới tải lên, nhóm theo thời gian.
   async function renderNew(app) {
@@ -908,6 +920,8 @@ window.Cloud = (() => {
         const from = form.dataset.from;
         if (name !== from) await bulk("rename-series", form.dataset.ids.split(","), { series: name, from });
         await post("/api/series", { name, description: form.elements.description.value }, "PUT");
+        const intro = parseClock(form.elements.introEnd.value);
+        if ((intro || null) !== (form.dataset.intro ? Number(form.dataset.intro) : null)) await setIntro(name, intro);
         const file = form.elements.cover.files[0];
         if (file) await uploadSeriesCover(name, file);
         else if (form.elements.resetCover?.checked) {
@@ -1093,6 +1107,8 @@ window.Cloud = (() => {
     episodes: () => (status?.authed ? library().flatMap((m) => (m.show ? m.episodes : [])) : []),
     parseName,
     isReady: () => ready,
+    authed: () => !!status?.authed,
+    async setIntro(name, t) { await setIntro(name, t); await afterChange(t ? `Đã đặt mốc mở đầu ${fmtClock(t)}` : "Đã bỏ mốc mở đầu"); },
     whenReady: () => readyPromise,
     renderMine, renderSettings, renderNew, manageHtml, logout,
     // Chụp khung hình đang xem làm ảnh bìa của phim / tập (và của cả bộ nếu muốn).

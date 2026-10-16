@@ -26,6 +26,11 @@
     edit: '<path d="M3 17.2V21h3.8l11-11-3.8-3.8zM20.7 7a1 1 0 0 0 0-1.4l-2.3-2.3a1 1 0 0 0-1.4 0l-1.8 1.8 3.8 3.8z"/>',
     trash: '<path d="M6 19a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V7H6zM19 4h-3.5l-1-1h-5l-1 1H5v2h14z"/>',
     camera: '<path d="M9 3 7.2 5H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-3.2L15 3zm3 5a5 5 0 1 1 0 10 5 5 0 0 1 0-10zm0 2a3 3 0 1 0 0 6 3 3 0 0 0 0-6z"/>',
+    thumbUp: '<path d="M2 21h4V9H2zm20-11a2 2 0 0 0-2-2h-6.3l.9-4.6v-.3c0-.4-.2-.8-.4-1.1L13.2 1 6.6 7.6C6.2 8 6 8.5 6 9v10a2 2 0 0 0 2 2h9c.8 0 1.5-.5 1.8-1.2l3-7.1c.1-.2.2-.5.2-.7z"/>',
+    thumbDown: '<g transform="rotate(180 12 12)"><path d="M2 21h4V9H2zm20-11a2 2 0 0 0-2-2h-6.3l.9-4.6v-.3c0-.4-.2-.8-.4-1.1L13.2 1 6.6 7.6C6.2 8 6 8.5 6 9v10a2 2 0 0 0 2 2h9c.8 0 1.5-.5 1.8-1.2l3-7.1c.1-.2.2-.5.2-.7z"/></g>',
+    thumbs2: '<g transform="translate(-1 3) scale(.75)"><path d="M2 21h4V9H2zm20-11a2 2 0 0 0-2-2h-6.3l.9-4.6v-.3c0-.4-.2-.8-.4-1.1L13.2 1 6.6 7.6C6.2 8 6 8.5 6 9v10a2 2 0 0 0 2 2h9c.8 0 1.5-.5 1.8-1.2l3-7.1c.1-.2.2-.5.2-.7z"/></g><g transform="translate(7 -1) scale(.75)"><path d="M2 21h4V9H2zm20-11a2 2 0 0 0-2-2h-6.3l.9-4.6v-.3c0-.4-.2-.8-.4-1.1L13.2 1 6.6 7.6C6.2 8 6 8.5 6 9v10a2 2 0 0 0 2 2h9c.8 0 1.5-.5 1.8-1.2l3-7.1c.1-.2.2-.5.2-.7z"/></g>',
+    skip: '<path d="M5 5v14l9-7zm9 7v7h2V5h-2z"/>',
+    user: '<path d="M12 12a5 5 0 1 0 0-10 5 5 0 0 0 0 10zm0 2c-4.4 0-9 2.2-9 5v3h18v-3c0-2.8-4.6-5-9-5z"/>',
     cc: '<path d="M19 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2zm-8 7H9.5v-.5h-2v3h2V13H11v1a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1v-4a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1zm7 0h-1.5v-.5h-2v3h2V13H18v1a1 1 0 0 1-1 1h-3a1 1 0 0 1-1-1v-4a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1z"/>',
   };
   const icon = (n) => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] || ""}</svg>`;
@@ -40,27 +45,42 @@
       try { localStorage.setItem(key, JSON.stringify(value)); } catch {}
     },
   };
-  const getFavs = () => store.get("fimll:favs", []);
+  // Dữ liệu người xem (Danh sách, Xem tiếp, đã xem, đánh giá) lưu theo hồ sơ và đồng bộ giữa các thiết bị.
+  const P = window.Profiles;
+  const getFavs = () => P.get("favs", []);
   const isFav = (id) => getFavs().includes(id);
   const toggleFav = (id) => {
     const favs = getFavs();
     const next = favs.includes(id) ? favs.filter((f) => f !== id) : [id, ...favs];
-    store.set("fimll:favs", next);
+    P.set("favs", next);
     return next.includes(id);
   };
-  const getProgress = () => store.get("fimll:progress", {});
-  const getWatched = () => store.get("fimll:watched", []);
+  // Mục đã xoá được giữ dạng { deleted: true } để thiết bị khác biết mà xoá theo.
+  const rawProgress = () => P.get("progress", {});
+  const getProgress = () => Object.fromEntries(Object.entries(rawProgress()).filter(([, e]) => e && !e.deleted && e.duration));
+  const getWatched = () => P.get("watched", []);
   const markWatched = (id) => {
     const w = getWatched();
-    if (!w.includes(id)) store.set("fimll:watched", [id, ...w].slice(0, 2000));
+    if (!w.includes(id)) P.set("watched", [id, ...w].slice(0, 2000));
   };
   const saveProgress = (id, time, duration) => {
     if (!duration || !Number.isFinite(duration)) return;
     if (time / duration > 0.95) markWatched(id);
-    const all = getProgress();
-    if (time / duration > 0.95 || time < 5) delete all[id];
-    else all[id] = { time, duration, updated: Date.now() };
-    store.set("fimll:progress", all);
+    const all = rawProgress();
+    if (time / duration > 0.95 || time < 5) {
+      if (!all[id] || all[id].deleted) return;
+      all[id] = { deleted: true, updated: Date.now() };
+    } else all[id] = { time, duration, updated: Date.now() };
+    P.set("progress", all);
+  };
+
+  // Đánh giá: 1 = Không thích, 2 = Thích, 3 = Rất thích
+  const getRatings = () => P.get("ratings", {});
+  const ratingOf = (id) => { const e = getRatings()[id]; return e && !e.deleted ? e.v : 0; };
+  const setRating = (id, v) => {
+    const all = getRatings();
+    all[id] = v ? { v, updated: Date.now() } : { deleted: true, updated: Date.now() };
+    P.set("ratings", all);
   };
   // Tập nên phát khi bấm "Phát" một bộ phim: tập đang xem dở gần nhất, nếu không thì tập đầu tiên chưa xem.
   function nextEpisodeOf(show) {
@@ -75,9 +95,9 @@
   const playHref = (m) => "#/watch/" + (m.show ? nextEpisodeOf(m).id : m.id);
 
   const clearProgress = (ids) => {
-    const all = getProgress();
-    ids.forEach((id) => delete all[id]);
-    store.set("fimll:progress", all);
+    const all = rawProgress();
+    ids.forEach((id) => { if (all[id]) all[id] = { deleted: true, updated: Date.now() }; });
+    P.set("progress", all);
   };
 
   const progressPct = (id) => {
@@ -90,20 +110,56 @@
     ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const normalize = (s) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/đ/gi, "d").toLowerCase();
   const hueOf = (s) => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7);
-  const catalog = () => [...Cloud.movies(), ...MOVIES];
-  const byId = (id) => catalog().find((m) => m.id === id) || Cloud.episodes().find((m) => m.id === id);
+  // Hồ sơ trẻ em chỉ thấy phim hoạt hình / gia đình, không thấy phim tải lên.
+  const KIDS_GENRES = ["Hoạt hình", "Gia đình"];
+  const catalog = () => (P.isKids()
+    ? MOVIES.filter((m) => m.genres.some((g) => KIDS_GENRES.includes(g)))
+    : [...Cloud.movies(), ...MOVIES]);
+  const byId = (id) => catalog().find((m) => m.id === id) || (P.isKids() ? null : Cloud.episodes().find((m) => m.id === id));
+
+  // % phù hợp: dựa trên thể loại của các phim hồ sơ này đã đánh giá / đã xem.
+  const NEUTRAL = ["Phim của tôi", "Phim lẻ", "Phim bộ", "Trailer"];
+  function affinity() {
+    const aff = {};
+    const add = (m, w) => m?.genres.forEach((g) => { if (!NEUTRAL.includes(g)) aff[g] = (aff[g] || 0) + w; });
+    for (const [id, e] of Object.entries(getRatings())) {
+      if (!e.deleted) add(byId(id), e.v === 3 ? 2 : e.v === 2 ? 1 : -2);
+    }
+    getWatched().slice(0, 200).forEach((id) => add(byId(id), 0.4));
+    return aff;
+  }
+  function matchOf(m, aff = affinity()) {
+    if (!Object.keys(aff).length || m.mine) return null;
+    const r = ratingOf(m.id);
+    if (r === 1) return 0;
+    const gs = m.genres.filter((g) => !NEUTRAL.includes(g));
+    const score = gs.reduce((n, g) => n + (aff[g] || 0), 0) / Math.max(1, Math.sqrt(gs.length));
+    return Math.round(Math.max(55, Math.min(99, 74 + score * 7 + ((m.rating || 7) - 7) * 4 + (r ? 6 : 0))));
+  }
 
   const bgAttr = (m, cls = "thumb") => m.poster
     ? `class="${cls}" style="background-image:url('${esc(m.poster)}')"`
     : `class="${cls} noimg" data-hue style="--hue:${hueOf(m.title)}"`;
 
-  const metaInline = (m) => `
-    ${m.rating ? `<span class="score">★ ${m.rating.toFixed(1)}</span>` : ""}
+  const metaInline = (m) => {
+    const match = matchOf(m);
+    return `
+    ${match === 0 ? `<span class="muted">Không hợp với bạn</span>`
+      : match ? `<span class="score">${match}% phù hợp</span>`
+      : m.rating ? `<span class="score">★ ${m.rating.toFixed(1)}</span>` : ""}
     ${m.year ? `<span>${m.year}</span>` : ""}
     ${m.duration ? `<span>${esc(m.duration)}</span>` : ""}
     <span class="tag">${m.mine ? "Của tôi" : m.classic ? "Kinh điển" : "HD"}</span>`;
+  };
   const genresHtml = (m) => `<div class="genres">${m.genres.map((g) => `<span>${esc(g)}</span>`).join("")}</div>`;
 
+  const RATES = [[1, "thumbDown", "Không thích"], [2, "thumbUp", "Thích"], [3, "thumbs2", "Rất thích!"]];
+  const rateGroup = (m) => {
+    const cur = ratingOf(m.id);
+    return `<div class="rate-group" role="group" aria-label="Đánh giá">${RATES.map(([v, ic, label]) =>
+      `<button class="circle-btn${cur === v ? " on" : ""}" data-rate="${m.id}" data-v="${v}" title="${label}" aria-label="${label}"
+        aria-pressed="${cur === v}">${icon(ic)}</button>`).join("")}</div>`;
+  };
   const favBtn = (m) => {
     const on = isFav(m.id);
     return `<button class="circle-btn" data-fav="${m.id}" aria-label="${on ? "Bỏ khỏi danh sách" : "Thêm vào Danh sách của tôi"}"
@@ -166,7 +222,9 @@
   let heroId = null;
   function renderHome() {
     const all = catalog();
-    const featured = all.filter((m) => (m.featured || m.mine) && m.poster);
+    const aff = affinity();
+    const disliked = (m) => ratingOf(m.id) === 1;
+    const featured = all.filter((m) => (m.featured || m.mine) && m.poster && !disliked(m));
     if (!heroId || !byId(heroId)) heroId = featured[Math.floor(Math.random() * featured.length)]?.id;
     const hero = byId(heroId);
 
@@ -176,7 +234,16 @@
       .map(([id]) => byId(id)).filter(Boolean);
     const favs = getFavs().map(byId).filter(Boolean);
     const public_ = all.filter((m) => !m.mine);
-    const top = [...public_].sort((a, b) => b.rating - a.rating).slice(0, 10);
+    const top = [...public_].filter((m) => !disliked(m)).sort((a, b) => b.rating - a.rating).slice(0, 10);
+    const watched = getWatched();
+    const fresh = (m) => !disliked(m) && !watched.includes(m.id) && !getProgress()[m.id] && !ratingOf(m.id);
+    const forYou = Object.keys(aff).length
+      ? public_.filter(fresh).map((m) => [m, matchOf(m, aff)]).sort((a, b) => b[1] - a[1]).slice(0, 12).map(([m]) => m)
+      : [];
+    const liked = Object.entries(getRatings()).filter(([, e]) => !e.deleted && e.v >= 2)
+      .sort((a, b) => b[1].updated - a[1].updated).map(([id]) => byId(id)).find(Boolean);
+    const because = liked ? public_.filter((m) => m.id !== liked.id && fresh(m) &&
+      m.genres.some((g) => !NEUTRAL.includes(g) && liked.genres.includes(g))).slice(0, 12) : [];
     const genre = (g) => all.filter((m) => m.genres.includes(g));
     const genreRows = ["Hoạt hình", "Hài hước", "Kinh dị", "Khoa học viễn tưởng", "Phim noir", "Phim câm", "Thiên nhiên", "Ngắn"]
       .map((g) => [g, genre(g)]).filter(([, list]) => list.length >= 3);
@@ -197,8 +264,10 @@
         </section>` : `<div style="height:calc(var(--header-h) + 20px)"></div>`}
       <div class="rows">
         ${row("Xem tiếp", continueList)}
-        ${row("Mới cập nhật", Cloud.movies().slice(0, 20))}
+        ${P.isKids() ? "" : row("Mới cập nhật", Cloud.movies().slice(0, 20))}
         ${row("Top 10 phim trên Net & Chill hôm nay", top, { top10: true })}
+        ${row("Gợi ý cho bạn", forYou)}
+        ${liked ? row(`Vì bạn đã thích ${liked.title}`, because) : ""}
         ${row("Danh sách của tôi", favs)}
         ${row("Phim kinh điển miễn phí", all.filter((m) => m.classic))}
         ${genreRows.map(([g, list]) => row(g, list)).join("")}
@@ -264,6 +333,8 @@
         <div class="btns">
           <a class="circle-btn white" href="${playHref(m)}" aria-label="Phát">${icon("play")}</a>
           ${favBtn(m)}
+          <button class="circle-btn${ratingOf(m.id) >= 2 ? " on" : ""}" data-rate="${m.id}" data-v="2" data-toggle
+            title="Thích" aria-label="Thích">${icon("thumbUp")}</button>
           <button class="circle-btn push" data-info="${m.id}" aria-label="Thông tin khác" title="Thông tin khác">${icon("down")}</button>
         </div>
         <div class="preview-title">${esc(m.title)}</div>
@@ -364,6 +435,7 @@
             <a class="btn btn-white" href="${playHref(m)}">${icon("play")} ${
               next ? (getProgress()[next.id] ? "Xem tiếp" : "Phát") + ` tập ${next.episode ?? ""}` : "Phát"}</a>
             ${favBtn(m)}
+            ${rateGroup(m)}
             ${(m.show ? m.episodes : [m]).some((x) => getProgress()[x.id])
               ? `<button class="btn btn-gray btn-sm" data-clear-progress="${m.id}" title="Xoá khỏi hàng Xem tiếp">${icon("close")} Xoá khỏi Xem tiếp</button>` : ""}
           </div>
@@ -424,11 +496,13 @@
                     <button data-capture-target="series">Ảnh bìa cho cả bộ “${esc(show.title)}”</button>
                   </div>` : ""}
               </div>` : ""}
+            ${show && !P.isKids() ? `<button class="btn btn-gray btn-sm" data-mark-intro title="Đánh dấu: phần mở đầu kết thúc ở thời điểm đang xem">${icon("skip")} Mốc mở đầu</button>` : ""}
             <button class="btn btn-gray btn-sm" data-speed title="Tốc độ phát (phím < >)">1x</button>
             ${nextEp ? `<a class="btn btn-gray btn-sm" href="#/watch/${nextEp.id}">Tập tiếp ${icon("right")}</a>` : ""}
           </div>
         </div>
         <div class="osd" hidden></div>
+        ${show?.introEnd ? `<button class="btn btn-white skip-intro" data-skip-intro hidden>${icon("skip")} Bỏ qua phần mở đầu</button>` : ""}
         <div class="player-msg" hidden></div>
         <div class="up-next" hidden></div>
       </div>`;
@@ -474,6 +548,20 @@
       page.querySelector(".cap-menu").hidden = true;
       capture(b.dataset.captureTarget === "series");
     }));
+    // Nút "Bỏ qua phần mở đầu" hiện từ giây 1 tới trước mốc mở đầu của bộ phim
+    const skipBtn = page.querySelector("[data-skip-intro]");
+    if (skipBtn) {
+      video.addEventListener("timeupdate", () => {
+        skipBtn.hidden = !(video.currentTime > 1 && video.currentTime < show.introEnd - 1);
+      });
+      skipBtn.addEventListener("click", () => { video.currentTime = show.introEnd; skipBtn.hidden = true; flash("⏭ Đã bỏ qua"); });
+    }
+    page.querySelector("[data-mark-intro]")?.addEventListener("click", async () => {
+      const t = Math.round(video.currentTime);
+      const label = `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`;
+      if (!confirm(`Đặt mốc: phần mở đầu của “${show.title}” kết thúc lúc ${label}?\nMọi tập sẽ có nút “Bỏ qua phần mở đầu”.`)) return;
+      try { await Cloud.setIntro(show.title, t); } catch (err) { toast(err.message, { error: true }); }
+    });
     speedBtn.addEventListener("click", () => {
       const i = SPEEDS.indexOf(video.playbackRate);
       setSpeed(SPEEDS[(i + 1) % SPEEDS.length]);
@@ -604,6 +692,68 @@
     };
   }
 
+  // ---------- Hồ sơ ----------
+  function renderWho(manage = false) {
+    const list = P.list();
+    app.innerHTML = `
+      <div class="who${manage ? " manage" : ""}">
+        <h1>${manage ? "Quản lý hồ sơ" : "Ai đang xem?"}</h1>
+        <div class="who-list">
+          ${list.map((p) => `
+            <button class="who-item" data-profile="${p.id}" aria-label="${manage ? "Sửa" : "Chọn"} hồ sơ ${esc(p.name)}">
+              <span class="who-avatar" style="background:${p.color}">${esc(p.name[0].toUpperCase())}
+                ${manage ? `<span class="who-edit">${icon("edit")}</span>` : ""}</span>
+              <span class="who-name">${esc(p.name)}</span>
+              ${p.kids ? `<span class="kids-pill">Trẻ em</span>` : ""}
+            </button>`).join("")}
+          ${list.length < 5 ? `
+            <button class="who-item" data-profile-new aria-label="Thêm hồ sơ">
+              <span class="who-avatar add">${icon("plus")}</span><span class="who-name">Thêm hồ sơ</span>
+            </button>` : ""}
+        </div>
+        <button class="btn who-manage" data-who-manage="${manage ? "" : "1"}">${manage ? "Xong" : "Quản lý hồ sơ"}</button>
+      </div>`;
+  }
+
+  function profileForm(p) {
+    const colors = P.COLORS;
+    const cur = p?.color || colors[P.list().length % colors.length];
+    openModal(`
+      <form class="form-pad" id="profile-form" ${p ? `data-id="${p.id}"` : ""}>
+        <h2>${p ? "Sửa hồ sơ" : "Thêm hồ sơ"}</h2>
+        <label class="field"><span>Tên</span><input name="name" required maxlength="30" value="${esc(p?.name || "")}" placeholder="Ví dụ: Bố, Mẹ, Bé Na" /></label>
+        <div class="field"><span>Màu</span>
+          <div class="swatches">${colors.map((c) => `
+            <label class="swatch" style="--c:${c}"><input type="radio" name="color" value="${c}" ${c === cur ? "checked" : ""} /><i></i></label>`).join("")}
+          </div></div>
+        <label class="check"><input type="checkbox" name="kids" ${p?.kids ? "checked" : ""} /> Hồ sơ trẻ em — chỉ hiện phim hoạt hình và phim gia đình</label>
+        <p class="form-error" id="profile-error"></p>
+        <div class="btns">
+          <button class="btn btn-red btn-sm" type="submit">Lưu</button>
+          ${p && P.list().length > 1 ? `<button class="btn btn-gray btn-sm" type="button" data-profile-delete="${p.id}">Xoá hồ sơ</button>` : ""}
+          <button class="btn btn-gray btn-sm" type="button" data-close>Huỷ</button>
+        </div>
+      </form>`, { narrow: true });
+  }
+
+  // Ảnh đại diện + menu trên thanh đầu trang theo hồ sơ đang dùng
+  function paintProfileChrome() {
+    const a = P.active();
+    const avatar = $("#avatar");
+    avatar.textContent = a ? a.name[0].toUpperCase() : "F";
+    avatar.style.background = a ? a.color : "";
+    document.body.classList.toggle("kids", P.isKids());
+    const others = P.list().filter((p) => p.id !== a?.id);
+    $("#profile-menu").innerHTML = `
+      ${others.map((p) => `<button data-switch-profile="${p.id}"><span class="mini-avatar" style="background:${p.color}">${esc(p.name[0].toUpperCase())}</span>${esc(p.name)}</button>`).join("")}
+      ${P.online() ? `<a href="#/profiles">Quản lý hồ sơ</a>` : ""}
+      ${P.online() ? `<button data-switch-profile="">Đổi hồ sơ…</button>` : ""}
+      <hr />
+      ${P.isKids() ? "" : `<a href="#/mine">Phim của tôi</a><a href="#/settings">Cài đặt nguồn lưu</a><hr />`}
+      <button data-action="logout">Đăng xuất</button>`;
+    if (P.isKids()) $("#profile-menu").insertAdjacentHTML("afterbegin", `<div class="menu-note">Đang dùng hồ sơ trẻ em</div>`);
+  }
+
   // ---------- Điều hướng ----------
   let navDepth = 0;
   let currentPage = "";
@@ -625,7 +775,11 @@
       searchInput.value = "";
       searchBox.classList.remove("open");
     }
-    if (page === "watch") renderWatch(arg);
+    document.body.classList.toggle("choosing", (P.needsChoice() && page !== "profiles") || page === "profiles");
+    if (P.needsChoice() && page !== "profiles") { currentPage = "who"; renderWho(); return; }
+    if (P.isKids() && ["mine", "settings", "new"].includes(page)) { location.replace("#/"); return; }
+    if (page === "profiles") renderWho(true);
+    else if (page === "watch") renderWatch(arg);
     else if (page === "classics") renderClassics();
     else if (page === "list") renderList();
     else if (page === "search") {
@@ -675,6 +829,20 @@
 
     const info = t.closest("[data-info], [data-card-open]");
     if (info) { openInfo(info.dataset.info || info.dataset.cardOpen); return; }
+    const rate = t.closest("[data-rate]");
+    if (rate) {
+      const id = rate.dataset.rate, v = Number(rate.dataset.v);
+      const next = ratingOf(id) === v || (rate.hasAttribute("data-toggle") && ratingOf(id) >= 2) ? 0 : v;
+      setRating(id, next);
+      document.querySelectorAll(`[data-rate="${CSS.escape(id)}"]`).forEach((b) => {
+        const on = rate.hasAttribute("data-toggle") || b.hasAttribute("data-toggle") ? next >= 2 && (b.hasAttribute("data-toggle") || Number(b.dataset.v) === next) : Number(b.dataset.v) === next;
+        b.classList.toggle("on", on);
+        b.setAttribute("aria-pressed", String(on));
+      });
+      toast(next === 1 ? "Đã ghi nhận: không thích. Phim này sẽ ít được gợi ý hơn."
+        : next ? "Cảm ơn! Gợi ý sẽ hợp với bạn hơn." : "Đã bỏ đánh giá");
+      return;
+    }
     const clr = t.closest("[data-clear-progress]");
     if (clr) {
       const m = byId(clr.dataset.clearProgress);
@@ -705,6 +873,29 @@
       return;
     }
     if (t.closest('[data-action="logout"]')) { Cloud.logout(); return; }
+    const pick = t.closest("[data-profile]");
+    if (pick) {
+      const p = P.list().find((x) => x.id === pick.dataset.profile);
+      if (t.closest(".who.manage")) profileForm(p);
+      else P.choose(p.id).then(() => { location.hash === "#/" ? route() : (location.hash = "#/"); });
+      return;
+    }
+    if (t.closest("[data-profile-new]")) { profileForm(null); return; }
+    const mg = t.closest("[data-who-manage]");
+    if (mg) { mg.dataset.whoManage ? (location.hash = "#/profiles") : (P.needsChoice() ? renderWho() : (location.hash = "#/")); return; }
+    const sw = t.closest("[data-switch-profile]");
+    if (sw) {
+      $("#profile-menu").hidden = true;
+      if (sw.dataset.switchProfile) P.choose(sw.dataset.switchProfile).then(() => { location.hash = "#/"; route(); });
+      else { P.switchAway(); location.hash = "#/"; route(); }
+      return;
+    }
+    const del = t.closest("[data-profile-delete]");
+    if (del) {
+      if (!confirm("Xoá hồ sơ này cùng Danh sách, lịch sử xem và đánh giá của nó?")) return;
+      P.remove(del.dataset.profileDelete).then(() => { closeModal(); rerender(); }).catch((err) => toast(err.message, { error: true }));
+      return;
+    }
 
     const menu = $("#profile-menu");
     if (t.closest("#avatar")) {
@@ -752,8 +943,45 @@
 
   window.addEventListener("resize", updateSliders);
 
+  document.addEventListener("submit", async (e) => {
+    if (e.target.id !== "profile-form") return;
+    e.preventDefault();
+    const f = e.target;
+    const fields = { name: f.elements.name.value.trim(), color: f.elements.color.value, kids: f.elements.kids.checked };
+    try {
+      if (f.dataset.id) await P.update(f.dataset.id, fields);
+      else await P.create(fields);
+      closeModal();
+      rerender();
+    } catch (err) { document.getElementById("profile-error").textContent = err.message; }
+  });
+
+  // Đăng nhập / đăng xuất → tải hồ sơ; đổi hồ sơ → vẽ lại trang
+  let lastAuthed = null;
+  document.addEventListener("cloud:change", () => {
+    if (Cloud.authed() !== lastAuthed) { lastAuthed = Cloud.authed(); P.load(lastAuthed); }
+  });
+  document.addEventListener("profiles:change", () => {
+    paintProfileChrome();
+    if (currentPage !== "watch" && modal.hidden) rerender();
+  });
+
   window.Fimll = { esc, icon, toast, card, openModal, closeModal, openInfo, rerender, byId };
   route();
+
+  // Bản tĩnh (GitHub Pages) không có máy chủ → mời mở bản đầy đủ trên Cloudflare nếu đã cấu hình địa chỉ.
+  Cloud.whenReady().then(() => {
+    const full = (window.NETCHILL_CONFIG || {}).fullSiteUrl;
+    if (Cloud.isReady() && !Cloud.authed() && !document.querySelector('[data-nav="mine"]:not([hidden])') && full &&
+        !location.href.startsWith(full)) {
+      const bar = document.createElement("div");
+      bar.className = "full-site-bar";
+      bar.innerHTML = `Đây là bản xem phim kinh điển. Phim của bạn, hồ sơ và Mới cập nhật có ở
+        <a href="${esc(full)}">bản đầy đủ ↗</a><button aria-label="Đóng">${icon("close")}</button>`;
+      bar.querySelector("button").onclick = () => bar.remove();
+      document.body.append(bar);
+    }
+  });
 
   if ("serviceWorker" in navigator && /^https?:$/.test(location.protocol)) {
     addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(() => {}));

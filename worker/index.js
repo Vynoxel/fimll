@@ -94,12 +94,19 @@ async function db(env) {
       env.DB.prepare(`CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT)`),
       env.DB.prepare(`CREATE TABLE IF NOT EXISTS series (
         name TEXT PRIMARY KEY, description TEXT, poster BLOB, updated INTEGER NOT NULL)`),
+      env.DB.prepare(`CREATE TABLE IF NOT EXISTS profiles (
+        id TEXT PRIMARY KEY, name TEXT NOT NULL, color TEXT NOT NULL, kids INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL)`),
+      env.DB.prepare(`CREATE TABLE IF NOT EXISTS profile_state (
+        profile TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, updated INTEGER NOT NULL,
+        PRIMARY KEY (profile, key))`),
     ]);
     // Nâng cấp cơ sở dữ liệu cũ: thêm cột phim bộ / số tập nếu chưa có.
     const cols = (await env.DB.prepare("PRAGMA table_info(videos)").all()).results.map((c) => c.name);
     if (!cols.includes("series")) await env.DB.prepare("ALTER TABLE videos ADD COLUMN series TEXT").run();
     if (!cols.includes("episode")) await env.DB.prepare("ALTER TABLE videos ADD COLUMN episode INTEGER").run();
     if (!cols.includes("description")) await env.DB.prepare("ALTER TABLE videos ADD COLUMN description TEXT").run();
+    const scols = (await env.DB.prepare("PRAGMA table_info(series)").all()).results.map((c) => c.name);
+    if (!scols.includes("intro_end")) await env.DB.prepare("ALTER TABLE series ADD COLUMN intro_end REAL").run();
 
     // Bucket R2 gắn thẳng vào Worker: tự thêm làm nguồn lưu (một lần) và nhập phim của bản cũ.
     if (env.MEDIA) {
@@ -191,6 +198,43 @@ const imageType = (buf) => {
   const b = new Uint8Array(buf.slice(0, 4));
   return b[0] === 0x89 ? "image/png" : b[0] === 0x52 ? "image/webp" : "image/jpeg";
 };
+
+// ---------- Hồ sơ ----------
+const MAX_PROFILES = 5;
+const COLORS = ["#e50914", "#2f80ed", "#27ae60", "#f2994a", "#9b51e0", "#eb5757", "#00b8d9", "#f2c94c"];
+const STATE_KEYS = ["progress", "favs", "watched", "ratings"];
+function profileFields(body) {
+  const name = String(body.name || "").trim().slice(0, 30);
+  if (!name) throw new HttpError(400, "Hãy nhập tên hồ sơ");
+  const color = COLORS.includes(body.color) ? body.color : COLORS[0];
+  return { name, color, kids: body.kids ? 1 : 0 };
+}
+
+// Gộp dữ liệu hồ sơ từ nhiều thiết bị:
+// - progress, ratings: từng mục, mục nào cập nhật sau thì thắng (kể cả mục đã xoá có deleted: true)
+// - watched: hợp của hai danh sách
+// - favs: cả danh sách, bản nào cập nhật sau thì thắng
+function mergeState(key, oldVal, newVal, oldUpdated, newUpdated) {
+  if (key === "progress" || key === "ratings") {
+    const a = oldVal && typeof oldVal === "object" ? oldVal : {};
+    const b = newVal && typeof newVal === "object" ? newVal : {};
+    const out = { ...a };
+    for (const [id, e] of Object.entries(b)) {
+      if (!e || typeof e !== "object") continue;
+      if (!out[id] || (Number(e.updated) || 0) >= (Number(out[id].updated) || 0)) out[id] = e;
+    }
+    // Bỏ các mục đã xoá quá 90 ngày
+    const cutoff = Date.now() - 90 * 86_400_000;
+    for (const [id, e] of Object.entries(out)) if (e.deleted && (e.updated || 0) < cutoff) delete out[id];
+    return out;
+  }
+  if (key === "watched") {
+    const list = [...(Array.isArray(newVal) ? newVal : []), ...(Array.isArray(oldVal) ? oldVal : [])];
+    return [...new Set(list.map(String))].slice(0, 5000);
+  }
+  const fresh = newUpdated >= oldUpdated ? newVal : oldVal;
+  return Array.isArray(fresh) ? fresh.map(String).slice(0, 2000) : [];
+}
 
 // Tên bộ phim (tối đa 200 ký tự) và số tập (1–9999); rỗng nghĩa là phim lẻ.
 function seriesFields(body) {
@@ -296,6 +340,59 @@ async function handleApi(request, env, url) {
         await setSetting(d, "default_storage", next?.id || "");
       }
       return json({ ok: true });
+    }
+  }
+
+  // ----- Hồ sơ người xem -----
+  if (path === "/api/profiles" && method === "GET") {
+    return json((await d.prepare("SELECT id, name, color, kids FROM profiles ORDER BY created").all()).results
+      .map((p) => ({ ...p, kids: !!p.kids })));
+  }
+  if (path === "/api/profiles" && method === "POST") {
+    const body = await readJson(request);
+    const count = (await d.prepare("SELECT COUNT(*) AS n FROM profiles").first()).n;
+    if (count >= MAX_PROFILES) throw new HttpError(400, `Tối đa ${MAX_PROFILES} hồ sơ`);
+    const p = profileFields(body);
+    const id = newId();
+    await d.prepare("INSERT INTO profiles (id, name, color, kids, created) VALUES (?, ?, ?, ?, ?)")
+      .bind(id, p.name, p.color, p.kids, Date.now()).run();
+    return json({ id, ...p, kids: !!p.kids });
+  }
+  const pm = path.match(/^\/api\/profiles\/([a-z0-9]{12})(\/state)?$/);
+  if (pm) {
+    const [, pid, state] = pm;
+    const prof = await d.prepare("SELECT id FROM profiles WHERE id = ?").bind(pid).first();
+    if (!prof) throw new HttpError(404, "Không tìm thấy hồ sơ");
+    if (!state && method === "PATCH") {
+      const p = profileFields(await readJson(request));
+      await d.prepare("UPDATE profiles SET name = ?, color = ?, kids = ? WHERE id = ?").bind(p.name, p.color, p.kids, pid).run();
+      return json({ ok: true });
+    }
+    if (!state && method === "DELETE") {
+      await d.batch([
+        d.prepare("DELETE FROM profiles WHERE id = ?").bind(pid),
+        d.prepare("DELETE FROM profile_state WHERE profile = ?").bind(pid),
+      ]);
+      return json({ ok: true });
+    }
+    if (state && method === "GET") {
+      const rows = (await d.prepare("SELECT key, value, updated FROM profile_state WHERE profile = ?").bind(pid).all()).results;
+      return json(Object.fromEntries(rows.map((r) => [r.key, { value: JSON.parse(r.value), updated: r.updated }])));
+    }
+    if (state && method === "PUT") {
+      const body = await readJson(request);
+      const key = String(body.key || "");
+      if (!STATE_KEYS.includes(key)) throw new HttpError(400, "Khoá dữ liệu không hợp lệ");
+      const updated = Math.min(Date.now(), Number(body.updated) || Date.now());
+      const old = await d.prepare("SELECT value, updated FROM profile_state WHERE profile = ? AND key = ?").bind(pid, key).first();
+      const merged = mergeState(key, old ? JSON.parse(old.value) : null, body.value, old?.updated || 0, updated);
+      const text = JSON.stringify(merged);
+      if (text.length > 400_000) throw new HttpError(413, "Dữ liệu hồ sơ quá lớn");
+      const stamp = Math.max(updated, old?.updated || 0);
+      await d.prepare(`INSERT INTO profile_state (profile, key, value, updated) VALUES (?, ?, ?, ?)
+          ON CONFLICT(profile, key) DO UPDATE SET value = excluded.value, updated = excluded.updated`)
+        .bind(pid, key, text, stamp).run();
+      return json({ value: merged, updated: stamp });
     }
   }
 
@@ -458,9 +555,9 @@ async function handleApi(request, env, url) {
 
   // Thông tin bộ phim: mô tả và ảnh bìa riêng cho cả bộ.
   if (path === "/api/series" && method === "GET") {
-    const rows = (await d.prepare("SELECT name, description, updated, poster IS NOT NULL AS has_poster FROM series").all()).results;
+    const rows = (await d.prepare("SELECT name, description, updated, intro_end, poster IS NOT NULL AS has_poster FROM series").all()).results;
     return json(rows.map((r) => ({
-      name: r.name, description: r.description || "",
+      name: r.name, description: r.description || "", introEnd: r.intro_end || null,
       poster: r.has_poster ? `/media/series-poster?name=${encodeURIComponent(r.name)}&v=${r.updated}` : null,
     })));
   }
@@ -474,6 +571,19 @@ async function handleApi(request, env, url) {
       .bind(name, description, Date.now()).run();
     return json({ ok: true });
   }
+  // Mốc kết thúc phần mở đầu của cả bộ (giây); null để bỏ.
+  if (path === "/api/series/intro" && method === "PUT") {
+    const body = await readJson(request);
+    const name = String(body.name || "").trim().slice(0, MAX_TITLE);
+    if (!name) throw new HttpError(400, "Thiếu tên bộ phim");
+    const t = Number(body.introEnd);
+    const introEnd = Number.isFinite(t) && t > 0 && t < 3600 ? Math.round(t * 10) / 10 : null;
+    await d.prepare(`INSERT INTO series (name, intro_end, updated) VALUES (?, ?, ?)
+        ON CONFLICT(name) DO UPDATE SET intro_end = excluded.intro_end, updated = excluded.updated`)
+      .bind(name, introEnd, Date.now()).run();
+    return json({ ok: true, introEnd });
+  }
+
   if (path === "/api/series/poster" && (method === "PUT" || method === "DELETE")) {
     const name = String(url.searchParams.get("name") || "").trim().slice(0, MAX_TITLE);
     if (!name) throw new HttpError(400, "Thiếu tên bộ phim");

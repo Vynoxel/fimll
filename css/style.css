@@ -521,3 +521,50 @@ h2.section { font-size: 1.3rem; margin: 0 0 14px; }
   .player-tools [data-capture] svg.i { font-size: 1.2rem; }
   .player-title { font-size: .9rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }
+
+/* ---------- Hồ sơ người xem ---------- */
+.who { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 28px; padding: 90px 16px 60px; text-align: center; }
+.who h1 { font-size: clamp(2rem, 5vw, 3.4rem); font-weight: 500; margin: 0; }
+.who-list { display: flex; flex-wrap: wrap; justify-content: center; gap: clamp(14px, 2.4vw, 28px); }
+.who-item { background: none; border: 0; display: flex; flex-direction: column; align-items: center; gap: 10px; color: var(--muted); width: clamp(84px, 11vw, 150px); }
+.who-avatar {
+  position: relative; width: 100%; aspect-ratio: 1; border-radius: 6px; display: grid; place-items: center;
+  font-size: clamp(2.2rem, 5vw, 4rem); font-weight: 800; color: #fff; border: 3px solid transparent; transition: border-color .15s;
+}
+.who-avatar.add { background: transparent; color: var(--muted); font-size: clamp(2rem, 4vw, 3.4rem); }
+.who-item:hover .who-avatar, .who-item:focus-visible .who-avatar { border-color: #fff; }
+.who-item:hover .who-name { color: #fff; }
+.who-name { font-size: clamp(.9rem, 1.4vw, 1.2rem); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.who.manage .who-avatar { opacity: .75; }
+.who-edit { position: absolute; inset: 0; display: grid; place-items: center; background: rgba(0,0,0,.45); font-size: 1.8rem; border-radius: 4px; }
+.who-manage { background: transparent; border: 1px solid var(--muted-2); color: var(--muted-2); text-transform: uppercase; letter-spacing: .12em; font-size: .9rem; padding: .6em 1.6em; }
+.who-manage:hover { color: #fff; border-color: #fff; }
+.kids-pill { background: linear-gradient(90deg, #f2994a, #f2c94c); color: #222; font-size: .7rem; font-weight: 800; padding: 1px 8px; border-radius: 10px; }
+.swatches { display: flex; flex-wrap: wrap; gap: 10px; }
+.swatch input { position: absolute; opacity: 0; pointer-events: none; }
+.swatch i { display: block; width: 34px; height: 34px; border-radius: 6px; background: var(--c); border: 3px solid transparent; cursor: pointer; }
+.swatch input:checked + i { border-color: #fff; box-shadow: 0 0 0 2px var(--c); }
+.swatch input:focus-visible + i { outline: 2px solid #fff; outline-offset: 2px; }
+.mini-avatar { width: 24px; height: 24px; border-radius: 4px; display: inline-grid; place-items: center; font-size: .75rem; font-weight: 800; color: #fff; flex: 0 0 auto; }
+.menu-note { padding: 6px 16px 8px; color: #f2c94c; font-size: .8rem; font-weight: 700; }
+body.kids [data-nav="mine"], body.kids [data-nav="new"] { display: none !important; }
+body.kids .logo::after { content: "Trẻ em"; margin-left: 10px; font-size: .45em; background: linear-gradient(90deg, #f2994a, #f2c94c); color: #222; padding: 2px 8px; border-radius: 10px; }
+
+/* ---------- Đánh giá ---------- */
+.rate-group { display: inline-flex; gap: 4px; padding: 3px; border-radius: 22px; background: rgba(42,42,42,.6); }
+.rate-group .circle-btn { border-color: transparent; background: transparent; }
+.circle-btn.on { background: #fff; color: #000; border-color: #fff; }
+.rate-group .circle-btn.on { background: #fff; }
+
+/* ---------- Bỏ qua phần mở đầu ---------- */
+.skip-intro { position: absolute; right: 32px; bottom: 90px; z-index: 2; font-size: 1rem; padding: .6em 1.2em; box-shadow: 0 4px 16px rgba(0,0,0,.5); }
+@media (max-width: 599px) { .skip-intro { right: 16px; bottom: 70px; font-size: .9rem; } }
+
+body.choosing .nav, body.choosing .top-right, body.choosing .menu-toggle { visibility: hidden; }
+.full-site-bar {
+  position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 45; width: max-content; max-width: calc(100% - 32px);
+  background: rgba(24,24,24,.96); border: 1px solid #3a3a3a; border-radius: 8px; padding: 10px 12px 10px 16px;
+  display: flex; align-items: center; gap: 10px; font-size: .9rem; box-shadow: 0 6px 24px rgba(0,0,0,.6);
+}
+.full-site-bar a { color: #fff; font-weight: 700; text-decoration: underline; }
+.full-site-bar button { background: none; border: 0; font-size: 1.1rem; display: flex; color: var(--muted); }
