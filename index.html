@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Fimll — Xem phim trực tuyến</title>
+  <meta name="description" content="Fimll — trang xem phim trực tuyến miễn phí." />
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <a href="#/" class="logo">FIM<span>LL</span></a>
+    <nav class="nav">
+      <a href="#/" data-nav="home">Trang chủ</a>
+      <a href="#/favorites" data-nav="favorites">Yêu thích</a>
+    </nav>
+    <div class="search">
+      <input id="search" type="search" placeholder="Tìm phim..." autocomplete="off" aria-label="Tìm phim" />
+    </div>
+  </header>
+
+  <main id="app"></main>
+
+  <div id="modal" class="modal" hidden>
+    <div class="modal-backdrop" data-close></div>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="modal-title"></div>
+  </div>
+
+  <footer class="footer">
+    <p>Fimll — dự án demo. Phim mẫu: Blender Foundation (CC BY) và các video thử nghiệm công khai.</p>
+  </footer>
+
+  <script src="js/data.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
