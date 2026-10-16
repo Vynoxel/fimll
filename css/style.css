@@ -646,3 +646,8 @@ body.choosing .nav, body.choosing .top-right, body.choosing .menu-toggle { visib
   .title-details, .title-section, .title-actions { text-align: left; }
   .title-details > summary { display: flex; justify-content: center; }
 }
+
+/* ---------- Khách / đăng nhập ---------- */
+#login-btn { white-space: nowrap; }
+.toggle-row { display: flex; gap: 14px; align-items: flex-start; background: var(--surface-2); padding: 16px 18px; border-radius: 6px; max-width: 760px; cursor: pointer; }
+.toggle-row input { width: 20px; height: 20px; margin-top: 2px; accent-color: var(--accent); flex: 0 0 auto; }

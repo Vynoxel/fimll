@@ -93,17 +93,29 @@ window.Cloud = (() => {
   const post = (path, body, method = "POST") =>
     api(path, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body ?? {}) });
 
+  // Khách (chưa đăng nhập) chỉ thấy danh sách khi chủ trang bật "danh sách phim công khai".
+  const guestMode = () => !!status && !status.authed && !!status.publicCatalog;
+  const canSee = () => !!status?.authed || guestMode();
+
   function updateChrome() {
-    document.querySelector('[data-nav="mine"]')?.toggleAttribute("hidden", !status);
-    document.querySelector('[data-nav="new"]')?.toggleAttribute("hidden", !status);
+    // "Phim của tôi" là trang quản lý → chỉ khi đã đăng nhập (hoặc chưa bật công khai: hiện để dẫn tới đăng nhập)
+    document.querySelector('[data-nav="mine"]')?.toggleAttribute("hidden", !status || (!status.authed && guestMode()));
+    document.querySelector('[data-nav="new"]')?.toggleAttribute("hidden", !canSee());
     document.getElementById("profile")?.toggleAttribute("hidden", !status?.authed);
+    document.getElementById("login-btn")?.toggleAttribute("hidden", !status || !!status.authed);
   }
 
   async function loadVideos() {
     try {
-      const [v, sm] = await Promise.all([api("/api/videos"), api("/api/series").catch(() => [])]);
-      videos = v;
-      seriesMeta = Object.fromEntries(sm.map((x) => [x.name.toLowerCase(), x]));
+      if (status?.authed) {
+        const [v, sm] = await Promise.all([api("/api/videos"), api("/api/series").catch(() => [])]);
+        videos = v;
+        seriesMeta = Object.fromEntries(sm.map((x) => [x.name.toLowerCase(), x]));
+      } else if (guestMode()) {
+        const [v, sm] = await Promise.all([api("/api/public/videos"), api("/api/public/series").catch(() => [])]);
+        videos = v;
+        seriesMeta = Object.fromEntries(sm.map((x) => [x.name.toLowerCase(), x]));
+      } else { videos = []; seriesMeta = {}; }
     } catch (e) { if (e.status === 401 && status) status.authed = false; videos = []; }
   }
   async function loadStorages() {
@@ -114,7 +126,7 @@ window.Cloud = (() => {
   function init() {
     readyPromise = (async () => {
       try { status = await api("/api/status"); } catch { status = null; }
-      if (status?.authed) await loadVideos();
+      if (canSee()) await loadVideos();
       ready = true;
       updateChrome();
       emit();
@@ -150,7 +162,10 @@ window.Cloud = (() => {
       rating: v.meta?.rating || null, imdb: !!v.meta?.rating, meta: v.meta || {},
       originalTitle: v.meta?.originalTitle || "", age: v.meta?.age || null, vposter: v.vposter || null,
       genres: v.meta?.genres?.length ? [...v.meta.genres, "Phim của tôi"] : [v.series ? "Phim bộ" : "Phim lẻ", "Phim của tôi"],
-      description: v.description || `Tải lên ngày ${date} · Lưu trên ${v.storageName}${v.size ? " · " + fmtSize(v.size) : ""}`,
+      description: v.description || (v.storageName
+        ? `Tải lên ngày ${date} · Lưu trên ${v.storageName}${v.size ? " · " + fmtSize(v.size) : ""}`
+        : `Tải lên ngày ${date}`),
+      locked: !!v.locked,
       userDescription: v.description || "",
       video: v.video, poster: v.thumb, subtitle: v.subtitle, storageName: v.storageName, size: v.size,
       created: v.created,
@@ -369,12 +384,12 @@ window.Cloud = (() => {
     app.innerHTML = `<div class="page"><h1>${esc(title)}</h1><p class="empty">${text}</p></div>`;
   }
 
-  function renderLogin(app) {
+  function renderLogin(app, next = "", reason = "") {
     app.innerHTML = `
       <div class="login-wrap" style="--login-bg:url('images/metropolis.jpg')">
-        <form class="login-box" id="login-form">
+        <form class="login-box" id="login-form" data-next="${esc(next)}">
           <h1>Đăng nhập</h1>
-          <p class="muted">Nhập mật khẩu để xem và tải lên phim của bạn trên mọi thiết bị.</p>
+          <p class="muted">${esc(reason || "Nhập mật khẩu để xem và tải lên phim của bạn trên mọi thiết bị.")}</p>
           <input type="password" name="password" placeholder="Mật khẩu" autocomplete="current-password" required autofocus />
           <button class="btn btn-red">Đăng nhập</button>
           <p class="form-error" id="login-error"></p>
@@ -668,7 +683,15 @@ window.Cloud = (() => {
     }
     app.innerHTML = `
       <div class="page">
-        <div class="page-head"><h1>Nguồn lưu phim</h1></div>
+        <div class="page-head"><h1>Cài đặt</h1></div>
+        <h2 class="section">Ai được xem gì</h2>
+        <label class="toggle-row">
+          <input type="checkbox" data-public-catalog ${status.publicCatalog ? "checked" : ""} />
+          <span><b>Hiện danh sách phim cho khách chưa đăng nhập</b><br />
+            <small class="muted">Khách thấy tên, ảnh bìa, mô tả và danh sách tập. Muốn xem phim vẫn phải đăng nhập —
+              file phim và phụ đề không bao giờ phát cho người chưa đăng nhập.</small></span>
+        </label>
+        <h2 class="section" style="margin-top:32px">Nguồn lưu phim</h2>
         <p class="muted" style="max-width:760px;margin:-8px 0 24px">
           Phim tải lên được lưu vào Cloudflare R2. Có thể thêm nhiều bucket R2 để tăng dung lượng; khi đó phim
           được tự chia vào bucket còn trống và tải song song. Khoá truy cập được giữ trên máy chủ của bạn
@@ -901,7 +924,10 @@ window.Cloud = (() => {
         await loadVideos();
         updateChrome();
         emit();
-        F().rerender();
+        const next = form.dataset.next;
+        if (next && next.startsWith("#/") && location.hash !== next) location.hash = next;
+        else if (location.hash.startsWith("#/login")) location.hash = "#/";
+        else F().rerender();
       } catch (err) {
         document.getElementById("login-error").textContent = err.message;
         btn.disabled = false;
@@ -1104,6 +1130,14 @@ window.Cloud = (() => {
   });
 
   document.addEventListener("change", async (e) => {
+    if (e.target.matches("[data-public-catalog]")) {
+      try {
+        const r = await post("/api/settings", { publicCatalog: e.target.checked }, "PUT");
+        status.publicCatalog = r.publicCatalog;
+        F().toast(r.publicCatalog ? "Khách sẽ thấy danh sách phim (phải đăng nhập mới xem được)" : "Danh sách phim đã chuyển về riêng tư");
+      } catch (err) { F().toast(err.message, { error: true }); e.target.checked = !e.target.checked; }
+      return;
+    }
     if (e.target.matches("[data-cloud-sort]")) { mineSort = e.target.value; F().rerender(); return; }
     if (e.target.matches("[data-cover-input]")) {
       const file = e.target.files[0];
@@ -1165,6 +1199,7 @@ window.Cloud = (() => {
     await post("/api/logout").catch(() => {});
     if (status) status.authed = false;
     videos = []; storages = null;
+    if (guestMode()) await loadVideos();
     updateChrome();
     emit();
     location.hash = "#/";
@@ -1172,8 +1207,16 @@ window.Cloud = (() => {
 
   init();
   return {
-    movies: () => (status?.authed ? library() : []),
-    episodes: () => (status?.authed ? library().flatMap((m) => (m.show ? m.episodes : [])) : []),
+    movies: () => (canSee() ? library() : []),
+    episodes: () => (canSee() ? library().flatMap((m) => (m.show ? m.episodes : [])) : []),
+    guest: guestMode,
+    async renderLoginPage(app, next) {
+      if (!ready) await readyPromise;
+      if (status?.authed) { location.replace(next || "#/"); return; }
+      if (!status) return messagePage(app, "Đăng nhập", "Tính năng này cần chạy Net & Chill trên Cloudflare Workers.");
+      const m = next && F().byId(decodeURIComponent((next.match(/^#\/(?:watch|title)\/(.+)$/) || [])[1] || ""));
+      renderLogin(app, next, m ? `Đăng nhập để xem “${m.label || m.title}”.` : "");
+    },
     parseName,
     isReady: () => ready,
     authed: () => !!status?.authed,

@@ -14,6 +14,9 @@ hoặc Cloudflare Workers (thêm mục Phim của tôi để tải phim lên).
   bấm Phát sẽ phát tập đang xem dở / tập tiếp theo, hết tập tự chuyển tập sau 5 giây (sửa được tên bộ và số tập)
 - **Phím tắt khi xem**: Space/K phát-dừng, ←/→ (J/L) tua 10 giây, ↑/↓ âm lượng, F toàn màn hình, M tắt tiếng,
   N tập tiếp, < / > đổi tốc độ (0.75x–2x, nhớ tốc độ và âm lượng giữa các lần xem); trên điện thoại chạm 2 lần vào cạnh trái/phải để tua
+- **Danh sách phim cho khách** (Cài đặt → "Ai được xem gì", mặc định bật): người chưa đăng nhập thấy tên, ảnh bìa,
+  mô tả, danh sách tập như trang chủ dịch vụ xem phim, nhưng bấm Phát sẽ được đưa tới trang đăng nhập rồi quay lại
+  đúng phim. File phim và phụ đề luôn chỉ phát cho người đã đăng nhập. Tắt công tắc để danh sách về riêng tư.
 - **Trang chi tiết phim** (bấm vào phim): ảnh nền mờ, poster dọc, tên gốc, mục "Thông tin phim" (điểm IMDb, độ tuổi,
   năm, phần, số tập x/y, thể loại, trạng thái Hoàn tất / Đang cập nhật), giới thiệu, lưới chọn tập, phim tương tự.
   Với phim của bạn: điền các thông tin này và tải poster dọc trong Sửa thông tin / Sửa bộ phim → "Thông tin phim".

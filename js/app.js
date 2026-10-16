@@ -30,6 +30,7 @@
     thumbDown: '<g transform="rotate(180 12 12)"><path d="M2 21h4V9H2zm20-11a2 2 0 0 0-2-2h-6.3l.9-4.6v-.3c0-.4-.2-.8-.4-1.1L13.2 1 6.6 7.6C6.2 8 6 8.5 6 9v10a2 2 0 0 0 2 2h9c.8 0 1.5-.5 1.8-1.2l3-7.1c.1-.2.2-.5.2-.7z"/></g>',
     thumbs2: '<g transform="translate(-1 3) scale(.75)"><path d="M2 21h4V9H2zm20-11a2 2 0 0 0-2-2h-6.3l.9-4.6v-.3c0-.4-.2-.8-.4-1.1L13.2 1 6.6 7.6C6.2 8 6 8.5 6 9v10a2 2 0 0 0 2 2h9c.8 0 1.5-.5 1.8-1.2l3-7.1c.1-.2.2-.5.2-.7z"/></g><g transform="translate(7 -1) scale(.75)"><path d="M2 21h4V9H2zm20-11a2 2 0 0 0-2-2h-6.3l.9-4.6v-.3c0-.4-.2-.8-.4-1.1L13.2 1 6.6 7.6C6.2 8 6 8.5 6 9v10a2 2 0 0 0 2 2h9c.8 0 1.5-.5 1.8-1.2l3-7.1c.1-.2.2-.5.2-.7z"/></g>',
     clock: '<path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1 5v5.4l4 2.4-1 1.7-5-3V7z"/>',
+    lock: '<path d="M17 9V7A5 5 0 0 0 7 7v2H5v13h14V9zM9 7a3 3 0 0 1 6 0v2H9zm3 6a2 2 0 0 1 1 3.7V19h-2v-2.3A2 2 0 0 1 12 13z"/>',
     skip: '<path d="M5 5v14l9-7zm9 7v7h2V5h-2z"/>',
     user: '<path d="M12 12a5 5 0 1 0 0-10 5 5 0 0 0 0 10zm0 2c-4.4 0-9 2.2-9 5v3h18v-3c0-2.8-4.6-5-9-5z"/>',
     cc: '<path d="M19 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2zm-8 7H9.5v-.5h-2v3h2V13H11v1a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1v-4a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1zm7 0h-1.5v-.5h-2v3h2V13H18v1a1 1 0 0 1-1 1h-3a1 1 0 0 1-1-1v-4a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1z"/>',
@@ -93,7 +94,11 @@
     const lastSeen = show.episodes.reduce((i, e, idx) => (watched.includes(e.id) ? idx : i), -1);
     return show.episodes[lastSeen + 1] || show.episodes[0];
   }
-  const playHref = (m) => "#/watch/" + (m.show ? nextEpisodeOf(m).id : m.id);
+  const loginHref = (target) => "#/login/" + encodeURIComponent(target);
+  const playHref = (m) => {
+    const target = "#/watch/" + (m.show ? nextEpisodeOf(m).id : m.id);
+    return m.locked || (m.show && m.episodes[0]?.locked) ? loginHref(target) : target;
+  };
 
   const clearProgress = (ids) => {
     const all = rawProgress();
@@ -402,7 +407,7 @@
           <div class="ep-title"><b>${esc(ep.title)}</b><span class="muted">${esc(ep.duration || "")}</span></div>
           <p class="muted">${getWatched().includes(ep.id) ? "Đã xem · " : ""}${esc(ep.description)}</p>
         </div>
-        <div class="ep-actions">
+        <div class="ep-actions"${Cloud.authed() ? "" : " hidden"}>
           <button class="circle-btn" data-cloud="edit-video" data-id="${ep.cloudId}" title="Sửa thông tin" aria-label="Sửa thông tin">${icon("edit")}</button>
           <button class="circle-btn" data-cloud="delete" data-id="${ep.cloudId}" title="Xoá tập này" aria-label="Xoá tập này">${icon("trash")}</button>
         </div>
@@ -442,7 +447,9 @@
       .filter((x) => x.id !== m.id && x.genres.some((g) => !NEUTRAL.includes(g) && m.genres.includes(g)) && ratingOf(x.id) !== 1)
       .sort((a, b) => (matchOf(b) ?? b.rating ?? 0) - (matchOf(a) ?? a.rating ?? 0)).slice(0, 12);
     const vposter = m.vposter || m.poster;
-    const playLabel = next ? `${progress[next.id] ? "Xem tiếp" : "Phát"} tập ${next.episode ?? ""}`
+    const locked = m.locked || (m.show && eps[0]?.locked);
+    const playLabel = locked ? "Đăng nhập để xem"
+      : next ? `${progress[next.id] ? "Xem tiếp" : "Phát"} tập ${next.episode ?? ""}`
       : progress[m.id] ? "Xem tiếp" : "Phát";
 
     app.innerHTML = `
@@ -472,7 +479,7 @@
               ${status}
             </details>
             <div class="btns title-actions">
-              <a class="btn btn-white" href="${playHref(m)}">${icon("play")} ${playLabel}</a>
+              <a class="btn btn-white" href="${playHref(m)}">${icon(locked ? "lock" : "play")} ${playLabel}</a>
               ${favBtn(m)}
               ${rateGroup(m)}
               ${(m.show ? eps : [m]).some((x) => progress[x.id])
@@ -482,8 +489,8 @@
               <h2>Giới thiệu</h2>
               <p class="title-desc">${esc(m.description)}</p>
               ${m.source ? `<p class="muted">Nguồn: <a href="${esc(m.source)}" target="_blank" rel="noopener"><u>Internet Archive ↗</u></a></p>` : ""}
-              ${m.mine && !m.show ? `<div class="title-manage">${Cloud.manageHtml(m)}</div>` : ""}
-              ${m.show && !P.isKids() ? `
+              ${m.mine && !m.show && Cloud.authed() ? `<div class="title-manage">${Cloud.manageHtml(m)}</div>` : ""}
+              ${m.show && !P.isKids() && Cloud.authed() ? `
                 <div class="manage">
                   <button class="btn btn-gray btn-sm" data-cloud="edit-item" data-item="${m.id}">${icon("edit")} Sửa bộ phim</button>
                 </div>` : ""}
@@ -494,7 +501,7 @@
                 <div class="ep-grid">
                   ${eps.map((ep) => `
                     <a class="ep-chip${ep === next ? " current" : ""}${watched.includes(ep.id) ? " seen" : ""}${progress[ep.id] ? " partial" : ""}"
-                       href="#/watch/${ep.id}" title="${esc(ep.title)}">Tập ${ep.episode ?? "?"}</a>`).join("")}
+                       href="${ep.locked ? loginHref("#/watch/" + ep.id) : "#/watch/" + ep.id}" title="${esc(ep.title)}">Tập ${ep.episode ?? "?"}</a>`).join("")}
                 </div>
                 <details class="ep-details">
                   <summary>Chi tiết từng tập</summary>
@@ -524,6 +531,7 @@
       app.innerHTML = `<div class="page"><p class="empty">Không tìm thấy phim. <a href="#/"><u>Về trang chủ</u></a></p></div>`;
       return;
     }
+    if (m.locked) { location.replace(loginHref("#/watch/" + m.id)); return; }
     document.body.classList.add("watching");
     const show = m.showId ? byId(m.showId) : null;
     const nextEp = show ? show.episodes[show.episodes.indexOf(show.episodes.find((e) => e.id === m.id)) + 1] : null;
@@ -829,7 +837,8 @@
     document.body.classList.toggle("choosing", (P.needsChoice() && page !== "profiles") || page === "profiles");
     if (P.needsChoice() && page !== "profiles") { currentPage = "who"; renderWho(); return; }
     if (P.isKids() && ["mine", "settings", "new"].includes(page)) { location.replace("#/"); return; }
-    if (page === "profiles") renderWho(true);
+    if (page === "login") Cloud.renderLoginPage(app, arg);
+    else if (page === "profiles") renderWho(true);
     else if (page === "title") renderTitle(arg);
     else if (page === "watch") renderWatch(arg);
     else if (page === "classics") renderClassics();
@@ -904,7 +913,11 @@
       return;
     }
     const ep = t.closest("[data-play-ep]");
-    if (ep && !t.closest("button, a, label")) { location.hash = "#/watch/" + ep.dataset.playEp; return; }
+    if (ep && !t.closest("button, a, label")) {
+      const target = "#/watch/" + ep.dataset.playEp;
+      location.hash = byId(ep.dataset.playEp)?.locked ? loginHref(target) : target;
+      return;
+    }
     const sim = t.closest("[data-sim]");
     if (sim && !t.closest("a, button")) { openInfo(sim.dataset.sim); return; }
     const c = t.closest(".card[data-card]");

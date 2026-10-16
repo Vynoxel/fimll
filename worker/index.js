@@ -270,6 +270,28 @@ function seriesFields(body) {
   return { series, episode };
 }
 
+const videoRows = async (d) => (await d.prepare(`SELECT id, title, duration, size, type, storage, created, updated,
+    series, episode, description, meta, poster_v IS NOT NULL AS has_vposter,
+    thumb IS NOT NULL AS has_thumb, subtitle IS NOT NULL AS has_sub
+    FROM videos WHERE status = 'ready' ORDER BY created DESC`).all()).results;
+
+async function seriesList(d) {
+  const rows = (await d.prepare(`SELECT name, description, updated, intro_end, meta,
+      poster IS NOT NULL AS has_poster, poster_v IS NOT NULL AS has_vposter FROM series`).all()).results;
+  return rows.map((r) => ({
+    name: r.name, description: r.description || "", introEnd: r.intro_end || null, meta: parseMeta(r.meta),
+    vposter: r.has_vposter ? `/media/series-vposter?name=${encodeURIComponent(r.name)}&v=${r.updated}` : null,
+    poster: r.has_poster ? `/media/series-poster?name=${encodeURIComponent(r.name)}&v=${r.updated}` : null,
+  }));
+}
+
+// Chế độ "danh sách phim công khai": mặc định bật; tắt trong Cài đặt.
+async function publicCatalogOn(env) {
+  if (!env.DB) return false;
+  const v = await getSetting(await db(env), "public_catalog");
+  return v !== "0";
+}
+
 function publicVideo(v, storageNames) {
   return {
     id: v.id, title: v.title, duration: v.duration, size: v.size, type: v.type,
@@ -290,7 +312,23 @@ async function handleApi(request, env, url) {
   const method = request.method;
 
   if (path === "/api/status") {
-    return json({ enabled: true, configured: !!env.FIMLL_PASSWORD, db: !!env.DB, authed: await isAuthed(request, env) });
+    return json({
+      enabled: true, configured: !!env.FIMLL_PASSWORD, db: !!env.DB, authed: await isAuthed(request, env),
+      publicCatalog: env.DB ? await publicCatalogOn(env) : false,
+    });
+  }
+
+  // Danh sách phim công khai: ai cũng xem được tên, ảnh, mô tả, danh sách tập — KHÔNG có link phát phim.
+  if ((path === "/api/public/videos" || path === "/api/public/series") && method === "GET") {
+    if (!(await publicCatalogOn(env))) throw new HttpError(403, "Danh sách phim đang ở chế độ riêng tư");
+    const d = await db(env);
+    if (path === "/api/public/series") return json(await seriesList(d));
+    const rows = await videoRows(d);
+    return json(rows.map((v) => {
+      const pv = publicVideo(v, {});
+      delete pv.video; delete pv.subtitle; delete pv.storage; delete pv.storageName; delete pv.size; delete pv.type;
+      return { ...pv, locked: true };
+    }));
   }
   if (!env.FIMLL_PASSWORD) throw new HttpError(503, "Chưa đặt mật khẩu FIMLL_PASSWORD cho Worker.");
 
@@ -426,10 +464,7 @@ async function handleApi(request, env, url) {
 
   // ----- Phim -----
   if (path === "/api/videos" && method === "GET") {
-    const rows = (await d.prepare(`SELECT id, title, duration, size, type, storage, created, updated, series, episode, description, meta,
-        poster_v IS NOT NULL AS has_vposter,
-        thumb IS NOT NULL AS has_thumb, subtitle IS NOT NULL AS has_sub
-        FROM videos WHERE status = 'ready' ORDER BY created DESC`).all()).results;
+    const rows = await videoRows(d);
     const names = Object.fromEntries((await d.prepare("SELECT id, name FROM storages").all()).results.map((s) => [s.id, s.name]));
     return json(rows.map((v) => publicVideo(v, names)));
   }
@@ -583,14 +618,12 @@ async function handleApi(request, env, url) {
   }
 
   // Thông tin bộ phim: mô tả và ảnh bìa riêng cho cả bộ.
-  if (path === "/api/series" && method === "GET") {
-    const rows = (await d.prepare(`SELECT name, description, updated, intro_end, meta,
-        poster IS NOT NULL AS has_poster, poster_v IS NOT NULL AS has_vposter FROM series`).all()).results;
-    return json(rows.map((r) => ({
-      name: r.name, description: r.description || "", introEnd: r.intro_end || null, meta: parseMeta(r.meta),
-      vposter: r.has_vposter ? `/media/series-vposter?name=${encodeURIComponent(r.name)}&v=${r.updated}` : null,
-      poster: r.has_poster ? `/media/series-poster?name=${encodeURIComponent(r.name)}&v=${r.updated}` : null,
-    })));
+  if (path === "/api/series" && method === "GET") return json(await seriesList(d));
+  if (path === "/api/settings" && method === "GET") return json({ publicCatalog: await publicCatalogOn(env) });
+  if (path === "/api/settings" && method === "PUT") {
+    const body = await readJson(request);
+    if ("publicCatalog" in body) await setSetting(d, "public_catalog", body.publicCatalog ? "1" : "0");
+    return json({ publicCatalog: await publicCatalogOn(env) });
   }
   if (path === "/api/series" && method === "PUT") {
     const body = await readJson(request);
@@ -699,7 +732,9 @@ async function handleApi(request, env, url) {
 
 // ---------- Phát phim ----------
 async function handleMedia(request, env, url) {
-  if (!(await isAuthed(request, env))) throw new HttpError(401, "Cần đăng nhập");
+  const isImage = /^\/media\/(series-poster|series-vposter|[a-z0-9]{12}\/(thumb|vposter)\.jpg)$/.test(url.pathname);
+  const authed = await isAuthed(request, env);
+  if (!authed && !(isImage && (await publicCatalogOn(env)))) throw new HttpError(401, "Cần đăng nhập");
   if (url.pathname === "/media/series-poster" || url.pathname === "/media/series-vposter") {
     const col = url.pathname.endsWith("vposter") ? "poster_v" : "poster";
     const row = await (await db(env)).prepare(`SELECT ${col} AS img FROM series WHERE name = ?`)
