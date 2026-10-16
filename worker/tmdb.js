@@ -21,6 +21,30 @@ export function tmdb(env, key) {
     return data;
   }
   const yearOf = (d) => (d ? Number(String(d).slice(0, 4)) || null : null);
+  const isLatin = (n) => /^[\p{Script=Latin}\p{N}\s.'’-]+$/u.test(n);
+
+  // Tên diễn viên Hàn/Trung/Nhật… → thử lấy tên Latin trong "also_known_as" của TMDB (vd 손현주 → Son Hyun-joo).
+  async function castList(list, roleOf) {
+    const top = (list || []).slice(0, 12);
+    return Promise.all(top.map(async (c) => {
+      let name = c.name;
+      if (!isLatin(name)) {
+        try {
+          const p = await get(`/person/${c.id}`);
+          name = (p.also_known_as || []).find((n) => isLatin(n) && /\s/.test(n)) || name;
+        } catch {}
+      }
+      return { name: name.slice(0, 40), original: name !== c.name ? c.name.slice(0, 40) : null,
+        character: (roleOf(c) || "").slice(0, 60) || null, photo: c.profile_path ? imgUrl(c.profile_path, "w185") : null };
+    }));
+  }
+  // Trailer YouTube: ưu tiên tiếng Việt, rồi trailer chính thức, rồi teaser
+  const trailerOf = (videos) => {
+    const yt = (videos?.results || []).filter((v) => v.site === "YouTube" && /^[A-Za-z0-9_-]{6,20}$/.test(v.key));
+    const pick = yt.find((v) => v.iso_639_1 === "vi" && v.type === "Trailer") || yt.find((v) => v.type === "Trailer" && v.official)
+      || yt.find((v) => v.type === "Trailer") || yt.find((v) => v.type === "Teaser");
+    return pick?.key || null;
+  };
   const imgUrl = (p, size) => (p ? `${img}/${size}${p}` : null);
 
   return {
@@ -48,7 +72,7 @@ export function tmdb(env, key) {
     // Thông tin đầy đủ (đã chuẩn hoá) của một phim lẻ hoặc một phần của phim bộ.
     async details(type, id, season) {
       if (type === "movie") {
-        const d = await get(`/movie/${id}`, { language: "vi-VN", append_to_response: "credits,release_dates" });
+        const d = await get(`/movie/${id}`, { language: "vi-VN", append_to_response: "credits,release_dates,videos", include_video_language: "vi,en,null" });
         let overview = d.overview;
         if (!overview) overview = (await get(`/movie/${id}`, { language: "en-US" })).overview;
         const rel = d.release_dates?.results || [];
@@ -59,12 +83,13 @@ export function tmdb(env, key) {
           year: yearOf(d.release_date), overview: overview || "",
           genres: (d.genres || []).map((g) => g.name), rating: d.vote_average ? Math.round(d.vote_average * 10) / 10 : null,
           age: MOVIE_AGE[cert] || null,
-          cast: (d.credits?.cast || []).slice(0, 12).map((c) => c.name),
+          castInfo: await castList(d.credits?.cast, (c) => c.character),
+          trailer: trailerOf(d.videos),
           poster: imgUrl(d.poster_path, "w500"), backdrop: imgUrl(d.backdrop_path, "w1280"),
           episodes: [],
         };
       }
-      const d = await get(`/tv/${id}`, { language: "vi-VN", append_to_response: "aggregate_credits,content_ratings" });
+      const d = await get(`/tv/${id}`, { language: "vi-VN", append_to_response: "aggregate_credits,content_ratings,videos", include_video_language: "vi,en,null" });
       let overview = d.overview;
       if (!overview) overview = (await get(`/tv/${id}`, { language: "en-US" })).overview;
       const seasons = (d.seasons || []).filter((s) => s.season_number > 0);
@@ -78,7 +103,8 @@ export function tmdb(env, key) {
         year: yearOf(s?.air_date || d.first_air_date), overview: s?.overview || overview || "",
         genres: (d.genres || []).map((g) => g.name), rating: d.vote_average ? Math.round(d.vote_average * 10) / 10 : null,
         age: TV_AGE[cert] || null,
-        cast: (d.aggregate_credits?.cast || []).slice(0, 12).map((c) => c.name),
+        castInfo: await castList(d.aggregate_credits?.cast, (c) => c.roles?.[0]?.character),
+        trailer: trailerOf(d.videos),
         totalEpisodes: s?.episodes?.length || seasons.find((x) => x.season_number === sn)?.episode_count || null,
         status: d.status === "Ended" || d.status === "Canceled" || (d.in_production === false && d.status !== "Returning Series") ? "done" : "ongoing",
         poster: imgUrl(s?.poster_path || d.poster_path, "w500"), backdrop: imgUrl(d.backdrop_path, "w1280"),

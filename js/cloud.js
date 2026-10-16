@@ -352,6 +352,7 @@ window.Cloud = (() => {
       job.state = "Đang hoàn tất…"; paintUploads();
       await post(`/api/upload/${uploadId}/complete`);
       if (thumb) await api(`/api/videos/${job.start.id}/thumb`, { method: "PUT", body: thumb }).catch(() => {});
+      await autoLookupFor(job.start.id).catch(() => {});
       remove();
       await Promise.all([loadVideos(), loadStorages()]);
       emit();
@@ -697,9 +698,15 @@ window.Cloud = (() => {
         <h2 class="section" style="margin-top:32px">Tự tìm thông tin phim</h2>
         <div class="tmdb-box">
           ${tmdbOn ? `
-            <p>✓ Đã kết nối <b>TMDB</b>. Trong Sửa phim / Sửa bộ phim → Thông tin phim, bấm <b>“Tự tìm thông tin”</b>.</p>
+            <p>✓ Đã kết nối <b>TMDB</b>${tmdbSecret ? " (dùng Secret <code>TMDB_KEY</code> của Worker)" : ""}.
+              Trong Sửa phim / Sửa bộ phim → Thông tin phim, bấm <b>“Tự tìm thông tin”</b>.</p>
+            <label class="toggle-row slim">
+              <input type="checkbox" data-auto-lookup ${autoLookupOn() ? "checked" : ""} />
+              <span><b>Tự nhập thông tin khi tải phim lên</b><br /><small class="muted">Phim / bộ mới tự tìm trên TMDB; tập mới của bộ đã liên kết tự có tên tập.</small></span>
+            </label>
             <div class="btns">
               <button class="btn btn-white btn-sm" data-bulk-lookup>${F().icon("search")} Tự nhập cho tất cả phim chưa có thông tin</button>
+              <button class="btn btn-gray btn-sm" data-bulk-resync>↻ Cập nhật lại các phim đã liên kết</button>
             </div>
             <div class="bulk-log" id="bulk-log"></div>` : `
             <ol class="steps">
@@ -708,10 +715,10 @@ window.Cloud = (() => {
                 (loại Developer, mục đích cá nhân). Điền thông tin cơ bản là được cấp ngay.</li>
               <li>Chép <b>API Key</b> (hoặc <b>API Read Access Token</b>) và dán vào ô dưới.</li>
             </ol>`}
-          <form id="tmdb-form" class="tmdb-form">
+          ${tmdbSecret ? "" : `<form id="tmdb-form" class="tmdb-form">`}
             <input name="key" type="password" autocomplete="off" placeholder="${tmdbOn ? "Dán khoá mới để thay (để trống + Lưu để xoá)" : "Dán API Key của TMDB"}" />
             <button class="btn btn-red btn-sm">${tmdbOn ? "Lưu" : "Kiểm tra & lưu"}</button>
-          </form>
+          ${tmdbSecret ? "" : `</form>`}
           <p class="form-error" id="tmdb-error"></p>
         </div>
         <h2 class="section" style="margin-top:32px">Nguồn lưu phim</h2>
@@ -892,8 +899,12 @@ window.Cloud = (() => {
   const uploadVPoster = async (path, file) => api(path, { method: "PUT", body: await toCover(file, 900) });
 
   // ----- Tự tìm thông tin phim (TMDB) -----
-  let tmdbOn = null;
-  const loadSettings = async () => { try { tmdbOn = (await api("/api/settings")).tmdb; } catch { tmdbOn = false; } return tmdbOn; };
+  let tmdbOn = null, tmdbSecret = false;
+  const loadSettings = async () => {
+    try { const r = await api("/api/settings"); tmdbOn = r.tmdb; tmdbSecret = r.tmdbSecret; } catch { tmdbOn = false; }
+    return tmdbOn;
+  };
+  const autoLookupOn = () => { try { return localStorage.getItem("fimll:autoLookup") !== "0"; } catch { return true; } };
   const cleanQuery = (t) => {
     const season = Number((t.match(/(?:mùa|phần|season|ss)\s*(\d+)/i) || [])[1]) || null;
     const q = t.replace(/(?:mùa|phần|season|ss)\s*\d+/ig, "").replace(/[._]+/g, " ")
@@ -976,6 +987,64 @@ window.Cloud = (() => {
       target: target.kind === "series" ? { kind: "series", name: target.name } : { kind: "video", id: target.id },
       tmdbType: pick.type, tmdbId: pick.id, season, options,
     });
+  }
+
+  // Cập nhật lại từ TMDB (thêm tập mới, trạng thái, điểm, diễn viên) cho phim đã liên kết — giữ nguyên ảnh.
+  const RESYNC = { info: true, poster: false, backdrop: false, episodes: true, stills: false, rename: false };
+  async function resync(m, { quiet = false } = {}) {
+    const meta = m.meta || {};
+    if (!meta.tmdbId) throw new Error("Phim chưa liên kết với TMDB");
+    const target = m.show ? { kind: "series", name: m.title } : { kind: "video", id: m.cloudId };
+    const r = await applyLookup(target, { id: meta.tmdbId, type: meta.tmdbType }, RESYNC, meta.season || 1);
+    if (!quiet) await afterChange(`Đã cập nhật: ${r.done.join(", ")}`);
+    return r;
+  }
+  async function bulkResync(btn) {
+    const lib = library().filter((m) => m.meta?.tmdbId);
+    if (!lib.length) return F().toast("Chưa có phim nào liên kết với TMDB");
+    btn.disabled = true;
+    const log = document.getElementById("bulk-log");
+    log.innerHTML = "";
+    let ok = 0;
+    for (const m of lib) {
+      const line = document.createElement("div");
+      line.textContent = `${m.title}: đang cập nhật…`;
+      log.append(line);
+      try { const r = await resync(m, { quiet: true }); line.textContent = `✓ ${m.title}: ${r.done.join(", ")}`; ok++; }
+      catch (err) { line.textContent = `✗ ${m.title}: ${err.message}`; }
+    }
+    btn.disabled = false;
+    await afterChange(`Đã cập nhật ${ok}/${lib.length} phim từ TMDB`);
+  }
+
+  // Sau khi tải phim lên: tự tìm & nhập thông tin (tắt được trong Cài đặt).
+  async function autoLookupFor(videoId) {
+    if (!autoLookupOn() || !(tmdbOn ?? (await loadSettings()))) return;
+    await loadVideos();
+    const v = videos.find((x) => x.id === videoId);
+    if (!v) return;
+    if (v.series) {
+      const sm = seriesMeta[v.series.toLowerCase()]?.meta;
+      const { q, season } = cleanQuery(v.series);
+      if (sm?.tmdbId) {
+        // Bộ đã liên kết: chỉ đặt tên / mô tả cho tập mới
+        await applyLookup({ kind: "series", name: v.series }, { id: sm.tmdbId, type: sm.tmdbType },
+          { info: false, poster: false, backdrop: false, episodes: true }, sm.season || season || 1);
+        return;
+      }
+      const res = await api("/api/lookup/search?" + new URLSearchParams({ q, type: "tv" }));
+      if (!res.length) return;
+      const r = await applyLookup({ kind: "series", name: v.series }, res[0],
+        { info: true, poster: true, backdrop: true, episodes: true, stills: false, rename: false }, season || 1);
+      F().toast(`Đã tự nhập thông tin: ${r.title}`);
+    } else if (!v.meta?.tmdbId) {
+      const { q } = cleanQuery(v.title);
+      if (!/[a-zà-ỹ]{2}/i.test(q)) return; // tên file chỉ toàn số (vd 1000187305) → không đoán
+      const res = await api("/api/lookup/search?" + new URLSearchParams({ q, type: "movie" }));
+      if (!res.length) return;
+      const r = await applyLookup({ kind: "video", id: v.id }, res[0], { info: true, poster: true, backdrop: true, rename: true });
+      F().toast(`Đã tự nhập thông tin: ${r.title}`);
+    }
   }
 
   // Tự nhập hàng loạt cho phim chưa có thông tin: lấy kết quả đầu tiên của mỗi phim.
@@ -1242,6 +1311,7 @@ window.Cloud = (() => {
       return;
     }
     if (e.target.closest("[data-bulk-lookup]")) { bulkLookup(e.target.closest("[data-bulk-lookup]")); return; }
+    if (e.target.closest("[data-bulk-resync]")) { bulkResync(e.target.closest("[data-bulk-resync]")); return; }
     const btn = e.target.closest("[data-cloud]");
     if (!btn) return;
     e.stopImmediatePropagation(); // không để thẻ phim mở cửa sổ thông tin khi bấm nút bên trong
@@ -1321,6 +1391,11 @@ window.Cloud = (() => {
   });
 
   document.addEventListener("change", async (e) => {
+    if (e.target.matches("[data-auto-lookup]")) {
+      try { localStorage.setItem("fimll:autoLookup", e.target.checked ? "1" : "0"); } catch {}
+      F().toast(e.target.checked ? "Sẽ tự nhập thông tin khi tải phim lên" : "Đã tắt tự nhập khi tải lên");
+      return;
+    }
     if (e.target.matches("[data-public-catalog]")) {
       try {
         const r = await post("/api/settings", { publicCatalog: e.target.checked }, "PUT");
@@ -1435,6 +1510,8 @@ window.Cloud = (() => {
       if (!quiet) await afterChange("Đã lấy ảnh từ phim");
     },
     reload: () => afterChange(),
+    resync,
+    lookup: lookupDialog,
     // Chụp khung hình đang xem làm ảnh bìa của phim / tập (và của cả bộ nếu muốn).
     async captureCover(movie, videoEl, { forSeries = false } = {}) {
       if (forSeries && movie.series) await uploadSeriesCover(movie.series, videoEl);

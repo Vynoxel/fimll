@@ -23,6 +23,10 @@ hoặc Cloudflare Workers (thêm mục Phim của tôi để tải phim lên).
   "Tự tìm thông tin": chọn đúng phim, chọn phần, chọn nhập gì (thông tin/thể loại/diễn viên/điểm TMDB, poster dọc,
   ảnh bìa, tên & mô tả từng tập, ảnh từng tập, đổi tên). Hoặc "Tự nhập cho tất cả phim chưa có thông tin".
   Ưu tiên tiếng Việt, thiếu thì lấy tiếng Anh; độ tuổi quy đổi sang P/K/T13/T16/T18. Dữ liệu và ảnh từ TMDB (có ghi nguồn).
+  - An toàn hơn: lưu khoá làm **Secret `TMDB_KEY`** của Worker (Settings → Variables and Secrets) thay vì dán trong trang.
+  - **Diễn viên có ảnh và tên vai**; tên Hàn/Trung/Nhật tự đổi sang chữ Latin (kèm tên gốc).
+  - Nút **Trailer** (YouTube) trên trang phim; nút **↻ Cập nhật từ TMDB** (tập mới, trạng thái, điểm) và cập nhật hàng loạt.
+  - **Tự nhập khi tải phim lên** (bật/tắt trong Cài đặt): bộ / phim mới tự tìm; tập mới của bộ đã liên kết tự có tên tập.
 - **Đổi ảnh tập phim**: trong tab Tập phim → "Đổi ảnh tập" (hoặc tắt Rút gọn), mỗi tập có nút chọn ảnh từ máy
   và nút "Lấy ảnh từ phim" (tự chụp một khung hình); nút "Tạo ảnh cho N tập chưa có ảnh" làm hàng loạt.
 - **🔔 Thông báo tập mới** cho các bộ phim trong Danh sách hoặc đang xem; mở bộ phim là đánh dấu đã biết.

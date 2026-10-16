@@ -837,3 +837,12 @@ label.circle-btn { cursor: pointer; }
 .badge-imdb.tmdb { border-color: #01b4e4; }
 .badge-imdb.tmdb b { color: #01b4e4; }
 @media (max-width: 599px) { .lookup-bar { grid-template-columns: 1fr 1fr; } .lookup-bar input[name=q] { grid-column: 1 / -1; } }
+
+/* ---------- Diễn viên có ảnh / trailer ---------- */
+.cast-avatar.photo { width: 96px; height: 96px; background: #333 center / cover no-repeat; }
+.cast-name { font-weight: 600; }
+.cast-role { color: var(--muted); font-size: .8rem; }
+.cast small { display: block; line-height: 1.3; }
+.trailer-wrap { position: relative; aspect-ratio: 16 / 9; background: #000; }
+.trailer-wrap iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+.toggle-row.slim { padding: 10px 0; background: none; margin-bottom: 8px; }

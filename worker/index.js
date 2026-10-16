@@ -223,6 +223,11 @@ function cleanMeta(m) {
     cast: (Array.isArray(m.cast) ? m.cast : String(m.cast || "").split(","))
       .map((g) => str(g, 40)).filter(Boolean).slice(0, 20),
     ratingSource: m.ratingSource === "tmdb" ? "tmdb" : null,
+    castInfo: Array.isArray(m.castInfo) ? m.castInfo.slice(0, 20).map((c) => ({
+      name: str(c?.name, 40), original: str(c?.original, 40) || null, character: str(c?.character, 60) || null,
+      photo: /^https?:\/\/[^\s"'<>]{5,300}$/.test(String(c?.photo || "")) ? String(c.photo) : null,
+    })).filter((c) => c.name) : null,
+    trailer: /^[A-Za-z0-9_-]{6,20}$/.test(String(m.trailer || "")) ? String(m.trailer) : null,
     tmdbId: int(m.tmdbId, 1, 1e9),
     tmdbType: m.tmdbType === "tv" || m.tmdbType === "movie" ? m.tmdbType : null,
   };
@@ -242,7 +247,8 @@ async function applyLookup(d, t, body) {
   const newMeta = (old) => cleanMeta({
     ...(old || {}),
     ...(o.info ? {
-      originalTitle: info.originalTitle, year: info.year, age: info.age, genres: info.genres, cast: info.cast,
+      originalTitle: info.originalTitle, year: info.year, age: info.age, genres: info.genres,
+      cast: info.castInfo.map((c) => c.name), castInfo: info.castInfo, trailer: info.trailer,
       rating: info.rating, ratingSource: info.rating ? "tmdb" : null,
       ...(info.type === "tv" ? { season: info.season, totalEpisodes: info.totalEpisodes, status: info.status } : {}),
     } : {}),
@@ -312,6 +318,9 @@ async function applyLookup(d, t, body) {
   }
   return { ok: true, title: info.title, name, done };
 }
+
+// Khoá TMDB: Secret TMDB_KEY của Worker (an toàn nhất) hoặc khoá dán trong Cài đặt (lưu ở D1).
+const tmdbKey = async (env, d) => env.TMDB_KEY || (await getSetting(d, "tmdb_key")) || "";
 
 // ---------- Hồ sơ ----------
 const MAX_PROFILES = 5;
@@ -720,7 +729,7 @@ async function handleApi(request, env, url) {
   // Thông tin bộ phim: mô tả và ảnh bìa riêng cho cả bộ.
   if (path === "/api/series" && method === "GET") return json(await seriesList(d));
   if (path === "/api/settings" && method === "GET") {
-    return json({ publicCatalog: await publicCatalogOn(env), tmdb: !!(await getSetting(d, "tmdb_key")) });
+    return json({ publicCatalog: await publicCatalogOn(env), tmdb: !!(await tmdbKey(env, d)), tmdbSecret: !!env.TMDB_KEY });
   }
   if (path === "/api/settings" && method === "PUT") {
     const body = await readJson(request);
@@ -733,12 +742,12 @@ async function handleApi(request, env, url) {
         await setSetting(d, "tmdb_key", key);
       } else await setSetting(d, "tmdb_key", "");
     }
-    return json({ publicCatalog: await publicCatalogOn(env), tmdb: !!(await getSetting(d, "tmdb_key")), message });
+    return json({ publicCatalog: await publicCatalogOn(env), tmdb: !!(await tmdbKey(env, d)), tmdbSecret: !!env.TMDB_KEY, message });
   }
 
   // ----- Tự tìm thông tin phim (TMDB) -----
   if (path.startsWith("/api/lookup/")) {
-    const key = await getSetting(d, "tmdb_key");
+    const key = await tmdbKey(env, d);
     if (!key) throw new HttpError(400, "Chưa có khoá TMDB. Thêm trong Cài đặt → Tự tìm thông tin phim.");
     const t = tmdb(env, key);
     if (path === "/api/lookup/search" && method === "GET") {

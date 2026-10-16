@@ -34,6 +34,7 @@
     image: '<path d="M21 19V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14c0 1.1.9 2 2 2h14a2 2 0 0 0 2-2zM8.5 13.5l2.5 3 3.5-4.5 4.5 6H5z"/>',
     dice: '<path d="M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm2.5 3a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zm9 0a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zM12 10.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zM7.5 15a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zm9 0a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3z"/>',
     bell: '<path d="M12 22a2 2 0 0 0 2-2h-4a2 2 0 0 0 2 2zm6-6V11c0-3.1-1.6-5.6-4.5-6.3V4a1.5 1.5 0 0 0-3 0v.7C7.6 5.4 6 7.9 6 11v5l-2 2v1h16v-1z"/>',
+    film: '<path d="M18 4l2 4h-3l-2-4h-2l2 4h-3l-2-4H8l2 4H7L5 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V4z"/>',
     heart: '<path d="M12 21.4 10.6 20C5.4 15.4 2 12.3 2 8.5 2 5.4 4.4 3 7.5 3c1.7 0 3.4.8 4.5 2.1A6 6 0 0 1 16.5 3C19.6 3 22 5.4 22 8.5c0 3.8-3.4 6.9-8.6 11.5z"/>',
     send: '<path d="M2 21 23 12 2 3v7l15 2-15 2z"/>',
     star: '<path d="M12 17.3 18.2 21l-1.6-7L22 9.2l-7.2-.6L12 2 9.2 8.6 2 9.2 7.5 14l-1.7 7z"/>',
@@ -451,6 +452,7 @@
   function closeModal() {
     if (modal.hidden) return;
     modal.hidden = true;
+    if (modalCard.querySelector("iframe")) modalCard.innerHTML = "";
     document.body.style.overflow = "";
   }
 
@@ -522,9 +524,13 @@
               <span style="background-image:url('${esc(src)}')"></span></button>`).join("")}</div>`
         : `<p class="empty">Chưa có hình ảnh.</p>`,
       cast: () => m.cast?.length
-        ? `<div class="cast-list">${m.cast.map((c) => `
-            <button class="cast" data-cast-search="${esc(c)}"><span class="cast-avatar" style="--hue:${hueOf(c)}">${esc(c.trim()[0] || "?")}</span>
-              <span>${esc(c)}</span></button>`).join("")}</div>
+        ? `<div class="cast-list">${(m.meta?.castInfo?.length ? m.meta.castInfo : m.cast.map((name) => ({ name }))).map((c) => `
+            <button class="cast" data-cast-search="${esc(c.name)}">
+              <span class="cast-avatar${c.photo ? " photo" : ""}" style="--hue:${hueOf(c.name)}${c.photo ? `;background-image:url('${esc(c.photo)}')` : ""}">${c.photo ? "" : esc(c.name.trim()[0] || "?")}</span>
+              <span class="cast-name">${esc(c.name)}</span>
+              ${c.original ? `<small class="muted">${esc(c.original)}</small>` : ""}
+              ${c.character ? `<small class="cast-role">vai ${esc(c.character)}</small>` : ""}
+            </button>`).join("")}</div>
            <p class="muted small">Bấm vào tên để tìm các phim khác có diễn viên này.</p>`
         : `<p class="empty">Chưa có thông tin diễn viên.${m.mine && Cloud.authed() ? " Thêm trong Sửa → Thông tin phim → Diễn viên." : ""}</p>`,
       similar: () => similar.length ? `<div class="grid">${similar.map(card).join("")}</div>` : `<p class="empty">Chưa có phim đề xuất.</p>`,
@@ -644,6 +650,7 @@
             </details>
             <div class="btns title-actions">
               <a class="btn btn-white" href="${playHref(m)}">${icon(locked ? "lock" : "play")} ${playLabel}</a>
+              ${m.meta?.trailer ? `<button class="btn btn-gray" data-trailer="${esc(m.meta.trailer)}">${icon("film")} Trailer</button>` : ""}
               ${(m.show ? eps : [m]).some((x) => progress[x.id])
                 ? `<button class="btn btn-gray btn-sm" data-clear-progress="${m.id}">${icon("close")} Xoá khỏi Xem tiếp</button>` : ""}
             </div>
@@ -666,6 +673,12 @@
               ${m.show && !P.isKids() && Cloud.authed() ? `
                 <div class="manage">
                   <button class="btn btn-gray btn-sm" data-cloud="edit-item" data-item="${m.id}">${icon("edit")} Sửa bộ phim</button>
+                </div>` : ""}
+              ${m.mine && !P.isKids() && Cloud.authed() ? `
+                <div class="manage">
+                  ${m.meta?.tmdbId
+                    ? `<button class="btn btn-gray btn-sm" data-resync="${m.id}" title="Lấy thêm tập mới, trạng thái, điểm, diễn viên">↻ Cập nhật từ TMDB</button>`
+                    : `<button class="btn btn-gray btn-sm" data-lookup-title="${m.id}">${icon("search")} Tự tìm thông tin</button>`}
                 </div>` : ""}
             </section>
           </div>
@@ -1310,6 +1323,26 @@
     const info = t.closest("[data-info], [data-card-open]");
     if (info) { openInfo(info.dataset.info || info.dataset.cardOpen); return; }
     if (t.closest("[data-random]")) { playRandom(); return; }
+    const tr = t.closest("[data-trailer]");
+    if (tr) {
+      openModal(`<button class="modal-close" data-close aria-label="Đóng">${icon("close")}</button>
+        <div class="trailer-wrap"><iframe src="https://www.youtube-nocookie.com/embed/${encodeURIComponent(tr.dataset.trailer)}?autoplay=1&rel=0"
+          title="Trailer" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe></div>`);
+      modalCard.classList.add("zoom");
+      return;
+    }
+    const rs = t.closest("[data-resync]");
+    if (rs) {
+      rs.disabled = true; rs.textContent = "Đang cập nhật…";
+      Cloud.resync(byId(rs.dataset.resync)).catch((err) => { toast(err.message, { error: true }); rs.disabled = false; rs.textContent = "↻ Cập nhật từ TMDB"; });
+      return;
+    }
+    const lt = t.closest("[data-lookup-title]");
+    if (lt) {
+      const m = byId(lt.dataset.lookupTitle);
+      Cloud.lookup(m.show ? { kind: "series", name: m.title, season: m.season } : { kind: "video", id: m.cloudId, title: m.title });
+      return;
+    }
     if (t.closest("#bell")) {
       const menu = $("#bell-menu");
       menu.hidden = !menu.hidden;
