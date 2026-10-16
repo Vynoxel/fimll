@@ -13,7 +13,7 @@ hoặc Cloudflare Workers (thêm mục Phim của tôi để tải phim lên).
 - **Phim bộ**: tải lên "Ten phim tap 1.mp4", "Ten.Phim.S01E02.mkv"… sẽ tự gom thành một bộ có danh sách tập,
   bấm Phát sẽ phát tập đang xem dở / tập tiếp theo, hết tập tự chuyển tập sau 5 giây (sửa được tên bộ và số tập)
 - **Phím tắt khi xem**: Space/K phát-dừng, ←/→ (J/L) tua 10 giây, ↑/↓ âm lượng, F toàn màn hình, M tắt tiếng,
-  N tập tiếp; trên điện thoại chạm 2 lần vào cạnh trái/phải để tua
+  N tập tiếp, < / > đổi tốc độ (0.75x–2x, nhớ tốc độ và âm lượng giữa các lần xem); trên điện thoại chạm 2 lần vào cạnh trái/phải để tua
 - **Cài như ứng dụng** (PWA) trên điện thoại, máy tính, TV: trình duyệt → "Thêm vào màn hình chính" / "Cài đặt ứng dụng"
 - Giao diện tối, tương thích điện thoại
 
@@ -54,18 +54,28 @@ Có mật khẩu: chỉ người biết mật khẩu mới xem và tải phim đ
    Trang có hướng dẫn từng bước và tự kiểm tra kết nối trước khi lưu.
 
 ### Nguồn lưu phim: Cloudflare R2
-Phim tải lên được lưu trong **Cloudflare R2**: 10 GB miễn phí, xem phim không tính phí băng thông
-(cần thêm thẻ khi bật R2). Ô "Giới hạn dung lượng" mặc định 10 GB để không bao giờ mất phí;
-khi đầy, Net & Chill báo trước khi tải chứ không tải dở.
+Phim tải lên được lưu trong **Cloudflare R2** (10 GB miễn phí, xem phim không tính phí băng thông).
 
-Có thể thêm nhiều bucket R2; khi đó phim được tự chia vào bucket đang rảnh, còn trống nhiều nhất, và tải song song.
-Ngoài ra vẫn có thể **thêm phim bằng liên kết** trực tiếp tới file .mp4 (không tốn dung lượng).
+- **R2 tích hợp** (mặc định): bucket `fimll-media` gắn thẳng vào Worker qua `wrangler.jsonc`, **không cần tạo khoá API**.
+  Nguồn này tự xuất hiện trong Cài đặt nguồn lưu sau lần triển khai đầu. Phim tải lên từ bản đầu tiên của trang
+  cũng được tự nhập vào thư viện. Cần bật R2 trong tài khoản Cloudflare (thêm thẻ; dưới 10 GB không mất phí).
+- Ô "Giới hạn dung lượng" mặc định 10 GB để không bao giờ mất phí; khi đầy, trang báo trước khi tải chứ không tải dở.
+- Có thể thêm bucket R2 khác bằng khoá API (bên dưới); khi đó phim được tự chia vào bucket còn trống và tải song song.
+- Ngoài ra vẫn có thể **thêm phim bằng liên kết** trực tiếp tới file .mp4 (không tốn dung lượng).
 
 Khoá truy cập được giữ trong D1 trên Worker của bạn và không bao giờ gửi lại trình duyệt.
 Phim luôn đi qua Worker (có kiểm tra đăng nhập), nên bucket để chế độ riêng tư.
-(Máy chủ vẫn hỗ trợ Google Drive và các dịch vụ S3 khác; giao diện hiện chỉ cho thêm R2.)
 
-#### Tạo bucket và khoá Cloudflare R2
+### Quản lý phim của tôi
+- **Đổi tên**: rê chuột (hoặc chạm) vào thẻ phim → biểu tượng bút. Với bộ phim: đổi tên bộ hoặc tách thành phim lẻ.
+- **Gộp phim thành bộ**: bấm **Chọn nhiều** → chọn các phim/bộ → **Gộp thành bộ phim** → nhập tên bộ, chọn cách đánh
+  số tập (theo số tập trong tên, theo ngày tải lên, hoặc giữ số cũ), xem trước rồi bấm Gộp.
+  Chọn tên một bộ đã có để thêm phim vào bộ đó.
+- **Xoá nhiều phim** cùng lúc, **lọc** Phim bộ / Phim lẻ, **sắp xếp** mới nhất / cũ nhất / A→Z.
+- Mục **Mới cập nhật** (thanh menu và hàng đầu trang chủ): phim và tập mới, nhóm theo Hôm nay / 7 ngày / 30 ngày;
+  phim tải lên trong 3 ngày có nhãn **Mới** / **Tập mới**.
+
+#### Thêm bucket R2 khác bằng khoá API (không bắt buộc)
 1. Dashboard → **R2 Object Storage** → bật R2 → **Create bucket** (ví dụ `fimll-phim`, Location Automatic).
 2. Bucket → **Settings** → chép dòng **S3 API** (`https://<account-id>.r2.cloudflarestorage.com/fimll-phim`).
 3. Trang R2 → **Manage API tokens** → **Create Account API token**: quyền **Object Read & Write**,

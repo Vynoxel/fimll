@@ -9,6 +9,14 @@ window.Cloud = (() => {
   let readyPromise;
 
   const PRESETS = {
+    r2b: {
+      kind: "r2b", label: "Cloudflare R2 (tích hợp)", logo: "R2", color: "#f38020",
+      free: "10 GB miễn phí", note: "Bucket gắn sẵn vào Worker, không cần khoá API.",
+      fields: ["limitGb"], labels: { limitGb: "Giới hạn dung lượng (GB)" }, placeholders: {},
+      defaults: { limitGb: "10" },
+      hints: { limitGb: "Khi đạt mức này, Net & Chill ngừng nhận phim mới để không phát sinh phí. Giữ 10 để luôn miễn phí." },
+      steps: [],
+    },
     r2: {
       kind: "s3", label: "Cloudflare R2", logo: "R2", color: "#f38020",
       free: "10 GB miễn phí", note: "Xem phim không tính phí băng thông. Cloudflare yêu cầu thêm thẻ khi bật R2.",
@@ -61,7 +69,8 @@ window.Cloud = (() => {
   const FIELD_LABELS = { bucket: "Tên bucket" };
   const ADDABLE = ["r2"]; // chỉ cho thêm Cloudflare R2 (máy chủ vẫn hỗ trợ Google Drive/S3 nếu cần bật lại)
   const SECRET_FIELDS = ["secretAccessKey", "clientSecret", "refreshToken"];
-  const presetOf = (s) => (s.kind === "gdrive" ? "gdrive" : PRESETS[s.config.preset] ? s.config.preset : "s3");
+  const presetOf = (s) => (s.kind === "gdrive" ? "gdrive" : s.kind === "r2b" ? "r2b"
+    : PRESETS[s.config.preset] ? s.config.preset : "s3");
 
   // ---------- Tiện ích ----------
   const esc = (s) => F().esc(s);
@@ -85,6 +94,7 @@ window.Cloud = (() => {
 
   function updateChrome() {
     document.querySelector('[data-nav="mine"]')?.toggleAttribute("hidden", !status);
+    document.querySelector('[data-nav="new"]')?.toggleAttribute("hidden", !status);
     document.getElementById("profile")?.toggleAttribute("hidden", !status?.authed);
   }
 
@@ -160,6 +170,8 @@ window.Cloud = (() => {
       }
       shows.get(key).episodes.push(m);
     }
+    const RECENT = Date.now() - 3 * 86_400_000;
+    for (const m of items) if (!m.series && m.created > RECENT) m.badge = "Mới";
     for (const show of shows.values()) {
       show.episodes.sort((a, b) => (a.episode ?? 1e9) - (b.episode ?? 1e9) || a.created - b.created);
       show.episodes.forEach((e) => { e.showId = show.id; });
@@ -169,6 +181,7 @@ window.Cloud = (() => {
       show.year = new Date(first.created).getFullYear();
       show.duration = `${show.episodes.length} tập`;
       show.description = `${show.episodes.length} tập · tập mới nhất tải lên ngày ${new Date(show.created).toLocaleDateString("vi-VN")}`;
+      if (show.created > RECENT) show.badge = show.episodes.length > 1 ? "Tập mới" : "Mới";
     }
     return items.sort((a, b) => b.created - a.created);
   }
@@ -369,6 +382,151 @@ window.Cloud = (() => {
     return false;
   }
 
+  // ----- Lọc / sắp xếp / chọn nhiều -----
+  let mineFilter = "all";
+  let mineSort = "new";
+  let selecting = false;
+  const selected = new Set(); // id thẻ: "u-…" (phim lẻ) hoặc "s-…" (bộ phim)
+  const collator = new Intl.Collator("vi", { numeric: true, sensitivity: "base" });
+  const SORTS = {
+    new: { label: "Mới nhất", fn: (a, b) => b.created - a.created },
+    old: { label: "Cũ nhất", fn: (a, b) => a.created - b.created },
+    az: { label: "Tên A → Z", fn: (a, b) => collator.compare(a.title, b.title) },
+    za: { label: "Tên Z → A", fn: (a, b) => collator.compare(b.title, a.title) },
+  };
+
+  function mineCard(m) {
+    const html = F().card(m);
+    const extra = selecting
+      ? `<span class="card-check${selected.has(m.id) ? " on" : ""}" aria-hidden="true">${F().icon("check")}</span>`
+      : `<span class="card-edit" role="button" tabindex="0" data-cloud="edit-item" data-item="${m.id}"
+           title="Đổi tên / sửa thông tin" aria-label="Đổi tên ${esc(m.title)}">${F().icon("edit")}</span>`;
+    return html.replace('<button class="card"', `<button class="card${selecting && selected.has(m.id) ? " selected" : ""}"`)
+      .replace("</button>", extra + "</button>");
+  }
+
+  // Các phim (id trong cơ sở dữ liệu) ứng với những thẻ đang chọn, giữ thứ tự tập trong mỗi bộ.
+  function selectedVideos() {
+    const lib = library();
+    return [...selected].flatMap((key) => {
+      const m = lib.find((x) => x.id === key);
+      return !m ? [] : m.show ? m.episodes : [m];
+    });
+  }
+
+  function selectBarHtml() {
+    const vids = selectedVideos();
+    const hasSeries = vids.some((v) => v.series);
+    return `
+      <div class="select-bar">
+        <span><b>${selected.size}</b> mục · ${vids.length} phim</span>
+        <div class="btns">
+          <button class="btn btn-white btn-sm" data-cloud="merge" ${vids.length ? "" : "disabled"}>Gộp thành bộ phim</button>
+          ${hasSeries ? `<button class="btn btn-gray btn-sm" data-cloud="unmerge">Tách thành phim lẻ</button>` : ""}
+          <button class="btn btn-gray btn-sm" data-cloud="bulk-delete" ${vids.length ? "" : "disabled"}>${F().icon("trash")} Xoá</button>
+          <button class="btn btn-gray btn-sm" data-cloud="select-mode">Huỷ</button>
+        </div>
+      </div>`;
+  }
+
+  // Phần chung dài nhất của các tên, dùng làm gợi ý tên bộ phim khi gộp.
+  function commonTitle(titles) {
+    if (!titles.length) return "";
+    let prefix = titles[0];
+    for (const t of titles) while (!t.toLowerCase().startsWith(prefix.toLowerCase())) prefix = prefix.slice(0, -1);
+    return prefix.replace(/[\s\-_.]*(tập|tap|ep|e|phần|phan)?\s*\d*$/i, "").trim();
+  }
+
+  function mergeForm() {
+    const vids = selectedVideos();
+    const existing = [...new Set(vids.map((v) => v.series).filter(Boolean))];
+    const suggestion = existing[0] || commonTitle(vids.map((v) => v.title)) || "";
+    const allSeries = [...new Set(videos.map((v) => v.series).filter(Boolean))];
+    F().openModal(`
+      <form class="form-pad" id="merge-form">
+        <h2>Gộp ${vids.length} phim thành một bộ</h2>
+        <label class="field"><span>Tên bộ phim</span>
+          <input name="series" required maxlength="200" list="merge-series" value="${esc(suggestion)}" placeholder="Ví dụ: Thanh tra mẫu mực" />
+          <datalist id="merge-series">${allSeries.map((n) => `<option value="${esc(n)}"></option>`).join("")}</datalist>
+          <small>Chọn tên một bộ đã có để thêm các phim này vào bộ đó.</small></label>
+        <label class="field"><span>Đánh số tập theo</span>
+          <select name="order" class="select" style="width:100%">
+            <option value="name">Tên phim (tập 1, 2, 3… tự nhận theo số trong tên)</option>
+            <option value="date">Ngày tải lên (cũ trước)</option>
+            <option value="keep">Giữ số tập hiện có, phim chưa có số xếp cuối</option>
+          </select></label>
+        <label class="field"><span>Bắt đầu từ tập</span><input name="start" type="number" min="1" max="9999" value="1" /></label>
+        <ol class="merge-preview" id="merge-preview"></ol>
+        <p class="form-error" id="merge-error"></p>
+        <div class="btns">
+          <button class="btn btn-red btn-sm" type="submit">Gộp</button>
+          <button class="btn btn-gray btn-sm" type="button" data-close>Huỷ</button>
+        </div>
+      </form>`, { narrow: true });
+    const form = document.getElementById("merge-form");
+    const preview = () => {
+      const start = Math.max(1, Number(form.elements.start.value) || 1);
+      document.getElementById("merge-preview").innerHTML = orderVideos(vids, form.elements.order.value)
+        .map((v, i) => `<li><b>Tập ${start + i}</b> — ${esc(v.title)}</li>`).join("");
+    };
+    form.addEventListener("input", preview);
+    preview();
+  }
+
+  function orderVideos(vids, how) {
+    const list = [...vids];
+    // Theo tên: ưu tiên số tập ghi trong tên ("tập 1", "ep 2", "S01E03"), còn lại xếp theo tên tự nhiên.
+    const epOf = (v) => parseName(v.title + ".x").episode ?? Infinity;
+    if (how === "name") list.sort((a, b) => epOf(a) - epOf(b) || collator.compare(a.title, b.title));
+    else if (how === "date") list.sort((a, b) => a.created - b.created);
+    else list.sort((a, b) => (a.episode ?? 1e9) - (b.episode ?? 1e9) || collator.compare(a.title, b.title));
+    return list;
+  }
+
+  function seriesForm(show) {
+    F().openModal(`
+      <form class="form-pad" id="series-form" data-ids="${show.episodes.map((e) => e.cloudId).join(",")}">
+        <h2>Sửa bộ phim</h2>
+        <label class="field"><span>Tên bộ phim</span>
+          <input name="series" required maxlength="200" value="${esc(show.title)}" /></label>
+        <p class="muted">${show.episodes.length} tập. Muốn đổi tên hoặc số của từng tập, mở bộ phim rồi bấm biểu tượng bút ở tập đó.</p>
+        <p class="form-error" id="series-error"></p>
+        <div class="btns">
+          <button class="btn btn-red btn-sm" type="submit">Lưu</button>
+          <button class="btn btn-gray btn-sm" type="button" data-cloud="unmerge-show" data-ids="${show.episodes.map((e) => e.cloudId).join(",")}">Tách thành phim lẻ</button>
+          <button class="btn btn-gray btn-sm" type="button" data-close>Huỷ</button>
+        </div>
+      </form>`, { narrow: true });
+  }
+
+  const bulk = (action, ids, extra = {}) => post("/api/videos/bulk", { action, ids, ...extra });
+
+  // Trang "Mới cập nhật": phim và tập mới tải lên, nhóm theo thời gian.
+  async function renderNew(app) {
+    if (await gate(app)) return;
+    const lib = library();
+    const day = 86_400_000, now = Date.now();
+    const startToday = new Date(); startToday.setHours(0, 0, 0, 0);
+    const groups = [
+      ["Hôm nay", (m) => m.created >= startToday.getTime()],
+      ["7 ngày qua", (m) => m.created >= now - 7 * day],
+      ["30 ngày qua", (m) => m.created >= now - 30 * day],
+      ["Trước đó", () => true],
+    ];
+    const used = new Set();
+    const sections = groups.map(([label, test]) => {
+      const list = lib.filter((m) => !used.has(m.id) && test(m));
+      list.forEach((m) => used.add(m.id));
+      return list.length ? `<h2 class="section new-group">${label}</h2><div class="grid">${list.map((m) => F().card(m)).join("")}</div>` : "";
+    }).join("");
+    app.innerHTML = `
+      <div class="page">
+        <div class="page-head"><h1>Mới cập nhật</h1>
+          <a class="btn btn-red btn-sm" href="#/mine">${F().icon("upload")} Tải phim lên</a></div>
+        ${sections || `<p class="empty">Chưa có phim nào. Vào <a href="#/mine"><u>Phim của tôi</u></a> để tải phim lên.</p>`}
+      </div>`;
+  }
+
   async function renderMine(app) {
     if (await gate(app)) return;
     if (!storages) {
@@ -376,9 +534,13 @@ window.Cloud = (() => {
       await loadStorages();
       return F().rerender();
     }
-    const movies = library();
+    const all = library();
+    const movies = all
+      .filter((m) => mineFilter === "all" || (mineFilter === "series" ? m.show : !m.show))
+      .sort(SORTS[mineSort].fn);
+    const count = (f) => all.filter((m) => f === "all" || (f === "series" ? m.show : !m.show)).length;
     app.innerHTML = `
-      <div class="page" data-page="mine">
+      <div class="page${selecting ? " selecting" : ""}" data-page="mine">
         <div class="page-head">
           <h1>Phim của tôi</h1>
           <div class="toolbar">
@@ -387,6 +549,7 @@ window.Cloud = (() => {
                 <input type="file" id="file-input" accept="video/*,.mkv,.mov" multiple hidden />
               </label>` : ""}
             <button class="btn btn-gray btn-sm" data-cloud="add-link">${F().icon("link")} Thêm bằng liên kết</button>
+            ${all.length ? `<button class="btn btn-gray btn-sm" data-cloud="select-mode">${F().icon("check")} ${selecting ? "Xong" : "Chọn nhiều"}</button>` : ""}
             <a class="btn btn-gray btn-sm" href="#/settings">${F().icon("gear")} Nguồn lưu</a>
           </div>
         </div>
@@ -397,9 +560,23 @@ window.Cloud = (() => {
           </div>`}
         ${storages.length ? `<div class="usage-row">${storages.map(usageHtml).join("")}</div>` : ""}
         <div class="uploads" id="uploads">${uploadsHtml()}</div>
+        ${all.length ? `
+          <div class="mine-filters">
+            <div class="chips">
+              ${[["all", "Tất cả"], ["series", "Phim bộ"], ["single", "Phim lẻ"]].map(([k, label]) =>
+                `<button class="chip ${mineFilter === k ? "active" : ""}" data-cloud="filter" data-value="${k}">${label} (${count(k)})</button>`).join("")}
+            </div>
+            <label class="muted">Sắp xếp
+              <select class="select" data-cloud-sort>
+                ${Object.entries(SORTS).map(([k, o]) => `<option value="${k}" ${k === mineSort ? "selected" : ""}>${o.label}</option>`).join("")}
+              </select>
+            </label>
+          </div>
+          ${selecting ? `<p class="muted select-hint">Bấm vào phim để chọn. Chọn một bộ phim là chọn tất cả các tập của bộ đó.</p>` : ""}` : ""}
         ${movies.length
-          ? `<div class="grid">${movies.map((m) => F().card(m)).join("")}</div>`
-          : `<p class="empty">Chưa có phim nào.${storages.length ? " Kéo thả video vào trang này hoặc bấm “Tải phim lên”." : ""}</p>`}
+          ? `<div class="grid">${movies.map(mineCard).join("")}</div>`
+          : `<p class="empty">${all.length ? "Không có phim nào trong mục này." : `Chưa có phim nào.${storages.length ? " Kéo thả video vào trang này hoặc bấm “Tải phim lên”." : ""}`}</p>`}
+        ${selecting ? selectBarHtml() : ""}
       </div>`;
   }
 
@@ -422,7 +599,8 @@ window.Cloud = (() => {
 
   function storageCard(s) {
     const p = PRESETS[presetOf(s)];
-    const detail = s.kind === "gdrive"
+    const detail = s.kind === "r2b" ? "Bucket fimll-media gắn sẵn vào Worker"
+      : s.kind === "gdrive"
       ? (s.config.folderId ? "Thư mục " + s.config.folderId : "Thư mục gốc của Drive")
       : `${s.config.bucket} · ${(s.config.endpoint || "").replace(/^https?:\/\//, "")}`;
     return `
@@ -618,6 +796,7 @@ window.Cloud = (() => {
       errBox.textContent = "";
       try {
         const body = { kind: p.kind, name: form.elements.name.value.trim(), config };
+        if (p.kind === "r2b" && !form.dataset.id) throw new Error("Nguồn này được thêm tự động.");
         const res = form.dataset.id
           ? await post(`/api/storages/${form.dataset.id}`, body, "PUT")
           : await post("/api/storages", body);
@@ -647,6 +826,29 @@ window.Cloud = (() => {
       return;
     }
 
+    if (form.id === "merge-form") {
+      e.preventDefault();
+      const ordered = orderVideos(selectedVideos(), form.elements.order.value);
+      try {
+        await bulk("merge", ordered.map((v) => v.cloudId), {
+          series: form.elements.series.value.trim(), startEpisode: Number(form.elements.start.value) || 1,
+        });
+        selecting = false; selected.clear();
+        F().closeModal();
+        await afterChange(`Đã gộp ${ordered.length} phim thành bộ “${form.elements.series.value.trim()}”`);
+      } catch (err) { document.getElementById("merge-error").textContent = err.message; }
+      return;
+    }
+    if (form.id === "series-form") {
+      e.preventDefault();
+      try {
+        await bulk("rename-series", form.dataset.ids.split(","), { series: form.elements.series.value.trim() });
+        F().closeModal();
+        await afterChange("Đã đổi tên bộ phim");
+      } catch (err) { document.getElementById("series-error").textContent = err.message; }
+      return;
+    }
+
     if (form.id === "link-form") {
       e.preventDefault();
       try {
@@ -661,13 +863,50 @@ window.Cloud = (() => {
   });
 
   document.addEventListener("click", async (e) => {
+    // Chế độ chọn nhiều: bấm thẻ phim để chọn / bỏ chọn
+    const pickCard = selecting && e.target.closest('[data-page="mine"] .card[data-card]');
+    if (pickCard) {
+      e.stopImmediatePropagation();
+      const id = pickCard.dataset.card;
+      selected.has(id) ? selected.delete(id) : selected.add(id);
+      F().rerender();
+      return;
+    }
     const btn = e.target.closest("[data-cloud]");
     if (!btn) return;
+    e.stopImmediatePropagation(); // không để thẻ phim mở cửa sổ thông tin khi bấm nút bên trong
     const action = btn.dataset.cloud;
     const id = btn.dataset.id;
     try {
       if (action === "add-link") linkForm();
-      else if (action === "add-storage") storageForm(btn.dataset.preset);
+      else if (action === "edit-item") {
+        const m = library().find((x) => x.id === btn.dataset.item);
+        if (m?.show) seriesForm(m);
+        else if (m) editForm(videos.find((v) => v.id === m.cloudId));
+      } else if (action === "select-mode") {
+        selecting = !selecting;
+        selected.clear();
+        F().rerender();
+      } else if (action === "filter") {
+        mineFilter = btn.dataset.value;
+        F().rerender();
+      } else if (action === "merge") {
+        mergeForm();
+      } else if (action === "unmerge" || action === "unmerge-show") {
+        const ids = action === "unmerge" ? selectedVideos().filter((v) => v.series).map((v) => v.cloudId) : btn.dataset.ids.split(",");
+        if (!confirm(`Tách ${ids.length} phim khỏi bộ phim, thành phim lẻ?`)) return;
+        await bulk("unmerge", ids);
+        selecting = false; selected.clear();
+        F().closeModal();
+        await afterChange(`Đã tách ${ids.length} phim`);
+      } else if (action === "bulk-delete") {
+        const ids = selectedVideos().map((v) => v.cloudId);
+        if (!confirm(`Xoá ${ids.length} phim khỏi Net & Chill và khỏi nguồn lưu? Không thể hoàn tác.`)) return;
+        btn.disabled = true;
+        const res = await bulk("delete", ids);
+        selecting = false; selected.clear();
+        await afterChange(`Đã xoá ${res.count} phim`);
+      } else if (action === "add-storage") storageForm(btn.dataset.preset);
       else if (action === "edit") {
         const s = storages.find((x) => x.id === id);
         storageForm(presetOf(s), s);
@@ -712,6 +951,7 @@ window.Cloud = (() => {
   });
 
   document.addEventListener("change", async (e) => {
+    if (e.target.matches("[data-cloud-sort]")) { mineSort = e.target.value; F().rerender(); return; }
     if (e.target.id === "file-input") {
       enqueue([...e.target.files]);
       e.target.value = "";
@@ -724,6 +964,10 @@ window.Cloud = (() => {
         F().openInfo("u-" + subId);
       } catch (err) { F().toast(err.message, { error: true }); }
     }
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if ((e.key === "Enter" || e.key === " ") && e.target.matches?.(".card-edit")) { e.preventDefault(); e.target.click(); }
   });
 
   // Kéo thả video vào trang Phim của tôi
@@ -770,6 +1014,6 @@ window.Cloud = (() => {
     parseName,
     isReady: () => ready,
     whenReady: () => readyPromise,
-    renderMine, renderSettings, manageHtml, logout,
+    renderMine, renderSettings, renderNew, manageHtml, logout,
   };
 })();

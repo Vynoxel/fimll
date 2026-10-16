@@ -12,6 +12,11 @@
   // Không cần database_id: Wrangler tự tạo database khi triển khai lần đầu.
   "d1_databases": [
     { "binding": "DB", "database_name": "fimll" }
+  ],
+  // Bucket R2 gắn thẳng vào Worker → nguồn lưu "Cloudflare R2 (tích hợp)", không cần khoá API.
+  // (Bucket do bản đầu tiên tạo; Wrangler tự tạo nếu chưa có — cần bật R2 trong tài khoản.)
+  "r2_buckets": [
+    { "binding": "MEDIA", "bucket_name": "fimll-media" }
   ]
   // Mật khẩu: secret FIMLL_PASSWORD (Dashboard → Worker → Settings → Variables and Secrets).
   // Nguồn lưu phim (R2, Backblaze B2, Google Drive…) cài đặt ngay trong trang: Cài đặt → Nguồn lưu.

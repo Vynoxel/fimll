@@ -465,10 +465,40 @@ h2.section { font-size: 1.3rem; margin: 0 0 14px; }
 }
 
 /* ---------- Trình phát: tập tiếp + thông báo ---------- */
-.player-next { margin-left: auto; }
-.player-next svg.i { font-size: 1.1em; }
+.player-tools { margin-left: auto; display: flex; gap: 8px; }
+.player-tools svg.i { font-size: 1.1em; }
 .osd {
   position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); pointer-events: none;
   background: rgba(0,0,0,.65); padding: 14px 22px; border-radius: 10px; font-size: 1.4rem; font-weight: 700;
 }
 .ep-title .muted { white-space: nowrap; flex: 0 0 auto; }
+
+/* ---------- Mới cập nhật / Phim của tôi ---------- */
+.card-new {
+  position: absolute; top: 6px; left: 6px; z-index: 1; background: var(--accent); color: #fff;
+  font-size: .72rem; font-weight: 800; padding: 2px 7px; border-radius: 3px; text-transform: uppercase; letter-spacing: .02em;
+}
+.card-edit, .card-check {
+  position: absolute; z-index: 2; top: 6px; right: 6px; width: 32px; height: 32px; border-radius: 50%;
+  display: grid; place-items: center; background: rgba(0,0,0,.7); border: 2px solid rgba(255,255,255,.6);
+  font-size: .95rem; transition: opacity .15s, background-color .15s;
+}
+.card-edit:hover { background: #fff; color: #000; border-color: #fff; }
+@media (hover: hover) { .card .card-edit { opacity: 0; } .card:hover .card-edit, .card-edit:focus-visible { opacity: 1; } }
+.card:has(.card-edit) .card-badge, .card:has(.card-check) .card-badge { top: auto; bottom: 34px; }
+.card-check { color: transparent; }
+.card-check.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+.card.selected { outline: 3px solid var(--accent); outline-offset: -3px; }
+.selecting .card .thumb { transition: opacity .15s; }
+.selecting .card:not(.selected) .thumb { opacity: .7; }
+.mine-filters { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; margin-bottom: 18px; }
+.mine-filters .chips { margin: 0; }
+.select-hint { margin: -6px 0 16px; }
+.select-bar {
+  position: sticky; bottom: 16px; z-index: 25; margin-top: 28px; display: flex; flex-wrap: wrap; gap: 12px;
+  align-items: center; justify-content: space-between; padding: 12px 16px; border-radius: 8px;
+  background: rgba(35,35,35,.97); box-shadow: 0 6px 24px rgba(0,0,0,.7); border: 1px solid #3a3a3a;
+}
+.merge-preview { max-height: 180px; overflow: auto; background: #222; border-radius: 4px; padding: 10px 10px 10px 30px; margin: 0 0 6px; font-size: .85rem; color: var(--text-2); }
+.merge-preview li { margin: 2px 0; }
+.new-group { margin-top: 28px; }

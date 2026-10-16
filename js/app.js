@@ -118,6 +118,7 @@
     return `
       <button class="card" data-card="${m.id}" aria-label="${esc(m.title)}">
         <div ${bgAttr(m)}>
+          ${m.badge ? `<span class="card-new">${esc(m.badge)}</span>` : ""}
           ${m.show ? `<span class="card-badge">${m.episodes.length} tập</span>` : ""}
           <div class="card-label"${p ? ' style="padding-bottom:14px"' : ""}>${esc(m.label || m.title)}</div>
           ${p ? `<div class="card-progress"><i style="width:${p}%"></i></div>` : ""}
@@ -189,7 +190,7 @@
         </section>` : `<div style="height:calc(var(--header-h) + 20px)"></div>`}
       <div class="rows">
         ${row("Xem tiếp", continueList)}
-        ${row("Phim của tôi", Cloud.movies())}
+        ${row("Mới cập nhật", Cloud.movies().slice(0, 20))}
         ${row("Top 10 phim trên Net & Chill hôm nay", top, { top10: true })}
         ${row("Danh sách của tôi", favs)}
         ${row("Phim kinh điển miễn phí", all.filter((m) => m.classic))}
@@ -404,7 +405,10 @@
           <div class="player-title">${show
             ? `<b>${esc(show.title)}</b> · Tập ${m.episode ?? "?"}<span class="muted"> — ${esc(m.title)}</span>`
             : `Đang xem <b>${esc(m.title)}</b>`}</div>
-          ${nextEp ? `<a class="btn btn-gray btn-sm player-next" href="#/watch/${nextEp.id}">Tập tiếp ${icon("right")}</a>` : ""}
+          <div class="player-tools">
+            <button class="btn btn-gray btn-sm" data-speed title="Tốc độ phát (phím < >)">1x</button>
+            ${nextEp ? `<a class="btn btn-gray btn-sm" href="#/watch/${nextEp.id}">Tập tiếp ${icon("right")}</a>` : ""}
+          </div>
         </div>
         <div class="osd" hidden></div>
         <div class="player-msg" hidden></div>
@@ -413,6 +417,28 @@
 
     const page = $("#player");
     const video = page.querySelector("video");
+    // Nhớ âm lượng và tốc độ phát giữa các lần xem
+    const SPEEDS = [0.75, 1, 1.25, 1.5, 2];
+    const speedBtn = page.querySelector("[data-speed]");
+    const setSpeed = (r) => {
+      video.playbackRate = r;
+      speedBtn.textContent = r + "x";
+      store.set("fimll:speed", r);
+    };
+    const savedVol = store.get("fimll:volume", null);
+    if (savedVol) { video.volume = savedVol.volume; video.muted = savedVol.muted; }
+    video.addEventListener("volumechange", () => store.set("fimll:volume", { volume: video.volume, muted: video.muted }));
+    video.addEventListener("loadedmetadata", () => setSpeed(store.get("fimll:speed", 1)), { once: true });
+    const stepSpeed = (dir) => {
+      const i = SPEEDS.indexOf(video.playbackRate);
+      const next = SPEEDS[Math.min(SPEEDS.length - 1, Math.max(0, (i < 0 ? 1 : i) + dir))];
+      setSpeed(next);
+      return next;
+    };
+    speedBtn.addEventListener("click", () => {
+      const i = SPEEDS.indexOf(video.playbackRate);
+      setSpeed(SPEEDS[(i + 1) % SPEEDS.length]);
+    });
     const saved = getProgress()[m.id];
     video.addEventListener("loadedmetadata", () => {
       if (saved && saved.time > 5 && saved.time < video.duration - 5) video.currentTime = saved.time;
@@ -505,6 +531,8 @@
         m: () => { video.muted = !video.muted; flash(video.muted ? "🔇 Tắt tiếng" : "🔊 Bật tiếng"); },
         f: () => (document.fullscreenElement ? document.exitFullscreen() : page.requestFullscreen?.())?.catch?.(() => {}),
         n: () => { if (nextEp) location.hash = "#/watch/" + nextEp.id; },
+        ">": () => flash(`Tốc độ ${stepSpeed(1)}x`), ".": () => flash(`Tốc độ ${stepSpeed(1)}x`),
+        "<": () => flash(`Tốc độ ${stepSpeed(-1)}x`), ",": () => flash(`Tốc độ ${stepSpeed(-1)}x`),
       }[k];
       if (!handled) return;
       e.preventDefault();
@@ -565,6 +593,7 @@
       if (!searchInput.value) { searchInput.value = arg; searchBox.classList.add("open"); }
       renderSearch(arg);
     } else if (page === "mine") Cloud.renderMine(app);
+    else if (page === "new") Cloud.renderNew(app);
     else if (page === "settings") Cloud.renderSettings(app);
     else renderHome();
   }
@@ -583,7 +612,7 @@
 
   // Phim của tôi thay đổi → vẽ lại trang đang mở (giữ vị trí cuộn)
   document.addEventListener("cloud:change", () => {
-    if (["home", "list", "mine"].includes(currentPage) && modal.hidden) rerender();
+    if (["home", "list", "mine", "new"].includes(currentPage) && modal.hidden) rerender();
   });
 
   // ---------- Sự kiện ----------

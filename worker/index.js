@@ -4,6 +4,7 @@
 
 import { s3 } from "./s3.js";
 import { gdrive } from "./gdrive.js";
+import { r2binding, importLegacy, R2B_ID } from "./r2binding.js";
 
 const COOKIE = "fimll_auth";
 const CHUNK = 50 * 1024 * 1024; // bội số của 256 KiB (Google Drive) và ≥ 5 MB (S3); < 100 MB/request của Workers
@@ -12,10 +13,12 @@ const EXT_RE = /^[a-z0-9]{1,5}$/;
 const MAX_TITLE = 200;
 
 const KINDS = {
+  r2b: { label: "Cloudflare R2 (tích hợp)" },
   s3: { label: "Lưu trữ S3" },
   gdrive: { label: "Google Drive" },
 };
-const providerFor = (kind, env) => (kind === "s3" ? s3 : kind === "gdrive" ? gdrive(env) : null);
+const providerFor = (kind, env) =>
+  kind === "s3" ? s3 : kind === "gdrive" ? gdrive(env) : kind === "r2b" ? r2binding(env) : null;
 
 // ---------- Tiện ích ----------
 const json = (data, status = 200, headers = {}) =>
@@ -94,6 +97,21 @@ async function db(env) {
     const cols = (await env.DB.prepare("PRAGMA table_info(videos)").all()).results.map((c) => c.name);
     if (!cols.includes("series")) await env.DB.prepare("ALTER TABLE videos ADD COLUMN series TEXT").run();
     if (!cols.includes("episode")) await env.DB.prepare("ALTER TABLE videos ADD COLUMN episode INTEGER").run();
+
+    // Bucket R2 gắn thẳng vào Worker: tự thêm làm nguồn lưu (một lần) và nhập phim của bản cũ.
+    if (env.MEDIA) {
+      const d = env.DB;
+      if (!(await getSetting(d, "r2b_registered"))) {
+        await d.prepare("INSERT OR IGNORE INTO storages (id, kind, name, config, created) VALUES (?, 'r2b', ?, ?, ?)")
+          .bind(R2B_ID, KINDS.r2b.label, JSON.stringify({ limitGb: "10" }), Date.now()).run();
+        await setSetting(d, "r2b_registered", "1");
+      }
+      if (!(await getSetting(d, "legacy_imported"))) {
+        const hasStorage = await d.prepare("SELECT 1 FROM storages WHERE id = ?").bind(R2B_ID).first();
+        if (hasStorage) await importLegacy(env, d);
+        await setSetting(d, "legacy_imported", "1");
+      }
+    }
     schemaReady = true;
   }
   return env.DB;
@@ -374,6 +392,45 @@ async function handleApi(request, env, url) {
       ]);
       return json({ ok: true });
     }
+  }
+
+  // Thao tác nhiều phim: gộp thành bộ (đánh số tập theo thứ tự gửi lên), tách khỏi bộ, đổi tên bộ, xoá.
+  if (path === "/api/videos/bulk" && method === "POST") {
+    const body = await readJson(request);
+    const ids = Array.isArray(body.ids) ? [...new Set(body.ids.filter((x) => ID_RE.test(String(x))))] : [];
+    if (!ids.length || ids.length > 500) throw new HttpError(400, "Danh sách phim không hợp lệ");
+    const now = Date.now();
+    if (body.action === "merge" || body.action === "rename-series") {
+      const series = String(body.series || "").trim().slice(0, MAX_TITLE);
+      if (!series) throw new HttpError(400, "Hãy nhập tên bộ phim");
+      if (body.action === "rename-series") {
+        await d.batch(ids.map((id) => d.prepare("UPDATE videos SET series = ?, updated = ? WHERE id = ?").bind(series, now, id)));
+      } else {
+        const start = Math.max(1, Math.min(9999, Number(body.startEpisode) || 1));
+        await d.batch(ids.map((id, i) => d.prepare("UPDATE videos SET series = ?, episode = ?, updated = ? WHERE id = ?")
+          .bind(series, Math.min(9999, start + i), now, id)));
+      }
+      return json({ ok: true, count: ids.length });
+    }
+    if (body.action === "unmerge") {
+      await d.batch(ids.map((id) => d.prepare("UPDATE videos SET series = NULL, episode = NULL, updated = ? WHERE id = ?").bind(now, id)));
+      return json({ ok: true, count: ids.length });
+    }
+    if (body.action === "delete") {
+      let removed = 0;
+      for (const id of ids) {
+        const v = await d.prepare("SELECT id, storage, ref FROM videos WHERE id = ?").bind(id).first();
+        if (!v) continue;
+        if (v.storage !== "link" && v.ref) {
+          const storage = await loadStorage(d, v.storage).catch(() => null);
+          if (storage) await providerFor(storage.kind, env).remove(storage.config, v.ref).catch(() => {});
+        }
+        await d.prepare("DELETE FROM videos WHERE id = ?").bind(id).run();
+        removed++;
+      }
+      return json({ ok: true, count: removed });
+    }
+    throw new HttpError(400, "Thao tác không hỗ trợ");
   }
 
   const vm = path.match(/^\/api\/videos\/([a-z0-9]{12})(?:\/(thumb|subtitle))?$/);
