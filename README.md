@@ -14,6 +14,9 @@ hoặc Cloudflare Workers (thêm mục Phim của tôi để tải phim lên).
   bấm Phát sẽ phát tập đang xem dở / tập tiếp theo, hết tập tự chuyển tập sau 5 giây (sửa được tên bộ và số tập)
 - **Phím tắt khi xem**: Space/K phát-dừng, ←/→ (J/L) tua 10 giây, ↑/↓ âm lượng, F toàn màn hình, M tắt tiếng,
   N tập tiếp, < / > đổi tốc độ (0.75x–2x, nhớ tốc độ và âm lượng giữa các lần xem); trên điện thoại chạm 2 lần vào cạnh trái/phải để tua
+- **Trang chi tiết phim** (bấm vào phim): ảnh nền mờ, poster dọc, tên gốc, mục "Thông tin phim" (điểm IMDb, độ tuổi,
+  năm, phần, số tập x/y, thể loại, trạng thái Hoàn tất / Đang cập nhật), giới thiệu, lưới chọn tập, phim tương tự.
+  Với phim của bạn: điền các thông tin này và tải poster dọc trong Sửa thông tin / Sửa bộ phim → "Thông tin phim".
 - **Hồ sơ người xem** (tối đa 5, màn hình "Ai đang xem?"): mỗi hồ sơ có Danh sách, Xem tiếp, lịch sử và đánh giá riêng,
   **đồng bộ giữa các thiết bị** (xem dở trên điện thoại, mở máy tính xem tiếp). **Hồ sơ trẻ em** chỉ thấy phim
   hoạt hình / gia đình, không thấy phim tải lên và trang quản lý.

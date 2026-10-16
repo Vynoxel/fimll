@@ -29,6 +29,7 @@
     thumbUp: '<path d="M2 21h4V9H2zm20-11a2 2 0 0 0-2-2h-6.3l.9-4.6v-.3c0-.4-.2-.8-.4-1.1L13.2 1 6.6 7.6C6.2 8 6 8.5 6 9v10a2 2 0 0 0 2 2h9c.8 0 1.5-.5 1.8-1.2l3-7.1c.1-.2.2-.5.2-.7z"/>',
     thumbDown: '<g transform="rotate(180 12 12)"><path d="M2 21h4V9H2zm20-11a2 2 0 0 0-2-2h-6.3l.9-4.6v-.3c0-.4-.2-.8-.4-1.1L13.2 1 6.6 7.6C6.2 8 6 8.5 6 9v10a2 2 0 0 0 2 2h9c.8 0 1.5-.5 1.8-1.2l3-7.1c.1-.2.2-.5.2-.7z"/></g>',
     thumbs2: '<g transform="translate(-1 3) scale(.75)"><path d="M2 21h4V9H2zm20-11a2 2 0 0 0-2-2h-6.3l.9-4.6v-.3c0-.4-.2-.8-.4-1.1L13.2 1 6.6 7.6C6.2 8 6 8.5 6 9v10a2 2 0 0 0 2 2h9c.8 0 1.5-.5 1.8-1.2l3-7.1c.1-.2.2-.5.2-.7z"/></g><g transform="translate(7 -1) scale(.75)"><path d="M2 21h4V9H2zm20-11a2 2 0 0 0-2-2h-6.3l.9-4.6v-.3c0-.4-.2-.8-.4-1.1L13.2 1 6.6 7.6C6.2 8 6 8.5 6 9v10a2 2 0 0 0 2 2h9c.8 0 1.5-.5 1.8-1.2l3-7.1c.1-.2.2-.5.2-.7z"/></g>',
+    clock: '<path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1 5v5.4l4 2.4-1 1.7-5-3V7z"/>',
     skip: '<path d="M5 5v14l9-7zm9 7v7h2V5h-2z"/>',
     user: '<path d="M12 12a5 5 0 1 0 0-10 5 5 0 0 0 0 10zm0 2c-4.4 0-9 2.2-9 5v3h18v-3c0-2.8-4.6-5-9-5z"/>',
     cc: '<path d="M19 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2zm-8 7H9.5v-.5h-2v3h2V13H11v1a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1v-4a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1zm7 0h-1.5v-.5h-2v3h2V13H18v1a1 1 0 0 1-1 1h-3a1 1 0 0 1-1-1v-4a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1z"/>',
@@ -387,15 +388,6 @@
     document.body.style.overflow = "";
   }
 
-  const simCard = (m) => `
-    <div class="sim-card" data-sim="${m.id}">
-      <div ${bgAttr(m)}><span class="dur">${esc(m.duration || "")}</span></div>
-      <div class="sim-body">
-        <div class="sim-head"><div><b>${esc(m.title)}</b><div class="meta">${m.year ? `<span>${m.year}</span>` : ""}${
-          m.rating ? `<span class="score">★ ${m.rating.toFixed(1)}</span>` : ""}</div></div>${favBtn(m)}</div>
-        <p>${esc(m.description)}</p>
-      </div>
-    </div>`;
 
   const episodeRow = (ep, current) => {
     const p = progressPct(ep.id);
@@ -417,47 +409,106 @@
       </div>`;
   };
 
+  // Bấm vào phim → mở trang chi tiết (một tập → trang của cả bộ)
   function openInfo(id) {
     const m = byId(id);
     if (!m) return;
-    if (m.showId) return openInfo(m.showId); // một tập → mở cả bộ phim
+    const target = "#/title/" + encodeURIComponent(m.showId || m.id);
+    if (location.hash === target) rerender();
+    else location.hash = target;
+  }
+
+  // ---------- Trang chi tiết phim ----------
+  function renderTitle(id) {
+    const m = byId(id);
+    if (!m) {
+      if (/^[us]-/.test(id) && !Cloud.isReady()) { Cloud.whenReady().then(route); app.innerHTML = `<div class="page"><p class="empty">Đang tải…</p></div>`; return; }
+      app.innerHTML = `<div class="page"><p class="empty">Không tìm thấy phim. <a href="#/"><u>Về trang chủ</u></a></p></div>`;
+      return;
+    }
+    if (m.showId) return location.replace("#/title/" + encodeURIComponent(m.showId));
     const next = m.show ? nextEpisodeOf(m) : null;
-    const similar = m.show ? [] : catalog()
-      .filter((x) => x.id !== m.id && x.genres.some((g) => m.genres.includes(g)))
-      .sort((a, b) => (b.rating || 0) - (a.rating || 0))
-      .slice(0, 9);
-    openModal(`
-      <button class="modal-close" data-close aria-label="Đóng">${icon("close")}</button>
-      <div ${bgAttr(m, "mhero")}>
-        <div class="mhero-info">
-          <h2>${esc(m.title)}</h2>
-          <div class="btns">
-            <a class="btn btn-white" href="${playHref(m)}">${icon("play")} ${
-              next ? (getProgress()[next.id] ? "Xem tiếp" : "Phát") + ` tập ${next.episode ?? ""}` : "Phát"}</a>
-            ${favBtn(m)}
-            ${rateGroup(m)}
-            ${(m.show ? m.episodes : [m]).some((x) => getProgress()[x.id])
-              ? `<button class="btn btn-gray btn-sm" data-clear-progress="${m.id}" title="Xoá khỏi hàng Xem tiếp">${icon("close")} Xoá khỏi Xem tiếp</button>` : ""}
+    const progress = getProgress();
+    const watched = getWatched();
+    const eps = m.show ? m.episodes : [];
+    const total = m.totalEpisodes || null;
+    const match = matchOf(m);
+    const genres = m.genres.filter((g) => !NEUTRAL.includes(g));
+    const epInfo = m.show ? (total ? `Tập ${eps.length}/${total}` : `${eps.length} tập`) : null;
+    const status = m.show && m.status
+      ? `<span class="status-pill ${m.status}">${icon(m.status === "done" ? "check" : "clock")} ${
+          m.status === "done" ? "Hoàn tất" : "Đang cập nhật"}${total ? ` (${eps.length}/${total})` : ""}</span>` : "";
+    const similar = catalog()
+      .filter((x) => x.id !== m.id && x.genres.some((g) => !NEUTRAL.includes(g) && m.genres.includes(g)) && ratingOf(x.id) !== 1)
+      .sort((a, b) => (matchOf(b) ?? b.rating ?? 0) - (matchOf(a) ?? a.rating ?? 0)).slice(0, 12);
+    const vposter = m.vposter || m.poster;
+    const playLabel = next ? `${progress[next.id] ? "Xem tiếp" : "Phát"} tập ${next.episode ?? ""}`
+      : progress[m.id] ? "Xem tiếp" : "Phát";
+
+    app.innerHTML = `
+      <article class="title-page">
+        <div class="title-backdrop" ${m.poster ? `style="background-image:url('${esc(m.poster)}')"` : `data-hue style="--hue:${hueOf(m.title)}"`}></div>
+        <div class="title-main">
+          <div class="title-poster-wrap">
+            <div ${bgAttr({ ...m, poster: vposter }, "title-poster")} role="img" aria-label="Poster ${esc(m.title)}"></div>
+          </div>
+          <div class="title-info">
+            <h1>${esc(m.title)}</h1>
+            ${m.originalTitle ? `<p class="title-original">${esc(m.originalTitle)}</p>` : ""}
+            <details class="title-details" open>
+              <summary>Thông tin phim ${icon("down")}</summary>
+              <div class="badges">
+                ${m.rating ? (m.imdb
+                  ? `<span class="badge-imdb"><b>IMDb</b> ${m.rating.toFixed(1)}</span>`
+                  : `<span class="badge-outline">★ ${m.rating.toFixed(1)}</span>`) : ""}
+                ${match ? `<span class="badge-match">${match}% phù hợp</span>` : ""}
+                ${m.age ? `<span class="badge-age">${esc(m.age)}</span>` : ""}
+                ${m.year ? `<span class="badge-outline">${m.year}</span>` : ""}
+                ${m.season ? `<span class="badge-outline">Phần ${m.season}</span>` : ""}
+                ${epInfo ? `<span class="badge-outline">${epInfo}</span>` : m.duration ? `<span class="badge-outline">${esc(m.duration)}</span>` : ""}
+                ${m.classic ? `<span class="badge-outline">Kinh điển</span>` : ""}
+              </div>
+              ${genres.length ? `<div class="genre-chips">${genres.map((g) => `<span>${esc(g)}</span>`).join("")}</div>` : ""}
+              ${status}
+            </details>
+            <div class="btns title-actions">
+              <a class="btn btn-white" href="${playHref(m)}">${icon("play")} ${playLabel}</a>
+              ${favBtn(m)}
+              ${rateGroup(m)}
+              ${(m.show ? eps : [m]).some((x) => progress[x.id])
+                ? `<button class="btn btn-gray btn-sm" data-clear-progress="${m.id}">${icon("close")} Xoá khỏi Xem tiếp</button>` : ""}
+            </div>
+            <section class="title-section">
+              <h2>Giới thiệu</h2>
+              <p class="title-desc">${esc(m.description)}</p>
+              ${m.source ? `<p class="muted">Nguồn: <a href="${esc(m.source)}" target="_blank" rel="noopener"><u>Internet Archive ↗</u></a></p>` : ""}
+              ${m.mine && !m.show ? `<div class="title-manage">${Cloud.manageHtml(m)}</div>` : ""}
+              ${m.show && !P.isKids() ? `
+                <div class="manage">
+                  <button class="btn btn-gray btn-sm" data-cloud="edit-item" data-item="${m.id}">${icon("edit")} Sửa bộ phim</button>
+                </div>` : ""}
+            </section>
+            ${m.show ? `
+              <section class="title-section">
+                <div class="ep-head"><h2>Danh sách tập</h2><span class="muted">${epInfo}</span></div>
+                <div class="ep-grid">
+                  ${eps.map((ep) => `
+                    <a class="ep-chip${ep === next ? " current" : ""}${watched.includes(ep.id) ? " seen" : ""}${progress[ep.id] ? " partial" : ""}"
+                       href="#/watch/${ep.id}" title="${esc(ep.title)}">Tập ${ep.episode ?? "?"}</a>`).join("")}
+                </div>
+                <details class="ep-details">
+                  <summary>Chi tiết từng tập</summary>
+                  <div class="episodes">${eps.map((ep) => episodeRow(ep, ep === next)).join("")}</div>
+                </details>
+              </section>` : ""}
           </div>
         </div>
-      </div>
-      <div class="mbody">
-        <div class="mcols">
-          <div>
-            <div class="meta">${metaInline(m)}</div>
-            <p>${esc(m.description)}</p>
-          </div>
-          <div class="mright">
-            <p><span class="label">Thể loại:</span> ${m.genres.map(esc).join(", ")}</p>
-            ${m.source ? `<p><span class="label">Nguồn:</span> <a href="${esc(m.source)}" target="_blank" rel="noopener">Internet Archive ↗</a></p>` : ""}
-            ${m.mine && !m.show ? Cloud.manageHtml(m) : ""}
-          </div>
-        </div>
-        ${m.show ? `
-          <div class="ep-head"><h3>Các tập</h3><span class="muted">${m.episodes.length} tập</span></div>
-          <div class="episodes">${m.episodes.map((ep) => episodeRow(ep, ep === next)).join("")}</div>` : ""}
-        ${similar.length ? `<h3>Phim tương tự</h3><div class="similar">${similar.map(simCard).join("")}</div>` : ""}
-      </div>`);
+        ${similar.length ? `
+          <section class="title-similar">
+            <h2>Có thể bạn cũng thích</h2>
+            <div class="grid">${similar.map(card).join("")}</div>
+          </section>` : ""}
+      </article>`;
   }
 
   // ---------- Trình phát ----------
@@ -779,6 +830,7 @@
     if (P.needsChoice() && page !== "profiles") { currentPage = "who"; renderWho(); return; }
     if (P.isKids() && ["mine", "settings", "new"].includes(page)) { location.replace("#/"); return; }
     if (page === "profiles") renderWho(true);
+    else if (page === "title") renderTitle(arg);
     else if (page === "watch") renderWatch(arg);
     else if (page === "classics") renderClassics();
     else if (page === "list") renderList();
@@ -805,7 +857,7 @@
 
   // Phim của tôi thay đổi → vẽ lại trang đang mở (giữ vị trí cuộn)
   document.addEventListener("cloud:change", () => {
-    if (["home", "list", "mine", "new"].includes(currentPage) && modal.hidden) rerender();
+    if (["home", "list", "mine", "new", "title"].includes(currentPage) && modal.hidden) rerender();
   });
 
   // ---------- Sự kiện ----------

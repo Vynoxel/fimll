@@ -107,6 +107,10 @@ async function db(env) {
     if (!cols.includes("description")) await env.DB.prepare("ALTER TABLE videos ADD COLUMN description TEXT").run();
     const scols = (await env.DB.prepare("PRAGMA table_info(series)").all()).results.map((c) => c.name);
     if (!scols.includes("intro_end")) await env.DB.prepare("ALTER TABLE series ADD COLUMN intro_end REAL").run();
+    if (!scols.includes("meta")) await env.DB.prepare("ALTER TABLE series ADD COLUMN meta TEXT").run();
+    if (!scols.includes("poster_v")) await env.DB.prepare("ALTER TABLE series ADD COLUMN poster_v BLOB").run();
+    if (!cols.includes("meta")) await env.DB.prepare("ALTER TABLE videos ADD COLUMN meta TEXT").run();
+    if (!cols.includes("poster_v")) await env.DB.prepare("ALTER TABLE videos ADD COLUMN poster_v BLOB").run();
 
     // Bucket R2 gắn thẳng vào Worker: tự thêm làm nguồn lưu (một lần) và nhập phim của bản cũ.
     if (env.MEDIA) {
@@ -199,6 +203,28 @@ const imageType = (buf) => {
   return b[0] === 0x89 ? "image/png" : b[0] === 0x52 ? "image/webp" : "image/jpeg";
 };
 
+// Thông tin thêm của phim / bộ phim (người dùng tự điền).
+const AGES = ["P", "K", "T13", "T16", "T18"];
+function cleanMeta(m) {
+  if (!m || typeof m !== "object") return null;
+  const str = (v, n) => String(v ?? "").trim().slice(0, n);
+  const int = (v, lo, hi) => { const x = Math.round(Number(v)); return Number.isFinite(x) && x >= lo && x <= hi ? x : null; };
+  const out = {
+    originalTitle: str(m.originalTitle, 200) || null,
+    year: int(m.year, 1880, 2100),
+    season: int(m.season, 1, 99),
+    age: AGES.includes(m.age) ? m.age : null,
+    genres: (Array.isArray(m.genres) ? m.genres : String(m.genres || "").split(","))
+      .map((g) => str(g, 30)).filter(Boolean).slice(0, 8),
+    totalEpisodes: int(m.totalEpisodes, 1, 9999),
+    status: m.status === "done" || m.status === "ongoing" ? m.status : null,
+    rating: (() => { const r = Math.round(Number(m.rating) * 10) / 10; return r > 0 && r <= 10 ? r : null; })(),
+  };
+  if (!out.genres.length) out.genres = null;
+  return Object.values(out).some((v) => v != null) ? out : null;
+}
+const parseMeta = (t) => { try { return t ? JSON.parse(t) : null; } catch { return null; } };
+
 // ---------- Hồ sơ ----------
 const MAX_PROFILES = 5;
 const COLORS = ["#e50914", "#2f80ed", "#27ae60", "#f2994a", "#9b51e0", "#eb5757", "#00b8d9", "#f2c94c"];
@@ -248,6 +274,8 @@ function publicVideo(v, storageNames) {
   return {
     id: v.id, title: v.title, duration: v.duration, size: v.size, type: v.type,
     series: v.series || null, episode: v.episode ?? null, description: v.description || "",
+    meta: parseMeta(v.meta),
+    vposter: v.has_vposter ? `/media/${v.id}/vposter.jpg?v=${v.updated}` : null,
     storage: v.storage, storageName: v.storage === "link" ? "Liên kết" : storageNames[v.storage] || "?",
     created: v.created,
     video: `/media/${v.id}/video?v=${v.updated}`,
@@ -398,7 +426,8 @@ async function handleApi(request, env, url) {
 
   // ----- Phim -----
   if (path === "/api/videos" && method === "GET") {
-    const rows = (await d.prepare(`SELECT id, title, duration, size, type, storage, created, updated, series, episode, description,
+    const rows = (await d.prepare(`SELECT id, title, duration, size, type, storage, created, updated, series, episode, description, meta,
+        poster_v IS NOT NULL AS has_vposter,
         thumb IS NOT NULL AS has_thumb, subtitle IS NOT NULL AS has_sub
         FROM videos WHERE status = 'ready' ORDER BY created DESC`).all()).results;
     const names = Object.fromEntries((await d.prepare("SELECT id, name FROM storages").all()).results.map((s) => [s.id, s.name]));
@@ -555,9 +584,11 @@ async function handleApi(request, env, url) {
 
   // Thông tin bộ phim: mô tả và ảnh bìa riêng cho cả bộ.
   if (path === "/api/series" && method === "GET") {
-    const rows = (await d.prepare("SELECT name, description, updated, intro_end, poster IS NOT NULL AS has_poster FROM series").all()).results;
+    const rows = (await d.prepare(`SELECT name, description, updated, intro_end, meta,
+        poster IS NOT NULL AS has_poster, poster_v IS NOT NULL AS has_vposter FROM series`).all()).results;
     return json(rows.map((r) => ({
-      name: r.name, description: r.description || "", introEnd: r.intro_end || null,
+      name: r.name, description: r.description || "", introEnd: r.intro_end || null, meta: parseMeta(r.meta),
+      vposter: r.has_vposter ? `/media/series-vposter?name=${encodeURIComponent(r.name)}&v=${r.updated}` : null,
       poster: r.has_poster ? `/media/series-poster?name=${encodeURIComponent(r.name)}&v=${r.updated}` : null,
     })));
   }
@@ -566,9 +597,11 @@ async function handleApi(request, env, url) {
     const name = String(body.name || "").trim().slice(0, MAX_TITLE);
     if (!name) throw new HttpError(400, "Thiếu tên bộ phim");
     const description = String(body.description ?? "").trim().slice(0, 2000) || null;
-    await d.prepare(`INSERT INTO series (name, description, updated) VALUES (?, ?, ?)
-        ON CONFLICT(name) DO UPDATE SET description = excluded.description, updated = excluded.updated`)
-      .bind(name, description, Date.now()).run();
+    const meta = cleanMeta(body.meta);
+    await d.prepare(`INSERT INTO series (name, description, meta, updated) VALUES (?, ?, ?, ?)
+        ON CONFLICT(name) DO UPDATE SET description = excluded.description,
+          meta = CASE WHEN ? THEN excluded.meta ELSE series.meta END, updated = excluded.updated`)
+      .bind(name, description, meta ? JSON.stringify(meta) : null, Date.now(), "meta" in body ? 1 : 0).run();
     return json({ ok: true });
   }
   // Mốc kết thúc phần mở đầu của cả bộ (giây); null để bỏ.
@@ -584,22 +617,25 @@ async function handleApi(request, env, url) {
     return json({ ok: true, introEnd });
   }
 
-  if (path === "/api/series/poster" && (method === "PUT" || method === "DELETE")) {
+  // Ảnh bìa ngang (poster) và poster dọc (vposter) của cả bộ
+  const sp = path.match(/^\/api\/series\/(poster|vposter)$/);
+  if (sp && (method === "PUT" || method === "DELETE")) {
+    const col = sp[1] === "poster" ? "poster" : "poster_v";
     const name = String(url.searchParams.get("name") || "").trim().slice(0, MAX_TITLE);
     if (!name) throw new HttpError(400, "Thiếu tên bộ phim");
     if (method === "DELETE") {
-      await d.prepare("UPDATE series SET poster = NULL, updated = ? WHERE name = ?").bind(Date.now(), name).run();
+      await d.prepare(`UPDATE series SET ${col} = NULL, updated = ? WHERE name = ?`).bind(Date.now(), name).run();
       return json({ ok: true });
     }
     const buf = await request.arrayBuffer();
     checkImage(buf);
-    await d.prepare(`INSERT INTO series (name, poster, updated) VALUES (?, ?, ?)
-        ON CONFLICT(name) DO UPDATE SET poster = excluded.poster, updated = excluded.updated`)
+    await d.prepare(`INSERT INTO series (name, ${col}, updated) VALUES (?, ?, ?)
+        ON CONFLICT(name) DO UPDATE SET ${col} = excluded.${col}, updated = excluded.updated`)
       .bind(name, buf, Date.now()).run();
     return json({ ok: true });
   }
 
-  const vm = path.match(/^\/api\/videos\/([a-z0-9]{12})(?:\/(thumb|subtitle))?$/);
+  const vm = path.match(/^\/api\/videos\/([a-z0-9]{12})(?:\/(thumb|subtitle|vposter))?$/);
   if (vm && ID_RE.test(vm[1])) {
     const [, id, sub] = vm;
     const v = await d.prepare("SELECT id, storage, ref FROM videos WHERE id = ?").bind(id).first();
@@ -614,6 +650,10 @@ async function handleApi(request, env, url) {
       const description = String(body.description ?? "").trim().slice(0, 2000) || null;
       await touch("UPDATE videos SET title = ?, series = ?, episode = ?, description = ?, updated = ? WHERE id = ?",
         title, series, episode, description);
+      if ("meta" in body) {
+        const meta = cleanMeta(body.meta);
+        await touch("UPDATE videos SET meta = ?, updated = ? WHERE id = ?", meta ? JSON.stringify(meta) : null);
+      }
       return json({ ok: true });
     }
     if (!sub && method === "DELETE") {
@@ -633,6 +673,16 @@ async function handleApi(request, env, url) {
       await touch("UPDATE videos SET thumb = ?, updated = ? WHERE id = ?", buf);
       return json({ ok: true });
     }
+    if (sub === "vposter" && method === "PUT") {
+      const buf = await request.arrayBuffer();
+      checkImage(buf);
+      await touch("UPDATE videos SET poster_v = ?, updated = ? WHERE id = ?", buf);
+      return json({ ok: true });
+    }
+    if (sub === "vposter" && method === "DELETE") {
+      await touch("UPDATE videos SET poster_v = NULL, updated = ? WHERE id = ?");
+      return json({ ok: true });
+    }
     if (sub === "subtitle" && method === "PUT") {
       const text = await request.text();
       if (text.length > 1_500_000) throw new HttpError(413, "Phụ đề quá lớn");
@@ -650,15 +700,16 @@ async function handleApi(request, env, url) {
 // ---------- Phát phim ----------
 async function handleMedia(request, env, url) {
   if (!(await isAuthed(request, env))) throw new HttpError(401, "Cần đăng nhập");
-  if (url.pathname === "/media/series-poster") {
-    const row = await (await db(env)).prepare("SELECT poster FROM series WHERE name = ?")
+  if (url.pathname === "/media/series-poster" || url.pathname === "/media/series-vposter") {
+    const col = url.pathname.endsWith("vposter") ? "poster_v" : "poster";
+    const row = await (await db(env)).prepare(`SELECT ${col} AS img FROM series WHERE name = ?`)
       .bind(String(url.searchParams.get("name") || "")).first();
-    if (!row?.poster) throw new HttpError(404, "Chưa có ảnh bìa");
-    return new Response(new Uint8Array(row.poster), {
-      headers: { "content-type": imageType(row.poster), "cache-control": "private, max-age=86400" },
+    if (!row?.img) throw new HttpError(404, "Chưa có ảnh");
+    return new Response(new Uint8Array(row.img), {
+      headers: { "content-type": imageType(row.img), "cache-control": "private, max-age=86400" },
     });
   }
-  const m = url.pathname.match(/^\/media\/([a-z0-9]{12})\/(video|thumb\.jpg|sub\.vtt)$/);
+  const m = url.pathname.match(/^\/media\/([a-z0-9]{12})\/(video|thumb\.jpg|vposter\.jpg|sub\.vtt)$/);
   if (!m) throw new HttpError(404, "Không tìm thấy");
   const [, id, what] = m;
   const d = await db(env);
@@ -669,6 +720,10 @@ async function handleMedia(request, env, url) {
   if (what === "thumb.jpg") {
     if (!v.thumb) throw new HttpError(404, "Chưa có ảnh bìa");
     return new Response(new Uint8Array(v.thumb), { headers: { "content-type": imageType(v.thumb), ...cache } });
+  }
+  if (what === "vposter.jpg") {
+    if (!v.poster_v) throw new HttpError(404, "Chưa có poster");
+    return new Response(new Uint8Array(v.poster_v), { headers: { "content-type": imageType(v.poster_v), ...cache } });
   }
   if (what === "sub.vtt") {
     if (!v.subtitle) throw new HttpError(404, "Chưa có phụ đề");
