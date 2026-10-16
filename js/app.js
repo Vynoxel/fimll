@@ -35,6 +35,7 @@
     dice: '<path d="M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm2.5 3a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zm9 0a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zM12 10.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zM7.5 15a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zm9 0a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3z"/>',
     bell: '<path d="M12 22a2 2 0 0 0 2-2h-4a2 2 0 0 0 2 2zm6-6V11c0-3.1-1.6-5.6-4.5-6.3V4a1.5 1.5 0 0 0-3 0v.7C7.6 5.4 6 7.9 6 11v5l-2 2v1h16v-1z"/>',
     film: '<path d="M18 4l2 4h-3l-2-4h-2l2 4h-3l-2-4H8l2 4H7L5 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V4z"/>',
+    more: '<path d="M12 7a2 2 0 1 0 0-4 2 2 0 0 0 0 4zm0 7a2 2 0 1 0 0-4 2 2 0 0 0 0 4zm0 7a2 2 0 1 0 0-4 2 2 0 0 0 0 4z"/>',
     heart: '<path d="M12 21.4 10.6 20C5.4 15.4 2 12.3 2 8.5 2 5.4 4.4 3 7.5 3c1.7 0 3.4.8 4.5 2.1A6 6 0 0 1 16.5 3C19.6 3 22 5.4 22 8.5c0 3.8-3.4 6.9-8.6 11.5z"/>',
     send: '<path d="M2 21 23 12 2 3v7l15 2-15 2z"/>',
     star: '<path d="M12 17.3 18.2 21l-1.6-7L22 9.2l-7.2-.6L12 2 9.2 8.6 2 9.2 7.5 14l-1.7 7z"/>',
@@ -457,6 +458,41 @@
   }
 
 
+  // Thẻ tập: ảnh lớn 16:9, "Tập 01." bên dưới, nút ⋮ chứa các thao tác
+  const episodeCard = (ep, current) => {
+    const p = progressPct(ep.id);
+    const seen = getWatched().includes(ep.id);
+    const href = ep.locked ? loginHref("#/watch/" + ep.id) : "#/watch/" + ep.id;
+    const extra = ep.title && !new RegExp(`^(tập|tap|ep|e)?\\s*0*${ep.episode ?? "x"}$`, "i").test(ep.title.trim()) ? ep.title : "";
+    return `
+      <div class="ep-card${current ? " current" : ""}${seen ? " seen" : ""}">
+        <a ${bgAttr(ep, "ep-card-thumb")} href="${href}" aria-label="Phát tập ${ep.episode ?? ""}">
+          <span class="ep-play">${icon(ep.locked ? "lock" : "play")}</span>
+          ${seen ? `<span class="ep-seen-badge" title="Đã xem">${icon("check")}</span>` : ""}
+          ${ep.duration ? `<span class="ep-dur">${esc(ep.duration)}</span>` : ""}
+          ${p ? `<i class="ep-bar" style="width:${p}%"></i>` : ""}
+        </a>
+        <div class="ep-card-info">
+          <a href="${href}" class="ep-card-text">
+            <b>Tập ${pad2(ep.episode)}.</b>
+            ${extra ? `<span class="ep-card-title">${esc(extra)}</span>` : ""}
+          </a>
+          <div class="ep-more-wrap">
+            <button class="ep-more" data-ep-menu aria-label="Tuỳ chọn tập ${ep.episode ?? ""}" aria-haspopup="menu">${icon("more")}</button>
+            <div class="dropdown ep-menu" role="menu" hidden>
+              <button data-toggle-watched="${ep.id}">${icon("check")} ${seen ? "Đánh dấu chưa xem" : "Đánh dấu đã xem"}</button>
+              ${Cloud.authed() && !P.isKids() ? `
+                <label>${icon("image")} Đổi ảnh tập
+                  <input type="file" accept="image/jpeg,image/png,image/webp,image/*" hidden data-ep-thumb="${ep.cloudId}" /></label>
+                <button data-ep-autothumb="${ep.id}">${icon("camera")} Lấy ảnh từ phim</button>
+                <button data-cloud="edit-video" data-id="${ep.cloudId}">${icon("edit")} Sửa thông tin</button>
+                <button data-cloud="delete" data-id="${ep.cloudId}">${icon("trash")} Xoá tập</button>` : ""}
+            </div>
+          </div>
+        </div>
+      </div>`;
+  };
+
   const episodeRow = (ep, current) => {
     const p = progressPct(ep.id);
     return `
@@ -574,7 +610,7 @@
         ${Cloud.authed() && !P.isKids() && eps.some((e) => !e.poster) ? `
           <button class="sub-chip" data-bulk-thumbs="${m.id}">${icon("camera")} Tạo ảnh cho ${eps.filter((e) => !e.poster).length} tập chưa có ảnh</button>` : ""}
         ${Cloud.authed() && !P.isKids() && compact ? `
-          <button class="sub-chip" data-ep-compact-off title="Hiện danh sách chi tiết để đổi ảnh từng tập">${icon("image")} Đổi ảnh tập</button>` : ""}
+          <button class="sub-chip" data-ep-compact-off title="Hiện tập dạng ảnh lớn — đổi ảnh trong nút ⋮ của từng tập">${icon("image")} Đổi ảnh tập</button>` : ""}
         ${pages > 1 ? Array.from({ length: pages }, (_, i) => `
           <button class="chip${i === epPage ? " active" : ""}" data-ep-page="${i}">Tập ${i * PAGE + 1}–${Math.min(eps.length, (i + 1) * PAGE)}</button>`).join("") : ""}
       </div>
@@ -585,7 +621,7 @@
               ${icon(ep.locked ? "lock" : "play")}<span>Tập ${pad2(ep.episode)}</span>
               ${progress[ep.id] ? `<i class="ep-bar" style="width:${progressPct(ep.id)}%"></i>` : ""}</a>`).join("")}
         </div>` : `
-        <div class="episodes">${shown.map((ep) => episodeRow(ep, ep === next)).join("")}</div>`}`;
+        <div class="ep-cards">${shown.map((ep) => episodeCard(ep, ep === next)).join("")}</div>`}`;
   }
 
   // Lightbox xem ảnh lớn
@@ -1515,6 +1551,15 @@
     }
 
     if (!t.closest(".cap-wrap")) document.querySelectorAll(".sleep-menu, .cap-menu").forEach((x) => { x.hidden = true; });
+    const more = t.closest("[data-ep-menu]");
+    if (more) {
+      const menu = more.nextElementSibling;
+      const open = menu.hidden;
+      document.querySelectorAll(".ep-menu").forEach((x) => { x.hidden = true; });
+      menu.hidden = !open;
+      return;
+    }
+    if (!t.closest(".ep-menu label")) document.querySelectorAll(".ep-menu").forEach((x) => { x.hidden = true; });
     const menu = $("#profile-menu");
     if (t.closest("#avatar")) {
       menu.hidden = !menu.hidden;
