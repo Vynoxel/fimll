@@ -67,7 +67,11 @@ Khoá truy cập được giữ trong D1 trên Worker của bạn và không bao
 Phim luôn đi qua Worker (có kiểm tra đăng nhập), nên bucket để chế độ riêng tư.
 
 ### Quản lý phim của tôi
-- **Đổi tên**: rê chuột (hoặc chạm) vào thẻ phim → biểu tượng bút. Với bộ phim: đổi tên bộ hoặc tách thành phim lẻ.
+- **Đổi tên, mô tả, ảnh bìa**: rê chuột (hoặc chạm) vào thẻ phim → biểu tượng bút. Chọn ảnh từ máy (JPEG/PNG/WebP,
+  tự thu nhỏ). Với bộ phim: đổi tên bộ, mô tả và ảnh bìa riêng cho cả bộ, hoặc tách thành phim lẻ.
+- **Chụp làm ảnh bìa**: khi đang xem phim của bạn, bấm 📷 để lấy khung hình hiện tại làm ảnh bìa
+  (với phim bộ: chọn cho tập đó hoặc cho cả bộ).
+- **Xoá khỏi Xem tiếp**: trong cửa sổ thông tin phim. Phim của bạn có ảnh bìa cũng xuất hiện ở ảnh lớn đầu trang chủ.
 - **Gộp phim thành bộ**: bấm **Chọn nhiều** → chọn các phim/bộ → **Gộp thành bộ phim** → nhập tên bộ, chọn cách đánh
   số tập (theo số tập trong tên, theo ngày tải lên, hoặc giữ số cũ), xem trước rồi bấm Gộp.
   Chọn tên một bộ đã có để thêm phim vào bộ đó.

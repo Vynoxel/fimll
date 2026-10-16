@@ -25,6 +25,7 @@
     gear: '<path d="M19.4 13a7.5 7.5 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.4 7.4 0 0 0-1.7-1L15 3.3h-4l-.4 2.6a7.4 7.4 0 0 0-1.7 1l-2.5-1-2 3.5L6.6 11a7.5 7.5 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1a7.4 7.4 0 0 0 1.7 1l.4 2.6h4l.4-2.6a7.4 7.4 0 0 0 1.7-1l2.5 1 2-3.5zM12 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z"/>',
     edit: '<path d="M3 17.2V21h3.8l11-11-3.8-3.8zM20.7 7a1 1 0 0 0 0-1.4l-2.3-2.3a1 1 0 0 0-1.4 0l-1.8 1.8 3.8 3.8z"/>',
     trash: '<path d="M6 19a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V7H6zM19 4h-3.5l-1-1h-5l-1 1H5v2h14z"/>',
+    camera: '<path d="M9 3 7.2 5H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-3.2L15 3zm3 5a5 5 0 1 1 0 10 5 5 0 0 1 0-10zm0 2a3 3 0 1 0 0 6 3 3 0 0 0 0-6z"/>',
     cc: '<path d="M19 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2zm-8 7H9.5v-.5h-2v3h2V13H11v1a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1v-4a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1zm7 0h-1.5v-.5h-2v3h2V13H18v1a1 1 0 0 1-1 1h-3a1 1 0 0 1-1-1v-4a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1z"/>',
   };
   const icon = (n) => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] || ""}</svg>`;
@@ -72,6 +73,12 @@
     return show.episodes[lastSeen + 1] || show.episodes[0];
   }
   const playHref = (m) => "#/watch/" + (m.show ? nextEpisodeOf(m).id : m.id);
+
+  const clearProgress = (ids) => {
+    const all = getProgress();
+    ids.forEach((id) => delete all[id]);
+    store.set("fimll:progress", all);
+  };
 
   const progressPct = (id) => {
     const p = getProgress()[id];
@@ -159,7 +166,7 @@
   let heroId = null;
   function renderHome() {
     const all = catalog();
-    const featured = all.filter((m) => m.featured && m.poster);
+    const featured = all.filter((m) => (m.featured || m.mine) && m.poster);
     if (!heroId || !byId(heroId)) heroId = featured[Math.floor(Math.random() * featured.length)]?.id;
     const hero = byId(heroId);
 
@@ -357,6 +364,8 @@
             <a class="btn btn-white" href="${playHref(m)}">${icon("play")} ${
               next ? (getProgress()[next.id] ? "Xem tiếp" : "Phát") + ` tập ${next.episode ?? ""}` : "Phát"}</a>
             ${favBtn(m)}
+            ${(m.show ? m.episodes : [m]).some((x) => getProgress()[x.id])
+              ? `<button class="btn btn-gray btn-sm" data-clear-progress="${m.id}" title="Xoá khỏi hàng Xem tiếp">${icon("close")} Xoá khỏi Xem tiếp</button>` : ""}
           </div>
         </div>
       </div>
@@ -406,6 +415,15 @@
             ? `<b>${esc(show.title)}</b> · Tập ${m.episode ?? "?"}<span class="muted"> — ${esc(m.title)}</span>`
             : `Đang xem <b>${esc(m.title)}</b>`}</div>
           <div class="player-tools">
+            ${m.mine ? `
+              <div class="cap-wrap">
+                <button class="btn btn-gray btn-sm" data-capture title="Chụp khung hình đang xem làm ảnh bìa">${icon("camera")} Chụp làm ảnh bìa</button>
+                ${show ? `
+                  <div class="dropdown cap-menu" hidden>
+                    <button data-capture-target="episode">Ảnh bìa cho tập này</button>
+                    <button data-capture-target="series">Ảnh bìa cho cả bộ “${esc(show.title)}”</button>
+                  </div>` : ""}
+              </div>` : ""}
             <button class="btn btn-gray btn-sm" data-speed title="Tốc độ phát (phím < >)">1x</button>
             ${nextEp ? `<a class="btn btn-gray btn-sm" href="#/watch/${nextEp.id}">Tập tiếp ${icon("right")}</a>` : ""}
           </div>
@@ -435,6 +453,27 @@
       setSpeed(next);
       return next;
     };
+    const capture = async (forSeries) => {
+      if (!video.videoWidth) return toast("Hãy đợi phim tải xong rồi chụp", { error: true });
+      try {
+        await Cloud.captureCover(m, video, { forSeries });
+        flash("📷 Đã chụp");
+      } catch (err) {
+        toast(err.name === "SecurityError"
+          ? "Không chụp được với phim thêm bằng liên kết ngoài. Hãy tải ảnh lên trong Sửa thông tin."
+          : err.message, { error: true });
+      }
+    };
+    page.querySelector("[data-capture]")?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const menu = page.querySelector(".cap-menu");
+      if (menu) menu.hidden = !menu.hidden;
+      else capture(false);
+    });
+    page.querySelectorAll("[data-capture-target]").forEach((b) => b.addEventListener("click", () => {
+      page.querySelector(".cap-menu").hidden = true;
+      capture(b.dataset.captureTarget === "series");
+    }));
     speedBtn.addEventListener("click", () => {
       const i = SPEEDS.indexOf(video.playbackRate);
       setSpeed(SPEEDS[(i + 1) % SPEEDS.length]);
@@ -636,6 +675,14 @@
 
     const info = t.closest("[data-info], [data-card-open]");
     if (info) { openInfo(info.dataset.info || info.dataset.cardOpen); return; }
+    const clr = t.closest("[data-clear-progress]");
+    if (clr) {
+      const m = byId(clr.dataset.clearProgress);
+      clearProgress((m?.show ? m.episodes : [m]).filter(Boolean).map((x) => x.id));
+      clr.remove();
+      toast("Đã xoá khỏi Xem tiếp");
+      return;
+    }
     const ep = t.closest("[data-play-ep]");
     if (ep && !t.closest("button, a, label")) { location.hash = "#/watch/" + ep.dataset.playEp; return; }
     const sim = t.closest("[data-sim]");

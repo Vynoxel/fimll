@@ -502,3 +502,22 @@ h2.section { font-size: 1.3rem; margin: 0 0 14px; }
 .merge-preview { max-height: 180px; overflow: auto; background: #222; border-radius: 4px; padding: 10px 10px 10px 30px; margin: 0 0 6px; font-size: .85rem; color: var(--text-2); }
 .merge-preview li { margin: 2px 0; }
 .new-group { margin-top: 28px; }
+
+/* ---------- Ảnh bìa / mô tả ---------- */
+.field textarea { resize: vertical; min-height: 70px; line-height: 1.45; }
+.cover-pick { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
+.cover-pick small { display: block; margin-top: 8px; max-width: 240px; }
+.cover-preview {
+  width: 176px; aspect-ratio: 16 / 9; border-radius: 4px; background: #333 center / cover no-repeat;
+  display: grid; place-items: center; color: var(--muted-2); font-size: .8rem; flex: 0 0 auto;
+}
+.cover-preview.empty { border: 1px dashed #555; }
+.check { display: flex; gap: 8px; align-items: center; font-size: .88rem; color: var(--text-2); margin: -4px 0 14px; }
+.cap-wrap { position: relative; }
+.cap-menu { top: calc(100% + 8px); right: 0; min-width: 240px; }
+@media (max-width: 599px) {
+  .player-tools .btn { padding: .45em .7em; }
+  .player-tools [data-capture] { font-size: 0; gap: 0; }
+  .player-tools [data-capture] svg.i { font-size: 1.2rem; }
+  .player-title { font-size: .9rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}

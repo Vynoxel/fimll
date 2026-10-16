@@ -92,11 +92,14 @@ async function db(env) {
       env.DB.prepare(`CREATE TABLE IF NOT EXISTS uploads (
         id TEXT PRIMARY KEY, video TEXT NOT NULL, state TEXT NOT NULL, created INTEGER NOT NULL)`),
       env.DB.prepare(`CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT)`),
+      env.DB.prepare(`CREATE TABLE IF NOT EXISTS series (
+        name TEXT PRIMARY KEY, description TEXT, poster BLOB, updated INTEGER NOT NULL)`),
     ]);
     // Nâng cấp cơ sở dữ liệu cũ: thêm cột phim bộ / số tập nếu chưa có.
     const cols = (await env.DB.prepare("PRAGMA table_info(videos)").all()).results.map((c) => c.name);
     if (!cols.includes("series")) await env.DB.prepare("ALTER TABLE videos ADD COLUMN series TEXT").run();
     if (!cols.includes("episode")) await env.DB.prepare("ALTER TABLE videos ADD COLUMN episode INTEGER").run();
+    if (!cols.includes("description")) await env.DB.prepare("ALTER TABLE videos ADD COLUMN description TEXT").run();
 
     // Bucket R2 gắn thẳng vào Worker: tự thêm làm nguồn lưu (một lần) và nhập phim của bản cũ.
     if (env.MEDIA) {
@@ -173,6 +176,22 @@ function cleanConfig(provider, input, previous = {}) {
   return config;
 }
 
+// Ảnh bìa: JPEG/PNG/WebP, tối đa 1,5 MB (trình duyệt tự thu nhỏ trước khi gửi).
+function checkImage(buf) {
+  if (!buf.byteLength) throw new HttpError(400, "Chưa có ảnh");
+  if (buf.byteLength > 1_500_000) throw new HttpError(413, "Ảnh bìa quá lớn (tối đa 1,5 MB)");
+  const b = new Uint8Array(buf.slice(0, 12));
+  const jpg = b[0] === 0xff && b[1] === 0xd8;
+  const png = b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47;
+  const webp = String.fromCharCode(...b.slice(0, 4)) === "RIFF" && String.fromCharCode(...b.slice(8, 12)) === "WEBP";
+  if (!jpg && !png && !webp) throw new HttpError(415, "Chỉ nhận ảnh JPEG, PNG hoặc WebP");
+  return jpg ? "image/jpeg" : png ? "image/png" : "image/webp";
+}
+const imageType = (buf) => {
+  const b = new Uint8Array(buf.slice(0, 4));
+  return b[0] === 0x89 ? "image/png" : b[0] === 0x52 ? "image/webp" : "image/jpeg";
+};
+
 // Tên bộ phim (tối đa 200 ký tự) và số tập (1–9999); rỗng nghĩa là phim lẻ.
 function seriesFields(body) {
   const series = String(body.series ?? "").trim().slice(0, MAX_TITLE) || null;
@@ -184,7 +203,7 @@ function seriesFields(body) {
 function publicVideo(v, storageNames) {
   return {
     id: v.id, title: v.title, duration: v.duration, size: v.size, type: v.type,
-    series: v.series || null, episode: v.episode ?? null,
+    series: v.series || null, episode: v.episode ?? null, description: v.description || "",
     storage: v.storage, storageName: v.storage === "link" ? "Liên kết" : storageNames[v.storage] || "?",
     created: v.created,
     video: `/media/${v.id}/video?v=${v.updated}`,
@@ -282,7 +301,7 @@ async function handleApi(request, env, url) {
 
   // ----- Phim -----
   if (path === "/api/videos" && method === "GET") {
-    const rows = (await d.prepare(`SELECT id, title, duration, size, type, storage, created, updated, series, episode,
+    const rows = (await d.prepare(`SELECT id, title, duration, size, type, storage, created, updated, series, episode, description,
         thumb IS NOT NULL AS has_thumb, subtitle IS NOT NULL AS has_sub
         FROM videos WHERE status = 'ready' ORDER BY created DESC`).all()).results;
     const names = Object.fromEntries((await d.prepare("SELECT id, name FROM storages").all()).results.map((s) => [s.id, s.name]));
@@ -405,6 +424,10 @@ async function handleApi(request, env, url) {
       if (!series) throw new HttpError(400, "Hãy nhập tên bộ phim");
       if (body.action === "rename-series") {
         await d.batch(ids.map((id) => d.prepare("UPDATE videos SET series = ?, updated = ? WHERE id = ?").bind(series, now, id)));
+        const from = String(body.from || "").trim();
+        if (from && from !== series) {
+          await d.prepare("UPDATE OR IGNORE series SET name = ?, updated = ? WHERE name = ?").bind(series, now, from).run();
+        }
       } else {
         const start = Math.max(1, Math.min(9999, Number(body.startEpisode) || 1));
         await d.batch(ids.map((id, i) => d.prepare("UPDATE videos SET series = ?, episode = ?, updated = ? WHERE id = ?")
@@ -433,6 +456,39 @@ async function handleApi(request, env, url) {
     throw new HttpError(400, "Thao tác không hỗ trợ");
   }
 
+  // Thông tin bộ phim: mô tả và ảnh bìa riêng cho cả bộ.
+  if (path === "/api/series" && method === "GET") {
+    const rows = (await d.prepare("SELECT name, description, updated, poster IS NOT NULL AS has_poster FROM series").all()).results;
+    return json(rows.map((r) => ({
+      name: r.name, description: r.description || "",
+      poster: r.has_poster ? `/media/series-poster?name=${encodeURIComponent(r.name)}&v=${r.updated}` : null,
+    })));
+  }
+  if (path === "/api/series" && method === "PUT") {
+    const body = await readJson(request);
+    const name = String(body.name || "").trim().slice(0, MAX_TITLE);
+    if (!name) throw new HttpError(400, "Thiếu tên bộ phim");
+    const description = String(body.description ?? "").trim().slice(0, 2000) || null;
+    await d.prepare(`INSERT INTO series (name, description, updated) VALUES (?, ?, ?)
+        ON CONFLICT(name) DO UPDATE SET description = excluded.description, updated = excluded.updated`)
+      .bind(name, description, Date.now()).run();
+    return json({ ok: true });
+  }
+  if (path === "/api/series/poster" && (method === "PUT" || method === "DELETE")) {
+    const name = String(url.searchParams.get("name") || "").trim().slice(0, MAX_TITLE);
+    if (!name) throw new HttpError(400, "Thiếu tên bộ phim");
+    if (method === "DELETE") {
+      await d.prepare("UPDATE series SET poster = NULL, updated = ? WHERE name = ?").bind(Date.now(), name).run();
+      return json({ ok: true });
+    }
+    const buf = await request.arrayBuffer();
+    checkImage(buf);
+    await d.prepare(`INSERT INTO series (name, poster, updated) VALUES (?, ?, ?)
+        ON CONFLICT(name) DO UPDATE SET poster = excluded.poster, updated = excluded.updated`)
+      .bind(name, buf, Date.now()).run();
+    return json({ ok: true });
+  }
+
   const vm = path.match(/^\/api\/videos\/([a-z0-9]{12})(?:\/(thumb|subtitle))?$/);
   if (vm && ID_RE.test(vm[1])) {
     const [, id, sub] = vm;
@@ -445,7 +501,9 @@ async function handleApi(request, env, url) {
       const title = String(body.title || "").trim().slice(0, MAX_TITLE);
       if (!title) throw new HttpError(400, "Tên phim không được để trống");
       const { series, episode } = seriesFields(body);
-      await touch("UPDATE videos SET title = ?, series = ?, episode = ?, updated = ? WHERE id = ?", title, series, episode);
+      const description = String(body.description ?? "").trim().slice(0, 2000) || null;
+      await touch("UPDATE videos SET title = ?, series = ?, episode = ?, description = ?, updated = ? WHERE id = ?",
+        title, series, episode, description);
       return json({ ok: true });
     }
     if (!sub && method === "DELETE") {
@@ -461,7 +519,7 @@ async function handleApi(request, env, url) {
     }
     if (sub === "thumb" && method === "PUT") {
       const buf = await request.arrayBuffer();
-      if (buf.byteLength > 500_000) throw new HttpError(413, "Ảnh bìa quá lớn");
+      checkImage(buf);
       await touch("UPDATE videos SET thumb = ?, updated = ? WHERE id = ?", buf);
       return json({ ok: true });
     }
@@ -482,6 +540,14 @@ async function handleApi(request, env, url) {
 // ---------- Phát phim ----------
 async function handleMedia(request, env, url) {
   if (!(await isAuthed(request, env))) throw new HttpError(401, "Cần đăng nhập");
+  if (url.pathname === "/media/series-poster") {
+    const row = await (await db(env)).prepare("SELECT poster FROM series WHERE name = ?")
+      .bind(String(url.searchParams.get("name") || "")).first();
+    if (!row?.poster) throw new HttpError(404, "Chưa có ảnh bìa");
+    return new Response(new Uint8Array(row.poster), {
+      headers: { "content-type": imageType(row.poster), "cache-control": "private, max-age=86400" },
+    });
+  }
   const m = url.pathname.match(/^\/media\/([a-z0-9]{12})\/(video|thumb\.jpg|sub\.vtt)$/);
   if (!m) throw new HttpError(404, "Không tìm thấy");
   const [, id, what] = m;
@@ -492,7 +558,7 @@ async function handleMedia(request, env, url) {
 
   if (what === "thumb.jpg") {
     if (!v.thumb) throw new HttpError(404, "Chưa có ảnh bìa");
-    return new Response(new Uint8Array(v.thumb), { headers: { "content-type": "image/jpeg", ...cache } });
+    return new Response(new Uint8Array(v.thumb), { headers: { "content-type": imageType(v.thumb), ...cache } });
   }
   if (what === "sub.vtt") {
     if (!v.subtitle) throw new HttpError(404, "Chưa có phụ đề");

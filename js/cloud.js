@@ -5,6 +5,7 @@ window.Cloud = (() => {
   let status = null;
   let ready = false;
   let videos = [];
+  let seriesMeta = {}; // tên bộ (chữ thường) → { name, description, poster }
   let storages = null;
   let readyPromise;
 
@@ -99,8 +100,11 @@ window.Cloud = (() => {
   }
 
   async function loadVideos() {
-    try { videos = await api("/api/videos"); }
-    catch (e) { if (e.status === 401 && status) status.authed = false; videos = []; }
+    try {
+      const [v, sm] = await Promise.all([api("/api/videos"), api("/api/series").catch(() => [])]);
+      videos = v;
+      seriesMeta = Object.fromEntries(sm.map((x) => [x.name.toLowerCase(), x]));
+    } catch (e) { if (e.status === 401 && status) status.authed = false; videos = []; }
   }
   async function loadStorages() {
     try { storages = await api("/api/storages"); } catch { storages = []; }
@@ -144,7 +148,8 @@ window.Cloud = (() => {
       label: v.series ? `${v.series} · Tập ${v.episode ?? "?"}` : v.title,
       year: new Date(v.created).getFullYear(), duration: fmtDur(v.duration), rating: null,
       genres: [v.series ? "Phim bộ" : "Phim lẻ", "Phim của tôi"],
-      description: `Tải lên ngày ${date} · Lưu trên ${v.storageName}${v.size ? " · " + fmtSize(v.size) : ""}`,
+      description: v.description || `Tải lên ngày ${date} · Lưu trên ${v.storageName}${v.size ? " · " + fmtSize(v.size) : ""}`,
+      userDescription: v.description || "",
       video: v.video, poster: v.thumb, subtitle: v.subtitle, storageName: v.storageName, size: v.size,
       created: v.created,
     };
@@ -176,11 +181,15 @@ window.Cloud = (() => {
       show.episodes.sort((a, b) => (a.episode ?? 1e9) - (b.episode ?? 1e9) || a.created - b.created);
       show.episodes.forEach((e) => { e.showId = show.id; });
       const first = show.episodes[0];
-      show.poster = (show.episodes.find((e) => e.poster) || first).poster;
+      const meta = seriesMeta[show.title.toLowerCase()];
+      show.customPoster = meta?.poster || null;
+      show.poster = meta?.poster || (show.episodes.find((e) => e.poster) || first).poster;
       show.created = Math.max(...show.episodes.map((e) => e.created));
       show.year = new Date(first.created).getFullYear();
       show.duration = `${show.episodes.length} tập`;
-      show.description = `${show.episodes.length} tập · tập mới nhất tải lên ngày ${new Date(show.created).toLocaleDateString("vi-VN")}`;
+      show.userDescription = meta?.description || "";
+      show.description = meta?.description ||
+        `${show.episodes.length} tập · tập mới nhất tải lên ngày ${new Date(show.created).toLocaleDateString("vi-VN")}`;
       if (show.created > RECENT) show.badge = show.episodes.length > 1 ? "Tập mới" : "Mới";
     }
     return items.sort((a, b) => b.created - a.created);
@@ -485,10 +494,14 @@ window.Cloud = (() => {
 
   function seriesForm(show) {
     F().openModal(`
-      <form class="form-pad" id="series-form" data-ids="${show.episodes.map((e) => e.cloudId).join(",")}">
+      <form class="form-pad" id="series-form" data-ids="${show.episodes.map((e) => e.cloudId).join(",")}" data-from="${esc(show.title)}">
         <h2>Sửa bộ phim</h2>
         <label class="field"><span>Tên bộ phim</span>
           <input name="series" required maxlength="200" value="${esc(show.title)}" /></label>
+        <label class="field"><span>Mô tả</span>
+          <textarea name="description" rows="3" maxlength="2000" placeholder="Nội dung bộ phim… (không bắt buộc)">${esc(show.userDescription || "")}</textarea></label>
+        ${coverField(show.poster, show.customPoster ? "Đang dùng ảnh bìa riêng của bộ." : "Đang dùng ảnh của tập đầu. Chọn ảnh để đặt ảnh bìa riêng cho cả bộ.")}
+        ${show.customPoster ? `<label class="check"><input type="checkbox" name="resetCover" /> Bỏ ảnh bìa riêng, dùng ảnh của tập đầu</label>` : ""}
         <p class="muted">${show.episodes.length} tập. Muốn đổi tên hoặc số của từng tập, mở bộ phim rồi bấm biểu tượng bút ở tập đó.</p>
         <p class="form-error" id="series-error"></p>
         <div class="btns">
@@ -715,6 +728,44 @@ window.Cloud = (() => {
       </form>`, { narrow: true });
   }
 
+  // Thu nhỏ ảnh (file hoặc khung hình video) về tối đa 1280px, JPEG ≤ ~1,4 MB.
+  async function toCover(source) {
+    let img = source;
+    if (source instanceof Blob) {
+      img = await createImageBitmap(source).catch(() => { throw new Error("Không đọc được ảnh này"); });
+    }
+    const w0 = img.videoWidth || img.width, h0 = img.videoHeight || img.height;
+    if (!w0 || !h0) throw new Error("Không đọc được ảnh này");
+    const scale = Math.min(1, 1280 / w0);
+    const c = document.createElement("canvas");
+    c.width = Math.round(w0 * scale);
+    c.height = Math.round(h0 * scale);
+    c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+    for (const q of [0.85, 0.75, 0.6, 0.45]) {
+      const blob = await new Promise((r) => c.toBlob(r, "image/jpeg", q));
+      if (blob && blob.size < 1_400_000) return blob;
+    }
+    throw new Error("Ảnh quá lớn");
+  }
+  const uploadCover = async (cloudId, source) =>
+    api(`/api/videos/${cloudId}/thumb`, { method: "PUT", body: await toCover(source) });
+  const uploadSeriesCover = async (name, source) =>
+    api(`/api/series/poster?name=${encodeURIComponent(name)}`, { method: "PUT", body: await toCover(source) });
+
+  const coverField = (current, hint) => `
+    <div class="field">
+      <span>Ảnh bìa</span>
+      <div class="cover-pick">
+        <div class="cover-preview${current ? "" : " empty"}" ${current ? `style="background-image:url('${esc(current)}')"` : ""}>
+          ${current ? "" : "Chưa có ảnh"}</div>
+        <div>
+          <label class="btn btn-gray btn-sm">${F().icon("upload")} Chọn ảnh từ máy
+            <input type="file" name="cover" accept="image/jpeg,image/png,image/webp,image/*" hidden data-cover-input /></label>
+          <small>${hint}</small>
+        </div>
+      </div>
+    </div>`;
+
   function editForm(v) {
     if (!v) return;
     const seriesNames = [...new Set(videos.map((x) => x.series).filter(Boolean))];
@@ -730,6 +781,9 @@ window.Cloud = (() => {
           <small>Các tập cùng tên bộ phim sẽ được gom lại, sắp theo số tập.</small></label>
         <label class="field"><span>Tập số</span>
           <input name="episode" type="number" min="1" max="9999" value="${v.episode ?? ""}" /></label>
+        <label class="field"><span>Mô tả</span>
+          <textarea name="description" rows="3" maxlength="2000" placeholder="Nội dung, ghi chú… (không bắt buộc)">${esc(v.description || "")}</textarea></label>
+        ${coverField(v.thumb, "Ảnh ngang 16:9 đẹp nhất. Có thể chụp khung hình khi đang xem: nút “Chụp làm ảnh bìa”.")}
         <p class="form-error" id="edit-error"></p>
         <div class="btns">
           <button class="btn btn-red btn-sm" type="submit">Lưu</button>
@@ -815,14 +869,22 @@ window.Cloud = (() => {
       e.preventDefault();
       const id = form.dataset.id;
       try {
+        const btn = form.querySelector('[type="submit"]');
+        btn.disabled = true;
         await post(`/api/videos/${id}`, {
           title: form.elements.title.value.trim(),
           series: form.elements.series.value.trim(),
           episode: form.elements.episode.value,
+          description: form.elements.description.value,
         }, "PATCH");
+        const file = form.elements.cover.files[0];
+        if (file) await uploadCover(id, file);
         F().closeModal();
         await afterChange("Đã lưu thông tin phim");
-      } catch (err) { document.getElementById("edit-error").textContent = err.message; }
+      } catch (err) {
+        document.getElementById("edit-error").textContent = err.message;
+        form.querySelector('[type="submit"]').disabled = false;
+      }
       return;
     }
 
@@ -842,9 +904,17 @@ window.Cloud = (() => {
     if (form.id === "series-form") {
       e.preventDefault();
       try {
-        await bulk("rename-series", form.dataset.ids.split(","), { series: form.elements.series.value.trim() });
+        const name = form.elements.series.value.trim();
+        const from = form.dataset.from;
+        if (name !== from) await bulk("rename-series", form.dataset.ids.split(","), { series: name, from });
+        await post("/api/series", { name, description: form.elements.description.value }, "PUT");
+        const file = form.elements.cover.files[0];
+        if (file) await uploadSeriesCover(name, file);
+        else if (form.elements.resetCover?.checked) {
+          await api(`/api/series/poster?name=${encodeURIComponent(name)}`, { method: "DELETE" });
+        }
         F().closeModal();
-        await afterChange("Đã đổi tên bộ phim");
+        await afterChange("Đã lưu bộ phim");
       } catch (err) { document.getElementById("series-error").textContent = err.message; }
       return;
     }
@@ -952,6 +1022,16 @@ window.Cloud = (() => {
 
   document.addEventListener("change", async (e) => {
     if (e.target.matches("[data-cloud-sort]")) { mineSort = e.target.value; F().rerender(); return; }
+    if (e.target.matches("[data-cover-input]")) {
+      const file = e.target.files[0];
+      const box = e.target.closest(".cover-pick").querySelector(".cover-preview");
+      if (file) {
+        box.classList.remove("empty");
+        box.textContent = "";
+        box.style.backgroundImage = `url('${URL.createObjectURL(file)}')`;
+      }
+      return;
+    }
     if (e.target.id === "file-input") {
       enqueue([...e.target.files]);
       e.target.value = "";
@@ -1015,5 +1095,11 @@ window.Cloud = (() => {
     isReady: () => ready,
     whenReady: () => readyPromise,
     renderMine, renderSettings, renderNew, manageHtml, logout,
+    // Chụp khung hình đang xem làm ảnh bìa của phim / tập (và của cả bộ nếu muốn).
+    async captureCover(movie, videoEl, { forSeries = false } = {}) {
+      if (forSeries && movie.series) await uploadSeriesCover(movie.series, videoEl);
+      else await uploadCover(movie.cloudId, videoEl);
+      await afterChange(forSeries ? "Đã đặt ảnh bìa cho cả bộ phim" : "Đã đặt ảnh bìa");
+    },
   };
 })();
