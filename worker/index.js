@@ -5,6 +5,7 @@
 import { s3 } from "./s3.js";
 import { gdrive } from "./gdrive.js";
 import { r2binding, importLegacy, R2B_ID } from "./r2binding.js";
+import { tmdb } from "./tmdb.js";
 
 const COOKIE = "fimll_auth";
 const CHUNK = 50 * 1024 * 1024; // bội số của 256 KiB (Google Drive) và ≥ 5 MB (S3); < 100 MB/request của Workers
@@ -221,12 +222,96 @@ function cleanMeta(m) {
     rating: (() => { const r = Math.round(Number(m.rating) * 10) / 10; return r > 0 && r <= 10 ? r : null; })(),
     cast: (Array.isArray(m.cast) ? m.cast : String(m.cast || "").split(","))
       .map((g) => str(g, 40)).filter(Boolean).slice(0, 20),
+    ratingSource: m.ratingSource === "tmdb" ? "tmdb" : null,
+    tmdbId: int(m.tmdbId, 1, 1e9),
+    tmdbType: m.tmdbType === "tv" || m.tmdbType === "movie" ? m.tmdbType : null,
   };
   if (!out.genres.length) out.genres = null;
   if (!out.cast.length) out.cast = null;
   return Object.values(out).some((v) => v != null) ? out : null;
 }
 const parseMeta = (t) => { try { return t ? JSON.parse(t) : null; } catch { return null; } };
+
+// Ghi thông tin tìm được từ TMDB vào một phim lẻ hoặc một bộ phim (và các tập của bộ).
+async function applyLookup(d, t, body) {
+  const o = { info: true, poster: true, backdrop: true, episodes: true, stills: false, rename: false, ...(body.options || {}) };
+  const info = await t.details(body.tmdbType === "movie" ? "movie" : "tv", Number(body.tmdbId), Number(body.season) || null)
+    .catch((e) => { throw new HttpError(502, e.message); });
+  const now = Date.now();
+  const target = body.target || {};
+  const newMeta = (old) => cleanMeta({
+    ...(old || {}),
+    ...(o.info ? {
+      originalTitle: info.originalTitle, year: info.year, age: info.age, genres: info.genres, cast: info.cast,
+      rating: info.rating, ratingSource: info.rating ? "tmdb" : null,
+      ...(info.type === "tv" ? { season: info.season, totalEpisodes: info.totalEpisodes, status: info.status } : {}),
+    } : {}),
+    tmdbId: info.id, tmdbType: info.type,
+  });
+  const done = [];
+  const [posterImg, backdropImg] = await Promise.all([
+    o.poster ? t.image(info.poster) : null, o.backdrop ? t.image(info.backdrop) : null,
+  ]);
+
+  if (target.kind === "video") {
+    const v = await d.prepare("SELECT id, meta FROM videos WHERE id = ?").bind(String(target.id || "")).first();
+    if (!v) throw new HttpError(404, "Không tìm thấy phim");
+    const meta = newMeta(parseMeta(v.meta));
+    const sets = ["meta = ?"], vals = [meta ? JSON.stringify(meta) : null];
+    if (o.info && info.overview) { sets.push("description = ?"); vals.push(info.overview.slice(0, 2000)); done.push("thông tin & diễn viên"); }
+    if (o.rename && info.title) { sets.push("title = ?"); vals.push(info.title.slice(0, 200)); done.push("tên phim"); }
+    if (posterImg) { sets.push("poster_v = ?"); vals.push(posterImg); done.push("poster"); }
+    if (backdropImg) { sets.push("thumb = ?"); vals.push(backdropImg); done.push("ảnh bìa"); }
+    await d.prepare(`UPDATE videos SET ${sets.join(", ")}, updated = ? WHERE id = ?`).bind(...vals, now, v.id).run();
+    return { ok: true, title: info.title, done };
+  }
+
+  // Bộ phim
+  let name = String(target.name || "").trim();
+  const rows = (await d.prepare("SELECT id, episode, title, description FROM videos WHERE series = ?").bind(name).all()).results;
+  if (!rows.length) throw new HttpError(404, "Không tìm thấy bộ phim");
+  if (o.rename && info.title) {
+    const newName = info.type === "tv" && info.season > 1 ? `${info.title} Phần ${info.season}` : info.title;
+    if (newName !== name) {
+      await d.batch([
+        ...rows.map((r) => d.prepare("UPDATE videos SET series = ?, updated = ? WHERE id = ?").bind(newName, now, r.id)),
+        d.prepare("UPDATE OR IGNORE series SET name = ?, updated = ? WHERE name = ?").bind(newName, now, name),
+      ]);
+      name = newName;
+      done.push("tên bộ phim");
+    }
+  }
+  const old = await d.prepare("SELECT meta FROM series WHERE name = ?").bind(name).first();
+  const meta = newMeta(parseMeta(old?.meta));
+  await d.prepare(`INSERT INTO series (name, description, meta, updated) VALUES (?, ?, ?, ?)
+      ON CONFLICT(name) DO UPDATE SET meta = excluded.meta,
+        description = COALESCE(excluded.description, series.description), updated = excluded.updated`)
+    .bind(name, o.info && info.overview ? info.overview.slice(0, 2000) : null, meta ? JSON.stringify(meta) : null, now).run();
+  if (o.info) done.push("thông tin & diễn viên");
+  if (posterImg) { await d.prepare("UPDATE series SET poster_v = ? WHERE name = ?").bind(posterImg, name).run(); done.push("poster"); }
+  if (backdropImg) { await d.prepare("UPDATE series SET poster = ? WHERE name = ?").bind(backdropImg, name).run(); done.push("ảnh bìa"); }
+
+  let epInfo = 0, epStills = 0;
+  if (o.episodes || o.stills) {
+    for (const r of rows) {
+      const e = info.episodes.find((x) => x.episode === r.episode);
+      if (!e) continue;
+      const sets = [], vals = [];
+      if (o.episodes && e.name && !/^(tập|episode)\s*\d+$/i.test(e.name.trim())) { sets.push("title = ?"); vals.push(e.name.slice(0, 200)); }
+      if (o.episodes && e.overview) { sets.push("description = ?"); vals.push(e.overview.slice(0, 2000)); }
+      if (o.stills && e.still) {
+        const still = await t.image(e.still);
+        if (still) { sets.push("thumb = ?"); vals.push(still); epStills++; }
+      }
+      if (sets.length) {
+        await d.prepare(`UPDATE videos SET ${sets.join(", ")}, updated = ? WHERE id = ?`).bind(...vals, now, r.id).run();
+        epInfo++;
+      }
+    }
+    if (epInfo) done.push(`${epInfo} tập${epStills ? ` (${epStills} ảnh tập)` : ""}`);
+  }
+  return { ok: true, title: info.title, name, done };
+}
 
 // ---------- Hồ sơ ----------
 const MAX_PROFILES = 5;
@@ -634,11 +719,38 @@ async function handleApi(request, env, url) {
 
   // Thông tin bộ phim: mô tả và ảnh bìa riêng cho cả bộ.
   if (path === "/api/series" && method === "GET") return json(await seriesList(d));
-  if (path === "/api/settings" && method === "GET") return json({ publicCatalog: await publicCatalogOn(env) });
+  if (path === "/api/settings" && method === "GET") {
+    return json({ publicCatalog: await publicCatalogOn(env), tmdb: !!(await getSetting(d, "tmdb_key")) });
+  }
   if (path === "/api/settings" && method === "PUT") {
     const body = await readJson(request);
     if ("publicCatalog" in body) await setSetting(d, "public_catalog", body.publicCatalog ? "1" : "0");
-    return json({ publicCatalog: await publicCatalogOn(env) });
+    let message;
+    if ("tmdbKey" in body) {
+      const key = String(body.tmdbKey || "").trim();
+      if (key) {
+        message = await tmdb(env, key).test().catch((e) => { throw new HttpError(400, e.message); });
+        await setSetting(d, "tmdb_key", key);
+      } else await setSetting(d, "tmdb_key", "");
+    }
+    return json({ publicCatalog: await publicCatalogOn(env), tmdb: !!(await getSetting(d, "tmdb_key")), message });
+  }
+
+  // ----- Tự tìm thông tin phim (TMDB) -----
+  if (path.startsWith("/api/lookup/")) {
+    const key = await getSetting(d, "tmdb_key");
+    if (!key) throw new HttpError(400, "Chưa có khoá TMDB. Thêm trong Cài đặt → Tự tìm thông tin phim.");
+    const t = tmdb(env, key);
+    if (path === "/api/lookup/search" && method === "GET") {
+      const q = String(url.searchParams.get("q") || "").trim().slice(0, 150);
+      if (!q) throw new HttpError(400, "Nhập tên phim để tìm");
+      const results = await t.search(q, url.searchParams.get("type"), Number(url.searchParams.get("year")) || null)
+        .catch((e) => { throw new HttpError(502, e.message); });
+      return json(results);
+    }
+    if (path === "/api/lookup/apply" && method === "POST") {
+      return json(await applyLookup(d, t, await readJson(request)));
+    }
   }
   if (path === "/api/series" && method === "PUT") {
     const body = await readJson(request);

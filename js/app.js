@@ -630,7 +630,7 @@
               <summary>Thông tin phim ${icon("down")}</summary>
               <div class="badges">
                 ${m.rating ? (m.imdb
-                  ? `<span class="badge-imdb"><b>IMDb</b> ${m.rating.toFixed(1)}</span>`
+                  ? `<span class="badge-imdb${m.meta?.ratingSource === "tmdb" ? " tmdb" : ""}"><b>${m.meta?.ratingSource === "tmdb" ? "TMDB" : "IMDb"}</b> ${m.rating.toFixed(1)}</span>`
                   : `<span class="badge-outline">★ ${m.rating.toFixed(1)}</span>`) : ""}
                 ${match ? `<span class="badge-match">${match}% phù hợp</span>` : ""}
                 ${m.age ? `<span class="badge-age">${esc(m.age)}</span>` : ""}
@@ -661,6 +661,7 @@
               <h2>Giới thiệu</h2>
               <p class="title-desc">${esc(m.description)}</p>
               ${m.source ? `<p class="muted">Nguồn: <a href="${esc(m.source)}" target="_blank" rel="noopener"><u>Internet Archive ↗</u></a></p>` : ""}
+              ${m.meta?.tmdbId ? `<p class="muted small">Thông tin phim từ <a href="https://www.themoviedb.org/${m.meta.tmdbType}/${m.meta.tmdbId}" target="_blank" rel="noopener"><u>TMDB ↗</u></a></p>` : ""}
               ${m.mine && !m.show && Cloud.authed() ? `<div class="title-manage">${Cloud.manageHtml(m)}</div>` : ""}
               ${m.show && !P.isKids() && Cloud.authed() ? `
                 <div class="manage">

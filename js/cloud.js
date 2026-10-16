@@ -678,6 +678,7 @@ window.Cloud = (() => {
 
   async function renderSettings(app) {
     if (await gate(app)) return;
+    if (tmdbOn == null) { await loadSettings(); return F().rerender(); }
     if (!storages) {
       app.innerHTML = `<div class="page"><p class="empty">Đang tải…</p></div>`;
       await loadStorages();
@@ -693,6 +694,26 @@ window.Cloud = (() => {
             <small class="muted">Khách thấy tên, ảnh bìa, mô tả và danh sách tập. Muốn xem phim vẫn phải đăng nhập —
               file phim và phụ đề không bao giờ phát cho người chưa đăng nhập.</small></span>
         </label>
+        <h2 class="section" style="margin-top:32px">Tự tìm thông tin phim</h2>
+        <div class="tmdb-box">
+          ${tmdbOn ? `
+            <p>✓ Đã kết nối <b>TMDB</b>. Trong Sửa phim / Sửa bộ phim → Thông tin phim, bấm <b>“Tự tìm thông tin”</b>.</p>
+            <div class="btns">
+              <button class="btn btn-white btn-sm" data-bulk-lookup>${F().icon("search")} Tự nhập cho tất cả phim chưa có thông tin</button>
+            </div>
+            <div class="bulk-log" id="bulk-log"></div>` : `
+            <ol class="steps">
+              <li>Đăng ký miễn phí tại <a href="https://www.themoviedb.org/signup" target="_blank" rel="noopener">themoviedb.org</a> và xác nhận email.</li>
+              <li>Vào <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener">Settings → API</a> → <b>Create / Request an API key</b>
+                (loại Developer, mục đích cá nhân). Điền thông tin cơ bản là được cấp ngay.</li>
+              <li>Chép <b>API Key</b> (hoặc <b>API Read Access Token</b>) và dán vào ô dưới.</li>
+            </ol>`}
+          <form id="tmdb-form" class="tmdb-form">
+            <input name="key" type="password" autocomplete="off" placeholder="${tmdbOn ? "Dán khoá mới để thay (để trống + Lưu để xoá)" : "Dán API Key của TMDB"}" />
+            <button class="btn btn-red btn-sm">${tmdbOn ? "Lưu" : "Kiểm tra & lưu"}</button>
+          </form>
+          <p class="form-error" id="tmdb-error"></p>
+        </div>
         <h2 class="section" style="margin-top:32px">Nguồn lưu phim</h2>
         <p class="muted" style="max-width:760px;margin:-8px 0 24px">
           Phim tải lên được lưu vào Cloudflare R2. Có thể thêm nhiều bucket R2 để tăng dung lượng; khi đó phim
@@ -824,6 +845,8 @@ window.Cloud = (() => {
     return `
       <details class="meta-fields"${Object.values(meta || {}).some((x) => x != null) ? " open" : ""}>
         <summary>Thông tin phim (tên gốc, năm, độ tuổi, thể loại${series ? ", số tập" : ""}…)</summary>
+        <button type="button" class="btn btn-white btn-sm lookup-btn" data-lookup="${series ? "series" : "video"}">
+          ${F().icon("search")} Tự tìm thông tin, diễn viên, poster</button>
         <label class="field"><span>Tên gốc / tên tiếng Anh</span>
           <input name="m_originalTitle" maxlength="200" value="${esc(meta.originalTitle || "")}" placeholder="Ví dụ: The Good Detective" /></label>
         <div class="field-row">
@@ -867,6 +890,122 @@ window.Cloud = (() => {
     season: f.elements.m_season?.value, totalEpisodes: f.elements.m_totalEpisodes?.value, status: f.elements.m_status?.value,
   });
   const uploadVPoster = async (path, file) => api(path, { method: "PUT", body: await toCover(file, 900) });
+
+  // ----- Tự tìm thông tin phim (TMDB) -----
+  let tmdbOn = null;
+  const loadSettings = async () => { try { tmdbOn = (await api("/api/settings")).tmdb; } catch { tmdbOn = false; } return tmdbOn; };
+  const cleanQuery = (t) => {
+    const season = Number((t.match(/(?:mùa|phần|season|ss)\s*(\d+)/i) || [])[1]) || null;
+    const q = t.replace(/(?:mùa|phần|season|ss)\s*\d+/ig, "").replace(/[._]+/g, " ")
+      .replace(/\b(2160p|1080p|720p|480p|web-?dl|web-?rip|bluray|brrip|hdtv|x26[45]|hevc|aac)\b/ig, "")
+      .replace(/[\[(].*?[\])]/g, "").replace(/\s+/g, " ").trim();
+    return { q, season };
+  };
+
+  // target: { kind: "series", name, season } hoặc { kind: "video", id, title }
+  async function lookupDialog(target) {
+    if (tmdbOn == null) await loadSettings();
+    if (!tmdbOn) {
+      F().openModal(`<div class="form-pad"><h2>Tự tìm thông tin phim</h2>
+        <p>Cần thêm khoá API miễn phí của TMDB trước. Vào <b>Cài đặt → Tự tìm thông tin phim</b> để làm theo hướng dẫn (khoảng 2 phút).</p>
+        <div class="btns"><a class="btn btn-red btn-sm" href="#/settings">Mở Cài đặt</a>
+        <button class="btn btn-gray btn-sm" data-close>Đóng</button></div></div>`, { narrow: true });
+      return;
+    }
+    const base = cleanQuery(target.kind === "series" ? target.name : target.title);
+    const season = target.season || base.season || 1;
+    F().openModal(`
+      <form class="form-pad lookup" id="lookup-form">
+        <h2>Tự tìm thông tin phim</h2>
+        <div class="lookup-bar">
+          <input name="q" value="${esc(base.q)}" placeholder="Tên phim (tiếng Việt hoặc tên gốc)" required />
+          <select name="type" class="select">
+            <option value="tv" ${target.kind === "series" ? "selected" : ""}>Phim bộ</option>
+            <option value="movie" ${target.kind === "video" ? "selected" : ""}>Phim lẻ</option>
+          </select>
+          <input name="year" type="number" min="1900" max="2100" placeholder="Năm" />
+          <button class="btn btn-red btn-sm">${F().icon("search")} Tìm</button>
+        </div>
+        <div id="lookup-results" class="lookup-results"><p class="muted">Đang tìm…</p></div>
+        <p class="muted small">Dữ liệu và hình ảnh từ <a href="https://www.themoviedb.org" target="_blank" rel="noopener"><u>TMDB</u></a>.</p>
+      </form>`);
+    const form = document.getElementById("lookup-form");
+    form._target = target;
+    form._season = season;
+    runSearch(form);
+  }
+
+  async function runSearch(form) {
+    const box = document.getElementById("lookup-results");
+    box.innerHTML = `<p class="muted">Đang tìm…</p>`;
+    try {
+      const q = new URLSearchParams({ q: form.elements.q.value.trim(), type: form.elements.type.value, year: form.elements.year.value });
+      const res = await api("/api/lookup/search?" + q);
+      box.innerHTML = res.length ? res.map((r) => `
+        <button type="button" class="lookup-item" data-pick='${esc(JSON.stringify({ id: r.id, type: r.type, title: r.title }))}'>
+          <span class="lookup-poster" ${r.poster ? `style="background-image:url('${esc(r.poster)}')"` : ""}></span>
+          <span class="lookup-text"><b>${esc(r.title)}</b> ${r.year ? `<span class="muted">(${r.year})</span>` : ""}
+            ${r.originalTitle && r.originalTitle !== r.title ? `<br /><small class="muted">${esc(r.originalTitle)}</small>` : ""}
+            ${r.rating ? `<small class="lookup-score">★ ${r.rating}</small>` : ""}
+            <small class="lookup-ov">${esc(r.overview || "")}</small></span>
+        </button>`).join("") : `<p class="empty">Không tìm thấy. Thử tên gốc (tiếng Anh/Hàn…) hoặc đổi Phim bộ ↔ Phim lẻ.</p>`;
+    } catch (err) { box.innerHTML = `<p class="form-error">${esc(err.message)}</p>`; }
+  }
+
+  function applyPanel(form, pick) {
+    const t = form._target;
+    const box = document.getElementById("lookup-results");
+    box.innerHTML = `
+      <div class="apply-panel" data-pick='${esc(JSON.stringify(pick))}'>
+        <p>Nhập thông tin của <b>${esc(pick.title)}</b> vào ${t.kind === "series" ? `bộ “${esc(t.name)}”` : `phim “${esc(t.title)}”`}:</p>
+        ${pick.type === "tv" ? `<label class="field inline"><span>Phần (mùa)</span><input name="season" type="number" min="1" max="99" value="${form._season}" /></label>` : ""}
+        ${[["info", "Thông tin, giới thiệu, thể loại, diễn viên, điểm", true], ["poster", "Poster dọc", true], ["backdrop", "Ảnh bìa ngang", true],
+           ...(t.kind === "series" ? [["episodes", "Tên & mô tả từng tập (theo số tập)", true], ["stills", "Ảnh từng tập (thay ảnh hiện có)", false]] : []),
+           ["rename", t.kind === "series" ? "Đổi tên bộ phim theo TMDB" : "Đổi tên phim theo TMDB", true]]
+          .map(([k, label, on]) => `<label class="check"><input type="checkbox" name="o_${k}" ${on ? "checked" : ""} /> ${label}</label>`).join("")}
+        <p class="form-error" id="apply-error"></p>
+        <div class="btns">
+          <button type="button" class="btn btn-red btn-sm" data-apply>Áp dụng</button>
+          <button type="button" class="btn btn-gray btn-sm" data-lookup-back>Chọn phim khác</button>
+        </div>
+      </div>`;
+  }
+
+  async function applyLookup(target, pick, options, season) {
+    return post("/api/lookup/apply", {
+      target: target.kind === "series" ? { kind: "series", name: target.name } : { kind: "video", id: target.id },
+      tmdbType: pick.type, tmdbId: pick.id, season, options,
+    });
+  }
+
+  // Tự nhập hàng loạt cho phim chưa có thông tin: lấy kết quả đầu tiên của mỗi phim.
+  async function bulkLookup(btn) {
+    const lib = library().filter((m) => !(m.show ? m.meta?.tmdbId : m.meta?.tmdbId));
+    if (!lib.length) return F().toast("Tất cả phim đều đã có thông tin");
+    if (!confirm(`Tự tìm và nhập thông tin cho ${lib.length} phim / bộ phim chưa có thông tin?\nMỗi phim lấy kết quả khớp nhất — có thể sửa lại từng phim sau.`)) return;
+    btn.disabled = true;
+    const log = document.getElementById("bulk-log");
+    log.innerHTML = "";
+    let ok = 0;
+    for (const [i, m] of lib.entries()) {
+      const { q, season } = cleanQuery(m.title);
+      const line = document.createElement("div");
+      line.textContent = `${i + 1}/${lib.length} ${m.title}: đang tìm…`;
+      log.append(line);
+      try {
+        const type = m.show ? "tv" : "movie";
+        let res = await api("/api/lookup/search?" + new URLSearchParams({ q, type }));
+        if (!res.length) res = await api("/api/lookup/search?" + new URLSearchParams({ q, type: type === "tv" ? "movie" : "tv" }));
+        if (!res.length) { line.textContent = `✗ ${m.title}: không tìm thấy`; continue; }
+        const target = m.show ? { kind: "series", name: m.title } : { kind: "video", id: m.cloudId, title: m.title };
+        const r = await applyLookup(target, res[0], { info: true, poster: true, backdrop: true, episodes: true, stills: false, rename: false }, m.season || season || 1);
+        line.textContent = `✓ ${m.title} → ${r.title}: ${r.done.join(", ")}`;
+        ok++;
+      } catch (err) { line.textContent = `✗ ${m.title}: ${err.message}`; }
+    }
+    btn.disabled = false;
+    await afterChange(`Đã nhập thông tin cho ${ok}/${lib.length} phim`);
+  }
 
   function editForm(v) {
     if (!v) return;
@@ -971,6 +1110,19 @@ window.Cloud = (() => {
       }
     }
 
+    if (form.id === "lookup-form") { e.preventDefault(); runSearch(form); return; }
+    if (form.id === "tmdb-form") {
+      e.preventDefault();
+      const errBox = document.getElementById("tmdb-error");
+      try {
+        const r = await post("/api/settings", { tmdbKey: form.elements.key.value.trim() }, "PUT");
+        tmdbOn = r.tmdb;
+        F().toast(r.message || (r.tmdb ? "Đã lưu" : "Đã xoá khoá TMDB"));
+        F().rerender();
+      } catch (err) { errBox.textContent = err.message; }
+      return;
+    }
+
     if (form.id === "edit-form") {
       e.preventDefault();
       const id = form.dataset.id;
@@ -1055,6 +1207,41 @@ window.Cloud = (() => {
       F().rerender();
       return;
     }
+    const lk = e.target.closest("[data-lookup]");
+    if (lk) {
+      e.stopImmediatePropagation();
+      const f = lk.closest("form");
+      if (f.id === "series-form") {
+        const name = f.dataset.from;
+        lookupDialog({ kind: "series", name, season: Number(f.elements.m_season?.value) || null });
+      } else {
+        const v = videos.find((x) => x.id === f.dataset.id);
+        lookupDialog({ kind: "video", id: v.id, title: v.title });
+      }
+      return;
+    }
+    const pk = e.target.closest("[data-pick]:not(.apply-panel)");
+    if (pk) { applyPanel(document.getElementById("lookup-form"), JSON.parse(pk.dataset.pick)); return; }
+    if (e.target.closest("[data-lookup-back]")) { runSearch(document.getElementById("lookup-form")); return; }
+    if (e.target.closest("[data-apply]")) {
+      const form = document.getElementById("lookup-form");
+      const panel = form.querySelector(".apply-panel");
+      const pick = JSON.parse(panel.dataset.pick);
+      const options = Object.fromEntries(["info", "poster", "backdrop", "episodes", "stills", "rename"]
+        .map((k) => [k, !!form.elements["o_" + k]?.checked]));
+      const btn = e.target.closest("[data-apply]");
+      btn.disabled = true; btn.textContent = "Đang nhập…";
+      try {
+        const r = await applyLookup(form._target, pick, options, Number(form.elements.season?.value) || 1);
+        F().closeModal();
+        await afterChange(`Đã nhập: ${r.done.join(", ") || "xong"}`);
+      } catch (err) {
+        document.getElementById("apply-error").textContent = err.message;
+        btn.disabled = false; btn.textContent = "Áp dụng";
+      }
+      return;
+    }
+    if (e.target.closest("[data-bulk-lookup]")) { bulkLookup(e.target.closest("[data-bulk-lookup]")); return; }
     const btn = e.target.closest("[data-cloud]");
     if (!btn) return;
     e.stopImmediatePropagation(); // không để thẻ phim mở cửa sổ thông tin khi bấm nút bên trong

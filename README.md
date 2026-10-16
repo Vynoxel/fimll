@@ -18,6 +18,11 @@ hoặc Cloudflare Workers (thêm mục Phim của tôi để tải phim lên).
   tab **Tập phim** (chọn Phần của cùng bộ, công tắc Rút gọn: lưới "▶ Tập 01" hoặc danh sách có ảnh, chia trang
   50 tập, ô bật/tắt phụ đề mặc định, đánh dấu đã xem), **Hình ảnh** (bấm để phóng to), **Diễn viên**
   (bấm tên để tìm phim khác), **Đề xuất**. Các phần được nhận theo tên "… Phần 2 / Mùa 2" hoặc ô Phần trong Thông tin phim.
+- **Tự tìm thông tin phim & diễn viên (TMDB)**: thêm khoá API miễn phí của TMDB trong Cài đặt → "Tự tìm thông tin phim"
+  (đăng ký ở themoviedb.org → Settings → API). Sau đó trong Sửa phim / Sửa bộ phim → Thông tin phim bấm
+  "Tự tìm thông tin": chọn đúng phim, chọn phần, chọn nhập gì (thông tin/thể loại/diễn viên/điểm TMDB, poster dọc,
+  ảnh bìa, tên & mô tả từng tập, ảnh từng tập, đổi tên). Hoặc "Tự nhập cho tất cả phim chưa có thông tin".
+  Ưu tiên tiếng Việt, thiếu thì lấy tiếng Anh; độ tuổi quy đổi sang P/K/T13/T16/T18. Dữ liệu và ảnh từ TMDB (có ghi nguồn).
 - **Đổi ảnh tập phim**: trong tab Tập phim → "Đổi ảnh tập" (hoặc tắt Rút gọn), mỗi tập có nút chọn ảnh từ máy
   và nút "Lấy ảnh từ phim" (tự chụp một khung hình); nút "Tạo ảnh cho N tập chưa có ảnh" làm hàng loạt.
 - **🔔 Thông báo tập mới** cho các bộ phim trong Danh sách hoặc đang xem; mở bộ phim là đánh dấu đã biết.
