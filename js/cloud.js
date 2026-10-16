@@ -161,6 +161,7 @@ window.Cloud = (() => {
       year: v.meta?.year || new Date(v.created).getFullYear(), duration: fmtDur(v.duration),
       rating: v.meta?.rating || null, imdb: !!v.meta?.rating, meta: v.meta || {},
       originalTitle: v.meta?.originalTitle || "", age: v.meta?.age || null, vposter: v.vposter || null,
+      cast: v.meta?.cast || [],
       genres: v.meta?.genres?.length ? [...v.meta.genres, "Phim của tôi"] : [v.series ? "Phim bộ" : "Phim lẻ", "Phim của tôi"],
       description: v.description || (v.storageName
         ? `Tải lên ngày ${date} · Lưu trên ${v.storageName}${v.size ? " · " + fmtSize(v.size) : ""}`
@@ -216,6 +217,7 @@ window.Cloud = (() => {
       show.rating = sm.rating || null;
       show.imdb = !!sm.rating;
       show.vposter = meta?.vposter || null;
+      show.cast = sm.cast || [];
       if (sm.year) show.year = sm.year;
       if (sm.genres?.length) show.genres = [...sm.genres, "Phim bộ", "Phim của tôi"];
       show.description = meta?.description ||
@@ -843,6 +845,8 @@ window.Cloud = (() => {
               <option value="done" ${meta.status === "done" ? "selected" : ""}>Hoàn tất</option>
             </select></label>
         </div>` : ""}
+        <label class="field"><span>Diễn viên (cách nhau bằng dấu phẩy)</span>
+          <input name="m_cast" maxlength="800" value="${esc((meta.cast || []).join(", "))}" placeholder="Tên diễn viên 1, Tên diễn viên 2" /></label>
         <label class="field"><span>Thể loại (cách nhau bằng dấu phẩy)</span>
           <input name="m_genres" maxlength="250" list="genre-hints" value="${esc((meta.genres || []).join(", "))}" placeholder="Hình sự, Hành động, Bí ẩn" />
           <datalist id="genre-hints">${GENRE_HINTS.map((g) => `<option value="${g}"></option>`).join("")}</datalist></label>
@@ -859,7 +863,7 @@ window.Cloud = (() => {
     </div>`;
   const readMeta = (f) => ({
     originalTitle: f.elements.m_originalTitle.value, year: f.elements.m_year.value, age: f.elements.m_age.value,
-    rating: f.elements.m_rating.value, genres: f.elements.m_genres.value,
+    rating: f.elements.m_rating.value, genres: f.elements.m_genres.value, cast: f.elements.m_cast.value,
     season: f.elements.m_season?.value, totalEpisodes: f.elements.m_totalEpisodes?.value, status: f.elements.m_status?.value,
   });
   const uploadVPoster = async (path, file) => api(path, { method: "PUT", body: await toCover(file, 900) });

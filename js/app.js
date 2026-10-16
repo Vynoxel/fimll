@@ -31,6 +31,11 @@
     thumbs2: '<g transform="translate(-1 3) scale(.75)"><path d="M2 21h4V9H2zm20-11a2 2 0 0 0-2-2h-6.3l.9-4.6v-.3c0-.4-.2-.8-.4-1.1L13.2 1 6.6 7.6C6.2 8 6 8.5 6 9v10a2 2 0 0 0 2 2h9c.8 0 1.5-.5 1.8-1.2l3-7.1c.1-.2.2-.5.2-.7z"/></g><g transform="translate(7 -1) scale(.75)"><path d="M2 21h4V9H2zm20-11a2 2 0 0 0-2-2h-6.3l.9-4.6v-.3c0-.4-.2-.8-.4-1.1L13.2 1 6.6 7.6C6.2 8 6 8.5 6 9v10a2 2 0 0 0 2 2h9c.8 0 1.5-.5 1.8-1.2l3-7.1c.1-.2.2-.5.2-.7z"/></g>',
     clock: '<path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1 5v5.4l4 2.4-1 1.7-5-3V7z"/>',
     lock: '<path d="M17 9V7A5 5 0 0 0 7 7v2H5v13h14V9zM9 7a3 3 0 0 1 6 0v2H9zm3 6a2 2 0 0 1 1 3.7V19h-2v-2.3A2 2 0 0 1 12 13z"/>',
+    heart: '<path d="M12 21.4 10.6 20C5.4 15.4 2 12.3 2 8.5 2 5.4 4.4 3 7.5 3c1.7 0 3.4.8 4.5 2.1A6 6 0 0 1 16.5 3C19.6 3 22 5.4 22 8.5c0 3.8-3.4 6.9-8.6 11.5z"/>',
+    send: '<path d="M2 21 23 12 2 3v7l15 2-15 2z"/>',
+    star: '<path d="M12 17.3 18.2 21l-1.6-7L22 9.2l-7.2-.6L12 2 9.2 8.6 2 9.2 7.5 14l-1.7 7z"/>',
+    list: '<path d="M3 6h18v2H3zm0 5h12v2H3zm0 5h18v2H3z"/>',
+    home: '<path d="M12 3 2 12h3v8h5v-6h4v6h5v-8h3z"/>',
     moon: '<path d="M12.3 2a10 10 0 1 0 9.7 12.6A8 8 0 0 1 12.3 2z"/>',
     volOff: '<path d="M3 9v6h4l5 5V4L7 9zm13.6 3 2.7-2.7-1.4-1.4-2.7 2.7-2.7-2.7-1.4 1.4 2.7 2.7-2.7 2.7 1.4 1.4 2.7-2.7 2.7 2.7 1.4-1.4z"/>',
     volOn: '<path d="M3 9v6h4l5 5V4L7 9zm13.5 3A4.5 4.5 0 0 0 14 8v8a4.5 4.5 0 0 0 2.5-4zM14 3.2v2.1a7 7 0 0 1 0 13.4v2.1a9 9 0 0 0 0-17.6z"/>',
@@ -361,7 +366,7 @@
   function renderSearch(q) {
     const nq = normalize(q.trim());
     const results = catalog().filter((m) =>
-      normalize([m.title, m.description, ...m.genres].join(" ")).includes(nq));
+      normalize([m.title, m.originalTitle || "", m.description, ...m.genres, ...(m.cast || [])].join(" ")).includes(nq));
     app.innerHTML = `
       <div class="page">
         ${results.length
@@ -459,6 +464,8 @@
           <div class="ep-title"><b>${esc(ep.title)}</b><span class="muted">${esc(ep.duration || "")}</span></div>
           <p class="muted">${getWatched().includes(ep.id) ? "Đã xem · " : ""}${esc(ep.description)}</p>
         </div>
+        <button class="circle-btn ep-seen${getWatched().includes(ep.id) ? " on" : ""}" data-toggle-watched="${ep.id}"
+          title="${getWatched().includes(ep.id) ? "Đánh dấu chưa xem" : "Đánh dấu đã xem"}">${icon("check")}</button>
         <div class="ep-actions"${Cloud.authed() ? "" : " hidden"}>
           <button class="circle-btn" data-cloud="edit-video" data-id="${ep.cloudId}" title="Sửa thông tin" aria-label="Sửa thông tin">${icon("edit")}</button>
           <button class="circle-btn" data-cloud="delete" data-id="${ep.cloudId}" title="Xoá tập này" aria-label="Xoá tập này">${icon("trash")}</button>
@@ -476,6 +483,100 @@
   }
 
   // ---------- Trang chi tiết phim ----------
+  let titleTab = null;            // tab đang mở trên trang chi tiết
+  let epPage = 0;                 // trang tập (mỗi trang 50 tập)
+  let likes = {};                 // số hồ sơ đã thích từng phim
+  const pad2 = (n) => (n == null ? "?" : String(n).padStart(2, "0"));
+  const likeCount = (m) => likes[m.id] || 0;
+  const seasonBase = (t) => t.replace(/[\s\-–:]*(mùa|phần|season|ss)\s*\d+\s*$/i, "").trim().toLowerCase();
+  const seasonNo = (x) => x.season || Number((x.title.match(/(?:mùa|phần|season|ss)\s*(\d+)\s*$/i) || [])[1]) || 1;
+  async function loadLikes() {
+    if (!Cloud.authed()) { likes = {}; return; }
+    try { likes = await (await fetch("/api/likes", { credentials: "same-origin" })).json(); } catch {}
+    document.querySelectorAll("[data-like]").forEach((b) => {
+      b.querySelector("[data-like-count]").textContent = likes[b.dataset.like] || 0;
+    });
+  }
+
+  function titleTabs(m, { eps, next, progress, watched, similar, epInfo }) {
+    const gallery = [...new Set([m.vposter, m.poster, ...eps.map((e) => e.poster)].filter(Boolean))];
+    const tabs = [
+      m.show && ["eps", "Tập phim"],
+      ["gallery", "Hình ảnh"],
+      ["cast", "Diễn viên"],
+      ["similar", "Đề xuất"],
+    ].filter(Boolean);
+    if (!tabs.some(([k]) => k === titleTab)) titleTab = tabs[0][0];
+    const panel = {
+      eps: () => episodesPanel(m, { eps, next, progress, watched, epInfo }),
+      gallery: () => gallery.length
+        ? `<div class="gallery">${gallery.map((src, i) => `
+            <button class="gal-item${i === 0 && m.vposter ? " tall" : ""}" data-zoom="${esc(src)}" aria-label="Xem ảnh lớn">
+              <span style="background-image:url('${esc(src)}')"></span></button>`).join("")}</div>`
+        : `<p class="empty">Chưa có hình ảnh.</p>`,
+      cast: () => m.cast?.length
+        ? `<div class="cast-list">${m.cast.map((c) => `
+            <button class="cast" data-cast-search="${esc(c)}"><span class="cast-avatar" style="--hue:${hueOf(c)}">${esc(c.trim()[0] || "?")}</span>
+              <span>${esc(c)}</span></button>`).join("")}</div>
+           <p class="muted small">Bấm vào tên để tìm các phim khác có diễn viên này.</p>`
+        : `<p class="empty">Chưa có thông tin diễn viên.${m.mine && Cloud.authed() ? " Thêm trong Sửa → Thông tin phim → Diễn viên." : ""}</p>`,
+      similar: () => similar.length ? `<div class="grid">${similar.map(card).join("")}</div>` : `<p class="empty">Chưa có phim đề xuất.</p>`,
+    }[titleTab];
+    return `
+      <div class="tabs" role="tablist">
+        ${tabs.map(([k, label]) => `<button role="tab" class="tab${k === titleTab ? " active" : ""}" data-tab="${k}" aria-selected="${k === titleTab}">${label}</button>`).join("")}
+      </div>
+      <div class="tab-panel">${panel()}</div>`;
+  }
+
+  function episodesPanel(m, { eps, next, progress, watched, epInfo }) {
+    const compact = store.get("fimll:epCompact", true);
+    const subOn = getPrefs().subtitles !== false;
+    const withSub = eps.filter((e) => e.subtitle).length;
+    // Các phần (mùa) khác của cùng bộ: tên giống nhau, khác "Mùa / Phần N"
+    const seasons = catalog().filter((x) => x.show && seasonBase(x.title) === seasonBase(m.title))
+      .sort((a, b) => seasonNo(a) - seasonNo(b));
+    const PAGE = 50;
+    const pages = Math.ceil(eps.length / PAGE);
+    if (epPage >= pages) epPage = 0;
+    const shown = pages > 1 ? eps.slice(epPage * PAGE, (epPage + 1) * PAGE) : eps;
+    const href = (ep) => (ep.locked ? loginHref("#/watch/" + ep.id) : "#/watch/" + ep.id);
+    return `
+      <div class="ep-toolbar">
+        <div class="season-pick">
+          ${icon("list")}
+          ${seasons.length > 1 ? `
+            <select class="season-select" data-season aria-label="Chọn phần">
+              ${seasons.map((x) => `<option value="${x.id}" ${x.id === m.id ? "selected" : ""}>Phần ${seasonNo(x)}</option>`).join("")}
+            </select>` : `<b>Phần ${seasonNo(m)}</b>`}
+          <span class="muted">${epInfo}</span>
+        </div>
+        <label class="switch-row">Rút gọn
+          <input type="checkbox" data-ep-compact ${compact ? "checked" : ""} /><span class="switch"></span></label>
+      </div>
+      <div class="ep-chips">
+        <button class="sub-chip${subOn && withSub ? " on" : ""}" data-sub-toggle ${withSub ? "" : "disabled"}
+          title="${withSub ? "Bật / tắt phụ đề mặc định khi xem" : "Chưa có tập nào có phụ đề"}">
+          ${icon("cc")} ${withSub ? `Phụ đề ${subOn ? "bật" : "tắt"} (${withSub}/${eps.length} tập)` : "Chưa có phụ đề"}</button>
+        ${pages > 1 ? Array.from({ length: pages }, (_, i) => `
+          <button class="chip${i === epPage ? " active" : ""}" data-ep-page="${i}">Tập ${i * PAGE + 1}–${Math.min(eps.length, (i + 1) * PAGE)}</button>`).join("") : ""}
+      </div>
+      ${compact ? `
+        <div class="ep-btns">
+          ${shown.map((ep) => `
+            <a class="ep-btn${ep === next ? " current" : ""}${watched.includes(ep.id) ? " seen" : ""}" href="${href(ep)}" title="${esc(ep.title)}">
+              ${icon(ep.locked ? "lock" : "play")}<span>Tập ${pad2(ep.episode)}</span>
+              ${progress[ep.id] ? `<i class="ep-bar" style="width:${progressPct(ep.id)}%"></i>` : ""}</a>`).join("")}
+        </div>` : `
+        <div class="episodes">${shown.map((ep) => episodeRow(ep, ep === next)).join("")}</div>`}`;
+  }
+
+  // Lightbox xem ảnh lớn
+  function zoomImage(src) {
+    openModal(`<button class="modal-close" data-close aria-label="Đóng">${icon("close")}</button>
+      <img class="zoom-img" src="${esc(src)}" alt="" />`);
+    modalCard.classList.add("zoom");
+  }
   function renderTitle(id) {
     const m = byId(id);
     if (!m) {
@@ -532,11 +633,19 @@
             </details>
             <div class="btns title-actions">
               <a class="btn btn-white" href="${playHref(m)}">${icon(locked ? "lock" : "play")} ${playLabel}</a>
-              ${favBtn(m)}
-              ${rateGroup(m)}
               ${(m.show ? eps : [m]).some((x) => progress[x.id])
                 ? `<button class="btn btn-gray btn-sm" data-clear-progress="${m.id}">${icon("close")} Xoá khỏi Xem tiếp</button>` : ""}
             </div>
+            <div class="action-bar">
+              <button class="act${ratingOf(m.id) === 3 ? " on" : ""}" data-love="${m.id}" aria-pressed="${ratingOf(m.id) === 3}">
+                ${icon("heart")}<span>Yêu thích</span></button>
+              <button class="act${isFav(m.id) ? " on" : ""}" data-fav-act="${m.id}" aria-pressed="${isFav(m.id)}">
+                ${icon(isFav(m.id) ? "check" : "plus")}<span>${isFav(m.id) ? "Đã thêm" : "Thêm vào"}</span></button>
+              <button class="act" data-share="${m.id}">${icon("send")}<span>Chia sẻ</span></button>
+              <button class="like-pill${ratingOf(m.id) >= 2 ? " on" : ""}" data-like="${m.id}" title="Số hồ sơ đã thích phim này — bấm để thích">
+                ${icon("star")}<b data-like-count>${likeCount(m)}</b></button>
+            </div>
+            <div class="rate-line"><span class="muted">Đánh giá của bạn:</span> ${rateGroup(m)}</div>
             <section class="title-section">
               <h2>Giới thiệu</h2>
               <p class="title-desc">${esc(m.description)}</p>
@@ -547,26 +656,11 @@
                   <button class="btn btn-gray btn-sm" data-cloud="edit-item" data-item="${m.id}">${icon("edit")} Sửa bộ phim</button>
                 </div>` : ""}
             </section>
-            ${m.show ? `
-              <section class="title-section">
-                <div class="ep-head"><h2>Danh sách tập</h2><span class="muted">${epInfo}</span></div>
-                <div class="ep-grid">
-                  ${eps.map((ep) => `
-                    <a class="ep-chip${ep === next ? " current" : ""}${watched.includes(ep.id) ? " seen" : ""}${progress[ep.id] ? " partial" : ""}"
-                       href="${ep.locked ? loginHref("#/watch/" + ep.id) : "#/watch/" + ep.id}" title="${esc(ep.title)}">Tập ${ep.episode ?? "?"}</a>`).join("")}
-                </div>
-                <details class="ep-details">
-                  <summary>Chi tiết từng tập</summary>
-                  <div class="episodes">${eps.map((ep) => episodeRow(ep, ep === next)).join("")}</div>
-                </details>
-              </section>` : ""}
           </div>
         </div>
-        ${similar.length ? `
-          <section class="title-similar">
-            <h2>Có thể bạn cũng thích</h2>
-            <div class="grid">${similar.map(card).join("")}</div>
-          </section>` : ""}
+        <section class="title-tabs-wrap">
+          ${titleTabs(m, { eps, next, progress, watched, similar, epInfo })}
+        </section>
       </article>`;
   }
 
@@ -590,7 +684,7 @@
     app.innerHTML = `
       <div class="player-page" id="player">
         <video controls playsinline preload="auto" src="${esc(m.video)}" ${m.poster ? `poster="${esc(m.poster)}"` : ""}>
-          ${m.subtitle ? `<track kind="subtitles" srclang="vi" label="Tiếng Việt" src="${esc(m.subtitle)}" default />` : ""}
+          ${m.subtitle ? `<track kind="subtitles" srclang="vi" label="Tiếng Việt" src="${esc(m.subtitle)}" ${getPrefs().subtitles !== false ? "default" : ""} />` : ""}
         </video>
         <div class="player-top">
           <button class="player-back" data-back aria-label="Quay lại">${icon("back")}</button>
@@ -949,6 +1043,49 @@
     if (P.isKids()) $("#profile-menu").insertAdjacentHTML("afterbegin", `<div class="menu-note">Đang dùng hồ sơ trẻ em</div>`);
   }
 
+  // ---------- Thanh điều hướng dưới (điện thoại) + trang Tài khoản ----------
+  function paintBottomNav(page) {
+    const newOk = !document.querySelector('[data-nav="new"]')?.hidden;
+    const items = [
+      ["home", "#/", "home", "Trang chủ"],
+      ["search", null, "search", "Tìm kiếm"],
+      newOk ? ["new", "#/new", "clock", "Mới cập nhật"] : ["classics", "#/classics", "star", "Kinh điển"],
+      ["account", "#/account", "user", "Tài khoản"],
+    ];
+    $("#bottom-nav").innerHTML = items.map(([k, href, ic, label]) => {
+      const active = k === page || (k === "home" && page === "home") || (k === "search" && page === "search");
+      return href
+        ? `<a href="${href}" class="${active ? "active" : ""}">${icon(ic)}<span>${label}</span></a>`
+        : `<button data-bottom-search class="${active ? "active" : ""}">${icon(ic)}<span>${label}</span></button>`;
+    }).join("");
+  }
+
+  function renderAccount() {
+    const a = P.active();
+    const authed = Cloud.authed();
+    const link = (href, ic, label, extra = "") => `<a class="acc-item" href="${href}" ${extra}>${icon(ic)}<span>${label}</span>${icon("right")}</a>`;
+    app.innerHTML = `
+      <div class="page account">
+        <div class="acc-head">
+          ${a ? `<span class="who-avatar sm" style="background:${a.color}">${esc(a.name[0].toUpperCase())}</span>
+                 <div><b>${esc(a.name)}</b><div class="muted">${a.kids ? "Hồ sơ trẻ em" : "Hồ sơ đang dùng"}</div></div>`
+              : `<span class="who-avatar sm add">${icon("user")}</span>
+                 <div><b>${authed ? "Đã đăng nhập" : "Khách"}</b><div class="muted">${authed ? "" : "Đăng nhập để xem phim của bạn"}</div></div>`}
+        </div>
+        ${!authed && Cloud.isReady() && document.getElementById("login-btn") && !document.getElementById("login-btn").hidden
+          ? `<a class="btn btn-red" href="#/login" style="width:100%;margin-bottom:18px">Đăng nhập</a>` : ""}
+        <div class="acc-list">
+          ${P.online() ? `<button class="acc-item" data-switch-profile="">${icon("user")}<span>Đổi hồ sơ</span>${icon("right")}</button>` : ""}
+          ${P.online() ? link("#/profiles", "edit", "Quản lý hồ sơ") : ""}
+          ${link("#/list", "plus", "Danh sách của tôi")}
+          ${authed && !P.isKids() ? link("#/mine", "upload", "Phim của tôi") : ""}
+          ${authed && !P.isKids() ? link("#/settings", "gear", "Cài đặt") : ""}
+          ${link("#/playback", "play", "Cài đặt phát")}
+          ${authed ? `<button class="acc-item" data-action="logout">${icon("back")}<span>Đăng xuất</span>${icon("right")}</button>` : ""}
+        </div>
+      </div>`;
+  }
+
   function renderPlayback() {
     const p = getPrefs();
     const row = (key, title, desc) => `
@@ -970,6 +1107,8 @@
       </div>`;
   }
   document.addEventListener("change", (e) => {
+    if (e.target.matches("[data-ep-compact]")) { store.set("fimll:epCompact", e.target.checked); rerender(); return; }
+    if (e.target.matches("[data-season]")) { location.hash = "#/title/" + encodeURIComponent(e.target.value); return; }
     if (!e.target.matches("[data-pref]")) return;
     store.set("fimll:prefs", { ...getPrefs(), [e.target.dataset.pref]: e.target.checked });
     toast("Đã lưu");
@@ -977,6 +1116,7 @@
 
   // ---------- Điều hướng ----------
   let navDepth = 0;
+  let lastTitle = null;
   let currentPage = "";
   function route() {
     closeModal();
@@ -997,12 +1137,17 @@
       searchBox.classList.remove("open");
     }
     document.body.classList.toggle("choosing", (P.needsChoice() && page !== "profiles") || page === "profiles");
+    paintBottomNav(page || "home");
     if (P.needsChoice() && page !== "profiles") { currentPage = "who"; renderWho(); return; }
     if (P.isKids() && ["mine", "settings", "new"].includes(page)) { location.replace("#/"); return; }
     if (page === "login") Cloud.renderLoginPage(app, arg);
     else if (page === "playback") renderPlayback();
+    else if (page === "account") renderAccount();
     else if (page === "profiles") renderWho(true);
-    else if (page === "title") renderTitle(arg);
+    else if (page === "title") {
+      if (lastTitle !== arg) { titleTab = null; epPage = 0; lastTitle = arg; loadLikes(); }
+      renderTitle(arg);
+    }
     else if (page === "watch") renderWatch(arg);
     else if (page === "classics") renderClassics();
     else if (page === "list") renderList();
@@ -1053,6 +1198,58 @@
 
     const info = t.closest("[data-info], [data-card-open]");
     if (info) { openInfo(info.dataset.info || info.dataset.cardOpen); return; }
+    const tab = t.closest("[data-tab]");
+    if (tab) { titleTab = tab.dataset.tab; rerender(); return; }
+    const pg = t.closest("[data-ep-page]");
+    if (pg) { epPage = Number(pg.dataset.epPage); rerender(); return; }
+    const zoom = t.closest("[data-zoom]");
+    if (zoom) { zoomImage(zoom.dataset.zoom); return; }
+    const cast = t.closest("[data-cast-search]");
+    if (cast) { location.hash = "#/search/" + encodeURIComponent(cast.dataset.castSearch); return; }
+    if (t.closest("[data-sub-toggle]")) {
+      store.set("fimll:prefs", { ...getPrefs(), subtitles: getPrefs().subtitles === false });
+      toast(getPrefs().subtitles ? "Phụ đề sẽ tự bật khi xem" : "Phụ đề sẽ tắt khi xem (bật lại trong trình phát)");
+      rerender();
+      return;
+    }
+    const tw = t.closest("[data-toggle-watched]");
+    if (tw) {
+      const id = tw.dataset.toggleWatched, w = getWatched();
+      P.set("watched", w.includes(id) ? w.filter((x) => x !== id) : [id, ...w]);
+      rerender();
+      return;
+    }
+    const love = t.closest("[data-love]");
+    if (love) {
+      const id = love.dataset.love, on = ratingOf(id) !== 3;
+      setRating(id, on ? 3 : 0);
+      toast(on ? "Đã thêm vào phim yêu thích ♥" : "Đã bỏ yêu thích");
+      rerender(); setTimeout(loadLikes, 2500);
+      return;
+    }
+    const like = t.closest("[data-like]");
+    if (like) {
+      const id = like.dataset.like, on = ratingOf(id) < 2;
+      setRating(id, on ? 2 : 0);
+      likes[id] = Math.max(0, (likes[id] || 0) + (on ? 1 : -1));
+      rerender(); setTimeout(loadLikes, 2500);
+      return;
+    }
+    const favAct = t.closest("[data-fav-act]");
+    if (favAct) {
+      const on = toggleFav(favAct.dataset.favAct);
+      toast(on ? "Đã thêm vào Danh sách của tôi" : "Đã bỏ khỏi Danh sách của tôi");
+      rerender();
+      return;
+    }
+    const share = t.closest("[data-share]");
+    if (share) {
+      const m = byId(share.dataset.share);
+      const url = location.origin + location.pathname + "#/title/" + encodeURIComponent(m.id);
+      if (navigator.share) navigator.share({ title: m.title, text: `Xem “${m.title}” trên Net & Chill`, url }).catch(() => {});
+      else navigator.clipboard?.writeText(url).then(() => toast("Đã sao chép liên kết"), () => prompt("Sao chép liên kết:", url));
+      return;
+    }
     const rate = t.closest("[data-rate]");
     if (rate) {
       const id = rate.dataset.rate, v = Number(rate.dataset.v);
@@ -1137,6 +1334,12 @@
       const nav = $("#nav");
       nav.classList.toggle("open");
       $("#menu-toggle").setAttribute("aria-expanded", String(nav.classList.contains("open")));
+    }
+    if (t.closest("[data-bottom-search]")) {
+      scrollTo(0, 0);
+      searchBox.classList.add("open");
+      searchInput.focus();
+      return;
     }
     if (t.closest("#search-toggle")) {
       searchBox.classList.add("open");

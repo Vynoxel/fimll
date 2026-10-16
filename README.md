@@ -14,6 +14,12 @@ hoặc Cloudflare Workers (thêm mục Phim của tôi để tải phim lên).
   bấm Phát sẽ phát tập đang xem dở / tập tiếp theo, hết tập tự chuyển tập sau 5 giây (sửa được tên bộ và số tập)
 - **Phím tắt khi xem**: Space/K phát-dừng, ←/→ (J/L) tua 10 giây, ↑/↓ âm lượng, F toàn màn hình, M tắt tiếng,
   N tập tiếp, < / > đổi tốc độ (0.75x–2x, nhớ tốc độ và âm lượng giữa các lần xem); trên điện thoại chạm 2 lần vào cạnh trái/phải để tua
+- **Trang chi tiết dạng ứng dụng xem phim**: hàng Yêu thích ♥ / Thêm vào / Chia sẻ / ★ số hồ sơ đã thích;
+  tab **Tập phim** (chọn Phần của cùng bộ, công tắc Rút gọn: lưới "▶ Tập 01" hoặc danh sách có ảnh, chia trang
+  50 tập, ô bật/tắt phụ đề mặc định, đánh dấu đã xem), **Hình ảnh** (bấm để phóng to), **Diễn viên**
+  (bấm tên để tìm phim khác), **Đề xuất**. Các phần được nhận theo tên "… Phần 2 / Mùa 2" hoặc ô Phần trong Thông tin phim.
+- **Thanh điều hướng dưới cùng** trên điện thoại: Trang chủ · Tìm kiếm · Mới cập nhật · Tài khoản (trang Tài khoản gom
+  đổi hồ sơ, danh sách, phim của tôi, cài đặt, đăng xuất).
 - **Tự động phát**: vào xem là phim chạy ngay; nếu trình duyệt chặn phát có tiếng (thường trên điện thoại) thì phát
   không tiếng kèm nút "Bấm để bật tiếng". Xem tiếp có thông báo "Đang xem tiếp từ 12:34" + nút Xem từ đầu.
   Trên điện thoại tự vào toàn màn hình và xoay ngang.

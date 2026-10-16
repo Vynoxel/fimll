@@ -219,8 +219,11 @@ function cleanMeta(m) {
     totalEpisodes: int(m.totalEpisodes, 1, 9999),
     status: m.status === "done" || m.status === "ongoing" ? m.status : null,
     rating: (() => { const r = Math.round(Number(m.rating) * 10) / 10; return r > 0 && r <= 10 ? r : null; })(),
+    cast: (Array.isArray(m.cast) ? m.cast : String(m.cast || "").split(","))
+      .map((g) => str(g, 40)).filter(Boolean).slice(0, 20),
   };
   if (!out.genres.length) out.genres = null;
+  if (!out.cast.length) out.cast = null;
   return Object.values(out).some((v) => v != null) ? out : null;
 }
 const parseMeta = (t) => { try { return t ? JSON.parse(t) : null; } catch { return null; } };
@@ -407,6 +410,18 @@ async function handleApi(request, env, url) {
       }
       return json({ ok: true });
     }
+  }
+
+  // Số hồ sơ đã thích (👍 hoặc 👍👍) từng phim — hiện ở nút ★ trên trang chi tiết.
+  if (path === "/api/likes" && method === "GET") {
+    const rows = (await d.prepare("SELECT value FROM profile_state WHERE key = 'ratings'").all()).results;
+    const counts = {};
+    for (const r of rows) {
+      let map = {};
+      try { map = JSON.parse(r.value) || {}; } catch {}
+      for (const [id, e] of Object.entries(map)) if (e && !e.deleted && e.v >= 2) counts[id] = (counts[id] || 0) + 1;
+    }
+    return json(counts);
   }
 
   // ----- Hồ sơ người xem -----
