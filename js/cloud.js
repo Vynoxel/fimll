@@ -17,7 +17,7 @@ window.Cloud = (() => {
         limitGb: "Giới hạn dung lượng (GB)" },
       placeholders: { endpoint: "https://<account-id>.r2.cloudflarestorage.com" },
       defaults: { limitGb: "10" },
-      hints: { limitGb: "Khi R2 đạt mức này, phim mới sẽ tự chuyển sang Google Drive. Giữ 10 để không bao giờ mất phí." },
+      hints: { limitGb: "Khi R2 đạt mức này, Fimll ngừng nhận phim mới để không phát sinh phí. Giữ 10 để luôn miễn phí." },
       steps: [
         "Cloudflare Dashboard → R2 → <b>Create bucket</b> (ví dụ <code>fimll</code>).",
         "R2 → <b>Manage API tokens</b> → Create API token, quyền <b>Object Read &amp; Write</b> → chép Access Key ID và Secret Access Key.",
@@ -59,7 +59,7 @@ window.Cloud = (() => {
     },
   };
   const FIELD_LABELS = { bucket: "Tên bucket" };
-  const ADDABLE = ["r2", "gdrive"]; // chỉ cho thêm R2 và Google Drive
+  const ADDABLE = ["r2"]; // chỉ cho thêm Cloudflare R2 (máy chủ vẫn hỗ trợ Google Drive/S3 nếu cần bật lại)
   const SECRET_FIELDS = ["secretAccessKey", "clientSecret", "refreshToken"];
   const presetOf = (s) => (s.kind === "gdrive" ? "gdrive" : PRESETS[s.config.preset] ? s.config.preset : "s3");
 
@@ -338,7 +338,7 @@ window.Cloud = (() => {
         </div>
         ${storages.length ? "" : `
           <div class="callout">
-            <span>Chưa có nguồn lưu để tải phim lên. Thêm Cloudflare R2 và Google Drive — đều có gói miễn phí.</span>
+            <span>Chưa có nguồn lưu để tải phim lên. Thêm Cloudflare R2 (10 GB miễn phí).</span>
             <a class="btn btn-white btn-sm" href="#/settings">Thêm nguồn lưu</a>
           </div>`}
         ${storages.length ? `<div class="usage-row">${storages.map(usageHtml).join("")}</div>` : ""}
@@ -398,8 +398,8 @@ window.Cloud = (() => {
       <div class="page">
         <div class="page-head"><h1>Nguồn lưu phim</h1></div>
         <p class="muted" style="max-width:760px;margin:-8px 0 24px">
-          Phim tải lên được tự động chia vào các nguồn: nguồn nào đang rảnh và còn nhiều chỗ trống sẽ nhận phim.
-          Khi tải nhiều phim, R2 và Google Drive tải song song. Khoá truy cập được giữ trên máy chủ của bạn
+          Phim tải lên được lưu vào Cloudflare R2. Có thể thêm nhiều bucket R2 để tăng dung lượng; khi đó phim
+          được tự chia vào bucket còn trống và tải song song. Khoá truy cập được giữ trên máy chủ của bạn
           và không bao giờ gửi lại trình duyệt.
         </p>
         ${storages.length ? `<div class="storages">${storages.map(storageCard).join("")}</div>` : ""}
