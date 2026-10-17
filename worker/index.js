@@ -76,6 +76,8 @@ async function db(env) {
       env.DB.prepare(`CREATE TABLE IF NOT EXISTS uploads (
         id TEXT PRIMARY KEY, video TEXT NOT NULL, state TEXT NOT NULL, created INTEGER NOT NULL)`),
       env.DB.prepare(`CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT)`),
+      // Mỗi phần đã tải một dòng riêng: nhiều phần có thể tải cùng lúc (tải dưới nền) mà không ghi đè nhau
+      env.DB.prepare(`CREATE TABLE IF NOT EXISTS upload_parts (upload TEXT NOT NULL, n INTEGER NOT NULL, info TEXT, PRIMARY KEY (upload, n))`),
       env.DB.prepare(`CREATE TABLE IF NOT EXISTS series (
         name TEXT PRIMARY KEY, description TEXT, poster BLOB, updated INTEGER NOT NULL)`),
       ...auth.SCHEMA.map((sql) => env.DB.prepare(sql)),
@@ -839,6 +841,7 @@ async function handleApi(request, env, url) {
     await d.batch([
       d.prepare("DELETE FROM videos WHERE status = 'uploading' AND created < ?").bind(stale),
       d.prepare("DELETE FROM uploads WHERE created < ?").bind(stale),
+      d.prepare("DELETE FROM upload_parts WHERE upload NOT IN (SELECT id FROM uploads)"),
     ]);
 
     // Tự chia phim vào các nguồn: ưu tiên nguồn đang không bận tải phim khác (để các nguồn
@@ -872,7 +875,7 @@ async function handleApi(request, env, url) {
       d.prepare("INSERT INTO uploads (id, video, state, created) VALUES (?, ?, ?, ?)")
         .bind(uploadId, id, JSON.stringify({ ...state, size, storage: storageId }), now),
     ]);
-    return json({ id, uploadId, chunkSize: CHUNK, storage: storageId, storageName: storage.name });
+    return json({ id, uploadId, chunkSize: CHUNK, storage: storageId, storageName: storage.name, parallel: Array.isArray(state.parts) });
   }
 
   // Các lượt tải đang dở (để tải tiếp sau khi mất mạng / tắt màn hình / tải lại trang)
@@ -880,10 +883,14 @@ async function handleApi(request, env, url) {
     const rows = (await d.prepare(`SELECT u.id AS uploadId, u.state, u.created, v.id, v.title, v.series, v.episode, v.size, v.storage
         FROM uploads u JOIN videos v ON v.id = u.video WHERE v.status = 'uploading' ORDER BY u.created DESC`).all()).results;
     const names = Object.fromEntries((await d.prepare("SELECT id, name FROM storages").all()).results.map((x) => [x.id, x.name]));
+    const partsOf = {};
+    for (const p of (await d.prepare("SELECT upload, n FROM upload_parts").all()).results) (partsOf[p.upload] ||= []).push(p.n);
     return json(rows.map((r) => {
       const st = JSON.parse(r.state);
+      const done = [...new Set([...(st.done || []), ...(st.parts || []).map((x) => x.n), ...(partsOf[r.uploadId] || [])])].sort((a, b) => a - b);
       return { uploadId: r.uploadId, id: r.id, title: r.title, series: r.series, episode: r.episode, size: r.size,
-        created: r.created, storageName: names[r.storage] || "", chunkSize: CHUNK, total: Math.ceil(r.size / CHUNK), done: st.done || [] };
+        created: r.created, storageName: names[r.storage] || "", chunkSize: CHUNK, total: Math.ceil(r.size / CHUNK), done,
+        parallel: Array.isArray(st.parts) };
     }));
   }
 
@@ -905,18 +912,36 @@ async function handleApi(request, env, url) {
       if (Number(request.headers.get("content-length")) !== length || !request.body) {
         throw new HttpError(400, `Phần ${n} phải dài đúng ${length} byte`);
       }
+      if (Array.isArray(state.parts)) { // R2 / S3: các phần độc lập, tải song song được
+        const next = await provider.part(storage.config, { ...state, parts: [] }, { n, offset, length, body: sized(request.body, length) })
+          .catch((e) => { throw new HttpError(502, e.message); });
+        const info = next.parts.find((x) => x.n === n);
+        await d.prepare("INSERT INTO upload_parts (upload, n, info) VALUES (?, ?, ?) ON CONFLICT(upload, n) DO UPDATE SET info = excluded.info")
+          .bind(uploadId, n, JSON.stringify(info)).run();
+        return json({ ok: true });
+      }
+      // Google Drive: tải tuần tự, trạng thái nằm trong phiên
       const next = await provider.part(storage.config, state, { n, offset, length, body: sized(request.body, length) })
         .catch((e) => { throw new HttpError(502, e.message); });
-      // Ghi lại các phần đã xong để tải tiếp được nếu bị gián đoạn
       next.done = [...new Set([...(state.done || []), n])].sort((a, b) => a - b);
       await d.prepare("UPDATE uploads SET state = ? WHERE id = ?").bind(JSON.stringify(next), uploadId).run();
       return json({ ok: true });
     }
     if (action === "complete" && method === "POST") {
+      if (Array.isArray(state.parts)) {
+        const rows = (await d.prepare("SELECT n, info FROM upload_parts WHERE upload = ?").bind(uploadId).all()).results;
+        const byN = new Map(state.parts.map((x) => [x.n, x]));
+        for (const r of rows) byN.set(r.n, JSON.parse(r.info));
+        const total = Math.ceil(state.size / CHUNK);
+        const missing = Array.from({ length: total }, (_, i) => i + 1).filter((n) => !byN.has(n));
+        if (missing.length) throw new HttpError(409, `Còn thiếu ${missing.length} phần, hãy tải tiếp`);
+        state.parts = [...byN.values()];
+      }
       const ref = await provider.complete(storage.config, state).catch((e) => { throw new HttpError(502, e.message); });
       await d.batch([
         d.prepare("UPDATE videos SET ref = ?, status = 'ready', updated = ? WHERE id = ?").bind(ref, Date.now(), up.video),
         d.prepare("DELETE FROM uploads WHERE id = ?").bind(uploadId),
+        d.prepare("DELETE FROM upload_parts WHERE upload = ?").bind(uploadId),
       ]);
       return json({ id: up.video });
     }
@@ -925,6 +950,7 @@ async function handleApi(request, env, url) {
       await d.batch([
         d.prepare("DELETE FROM videos WHERE id = ? AND status = 'uploading'").bind(up.video),
         d.prepare("DELETE FROM uploads WHERE id = ?").bind(uploadId),
+        d.prepare("DELETE FROM upload_parts WHERE upload = ?").bind(uploadId),
       ]);
       return json({ ok: true });
     }

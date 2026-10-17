@@ -167,6 +167,11 @@ Phim luôn đi qua Worker (có kiểm tra đăng nhập), nên bucket để ch�
 - Đăng nhập được nhớ 30 ngày trên mỗi thiết bị. Đổi mật khẩu sẽ đăng xuất mọi thiết bị.
 - Chỉ tải lên phim bạn có quyền sử dụng; điều khoản của các dịch vụ lưu trữ cấm nội dung vi phạm bản quyền.
 
+### Tải dưới nền
+Trên **Chrome / Edge (Android, máy tính)**, bật "Tải dưới nền" trong Phim của tôi (mặc định bật): trình duyệt tự tải phim
+lên kể cả khi tắt màn hình, chuyển ứng dụng hay đóng trang, có thông báo tiến độ; tải xong phim tự hiện. Safari / iPhone và
+Firefox chưa hỗ trợ — khi đó trang tải như bình thường (giữ trang mở). Bị gián đoạn thì bấm "Tải tiếp", chỉ tải các phần còn thiếu.
+
 ### Tải dở, tải tiếp
 Phim chỉ hiện sau khi tải xong 100%. Trong lúc tải, trang giữ màn hình sáng; nếu mất mạng, tắt màn hình, chuyển ứng dụng
 hay đóng trang giữa chừng, phần đã tải vẫn được giữ 3 ngày: vào **Phim của tôi → Phim tải dở → Tải tiếp** và chọn lại đúng file

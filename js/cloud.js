@@ -330,10 +330,22 @@ window.Cloud = (() => {
         }).finally(() => { job.onStarted?.(); job.onStarted = null; });
       }
       job.onStarted?.(); job.onStarted = null;
+      if (job.bgTried) { // các phần đã tải dưới nền: hỏi máy chủ để không tải lại
+        const p = (await api("/api/uploads").catch(() => [])).find((x) => x.uploadId === job.start.uploadId);
+        if (p) job.done = new Set(p.done);
+      }
       job.done ||= new Set();
       const { uploadId, chunkSize } = job.start;
       job.target = job.start.storageName;
       const total = Math.ceil(file.size / chunkSize);
+      // Tải dưới nền: giao các phần còn lại cho trình duyệt, tải tiếp kể cả khi tắt màn hình / đóng trang
+      if (bgOn() && !job.bgFailed && (job.start.parallel ?? job.resume?.parallel)) {
+        if (thumb && !job.thumbSent) { job.thumbSent = true; await api(`/api/videos/${job.start.id}/thumb`, { method: "PUT", body: thumb }).catch(() => {}); }
+        try { await startBackground(job, title, total, chunkSize); return; } catch (e) {
+          if (job.cancelled) throw Object.assign(new Error("Đã huỷ"), { cancelled: true });
+          job.bgFailed = true; // trình duyệt từ chối → tải như bình thường
+        }
+      }
       const t0 = Date.now();
       const doneBytes = () => [...job.done].reduce((a, n) => a + Math.min(chunkSize, file.size - (n - 1) * chunkSize), 0);
       const base0 = doneBytes();
@@ -389,10 +401,89 @@ window.Cloud = (() => {
     }
   }
 
+  // ---------- Tải dưới nền (Background Fetch: Chrome / Edge trên Android và máy tính) ----------
+  const bgSupported = () => "BackgroundFetchManager" in window && "serviceWorker" in navigator && /^https?:$/.test(location.protocol);
+  const bgOn = () => { try { return bgSupported() && localStorage.getItem("fimll:bgUpload") !== "0"; } catch { return bgSupported(); } };
+  async function startBackground(job, title, total, chunkSize) {
+    const { file } = job, { uploadId } = job.start;
+    const reg = await navigator.serviceWorker.ready;
+    const requests = [];
+    for (let n = 1; n <= total; n++) {
+      if (job.done.has(n)) continue;
+      const offset = (n - 1) * chunkSize;
+      requests.push(new Request(`/api/upload/${uploadId}/part?n=${n}`, {
+        method: "PUT", credentials: "same-origin", body: file.slice(offset, Math.min(file.size, offset + chunkSize)),
+      }));
+    }
+    const base = [...job.done].reduce((a, n) => a + Math.min(chunkSize, file.size - (n - 1) * chunkSize), 0);
+    job.bgTried = true;
+    const bg = await reg.backgroundFetch.fetch(`up-${uploadId}-${Date.now().toString(36)}`, requests, {
+      title: `Đang tải lên “${title}”`, icons: [{ src: "icons/icon-192.png", sizes: "192x192", type: "image/png" }],
+    });
+    try { localStorage.setItem("fimll:bg:" + uploadId, JSON.stringify({ title, size: file.size, base, id: job.start.id, target: job.target })); } catch {}
+    watchBackground(job, bg, base);
+  }
+  function watchBackground(job, bg, base) {
+    job.bg = bg;
+    const paint = () => {
+      const done = base + (bg.uploaded || 0);
+      job.pct = Math.min(100, (done / job.file.size) * 100);
+      if (!bg.result) job.state = `Đang tải dưới nền → ${job.target || "R2"} · ${job.pct.toFixed(0)}% — có thể tắt màn hình hoặc rời trang`;
+      else if (bg.result === "success") job.state = "Đang hoàn tất…";
+      else {
+        job.error = true; job.resumable = true; job.bg = null;
+        job.state = "Tải dưới nền bị gián đoạn — bấm “Tải tiếp” để tải nốt phần còn lại";
+      }
+      paintUploads();
+    };
+    bg.addEventListener("progress", paint);
+    paint();
+  }
+  // Trình duyệt báo xong (service worker đã gọi hoàn tất)
+  navigator.serviceWorker?.addEventListener("message", async (e) => {
+    const m = e.data;
+    if (m?.type !== "bg-upload") return;
+    try { localStorage.removeItem("fimll:bg:" + m.uploadId); } catch {}
+    const job = queue.find((j) => j.start?.uploadId === m.uploadId);
+    if (m.ok) {
+      if (job) { queue.splice(queue.indexOf(job), 1); paintUploads(); }
+      pending = pending.filter((p) => p.uploadId !== m.uploadId);
+      await Promise.all([loadVideos(), loadStorages()]);
+      if (m.id) await autoLookupFor(m.id).catch(() => {});
+      emit();
+      F().toast(`Đã tải xong “${job?.file.name ? parseName(job.file.name).title : "phim"}”`);
+    } else if (job) {
+      job.error = true; job.resumable = !!job.file.slice; job.bg = null;
+      job.state = "Chưa tải xong (" + (m.error || "mất kết nối") + ") — " + (job.file.slice ? "bấm “Tải tiếp”" : "mở mục Phim tải dở để tải tiếp");
+      paintUploads();
+      loadPending();
+    } else loadPending();
+  });
+  // Mở lại trang: hiện các phim đang tải dưới nền
+  async function restoreBackground() {
+    if (!bgSupported()) return;
+    try {
+      const reg = await navigator.serviceWorker.ready;
+      for (const id of await reg.backgroundFetch.getIds()) {
+        if (!id.startsWith("up-")) continue;
+        const bg = await reg.backgroundFetch.get(id);
+        const uploadId = id.split("-")[1];
+        if (!bg || bg.result || queue.some((j) => j.start?.uploadId === uploadId)) continue;
+        let info = {};
+        try { info = JSON.parse(localStorage.getItem("fimll:bg:" + uploadId)) || {}; } catch {}
+        const job = { key: Math.random().toString(36).slice(2), file: { name: info.title || "Phim", size: info.size || bg.uploadTotal || 1 },
+          pct: 0, state: "", begun: true, start: { uploadId, id: info.id }, target: info.target };
+        queue.push(job);
+        watchBackground(job, bg, info.base || 0);
+      }
+      paintPending();
+    } catch {}
+  }
+
   // Giữ màn hình sáng khi đang tải (điện thoại tắt màn hình sẽ làm trình duyệt dừng tải)
   let wakeLock = null;
   async function keepAwake() {
-    const busy = queue.some((j) => !j.error && !j.cancelled);
+    const busy = queue.some((j) => !j.error && !j.cancelled && !j.bg);
     try {
       if (busy && !wakeLock && document.visibilityState === "visible" && navigator.wakeLock) {
         wakeLock = await navigator.wakeLock.request("screen");
@@ -404,7 +495,7 @@ window.Cloud = (() => {
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState !== "visible") return;
     keepAwake();
-    for (const j of queue) if (j.error && j.resumable) retryJob(j);
+    for (const j of queue) if (j.error && j.resumable && j.file.slice && !j.bgFailed && !bgOn()) retryJob(j);
   });
   function retryJob(job) {
     job.error = false; job.begun = false; job.state = "Đang tải tiếp…";
@@ -445,6 +536,11 @@ window.Cloud = (() => {
     if (box) box.innerHTML = pendingHtml();
   }
   document.addEventListener("change", (e) => {
+    if (e.target.matches?.("[data-bg-upload]")) {
+      try { localStorage.setItem("fimll:bgUpload", e.target.checked ? "1" : "0"); } catch {}
+      F().toast(e.target.checked ? "Đã bật tải dưới nền" : "Đã tắt tải dưới nền — giữ trang mở khi tải");
+      return;
+    }
     const input = e.target.closest?.("[data-resume]");
     if (!input || !input.files?.[0]) return;
     const p = pending.find((x) => x.uploadId === input.dataset.resume);
@@ -461,13 +557,13 @@ window.Cloud = (() => {
   });
 
   function uploadsHtml() {
-    const active = queue.some((j) => !j.error && !j.cancelled);
+    const active = queue.some((j) => !j.error && !j.cancelled && !j.bg);
     return (active ? `<p class="upload-hint">${F().icon("info")} Giữ trang này mở và màn hình sáng cho tới khi tải xong.
       Nếu bị gián đoạn, phim sẽ nằm ở mục “Phim tải dở” để tải tiếp — không mất phần đã tải.</p>` : "") + queue.map((j) => `
       <div class="upload-item ${j.error ? "failed" : ""}">
         <div class="upload-name">${esc(j.file.name)} <span class="muted">· ${fmtSize(j.file.size)}</span></div>
         <span class="pending-btns">
-          ${j.error && j.resumable ? `<button class="btn btn-red btn-sm" data-cloud="retry" data-job="${j.key}">Tải tiếp</button>` : ""}
+          ${j.error && j.resumable && j.file.slice ? `<button class="btn btn-red btn-sm" data-cloud="retry" data-job="${j.key}">Tải tiếp</button>` : ""}
           <button class="btn btn-gray btn-sm" data-cloud="${j.error ? "dismiss" : "cancel"}" data-job="${j.key}">
             ${j.error ? "Đóng" : "Huỷ"}</button></span>
         <div class="upload-bar"><i style="width:${j.pct.toFixed(1)}%"></i></div>
@@ -710,6 +806,8 @@ window.Cloud = (() => {
                 <input type="file" id="file-input" accept="video/*,.mkv,.mov" multiple hidden />
               </label>` : ""}
             <button class="btn btn-gray btn-sm" data-cloud="add-link">${F().icon("link")} Thêm bằng liên kết</button>
+            ${bgSupported() && storages.length ? `<label class="switch-row bg-toggle" title="Trình duyệt tự tải tiếp kể cả khi tắt màn hình hoặc đóng trang">Tải dưới nền
+              <input type="checkbox" data-bg-upload ${bgOn() ? "checked" : ""} /><span class="switch"></span></label>` : ""}
             ${all.length ? `<button class="btn btn-gray btn-sm" data-cloud="select-mode">${F().icon("check")} ${selecting ? "Xong" : "Chọn nhiều"}</button>` : ""}
             <a class="btn btn-gray btn-sm" href="#/settings">${F().icon("gear")} Nguồn lưu</a>
           </div>
@@ -1564,6 +1662,15 @@ window.Cloud = (() => {
         if (!job) return;
         job.cancelled = true;
         job.xhr?.abort();
+        if (job.bg && action === "cancel") { // huỷ lượt tải dưới nền
+          await job.bg.abort().catch(() => {});
+          await post(`/api/upload/${job.start.uploadId}/abort`).catch(() => {});
+          try { localStorage.removeItem("fimll:bg:" + job.start.uploadId); } catch {}
+          queue.splice(queue.indexOf(job), 1);
+          paintUploads();
+          await loadStorages();
+          return;
+        }
         if (action === "dismiss" || !running || queue[0] !== job) {
           queue.splice(queue.indexOf(job), 1);
           paintUploads();
@@ -1752,6 +1859,7 @@ window.Cloud = (() => {
   }
 
   init();
+  readyPromise.then(() => { if (status?.authed && canEdit()) restoreBackground(); });
   return {
     movies: () => (canSee() ? library() : []),
     episodes: () => (canSee() ? library().flatMap((m) => (m.show ? m.episodes : [])) : []),
