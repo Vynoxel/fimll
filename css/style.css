@@ -1135,3 +1135,12 @@ button.c-heart:hover { color: #fff; background: rgba(255,255,255,.08); }
 .pending-btns { display: inline-flex; gap: 8px; flex-wrap: wrap; }
 .upload-hint { display: flex; gap: 8px; align-items: flex-start; font-size: .85rem; color: #f5c518; margin: 6px 0 10px; }
 .upload-hint svg.i { flex: none; margin-top: 2px; }
+
+/* ---------- Trạng thái kết nối khoá API ---------- */
+.conn-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.conn-pill { font-size: .8rem; font-weight: 700; padding: 4px 10px; border-radius: 999px; background: rgba(255,255,255,.08); color: var(--muted-2); }
+.conn-pill.on { background: rgba(70,211,105,.15); color: #46d369; }
+.key-change { margin-top: 12px; }
+.key-change summary { cursor: pointer; color: var(--muted-2); font-size: .85rem; display: inline-block; }
+.key-change summary:hover { color: #fff; }
+.key-change[open] summary { margin-bottom: 8px; }

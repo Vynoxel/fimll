@@ -901,6 +901,13 @@ window.Cloud = (() => {
       </div>`;
   }
 
+  // Trạng thái kết nối khoá API: chỉ hiện Đã kết nối / Chưa kết nối; đổi khoá nằm trong nút gọn
+  const connPill = (on) => `<span class="conn-pill ${on ? "on" : ""}">${on ? "● Đã kết nối" : "○ Chưa kết nối"}</span>`;
+  const keyForm = (id, placeholder) => `<form id="${id}" class="tmdb-form">
+      <input name="key" type="password" autocomplete="off" placeholder="${placeholder}" />
+      <button class="btn btn-red btn-sm">Lưu</button></form>`;
+  const keyChange = (id, placeholder) => `<details class="key-change"><summary>Đổi khoá</summary>${keyForm(id, placeholder)}</details>`;
+
   async function renderSettings(app) {
     if (await gate(app)) return;
     if (tmdbOn == null) { await loadSettings(); return F().rerender(); }
@@ -919,48 +926,36 @@ window.Cloud = (() => {
             <small class="muted">Khách thấy tên, ảnh bìa, mô tả và danh sách tập. Muốn xem phim vẫn phải đăng nhập —
               file phim và phụ đề không bao giờ phát cho người chưa đăng nhập.</small></span>
         </label>
-        <h2 class="section" style="margin-top:32px">Tự tìm thông tin phim</h2>
+        <h2 class="section conn-head" style="margin-top:32px">Tự tìm thông tin phim ${connPill(tmdbOn)}</h2>
         <div class="tmdb-box">
           ${tmdbOn ? `
-            <p>✓ Đã kết nối <b>TMDB</b>${tmdbSecret ? " (dùng Secret <code>TMDB_KEY</code> của Worker)" : ""}.
-              Trong Sửa phim / Sửa bộ phim → Thông tin phim, bấm <b>“Tự tìm thông tin”</b>.</p>
             <label class="toggle-row slim">
               <input type="checkbox" data-auto-lookup ${autoLookupOn() ? "checked" : ""} />
-              <span><b>Tự nhập thông tin khi tải phim lên</b><br /><small class="muted">Phim / bộ mới tự tìm trên TMDB; tập mới của bộ đã liên kết tự có tên tập.</small></span>
+              <span><b>Tự nhập thông tin khi tải phim lên</b></span>
             </label>
             <div class="btns">
               <button class="btn btn-white btn-sm" data-bulk-lookup>${F().icon("search")} Tự nhập cho tất cả phim chưa có thông tin</button>
               <button class="btn btn-gray btn-sm" data-bulk-resync>↻ Cập nhật lại các phim đã liên kết</button>
             </div>
-            <div class="bulk-log" id="bulk-log"></div>` : `
+            <div class="bulk-log" id="bulk-log"></div>
+            ${tmdbSecret ? "" : keyChange("tmdb-form", "Dán khoá TMDB mới (để trống + Lưu để xoá)")}` : `
             <ol class="steps">
-              <li>Đăng ký miễn phí tại <a href="https://www.themoviedb.org/signup" target="_blank" rel="noopener">themoviedb.org</a> và xác nhận email.</li>
-              <li>Vào <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener">Settings → API</a> → <b>Create / Request an API key</b>
-                (loại Developer, mục đích cá nhân). Điền thông tin cơ bản là được cấp ngay.</li>
-              <li>Chép <b>API Key</b> (hoặc <b>API Read Access Token</b>) và dán vào ô dưới.</li>
-            </ol>`}
-          ${tmdbSecret ? "" : `<form id="tmdb-form" class="tmdb-form">`}
-            <input name="key" type="password" autocomplete="off" placeholder="${tmdbOn ? "Dán khoá mới để thay (để trống + Lưu để xoá)" : "Dán API Key của TMDB"}" />
-            <button class="btn btn-red btn-sm">${tmdbOn ? "Lưu" : "Kiểm tra & lưu"}</button>
-          ${tmdbSecret ? "" : `</form>`}
+              <li>Đăng ký miễn phí tại <a href="https://www.themoviedb.org/signup" target="_blank" rel="noopener">themoviedb.org</a>.</li>
+              <li>Vào <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener">Settings → API</a>, tạo <b>API Key</b> rồi dán vào ô dưới.</li>
+            </ol>
+            ${keyForm("tmdb-form", "Dán API Key của TMDB")}`}
           <p class="form-error" id="tmdb-error"></p>
         </div>
-        <h2 class="section" style="margin-top:32px">Điểm IMDb</h2>
-        <div class="tmdb-box">
-          ${omdbOn ? `<p>✓ Đã kết nối <b>OMDb</b>${omdbSecret ? " (dùng Secret <code>OMDB_KEY</code> của Worker)" : ""}.
-              Khi tự tìm thông tin hoặc bấm “↻ Cập nhật lại các phim đã liên kết”, phim sẽ có điểm IMDb chính thức và số lượt chấm.</p>` : `
-            <p class="muted">Không bắt buộc. Có khoá OMDb (miễn phí, 1.000 lượt/ngày) thì trang phim hiện <b>điểm IMDb thật</b>
-              thay cho điểm TMDB.</p>
+        <h2 class="section conn-head" style="margin-top:32px">Điểm IMDb ${connPill(omdbOn)}</h2>
+        ${omdbOn && omdbSecret ? "" : `<div class="tmdb-box">
+          ${omdbOn ? keyChange("omdb-form", "Dán khoá OMDb mới (để trống + Lưu để xoá)") : `
             <ol class="steps">
-              <li>Vào <a href="https://www.omdbapi.com/apikey.aspx" target="_blank" rel="noopener">omdbapi.com/apikey.aspx</a>, chọn <b>FREE</b>, điền email.</li>
-              <li>Mở email, bấm link kích hoạt rồi chép khoá (8 ký tự) dán vào ô dưới.</li>
-            </ol>`}
-          ${omdbSecret ? "" : `<form id="omdb-form" class="tmdb-form">
-            <input name="key" type="password" autocomplete="off" placeholder="${omdbOn ? "Dán khoá mới để thay (để trống + Lưu để xoá)" : "Dán khoá OMDb"}" />
-            <button class="btn btn-red btn-sm">${omdbOn ? "Lưu" : "Kiểm tra & lưu"}</button>
-          </form>`}
+              <li>Lấy khoá miễn phí tại <a href="https://www.omdbapi.com/apikey.aspx" target="_blank" rel="noopener">omdbapi.com</a> (chọn FREE, bấm link kích hoạt trong email).</li>
+              <li>Dán khoá vào ô dưới.</li>
+            </ol>
+            ${keyForm("omdb-form", "Dán khoá OMDb")}`}
           <p class="form-error" id="omdb-error"></p>
-        </div>
+        </div>`}
         <h2 class="section" style="margin-top:32px">Nguồn lưu phim</h2>
         <p class="muted" style="max-width:760px;margin:-8px 0 24px">
           Phim tải lên được lưu vào Cloudflare R2. Có thể thêm nhiều bucket R2 để tăng dung lượng; khi đó phim
