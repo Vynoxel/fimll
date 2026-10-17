@@ -708,13 +708,13 @@
     });
   }
 
-  function titleTabs(m, { eps, next, progress, watched, similar, epInfo }) {
+  // Đề xuất nằm riêng phía trên ("Có thể bạn cũng thích"); phim tải lên không có tab Hình ảnh.
+  function titleTabs(m, { eps, next, progress, watched, epInfo }) {
     const gallery = [...new Set([m.vposter, m.poster, ...eps.map((e) => e.poster)].filter(Boolean))];
     const tabs = [
       m.show && ["eps", "Tập phim"],
-      ["gallery", "Hình ảnh"],
+      !m.mine && ["gallery", "Hình ảnh"],
       ["cast", "Diễn viên"],
-      ["similar", "Đề xuất"],
     ].filter(Boolean);
     if (!tabs.some(([k]) => k === titleTab)) titleTab = tabs[0][0];
     const panel = {
@@ -734,7 +734,6 @@
             </button>`).join("")}</div>
            <p class="muted small">Bấm vào tên để tìm các phim khác có diễn viên này.</p>`
         : `<p class="empty">Chưa có thông tin diễn viên.${m.mine && Cloud.canEdit() ? " Thêm trong Sửa → Thông tin phim → Diễn viên." : ""}</p>`,
-      similar: () => similar.length ? `<div class="grid">${similar.map(card).join("")}</div>` : `<p class="empty">Chưa có phim đề xuất.</p>`,
     }[titleTab];
     return `
       <div class="tabs" role="tablist">
@@ -998,6 +997,11 @@
     const similar = catalog()
       .filter((x) => x.id !== m.id && x.genres.some((g) => !NEUTRAL.includes(g) && m.genres.includes(g)) && ratingOf(x.id) !== 1)
       .sort((a, b) => (matchOf(b) ?? b.rating ?? 0) - (matchOf(a) ?? a.rating ?? 0)).slice(0, 12);
+    // Ít phim cùng thể loại → thêm các phim khác (cùng loại phim bộ / phim lẻ trước, mới nhất trước) cho đủ hàng
+    if (similar.length < 12) similar.push(...catalog()
+      .filter((x) => x.id !== m.id && !similar.includes(x) && ratingOf(x.id) !== 1)
+      .sort((a, b) => (!!b.show === !!m.show) - (!!a.show === !!m.show) || (b.created || 0) - (a.created || 0))
+      .slice(0, 12 - similar.length));
     const vposter = m.vposter || m.poster;
     const locked = m.locked || (m.show && eps[0]?.locked);
     const playLabel = locked ? "Đăng nhập để xem"
@@ -1061,8 +1065,13 @@
             </section>
           </div>
         </div>
+        ${similar.length ? `
+          <section class="title-similar">
+            <h2>Có thể bạn cũng thích</h2>
+            <div class="grid">${similar.map(card).join("")}</div>
+          </section>` : ""}
         <section class="title-tabs-wrap">
-          ${titleTabs(m, { eps, next, progress, watched, similar, epInfo })}
+          ${titleTabs(m, { eps, next, progress, watched, epInfo })}
         </section>
         ${Cloud.online() ? commentsShell(m) : ""}
       </article>`;
