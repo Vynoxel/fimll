@@ -1066,6 +1066,19 @@ async function handleApi(request, env, url) {
     const up = await d.prepare("SELECT * FROM uploads WHERE id = ?").bind(uploadId).first();
     if (!up) throw new HttpError(404, "Không tìm thấy phiên tải lên");
     const state = JSON.parse(up.state);
+    // Huỷ: luôn dọn sạch trên máy chủ, kể cả khi nguồn lưu lỗi / đã bị gỡ (không để sót "phim tải dở")
+    if (action === "abort" && method === "POST") {
+      try {
+        const st = await loadStorage(d, state.storage);
+        await providerFor(st.kind, env).abort(st.config, state);
+      } catch (e) { console.warn("abort", e?.message); }
+      await d.batch([
+        d.prepare("DELETE FROM videos WHERE id = ? AND status = 'uploading'").bind(up.video),
+        d.prepare("DELETE FROM uploads WHERE id = ?").bind(uploadId),
+        d.prepare("DELETE FROM upload_parts WHERE upload = ?").bind(uploadId),
+      ]);
+      return json({ ok: true });
+    }
     const storage = await loadStorage(d, state.storage);
     const provider = providerFor(storage.kind, env);
 
@@ -1086,8 +1099,10 @@ async function handleApi(request, env, url) {
         const next = await provider.part(storage.config, { ...state, parts: [] }, { n, offset, length, body: sized(request.body, length) })
           .catch((e) => { throw new HttpError(502, e.message); });
         const info = next.parts.find((x) => x.n === n);
-        await d.prepare("INSERT INTO upload_parts (upload, n, info) VALUES (?, ?, ?) ON CONFLICT(upload, n) DO UPDATE SET info = excluded.info")
-          .bind(uploadId, n, JSON.stringify(info)).run();
+        // Chỉ ghi khi phiên còn (phần gửi xong sau khi đã bấm Huỷ thì bỏ, không để rác)
+        const w = await d.prepare(`INSERT INTO upload_parts (upload, n, info) SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM uploads WHERE id = ?)
+            ON CONFLICT(upload, n) DO UPDATE SET info = excluded.info`).bind(uploadId, n, JSON.stringify(info), uploadId).run();
+        if (!w.meta?.changes) throw new HttpError(404, "Phiên tải lên đã bị huỷ");
         return json({ ok: true });
       }
       // Google Drive: tải tuần tự, trạng thái nằm trong phiên
@@ -1114,15 +1129,6 @@ async function handleApi(request, env, url) {
         d.prepare("DELETE FROM upload_parts WHERE upload = ?").bind(uploadId),
       ]);
       return json({ id: up.video });
-    }
-    if (action === "abort" && method === "POST") {
-      await provider.abort(storage.config, state);
-      await d.batch([
-        d.prepare("DELETE FROM videos WHERE id = ? AND status = 'uploading'").bind(up.video),
-        d.prepare("DELETE FROM uploads WHERE id = ?").bind(uploadId),
-        d.prepare("DELETE FROM upload_parts WHERE upload = ?").bind(uploadId),
-      ]);
-      return json({ ok: true });
     }
   }
 

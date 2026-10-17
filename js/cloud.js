@@ -421,6 +421,7 @@ window.Cloud = (() => {
         }).finally(() => { job.onStarted?.(); job.onStarted = null; });
       }
       job.onStarted?.(); job.onStarted = null;
+      if (job.cancelled) throw Object.assign(new Error("Đã huỷ"), { cancelled: true }); // huỷ trong lúc máy chủ đang tạo phiên
       if (job.bgTried) { // các phần đã tải dưới nền: hỏi máy chủ để không tải lại
         const p = (await api("/api/uploads").catch(() => [])).find((x) => x.uploadId === job.start.uploadId);
         if (p) job.done = new Set(p.done);
@@ -432,7 +433,16 @@ window.Cloud = (() => {
       // Tải dưới nền: giao các phần còn lại cho trình duyệt, tải tiếp kể cả khi tắt màn hình / đóng trang
       if (bgOn() && !job.bgFailed && (job.start.parallel ?? job.resume?.parallel)) {
         if (thumb && !job.thumbSent) { job.thumbSent = true; await api(`/api/videos/${job.start.id}/thumb`, { method: "PUT", body: thumb }).catch(() => {}); }
-        try { await startBackground(job, title, total, chunkSize); return; } catch (e) {
+        try {
+          await startBackground(job, title, total, chunkSize);
+          if (job.cancelled) { // bấm Huỷ đúng lúc đang giao cho trình duyệt
+            await job.bg?.abort().catch(() => {});
+            try { localStorage.removeItem("fimll:bg:" + uploadId); } catch {}
+            throw Object.assign(new Error("Đã huỷ"), { cancelled: true });
+          }
+          return;
+        } catch (e) {
+          if (e.cancelled) throw e;
           if (job.cancelled) throw Object.assign(new Error("Đã huỷ"), { cancelled: true });
           job.bgFailed = true; // trình duyệt từ chối → tải như bình thường
         }
@@ -483,8 +493,13 @@ window.Cloud = (() => {
         }
       }));
       if (failed) throw failed;
+      if (job.cancelled) throw Object.assign(new Error("Đã huỷ"), { cancelled: true });
       job.state = "Đang hoàn tất…"; paintUploads();
       await post(`/api/upload/${uploadId}/complete`);
+      if (job.cancelled) { // bấm Huỷ khi máy chủ đang ghép file: xoá luôn phim vừa tạo
+        await api(`/api/videos/${job.start.id}`, { method: "DELETE" }).catch(() => {});
+        return remove();
+      }
       if (thumb) await api(`/api/videos/${job.start.id}/thumb`, { method: "PUT", body: thumb }).catch(() => {});
       await autoLookupFor(job.start.id).catch(() => {});
       remove();
@@ -755,7 +770,7 @@ window.Cloud = (() => {
     const active = queue.some((j) => !j.error && !j.cancelled && !j.bg);
     return (active ? `<p class="upload-hint">${F().icon("info")} Giữ trang này mở và màn hình sáng cho tới khi tải xong.
       Nếu bị gián đoạn, phim sẽ nằm ở mục “Phim tải dở” để tải tiếp — không mất phần đã tải.</p>` : "") + queue.map((j) => `
-      <div class="upload-item ${j.error ? "failed" : ""}">
+      <div class="upload-item ${j.error ? "failed" : ""}" data-up="${j.key}">
         <div class="upload-name">${esc(j.file.name)} <span class="muted">· ${fmtSize(j.file.size)}</span></div>
         <span class="pending-btns">
           ${j.error && j.resumable && j.file.slice ? `<button class="btn btn-red btn-sm" data-cloud="retry" data-job="${j.key}">Tải tiếp</button>` : ""}
@@ -765,9 +780,25 @@ window.Cloud = (() => {
         <div class="upload-state">${esc(j.state)}</div>
       </div>`).join("");
   }
+  // Chỉ vẽ lại cả danh sách khi có thay đổi (thêm / bớt phim, lỗi…); còn % và trạng thái thì cập nhật tại chỗ
+  // → nút Huỷ / Tải tiếp không bị thay mới giữa lúc đang bấm.
+  let uploadsSig = "";
   function paintUploads() {
     const box = document.getElementById("uploads");
-    if (box) box.innerHTML = uploadsHtml();
+    if (!box) return;
+    const sig = queue.map((j) => `${j.key}:${j.error ? 1 : 0}${j.resumable ? 1 : 0}${j.cancelled ? 1 : 0}${j.bg ? 1 : 0}`).join("|");
+    if (sig !== uploadsSig || box.children.length === 0 && queue.length) {
+      uploadsSig = sig;
+      box.innerHTML = uploadsHtml();
+      return;
+    }
+    for (const j of queue) {
+      const row = box.querySelector(`[data-up="${j.key}"]`);
+      if (!row) { box.innerHTML = uploadsHtml(); return; }
+      row.querySelector(".upload-bar i").style.width = `${j.pct.toFixed(1)}%`;
+      const st = row.querySelector(".upload-state");
+      if (st.textContent !== j.state) st.textContent = j.state;
+    }
   }
 
   // ---------- Trang ----------
@@ -2008,22 +2039,26 @@ window.Cloud = (() => {
       } else if (action === "cancel" || action === "dismiss") {
         const job = queue.find((j) => j.key === btn.dataset.job);
         if (!job) return;
-        job.cancelled = true;
-        for (const x of job.xhrs || []) x.abort();
-        if (job.bg && action === "cancel") { // huỷ lượt tải dưới nền
-          await job.bg.abort().catch(() => {});
-          await post(`/api/upload/${job.start.uploadId}/abort`).catch(() => {});
-          try { localStorage.removeItem("fimll:bg:" + job.start.uploadId); } catch {}
+        if (action === "dismiss") {
           queue.splice(queue.indexOf(job), 1);
           paintUploads();
-          await loadStorages();
+          if (job.resumable) loadPending(); // vẫn tải tiếp được sau
           return;
         }
-        if (action === "dismiss" || !running || queue[0] !== job) {
-          queue.splice(queue.indexOf(job), 1);
-          paintUploads();
-          if (action === "dismiss" && job.resumable) loadPending(); // vẫn tải tiếp được sau
+        // Huỷ: gỡ khỏi danh sách ngay; phần đang chạy (chuẩn bị / tải / tải dưới nền) tự dừng và dọn trên máy chủ
+        job.cancelled = true;
+        for (const x of job.xhrs || []) x.abort();
+        queue.splice(queue.indexOf(job), 1);
+        paintUploads();
+        keepAwake();
+        F().toast(`Đã huỷ tải “${fileTitle(job.file.name)}”`);
+        if (job.bg) await job.bg.abort().catch(() => {});
+        if (job.start?.uploadId && (job.bg || job.error || !job.begun)) {
+          await post(`/api/upload/${job.start.uploadId}/abort`).catch(() => {});
+          try { localStorage.removeItem("fimll:bg:" + job.start.uploadId); } catch {}
+          pending = pending.filter((p) => p.uploadId !== job.start.uploadId);
         }
+        loadStorages().catch(() => {});
       } else if (action === "hq-link") {
         hqDialog(id);
       } else if (action === "hq-unlink") {
