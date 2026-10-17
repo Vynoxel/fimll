@@ -1857,3 +1857,13 @@ body.watching, body.watching .player-page { overscroll-behavior: none; }
 .up-tag { display: inline-block; margin-left: 6px; padding: 1px 8px; border-radius: 999px; font-size: .72rem; font-weight: 700;
   background: rgba(255,255,255,.12); color: #ddd; vertical-align: 1px; }
 .up-tag.gold { background: rgba(245,179,1,.18); color: #f5b301; }
+.sq-pick { border: 1px solid rgba(255,255,255,.12); border-radius: 14px; padding: 8px 10px; margin: 12px 0; max-height: 42vh; overflow: auto; }
+.sq-pick label { display: flex; align-items: center; gap: 10px; padding: 6px 4px; cursor: pointer; min-width: 0; }
+.sq-pick input[type=checkbox] { width: 18px; height: 18px; accent-color: #e50914; flex: none; }
+.sq-pick-all { border-bottom: 1px solid rgba(255,255,255,.1); margin-bottom: 4px; }
+.sq-pick-group + .sq-pick-group { border-top: 1px solid rgba(255,255,255,.06); margin-top: 4px; padding-top: 4px; }
+.sq-pick-row { padding-left: 30px !important; }
+.sq-pick-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sq-pick-row small, .sq-pick-head small { white-space: nowrap; }
+.sq-pick > p { margin: 6px 4px 2px; }
+@media (max-width: 520px) { .sq-box legend small { display: none; } }

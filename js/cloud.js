@@ -897,6 +897,13 @@ window.Cloud = (() => {
     if (box) box.innerHTML = pendingHtml();
   }
   document.addEventListener("change", (e) => {
+    if (e.target.form?.id === "squeeze-form" && e.target.closest(".sq-pick")) {
+      const t = e.target, form = t.form;
+      if (t.matches("[data-sq-all]")) form.querySelectorAll('.sq-pick input[name="v"]').forEach((b) => { b.checked = t.checked; });
+      if (t.matches("[data-sq-group]")) t.closest(".sq-pick-group").querySelectorAll('input[name="v"]').forEach((b) => { b.checked = t.checked; });
+      syncSqueezePick(form);
+      return;
+    }
     if ((e.target.name === "sq" || e.target.name === "sqPreset") && e.target.form?.querySelector(".sq-box")) {
       const form = e.target.form;
       paintSqueezeEstimate(form, form._sqItems || chosenFiles.map((file) => ({ file }))).catch(() => {});
@@ -1180,7 +1187,7 @@ window.Cloud = (() => {
     try { localStorage.setItem("fimll:squeeze", JSON.stringify({ mode, preset })); } catch {}
     if (mode === "off") { out.textContent = ""; return; }
     const C = await compressor();
-    const secs = await Promise.all(items.map((x) => x.seconds || durationOf(x.file)));
+    const secs = await Promise.all(items.map((x) => x.seconds || (x.file ? durationOf(x.file) : null)));
     if (form.elements.sq.value !== mode || Number(form.elements.sqPreset.value) !== preset) return; // đã đổi lựa chọn
     let before = 0, after = 0, kept = 0, light = 0, total = 0;
     items.forEach((x, i) => {
@@ -1369,6 +1376,7 @@ window.Cloud = (() => {
             ${bgSupported() && storages.length ? `<label class="switch-row bg-toggle" title="Trình duyệt tự tải tiếp kể cả khi tắt màn hình hoặc đóng trang">Tải dưới nền
               <input type="checkbox" data-bg-upload ${bgOn() ? "checked" : ""} /><span class="switch"></span></label>` : ""}
             ${all.length ? `<button class="btn btn-gray btn-sm" data-cloud="select-mode">${F().icon("check")} ${selecting ? "Xong" : "Chọn nhiều"}</button>` : ""}
+            ${all.length && canSqueeze() ? `<button class="btn btn-gray btn-sm" data-cloud="squeeze-pick">${F().icon("film")} Nén phim</button>` : ""}
             ${all.length ? `<a class="btn btn-gray btn-sm" href="#/check">${F().icon("search")} Dò tập lỗi${gapCount ? ` <b class="ck-count">${gapCount}</b>` : ""}</a>` : ""}
             <a class="btn btn-gray btn-sm" href="#/settings">${F().icon("gear")} Nguồn lưu</a>
           </div>
@@ -2279,6 +2287,7 @@ window.Cloud = (() => {
     if (form.id === "squeeze-form") {
       e.preventDefault();
       const ids = form.dataset.ids.split(",").filter(Boolean);
+      if (!ids.length) { document.getElementById("squeeze-error").textContent = "Chọn ít nhất một phim"; return; }
       const mode = form.elements.sq.value;
       if (mode === "only" && !confirm(`Xoá bản gốc sau khi nén ${ids.length} phim? Không lấy lại được.`)) return;
       F().closeModal();
@@ -2584,6 +2593,8 @@ window.Cloud = (() => {
         await runCheck([id]);
       } else if (action === "hq-link") {
         hqDialog(id);
+      } else if (action === "squeeze-pick") {
+        squeezeDialog(null);
       } else if (action === "squeeze") {
         squeezeDialog([id]);
       } else if (action === "squeeze-selected") {
@@ -2814,17 +2825,62 @@ window.Cloud = (() => {
 
   // Nén phim đã tải lên: đọc thẳng từ nguồn lưu, nén trên máy này, tải bản nén lên rồi đổi file
   // (phim giữ nguyên mã, tập, tiến độ xem, bình luận…; bản gốc thành bản chất lượng cao cho ChillX hoặc xoá đi)
+  // ids bỏ trống → mở từ nút "Nén phim" ở Phim của tôi: hiện danh sách phim (gom theo bộ) để tick chọn
+  const squeezable = (v) => v.storage !== "link" && !v.hq && !queue.some((j) => j.parent === v.id);
+  const mbps = (v) => (v.size && v.duration ? (v.size * 8) / v.duration / 1e6 : null);
+  function squeezePickHtml(list) {
+    const groups = new Map();
+    for (const v of list) {
+      const k = v.series || "";
+      if (!groups.has(k)) groups.set(k, []);
+      groups.get(k).push(v);
+    }
+    const row = (v) => {
+      const r = mbps(v);
+      return `<label class="sq-pick-row"><input type="checkbox" name="v" value="${v.id}" ${r != null && r < 1 ? "" : "checked"} />
+        <span class="sq-pick-name">${esc(v.series ? `Tập ${v.episode ?? "?"}${v.title && v.title !== `Tập ${v.episode}` ? ` · ${v.title}` : ""}` : v.title)}</span>
+        <small class="muted">${fmtSize(v.size || 0)}${v.res ? ` · ${resLabel(v.res)}` : ""}${r != null ? ` · ${r.toFixed(1)} Mbps` : ""}</small></label>`;
+    };
+    const keys = [...groups.keys()].sort((a, b) => (!a) - (!b) || natural(a, b));
+    return `<div class="sq-pick">
+      <label class="sq-pick-all"><input type="checkbox" data-sq-all checked /> <b>Chọn tất cả</b> <small class="muted">(${list.length} phim)</small></label>
+      ${keys.map((k) => {
+        const vs = groups.get(k).sort((a, b) => (a.episode ?? 1e9) - (b.episode ?? 1e9) || natural(a.title, b.title));
+        return `<div class="sq-pick-group">
+          <label class="sq-pick-head"><input type="checkbox" data-sq-group checked /> <b>${esc(k || "Phim lẻ")}</b>
+            <small class="muted">${vs.length} ${k ? "tập" : "phim"} · ${fmtSize(vs.reduce((a, v) => a + (v.size || 0), 0))}</small></label>
+          ${vs.map(row).join("")}</div>`;
+      }).join("")}
+      <p class="muted small">Dưới 1 Mbps là phim đã rất nhẹ nên không tick sẵn.</p></div>`;
+  }
+  function syncSqueezePick(form) {
+    for (const g of form.querySelectorAll(".sq-pick-group")) {
+      const boxes = [...g.querySelectorAll('input[name="v"]')], on = boxes.filter((b) => b.checked).length;
+      const head = g.querySelector("[data-sq-group]");
+      head.checked = on === boxes.length; head.indeterminate = on > 0 && on < boxes.length;
+    }
+    const all = [...form.querySelectorAll('input[name="v"]')], on = all.filter((b) => b.checked);
+    const top = form.querySelector("[data-sq-all]");
+    if (top) { top.checked = on.length === all.length; top.indeterminate = on.length > 0 && on.length < all.length; }
+    form.dataset.ids = on.map((b) => b.value).join(",");
+    form._sqItems = on.map((b) => videos.find((v) => v.id === b.value)).filter(Boolean).map((v) => ({ size: v.size || 0, seconds: v.duration || null }));
+    const btn = form.querySelector("button.btn-red");
+    if (btn) { btn.disabled = !on.length; btn.innerHTML = `${F().icon("film")} Nén ${on.length} phim`; }
+    if (form.elements.sq) paintSqueezeEstimate(form, form._sqItems).catch(() => {});
+  }
   function squeezeDialog(ids) {
-    const vids = ids.map((id) => videos.find((v) => v.id === id)).filter(Boolean);
-    const ok = vids.filter((v) => v.storage !== "link" && !v.hq && !queue.some((j) => j.parent === v.id));
+    const pick = !ids;
+    const vids = pick ? videos.slice() : ids.map((id) => videos.find((v) => v.id === id)).filter(Boolean);
+    const ok = vids.filter(squeezable);
     const skip = vids.length - ok.length;
     const pref = squeezePref();
     F().openModal(`
       <form class="form-pad" id="squeeze-form" data-ids="${ok.map((v) => v.id).join(",")}">
-        <h2>Nén ${ok.length > 1 ? `${ok.length} phim` : `“${esc(ok[0]?.title || "")}”`}</h2>
+        <h2>${pick ? "Nén phim" : `Nén ${ok.length > 1 ? `${ok.length} phim` : `“${esc(ok[0]?.title || "")}”`}`}</h2>
         <p class="muted">Phim được đọc từ nguồn lưu, nén ngay trên máy bạn rồi tải bản nén lên thay thế. Tên, số tập, tiến độ xem,
           bình luận… giữ nguyên.</p>
         ${skip ? `<p class="muted small">Bỏ qua ${skip} phim (liên kết ngoài, đã có bản chất lượng cao hoặc đang nén).</p>` : ""}
+        ${pick && ok.length ? squeezePickHtml(ok) : ""}
         ${ok.length ? squeezeHtml({ mode: pref.mode === "only" ? "only" : "keep", preset: pref.preset }, { modes: SQ_MODES.slice(1) })
           : `<p class="empty">Không có phim nào nén được.</p>`}
         <p class="form-error" id="squeeze-error"></p>
@@ -2832,7 +2888,8 @@ window.Cloud = (() => {
           <button type="button" class="btn btn-gray btn-sm" data-close>Huỷ</button></div>
       </form>`, { narrow: true });
     const form = document.getElementById("squeeze-form");
-    if (form?.elements.sq) {
+    if (form && pick && ok.length) syncSqueezePick(form);
+    else if (form?.elements.sq) {
       form._sqItems = ok.map((v) => ({ size: v.size || 0, seconds: v.duration || null }));
       paintSqueezeEstimate(form, form._sqItems).catch(() => {});
     }
