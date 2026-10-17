@@ -1160,3 +1160,15 @@ button.c-heart:hover { color: #fff; background: rgba(255,255,255,.08); }
 .order-table td:nth-child(n+2) { white-space: nowrap; text-align: center; }
 .order-table b { color: #46d369; }
 .order-dup { font-size: .72rem; background: #e87c03; color: #000; padding: 1px 6px; border-radius: 4px; margin-left: 4px; }
+
+/* Cửa sổ "Gộp vào đâu?" khi tải phim lên */
+.pick-list { display: flex; flex-direction: column; gap: 8px; max-height: 50vh; overflow-y: auto; margin: 6px 0 12px; }
+.pick-row { display: flex; gap: 12px; align-items: flex-start; padding: 12px 14px; border-radius: 8px; cursor: pointer;
+  background: rgba(255,255,255,.06); border: 1px solid transparent; }
+.pick-row:has(input:checked) { border-color: #fff; background: rgba(255,255,255,.1); }
+.pick-row input[type="radio"] { margin-top: 3px; accent-color: var(--accent); flex: none; }
+.pick-row > span { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1; }
+.pick-row small { font-size: .82rem; }
+.pick-row input[name="newName"] { margin-top: 6px; width: 100%; padding: 8px 10px; border-radius: 6px; font: inherit;
+  background: #1a1a1a; color: #fff; border: 1px solid rgba(255,255,255,.2); }
+.pick-files { margin: 0 0 10px; padding-left: 18px; overflow-wrap: anywhere; }

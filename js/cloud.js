@@ -313,11 +313,12 @@ window.Cloud = (() => {
   let starting = false;
 
   // series: tải thẳng vào bộ phim này (tập nối tiếp, theo thứ tự tên file); bỏ trống thì tự nhận theo tên file.
-  function enqueue(files, series = "") {
+  // single: luôn là phim lẻ, không tự gộp.
+  function enqueue(files, series = "", { single = false } = {}) {
     files = files.filter((f) => f.size);
     if (series) files.sort((a, b) => natural(a.name, b.name));
     for (const file of files) {
-      const job = { key: Math.random().toString(36).slice(2), file, pct: 0, state: "Đang chờ…" };
+      const job = { key: Math.random().toString(36).slice(2), file, pct: 0, state: "Đang chờ…", single };
       if (series) {
         const p = parseName(file.name);
         job.series = matchSeries(series) || series;
@@ -397,7 +398,7 @@ window.Cloud = (() => {
         job.onStarted?.(); job.onStarted = null;
       }
       if (!job.start) {
-        if (!job.series) {
+        if (!job.series && !job.single) {
           const p = parseName(file.name);
           // Gộp vào bộ đã có khi tên bộ đọc từ file khớp (kể cả khác dấu / hoa thường),
           // hoặc khi phim không có số tập nhưng tên trùng một bộ đã có → thành tập tiếp theo.
@@ -802,7 +803,7 @@ window.Cloud = (() => {
 
   // ----- Lọc / sắp xếp / chọn nhiều -----
   let mineFilter = "all";
-  let uploadTarget = ""; // tải phim lên vào bộ này ("" = tự nhận theo tên file)
+  let uploadChoice = "auto"; // lựa chọn lần trước trong cửa sổ "Gộp vào đâu?"
   let mineSort = "new";
   let selecting = false;
   const selected = new Set(); // id thẻ: "u-…" (phim lẻ) hoặc "s-…" (bộ phim)
@@ -902,6 +903,43 @@ window.Cloud = (() => {
     return list;
   }
 
+  // Chọn file xong → hỏi gộp vào đâu: bộ có sẵn (tập nối tiếp), bộ mới, phim lẻ, hoặc tự nhận theo tên file.
+  let chosenFiles = [];
+  function uploadDialog(files) {
+    files = files.filter((f) => f.size);
+    if (!files.length) return;
+    const shows = library().filter((m) => m.show).sort((a, b) => b.created - a.created);
+    const parsed = files.map((f) => parseName(f.name));
+    const known = parsed.filter((p) => p.series).length;
+    if (!shows.some((m) => "s:" + m.title === uploadChoice) && uploadChoice.startsWith("s:")) uploadChoice = "auto";
+    chosenFiles = files;
+    // File không có tên bộ (vd 1000187335.mp4) → chọn sẵn bộ mới nhất thay vì để thành phim lẻ
+    const choice = uploadChoice === "auto" && !known && shows.length ? "s:" + shows[0].title : uploadChoice;
+    const row = (value, title, sub, extra = "") => `
+      <label class="pick-row"><input type="radio" name="to" value="${esc(value)}" ${choice === value ? "checked" : ""} />
+        <span><b>${title}</b>${sub ? `<small class="muted">${sub}</small>` : ""}${extra}</span></label>`;
+    F().openModal(`
+      <form class="form-pad" id="upload-to-form">
+        <h2>Tải ${files.length} phim lên — gộp vào đâu?</h2>
+        <div class="pick-list">
+          ${shows.map((m) => row("s:" + m.title, esc(m.title),
+            `Bộ phim · ${m.episodes.length} tập — thêm thành tập ${nextEpisode(m.title)}${files.length > 1 ? `–${nextEpisode(m.title) + files.length - 1}` : ""}`)).join("")}
+          ${row("new", "Bộ phim mới", "", `<input name="newName" maxlength="200" placeholder="Tên bộ phim, ví dụ: Thanh Tra Mẫu Mực"
+            value="${esc(parsed.find((p) => p.series)?.series || "")}" />`)}
+          ${row("single", "Phim lẻ", "Không gộp, mỗi file là một phim riêng")}
+          ${row("auto", "Tự nhận theo tên file", known
+            ? `Nhận ra tên bộ ở ${known}/${files.length} file (ví dụ “${esc(parsed.find((p) => p.series).series)}” tập ${parsed.find((p) => p.series).episode})`
+            : "Không file nào có tên bộ / số tập — sẽ thành phim lẻ")}
+        </div>
+        <ul class="muted small pick-files">${files.slice(0, 5).map((f) => `<li>${esc(f.name)}</li>`).join("")}${files.length > 5 ? `<li>… và ${files.length - 5} file khác</li>` : ""}</ul>
+        <p class="form-error" id="upload-to-error"></p>
+        <div class="btns">
+          <button class="btn btn-red btn-sm" type="submit">${F().icon("upload")} Tải lên</button>
+          <button class="btn btn-gray btn-sm" type="button" data-close>Huỷ</button>
+        </div>
+      </form>`, { narrow: true });
+  }
+
   // Nút chọn video để tải thêm tập vào một bộ (đánh số nối tiếp)
   const addEpisodesBtn = (name) => storages?.length === 0 ? "" : `
     <label class="btn btn-gray btn-sm">${F().icon("upload")} Tải thêm tập
@@ -982,8 +1020,6 @@ window.Cloud = (() => {
       .filter((m) => mineFilter === "all" || (mineFilter === "series" ? m.show : !m.show))
       .sort(SORTS[mineSort].fn);
     const count = (f) => all.filter((m) => f === "all" || (f === "series" ? m.show : !m.show)).length;
-    const seriesNames = all.filter((m) => m.show).map((m) => m.title).sort(collator.compare);
-    if (!seriesNames.includes(uploadTarget)) uploadTarget = "";
     // Phim lẻ trùng tên một bộ đã có (thường do tải từ điện thoại) → gợi ý gộp vào bộ
     const strays = all.filter((m) => !m.show && matchSeries(m.title));
     app.innerHTML = `
@@ -994,12 +1030,7 @@ window.Cloud = (() => {
             ${storages.length ? `
               <label class="btn btn-red btn-sm" id="upload-btn">${F().icon("upload")} Tải phim lên
                 <input type="file" id="file-input" accept="video/*,.mkv,.mov" multiple hidden />
-              </label>
-              <label class="muted upload-to">vào
-                <select class="select" data-upload-target title="Tên file kiểu 1000187335.mp4 (điện thoại) không có tên bộ — chọn bộ ở đây để gộp">
-                  <option value="">Tự nhận theo tên file</option>
-                  ${seriesNames.map((n) => `<option value="${esc(n)}" ${n === uploadTarget ? "selected" : ""}>Bộ: ${esc(n)} (tập tiếp theo)</option>`).join("")}
-                </select></label>` : ""}
+              </label>` : ""}
             <button class="btn btn-gray btn-sm" data-cloud="add-link">${F().icon("link")} Thêm bằng liên kết</button>
             ${bgSupported() && storages.length ? `<label class="switch-row bg-toggle" title="Trình duyệt tự tải tiếp kể cả khi tắt màn hình hoặc đóng trang">Tải dưới nền
               <input type="checkbox" data-bg-upload ${bgOn() ? "checked" : ""} /><span class="switch"></span></label>` : ""}
@@ -1613,6 +1644,21 @@ window.Cloud = (() => {
     }
 
     if (form.id === "lookup-form") { e.preventDefault(); runSearch(form); return; }
+    if (form.id === "upload-to-form") {
+      e.preventDefault();
+      const to = form.elements.to.value || "auto";
+      const files = chosenFiles;
+      let series = "";
+      if (to === "new") {
+        series = form.elements.newName.value.trim().slice(0, 200);
+        if (!series) { document.getElementById("upload-to-error").textContent = "Nhập tên bộ phim mới"; return; }
+      } else if (to.startsWith("s:")) series = to.slice(2);
+      uploadChoice = to === "new" ? "s:" + (matchSeries(series) || series) : to;
+      chosenFiles = [];
+      F().closeModal();
+      enqueue(files, series, { single: to === "single" });
+      return;
+    }
     if (form.id === "user-form") {
       e.preventDefault();
       try {
@@ -1959,8 +2005,12 @@ window.Cloud = (() => {
       }
       return;
     }
-    if (e.target.id === "file-input" || e.target.dataset?.uploadTo) {
-      const into = e.target.dataset.uploadTo || uploadTarget;
+    if (e.target.id === "file-input") {
+      uploadDialog([...e.target.files]);
+      e.target.value = "";
+    }
+    if (e.target.dataset?.uploadTo) {
+      const into = e.target.dataset.uploadTo;
       const files = [...e.target.files];
       enqueue(files, into);
       e.target.value = "";
@@ -1970,7 +2020,6 @@ window.Cloud = (() => {
         if (!location.hash.startsWith("#/mine")) location.hash = "#/mine";
       }
     }
-    if (e.target.matches?.("[data-upload-target]")) { uploadTarget = e.target.value; return; }
     const subId = e.target.dataset?.cloudSub;
     if (subId && e.target.files[0]) {
       try {
@@ -1979,6 +2028,10 @@ window.Cloud = (() => {
         F().openInfo("u-" + subId);
       } catch (err) { F().toast(err.message, { error: true }); }
     }
+  });
+
+  document.addEventListener("focusin", (e) => {
+    if (e.target.name === "newName" && e.target.form?.id === "upload-to-form") e.target.form.querySelector('input[value="new"]').checked = true;
   });
 
   document.addEventListener("keydown", (e) => {
@@ -2006,7 +2059,7 @@ window.Cloud = (() => {
     e.preventDefault();
     clearOverlay();
     const files = [...e.dataTransfer.files].filter((f) => f.type.startsWith("video/") || /\.(mkv|mp4|mov|webm|m4v)$/i.test(f.name));
-    if (files.length) enqueue(files, location.hash.startsWith("#/mine") ? uploadTarget : "");
+    if (files.length) uploadDialog(files);
   });
 
   window.addEventListener("beforeunload", (e) => {
