@@ -15,6 +15,14 @@ export const SCHEMA = [
   "CREATE INDEX IF NOT EXISTS wallet_tx_user ON wallet_tx (user_id, created)",
   // Mã giao dịch ngân hàng đã xử lý (SePay gửi lại cùng giao dịch → bỏ qua, không cộng hai lần)
   "CREATE TABLE IF NOT EXISTS pay_refs (ref TEXT PRIMARY KEY, created INTEGER NOT NULL)",
+  // Giftcode: một mã dùng được nhiều lượt (mỗi tài khoản một lần), có hạn dùng, đối tượng, thưởng tháng ChillX và / hoặc Coin.
+  // key = mã viết hoa chỉ gồm chữ + số (nhập có / không có dấu gạch đều được)
+  `CREATE TABLE IF NOT EXISTS gift_codes (
+    key TEXT PRIMARY KEY, code TEXT NOT NULL, months INTEGER NOT NULL DEFAULT 0, coins INTEGER NOT NULL DEFAULT 0,
+    uses_max INTEGER NOT NULL DEFAULT 1, uses INTEGER NOT NULL DEFAULT 0, expires INTEGER, target TEXT NOT NULL DEFAULT 'all',
+    for_user TEXT, note TEXT, active INTEGER NOT NULL DEFAULT 1, created INTEGER NOT NULL)`,
+  "CREATE TABLE IF NOT EXISTS gift_redeems (key TEXT NOT NULL, user_id TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (key, user_id))",
+  "CREATE INDEX IF NOT EXISTS gift_redeems_user ON gift_redeems (user_id, at)",
   `CREATE TABLE IF NOT EXISTS chillx_codes (
     code TEXT PRIMARY KEY, months INTEGER NOT NULL, note TEXT, created INTEGER NOT NULL, used_by TEXT, used_at INTEGER)`,
 ];
@@ -32,6 +40,7 @@ export const BANKS = [
   ["970454", "Bản Việt (Timo)"], ["546034", "CAKE by VPBank"], ["970431", "Eximbank"], ["970429", "SCB"],
 ];
 const ALPHA = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // bỏ chữ dễ nhầm (I, O, 0, 1)
+export const giftKey = (c) => String(c || "").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 24);
 const randomCode = (n) => [...crypto.getRandomValues(new Uint8Array(n))].map((b) => ALPHA[b % ALPHA.length]).join("");
 
 const err = (status, message) => Object.assign(new Error(message), { status });
@@ -181,31 +190,48 @@ export async function handleAccount(request, d, path, method, user, readJson) {
       return { ok: true };
     }
   }
-  // Mã kích hoạt: mã ChillX (cộng tháng) hoặc mã Coin (cộng vào ví)
+  // Đổi giftcode: kiểm tra (còn bật, còn hạn, còn lượt, đúng đối tượng, chưa dùng) rồi cộng tháng ChillX và / hoặc Coin
   if (path === "/api/account/chillx/redeem" && method === "POST") {
     if (user.owner) throw err(400, "Chủ trang luôn có ChillX");
-    const code = String((await readJson(request)).code || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
-    const pretty = code.replace(/^CHX/, "").replace(/^(.{4})(.{4})$/, "CHX-$1-$2");
+    let k = giftKey((await readJson(request)).code);
     // Chặn dò mã: tính lượt TRƯỚC khi kiểm tra (một câu lệnh — gửi song song cũng không lách được); quá 10 lần / 15 phút → khoá
-    const now = Date.now(), key = `redeem|${user.id}`;
+    const now = Date.now(), lk = `redeem|${user.id}`;
     const tries = await d.prepare(`INSERT INTO login_fail (key, count, first) VALUES (?, 1, ?) ON CONFLICT(key) DO UPDATE SET
         count = CASE WHEN login_fail.first < ? THEN 1 ELSE login_fail.count + 1 END,
         first = CASE WHEN login_fail.first < ? THEN excluded.first ELSE login_fail.first END
-      RETURNING count`).bind(key, now, now - 15 * 60_000, now - 15 * 60_000).first();
+      RETURNING count`).bind(lk, now, now - 15 * 60_000, now - 15 * 60_000).first();
     if ((tries?.count || 0) > 10) throw err(429, "Nhập sai quá nhiều lần. Thử lại sau 15 phút.");
-    const row = await d.prepare("SELECT months, coins FROM chillx_codes WHERE code = ? AND used_by IS NULL").bind(pretty).first();
-    if (row && !row.coins && (user.chillxLife || user.role === "admin")) throw err(400, "Bạn đã có ChillX vĩnh viễn — giftcode này để dành tặng người khác nhé");
-    // Đánh dấu đã dùng trong một câu lệnh: hai máy nhập cùng mã một lúc chỉ một máy được
-    const r = row && await d.prepare("UPDATE chillx_codes SET used_by = ?, used_at = ? WHERE code = ? AND used_by IS NULL RETURNING months, coins")
-      .bind(user.id, now, pretty).first();
-    if (!r) {
-      await new Promise((res) => setTimeout(res, 500));
-      throw err(400, "Giftcode không đúng hoặc đã được dùng");
+    let g = k && await d.prepare("SELECT * FROM gift_codes WHERE key = ?").bind(k).first();
+    if (!g && k && k.length === 8) { k = "CHX" + k; g = await d.prepare("SELECT * FROM gift_codes WHERE key = ?").bind(k).first(); } // nhập thiếu "CHX-"
+    const wrong = async (msg) => { await new Promise((res) => setTimeout(res, 400)); throw err(400, msg); };
+    if (!g) return wrong("Giftcode không đúng");
+    // Mã có thật: không tính là dò mã
+    await d.prepare("DELETE FROM login_fail WHERE key = ?").bind(lk).run();
+    if (!g.active) throw err(400, "Giftcode này đã bị tắt");
+    if (g.expires && g.expires < now) throw err(400, `Giftcode đã hết hạn từ ${new Date(g.expires).toLocaleDateString("vi-VN")}`);
+    if (g.target === "user" && g.for_user !== user.id) throw err(400, "Giftcode này dành riêng cho tài khoản khác");
+    if (g.target === "new") {
+      const u = await d.prepare("SELECT chillx, chillx_until FROM users WHERE id = ?").bind(user.id).first();
+      if (user.role === "admin" || u?.chillx || u?.chillx_until) throw err(400, "Giftcode này chỉ dành cho tài khoản chưa từng dùng ChillX");
     }
-    await d.prepare("DELETE FROM login_fail WHERE key = ?").bind(key).run();
-    if (r.coins) return { coins: r.coins, balance: await credit(d, user.id, r.coins, "code", `Mã ${pretty}`) };
-    const until = await extend(d, user.id, r.months);
-    return { months: r.months, chillxUntil: until };
+    if (g.months && !g.coins && (user.chillxLife || user.role === "admin")) throw err(400, "Bạn đã có ChillX vĩnh viễn — giftcode này để dành tặng người khác nhé");
+    // Mỗi tài khoản một lần (khoá chính), rồi giữ một lượt (chỉ khi còn lượt) — hai người nhập lượt cuối cùng lúc chỉ một người được
+    const mine = await d.prepare("INSERT OR IGNORE INTO gift_redeems (key, user_id, at) VALUES (?, ?, ?)").bind(k, user.id, now).run();
+    if (!mine.meta?.changes) throw err(400, "Bạn đã dùng giftcode này rồi");
+    const slot = await d.prepare("UPDATE gift_codes SET uses = uses + 1 WHERE key = ? AND uses < uses_max RETURNING uses").bind(k).first();
+    if (!slot) {
+      await d.prepare("DELETE FROM gift_redeems WHERE key = ? AND user_id = ?").bind(k, user.id).run();
+      throw err(400, "Giftcode đã hết lượt sử dụng");
+    }
+    const out = { code: g.code, months: g.months || 0, coins: g.coins || 0 };
+    if (g.months) out.chillxUntil = await extend(d, user.id, g.months);
+    if (g.coins) out.balance = await credit(d, user.id, g.coins, "code", `Giftcode ${g.code}`);
+    return out;
+  }
+  // Giftcode đã dùng
+  if (path === "/api/account/giftcodes" && method === "GET") {
+    return (await d.prepare(`SELECT g.code, g.months, g.coins, r.at FROM gift_redeems r JOIN gift_codes g ON g.key = r.key
+      WHERE r.user_id = ? ORDER BY r.at DESC LIMIT 50`).bind(user.id).all()).results;
   }
   return null;
 }
@@ -216,14 +242,18 @@ export async function handleAdmin(request, d, url, path, method, readJson) {
     const c = await payConfig(d);
     const orders = (await d.prepare(`SELECT o.*, COALESCE(u.username, CASE WHEN o.user_id = 'owner' THEN 'admin' ELSE '(đã xoá)' END) AS username
       FROM chillx_orders o LEFT JOIN users u ON u.id = o.user_id ORDER BY o.created DESC LIMIT 60`).all()).results;
-    const codes = (await d.prepare(`SELECT c.*, u.username FROM chillx_codes c LEFT JOIN users u ON u.id = c.used_by
-      ORDER BY c.created DESC LIMIT 100`).all()).results;
+    const codes = (await d.prepare(`SELECT g.*, u.username AS for_name FROM gift_codes g LEFT JOIN users u ON u.id = g.for_user
+      ORDER BY g.created DESC LIMIT 300`).all()).results;
+    const who = {};
+    for (const r of (await d.prepare(`SELECT r.key, r.at, COALESCE(u.username, CASE WHEN r.user_id = 'owner' THEN 'admin' ELSE '(đã xoá)' END) AS name
+        FROM gift_redeems r LEFT JOIN users u ON u.id = r.user_id ORDER BY r.at DESC LIMIT 3000`).all()).results) (who[r.key] ||= []).push({ name: r.name, at: r.at });
     return {
       pay: { bank: c.bank, account: c.account, name: c.name, prices: c.prices, packs: c.packs, sepay: !!c.sepayKey, sepaySecret: c.sepaySecret, enabled: payEnabled(c) },
       banks: BANKS, plans: PLAN_MONTHS,
       webhook: `${url.origin}/api/pay/sepay`,
       orders: orders.map((o) => ({ ...orderOut(o, null), username: o.username, ref: o.ref })),
-      codes: codes.map((x) => ({ code: x.code, months: x.months, coins: x.coins || null, note: x.note, created: x.created, usedBy: x.username || (x.used_by ? "(đã xoá)" : null), usedAt: x.used_at })),
+      codes: codes.map((x) => ({ key: x.key, code: x.code, months: x.months, coins: x.coins, max: x.uses_max, uses: x.uses, expires: x.expires,
+        target: x.target, forUser: x.for_name || null, note: x.note, active: !!x.active, created: x.created, by: who[x.key] || [] })),
     };
   }
   if (path === "/api/chillx/pay" && method === "PUT") {
@@ -263,22 +293,45 @@ export async function handleAdmin(request, d, url, path, method, readJson) {
     } else await d.prepare("UPDATE chillx_orders SET status = 'cancelled' WHERE id = ? AND status = 'pending'").bind(o.id).run();
     return { ok: true };
   }
+  // Tạo giftcode: mã tự đặt (1 mã) hoặc ngẫu nhiên (1–50 mã); thưởng tháng ChillX và / hoặc Coin
   if (path === "/api/chillx/codes" && method === "POST") {
     const b = await readJson(request);
-    const coins = Math.round(Number(b.coins) || 0);
-    const months = coins ? 0 : Number(b.months);
-    const count = Math.min(50, Math.max(1, Number(b.count) || 1));
-    if (coins && (coins < 1000 || coins > 10_000_000)) throw err(400, "Số Coin từ 1.000 đến 10.000.000");
-    if (!coins && !PLAN_MONTHS.includes(months)) throw err(400, "Thời hạn không hợp lệ");
-    const note = String(b.note || "").trim().slice(0, 60) || null;
-    const codes = Array.from({ length: count }, () => `CHX-${randomCode(4)}-${randomCode(4)}`);
+    const months = Math.round(Number(b.months) || 0), coins = Math.round(Number(b.coins) || 0);
+    if (months < 0 || months > 24) throw err(400, "Số tháng ChillX từ 0 đến 24");
+    if (coins < 0 || coins > 10_000_000 || (coins && coins < 1000)) throw err(400, "Số Coin từ 1.000 đến 10.000.000");
+    if (!months && !coins) throw err(400, "Chọn phần thưởng: tháng ChillX và / hoặc Coin");
+    const max = Math.round(Number(b.max) || 1);
+    if (max < 1 || max > 100_000) throw err(400, "Số lượt dùng từ 1 đến 100.000");
+    const expires = b.expires ? Number(new Date(b.expires)) || Number(b.expires) : null;
+    if (expires && (!Number.isFinite(expires) || expires < Date.now())) throw err(400, "Ngày hết hạn phải ở tương lai");
+    const target = ["all", "new", "user"].includes(b.target) ? b.target : "all";
+    let forUser = null;
+    if (target === "user") {
+      const u = await d.prepare("SELECT id FROM users WHERE username = ?").bind(String(b.username || "").trim().toLowerCase()).first();
+      if (!u) throw err(404, "Không tìm thấy tài khoản để tặng riêng");
+      forUser = u.id;
+    }
+    const note = String(b.note || "").trim().slice(0, 80) || null;
+    let codes;
+    if (String(b.code || "").trim()) {
+      const code = String(b.code).trim().toUpperCase().replace(/\s+/g, "");
+      if (!/^[A-Z0-9-]{4,24}$/.test(code) || giftKey(code).length < 4) throw err(400, "Mã tự đặt: 4–24 ký tự, chỉ chữ không dấu, số và dấu -");
+      if (await d.prepare("SELECT 1 FROM gift_codes WHERE key = ?").bind(giftKey(code)).first()) throw err(409, "Mã này đã có, hãy đặt mã khác");
+      codes = [code];
+    } else codes = Array.from({ length: Math.min(50, Math.max(1, Number(b.count) || 1)) }, () => `CHX-${randomCode(4)}-${randomCode(4)}`);
     const now = Date.now();
-    await d.batch(codes.map((c) => d.prepare("INSERT OR IGNORE INTO chillx_codes (code, months, coins, note, created) VALUES (?, ?, ?, ?, ?)").bind(c, months, coins || null, note, now)));
+    await d.batch(codes.map((c) => d.prepare(`INSERT OR IGNORE INTO gift_codes (key, code, months, coins, uses_max, expires, target, for_user, note, created)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(giftKey(c), c, months, coins, max, expires, target, forUser, note, now)));
     return { codes };
   }
-  const cm = path.match(/^\/api\/chillx\/codes\/(CHX-[A-Z0-9]{4}-[A-Z0-9]{4})$/);
+  const cm = path.match(/^\/api\/chillx\/codes\/([A-Z0-9]{4,24})$/);
+  if (cm && method === "PATCH") {
+    const b = await readJson(request);
+    await d.prepare("UPDATE gift_codes SET active = ? WHERE key = ?").bind(b.active ? 1 : 0, cm[1]).run();
+    return { ok: true };
+  }
   if (cm && method === "DELETE") {
-    await d.prepare("DELETE FROM chillx_codes WHERE code = ? AND used_by IS NULL").bind(cm[1]).run();
+    await d.batch([d.prepare("DELETE FROM gift_codes WHERE key = ?").bind(cm[1]), d.prepare("DELETE FROM gift_redeems WHERE key = ?").bind(cm[1])]);
     return { ok: true };
   }
   return null;

@@ -147,8 +147,12 @@ Phim tải dở: chọn lại file (hoặc *Tải tiếp tất cả* nhiều fil
     **Add** → loại **Secret**, tên `SEPAY_KEY`, giá trị = khoá API đã nhập bên SePay → Deploy. Khoá này được ưu tiên hơn
     khoá nhập trong trang cài đặt và không nằm trong mã nguồn.
   - Không dùng SePay: bấm **Đã nhận tiền** ở danh sách đơn để cộng Coin bằng tay.
-- **Giftcode**: quản trị viên tạo giftcode `CHX-XXXX-XXXX` loại *ChillX 1–12 tháng* hoặc *Coin* (Quản lý tài khoản → Giftcode)
-  để tặng / bán ngoài; người nhận đổi ở Tài khoản → *Giftcode*. Mỗi giftcode dùng một lần; nhập sai 10 lần bị khoá 15 phút.
+- **Giftcode** (Quản lý tài khoản → Giftcode): mã ngẫu nhiên `CHX-XXXX-XXXX` hoặc tự đặt (vd `TET2027`); thưởng tháng ChillX
+  và / hoặc Coin; số lượt dùng (mỗi tài khoản 1 lần), ngày hết hạn, đối tượng (mọi người / chỉ tài khoản chưa từng có ChillX /
+  riêng một tài khoản); tắt / bật, xem ai đã dùng. Người nhận đổi ở Tài khoản → *Giftcode*. Nhập sai 10 lần bị khoá 15 phút.
+- **Độc quyền ChillX**: trong form sửa phim / bộ phim chọn *Ai được xem*: mọi người, độc quyền ChillX, hoặc ChillX xem trước
+  đến một ngày. Máy chủ chặn file phim với tài khoản chưa có ChillX. Thành viên ChillX còn có huy hiệu vàng trong bình luận
+  và trang *Thống kê xem phim*.
 - **Bản 4K**: tải bản chất lượng cao lên như phim thường, rồi ở phim gốc bấm **Gắn bản 4K**. Bản 4K ẩn khỏi danh sách; trong trình phát
   có nút **HD / 4K**, chỉ tài khoản ChillX còn hạn mới phát được (máy chủ kiểm tra).
 

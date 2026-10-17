@@ -12,6 +12,7 @@ const LEGACY_COOKIE = "fimll_auth";
 const SESSION_DAYS = 30;
 const ITER = 100_000;
 import { chillxState, grant as grantChillx } from "./chillx.js";
+export const chillxOf = (u) => chillxState(u, u.role === "admin" ? "admin" : "viewer").chillx;
 
 export const OWNER = { id: "owner", username: "admin", role: "admin", owner: true, chillx: true };
 

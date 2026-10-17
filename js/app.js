@@ -250,12 +250,16 @@
   }
 
   // ---------- Thẻ phim & hàng phim ----------
+  // Độc quyền ChillX: tài khoản chưa có ChillX bị khoá (máy chủ cũng chặn file phim)
+  const vipLocked = (m) => !!m?.vip && !Cloud.chillx();
+  const vipTag = (m) => (m.vip || m.vipEps ? `<span class="card-vip">${icon(vipLocked(m) || (m.vipEps && !Cloud.chillx()) ? "lock" : "spark")}${m.vip?.until || (!m.vip && m.vipEps) ? "Xem sớm" : "ChillX"}</span>` : "");
   function card(m) {
     const p = progressPct(m.id);
     return `
       <button class="card" data-card="${m.id}" aria-label="${esc(m.title)}">
         <div ${bgAttr(m, "thumb", true)}>
           ${m.badge ? `<span class="card-new">${esc(m.badge)}</span>` : ""}
+          ${vipTag(m)}
           ${m.show ? `<span class="card-badge">${m.episodes.length} tập</span>` : ""}
           <div class="card-label"${p ? ' style="padding-bottom:14px"' : ""}>${esc(m.label || m.title)}</div>
           ${p ? `<div class="card-progress"><i style="width:${p}%"></i></div>` : ""}
@@ -668,7 +672,8 @@
     return `
       <div class="ep-card${current ? " current" : ""}${seen ? " seen" : ""}">
         <a ${bgAttr(ep, "ep-card-thumb")} href="${href}" aria-label="Phát tập ${ep.episode ?? ""}">
-          <span class="ep-play">${icon(ep.locked ? "lock" : "play")}</span>
+          <span class="ep-play">${icon(ep.locked || vipLocked(ep) ? "lock" : "play")}</span>
+          ${ep.vip ? `<span class="card-vip">${icon("spark")}${ep.vip.until ? "Xem sớm" : "ChillX"}</span>` : ""}
           ${seen ? `<span class="ep-seen-badge" title="Đã xem">${icon("check")}</span>` : ""}
           ${ep.duration ? `<span class="ep-dur">${esc(ep.duration)}</span>` : ""}
           ${p ? `<i class="ep-bar" style="width:${p}%"></i>` : ""}
@@ -816,8 +821,8 @@
       ${compact ? `
         <div class="ep-btns">
           ${shown.map((ep) => `
-            <a class="ep-btn${ep === next ? " current" : ""}${watched.includes(ep.id) ? " seen" : ""}" href="${href(ep)}" title="${esc(ep.title)}">
-              ${icon(ep.locked ? "lock" : "play")}<span>Tập ${pad2(ep.episode)}</span>
+            <a class="ep-btn${ep === next ? " current" : ""}${watched.includes(ep.id) ? " seen" : ""}${ep.vip ? " vip" : ""}" href="${href(ep)}" title="${esc(ep.title)}${ep.vip ? " · ChillX" : ""}">
+              ${icon(ep.locked || vipLocked(ep) ? "lock" : "play")}<span>Tập ${pad2(ep.episode)}</span>
               ${progress[ep.id] ? `<i class="ep-bar" style="width:${progressPct(ep.id)}%"></i>` : ""}</a>`).join("")}
         </div>` : `
         <div class="ep-cards">${shown.map((ep) => episodeCard(ep, ep === next)).join("")}</div>`}`;
@@ -916,10 +921,10 @@
   function commentItem(c, replies = []) {
     const body = c.text ? `<p class="c-text">${esc(c.text).replace(/\n/g, "<br />")}</p>` : "";
     const authed = Cloud.authed();
-    return `<li class="c-item${c.kind === "review" ? " review" : ""}${c.parent ? " reply" : ""}" data-cid="${esc(c.id)}">
+    return `<li class="c-item${c.kind === "review" ? " review" : ""}${c.parent ? " reply" : ""}${c.cx ? " cx" : ""}" data-cid="${esc(c.id)}">
       <span class="mini-avatar" style="background:hsl(${hueOf(c.author)} 45% 40%)">${esc(c.author[0]?.toUpperCase() || "?")}</span>
       <div class="c-body">
-        <div class="c-head"><b>${esc(c.author)}</b>${c.mine ? ` <span class="c-you">Bạn</span>` : ""}
+        <div class="c-head"><b class="c-name">${esc(c.author)}</b>${c.cx ? ` <span class="chillx-pill c-cx" title="Thành viên ChillX">${icon("spark")}ChillX</span>` : ""}${c.mine ? ` <span class="c-you">Bạn</span>` : ""}
           <span class="muted small">· ${ago(c.created)}</span>
           ${c.mine || Cloud.canEdit() ? `<button class="c-del" data-del-comment="${esc(c.id)}" aria-label="Xoá" title="Xoá">${icon("close")}</button>` : ""}</div>
         ${c.kind === "review" ? `<div class="c-stars">${starsHtml(c.stars)}</div>` : ""}
@@ -1139,6 +1144,38 @@
   document.addEventListener("pointerover", warmUp, { passive: true });
   document.addEventListener("touchstart", warmUp, { passive: true });
 
+  // Phim / tập độc quyền: mời nâng cấp thay cho trình phát
+  function vipWall(m) {
+    const show = m.showId ? byId(m.showId) : null;
+    app.innerHTML = `
+      <div class="page vip-wall">
+        <div class="vw-art" ${m.poster || show?.poster ? `style="background-image:url('${esc(m.poster || show.poster)}')"` : ""}></div>
+        <div class="vw-card">
+          <span class="cx-gift-ic">${icon("lock")}</span>
+          <h1>${m.vip.until ? "ChillX xem trước" : "Độc quyền ChillX"}</h1>
+          <p><b>${esc(show ? `${show.title} · Tập ${m.episode ?? "?"}` : m.title)}</b></p>
+          <p class="muted">${m.vip.until ? `Thành viên ChillX được xem ngay. Mọi người xem được từ <b>${new Date(m.vip.until).toLocaleString("vi-VN", { hour: "2-digit", minute: "2-digit", day: "2-digit", month: "2-digit", year: "numeric" })}</b>.`
+            : "Phim này chỉ dành cho thành viên ChillX."}</p>
+          <div class="btns" style="justify-content:center">
+            ${Cloud.authed() ? `<a class="cx-agree inline" href="#/chillx">${icon("spark")} Nâng cấp ChillX</a>` : `<a class="cx-agree inline" href="${loginHref("#/watch/" + m.id)}">Đăng nhập</a>`}
+            <a class="cx-close inline" href="#/title/${encodeURIComponent(m.showId || m.id)}">Quay lại</a>
+          </div>
+        </div>
+      </div>`;
+  }
+
+  // Thời gian xem theo ngày (trên thiết bị này, theo hồ sơ) — cho trang Thống kê xem phim
+  const daysKey = () => `fimll:p:${P.active()?.id || "local"}:days`;
+  const dayOf = (t = Date.now()) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+  function logWatch(sec) {
+    const days = store.get(daysKey(), {});
+    const k = dayOf();
+    days[k] = Math.round((days[k] || 0) + sec);
+    const keys = Object.keys(days).sort();
+    for (const old of keys.slice(0, Math.max(0, keys.length - 120))) delete days[old];
+    store.set(daysKey(), days);
+  }
+
   // ---------- Trình phát ----------
   let leaveWatch = null;
   function renderWatch(id) {
@@ -1153,6 +1190,7 @@
       return;
     }
     if (m.locked) { location.replace(loginHref("#/watch/" + m.id)); return; }
+    if (vipLocked(m)) { vipWall(m); return; }
     document.body.classList.add("watching");
     const show = m.showId ? byId(m.showId) : null;
     const epIdx = show ? show.episodes.findIndex((e) => e.id === m.id) : -1;
@@ -1567,8 +1605,10 @@
     autoplay();
     let last = 0;
     video.addEventListener("timeupdate", () => {
-      if (Date.now() - last < 3000) return;
-      last = Date.now();
+      const now = Date.now();
+      if (now - last < 3000) return;
+      if (last && !video.paused) logWatch(Math.min(6, (now - last) / 1000));
+      last = now;
       saveProgress(m.id, video.currentTime, video.duration);
     });
     video.addEventListener("pause", () => saveProgress(m.id, video.currentTime, video.duration));
@@ -2096,6 +2136,7 @@
               : !Cloud.chillx() && Cloud.user()?.chillxReq ? `<b class="acc-badge gold">Chờ duyệt</b>` : "") : ""}
           ${P.online() && P.list().length > 1 ? btnRow('data-switch-profile=""', "user", "Đổi hồ sơ") : ""}
           ${row("#/history", "clock", "Đang xem")}
+          ${P.isKids() ? "" : row("#/stats", "star", "Thống kê xem phim", `<b class="acc-badge gold">ChillX</b>`)}
           ${row("#/list", "list", "Danh sách phim của tôi")}
           ${row("#/liked", "heart", "Yêu thích")}
           ${Explore.available() && !P.isKids() ? row("#/explore/want", "film", "Muốn xem (tra cứu)") : ""}
@@ -2126,6 +2167,9 @@
     else { st.removeProperty("--accent"); st.removeProperty("--accent-hover"); }
   }
   const PERKS = [
+    ["lock", "Phim & tập độc quyền", "Xem phim độc quyền ChillX và xem sớm tập mới trước mọi người."],
+    ["chat", "Huy hiệu trong bình luận", "Tên vàng và huy hiệu ChillX bên cạnh mọi bình luận của bạn."],
+    ["star", "Thống kê xem phim", "Tổng thời gian xem, thể loại yêu thích, chuỗi ngày xem… của riêng bạn."],
     ["film", "Chất lượng cao 4K", "Xem bản 4K / chất lượng cao của những phim có sẵn (nút chất lượng trong trình phát)."],
     ["speed", "Tốc độ phát tới 3x", "Thêm mức 2.5x và 3x trong trình phát để xem nhanh."],
     ["user", "Tối đa 8 hồ sơ", "Thêm hồ sơ cho cả nhà — tài khoản thường tối đa 5 hồ sơ."],
@@ -2260,6 +2304,7 @@
     paintRedeem();
     cxFetch("info").then(() => { if (currentPage === "giftcode" && !typing()) { cxInfo = withMe(cxCached("info")); paintRedeem(); } }).catch(() => {});
   }
+  let giftHistory = null;
   function paintRedeem() {
     app.innerHTML = `
       <div class="page account chillx-page">
@@ -2267,8 +2312,36 @@
         <p class="cx-sub">Nhận giftcode từ Quản Trị Viên (quà tặng, sự kiện, mua ngoài…) rồi nhập vào đây để đổi quà.</p>
         ${cxInfo ? cxUserCard(cxInfo) : ""}
         ${redeemBox()}
+        <div id="gift-history">${giftHistoryHtml()}</div>
       </div>`;
-    document.querySelector("#cx-redeem input")?.focus();
+    if (!giftHistory) Cloud.call("/api/account/giftcodes").then((h) => {
+      giftHistory = h;
+      const box = document.getElementById("gift-history");
+      if (box) box.innerHTML = giftHistoryHtml();
+    }).catch(() => {});
+  }
+  const giftHistoryHtml = () => (giftHistory?.length ? `
+    <h2 class="section">Giftcode đã đổi</h2>
+    <div class="acc-list cx-orders">${giftHistory.map((g) => `
+      <div class="acc-item">${icon("gift")}<span><b class="cx-code">${esc(g.code)}</b><small>${new Date(g.at).toLocaleString("vi-VN")}</small></span>
+        <em class="cx-amt in">${[g.months ? `+${g.months} tháng ChillX` : "", g.coins ? `+${kfmt(g.coins)} Coin` : ""].filter(Boolean).join(" · ")}</em></div>`).join("")}
+    </div>` : "");
+  // Đổi quà thành công: hộp chúc mừng kèm phần thưởng
+  function giftWon(r) {
+    const rows = [
+      r.months ? `<div class="gw-row">${icon("spark")}<span><b>+${r.months} tháng ChillX</b><small>Hết hạn ${dateVi(r.chillxUntil)}</small></span></div>` : "",
+      r.coins ? `<div class="gw-row">${icon("wallet")}<span><b>+${r.coins.toLocaleString("vi-VN")} Coin</b><small>Số dư: ${(r.balance ?? 0).toLocaleString("vi-VN")} Coin</small></span></div>` : "",
+    ].join("");
+    openModal(`
+      <div class="form-pad gift-won">
+        <div class="gw-burst">${Array.from({ length: 14 }, (_, i) => `<i style="--a:${i * 26}deg;--d:${(i % 4) * 60}ms"></i>`).join("")}<span class="cx-gift-ic">${icon("gift")}</span></div>
+        <h2>Đổi quà thành công!</h2>
+        <p class="muted">Giftcode <b class="cx-code">${esc(r.code)}</b></p>
+        ${rows}
+        <div class="btns" style="justify-content:center;margin-top:16px">
+          ${r.months ? `<a class="cx-agree inline" href="#/chillx">${icon("spark")} Xem quyền lợi ChillX</a>` : `<a class="cx-agree inline" href="#/chillx">Dùng Coin mua ChillX</a>`}
+          <button class="cx-close inline" data-close>Đóng</button></div>
+      </div>`, { narrow: true });
   }
 
   // Chọn gói → xác nhận (ngày bắt đầu / hết hạn) → trừ Coin; thiếu Coin → mời đi nạp
@@ -2459,33 +2532,143 @@
       </div>`;
   }
 
+  // ----- Giftcode (quản trị) -----
+  let giftFilter = "all";
+  const giftState = (c) => !c.active ? "off" : c.expires && c.expires < Date.now() ? "expired" : c.uses >= c.max ? "used" : "live";
+  const GIFT_ST = { live: ["pending", "Đang hoạt động"], used: ["paid", "Đã dùng hết"], expired: ["cancelled", "Hết hạn"], off: ["cancelled", "Đã tắt"] };
+  const giftReward = (c) => [c.months ? `ChillX ${c.months} tháng` : "", c.coins ? `${kfmt(c.coins)} Coin` : ""].filter(Boolean).join(" + ");
+  const giftTarget = (c) => (c.target === "new" ? "Chỉ tài khoản chưa từng có ChillX" : c.target === "user" ? `Riêng @${c.forUser || "?"}` : "Mọi người");
   function giftAdmin(a, tabs) {
-    const used = a.codes.filter((c) => c.usedBy).length;
+    const counts = { all: a.codes.length, live: 0, used: 0, expired: 0, off: 0 };
+    for (const c of a.codes) counts[giftState(c)]++;
+    const list = a.codes.filter((c) => giftFilter === "all" || giftState(c) === giftFilter);
+    const redeemed = a.codes.reduce((n, c) => n + c.uses, 0);
     app.innerHTML = `
       <div class="page cx-admin">
         <div class="page-head"><h1>Giftcode</h1><a class="btn btn-gray btn-sm" href="#/users">Quản lý tài khoản</a></div>
         ${tabs}
-        <p class="muted">Giftcode ChillX cộng thêm tháng sử dụng, giftcode Coin cộng Coin vào ví. Mỗi giftcode dùng được một lần.
-          Đã tạo ${a.codes.length} · đã dùng ${used} · còn ${a.codes.length - used}.</p>
+        <div class="ck-summary">
+          <div><b>${a.codes.length}</b><small>giftcode</small></div>
+          <div class="ok"><b>${counts.live}</b><small>đang hoạt động</small></div>
+          <div><b>${redeemed}</b><small>lượt đã đổi</small></div>
+          <div class="warn"><b>${counts.used + counts.expired}</b><small>hết lượt / hết hạn</small></div>
+        </div>
         <section class="cx-card">
-          <h2>Tạo giftcode</h2>
-          <form id="cx-code-form" class="cx-code-form">
-            <select name="kind" class="select" aria-label="Loại giftcode">
-              <optgroup label="Giftcode ChillX">${a.plans.map((m) => `<option value="m${m}">ChillX ${m} tháng</option>`).join("")}</optgroup>
-              <optgroup label="Giftcode Coin">${a.pay.packs.map((n) => `<option value="c${n}">${kfmt(n)} Coin</option>`).join("")}</optgroup>
-            </select>
-            <input name="count" type="number" min="1" max="50" value="1" aria-label="Số lượng" />
-            <input name="note" maxlength="60" placeholder="Ghi chú (vd: tặng bạn A)" />
-            <button class="btn btn-red btn-sm">Tạo giftcode</button>
+          <h2>${icon("gift")} Tạo giftcode</h2>
+          <form id="cx-code-form" class="gift-form">
+            <label class="field"><span>Mã</span>
+              <input name="code" maxlength="24" placeholder="Để trống = tạo ngẫu nhiên (CHX-XXXX-XXXX) · hoặc tự đặt, vd TET2027" autocapitalize="characters" autocomplete="off" /></label>
+            <label class="field"><span>Số lượng mã (khi tạo ngẫu nhiên)</span><input name="count" type="number" min="1" max="50" value="1" /></label>
+            <div class="field"><span>Phần thưởng</span>
+              <div class="gift-reward">
+                <select name="months" class="select" aria-label="Tháng ChillX"><option value="0">Không tặng ChillX</option>
+                  ${[1, 3, 6, 12].map((m) => `<option value="${m}">+ ${m} tháng ChillX</option>`).join("")}</select>
+                <span>và</span>
+                <input name="coins" type="number" min="0" step="1000" placeholder="Coin (0 = không)" aria-label="Coin" />
+              </div></div>
+            <label class="field"><span>Số lượt dùng (mỗi tài khoản 1 lần)</span><input name="max" type="number" min="1" max="100000" value="1" /></label>
+            <label class="field"><span>Hết hạn (không bắt buộc)</span><input name="expires" type="date" min="${new Date(Date.now() + 86_400_000).toISOString().slice(0, 10)}" /></label>
+            <label class="field"><span>Ai được dùng</span>
+              <select name="target" class="select"><option value="all">Mọi người</option><option value="new">Chỉ tài khoản chưa từng có ChillX</option>
+                <option value="user">Riêng một tài khoản…</option></select></label>
+            <label class="field" data-gift-user hidden><span>Tên đăng nhập được tặng</span><input name="username" maxlength="32" autocapitalize="none" placeholder="vd: me" /></label>
+            <label class="field"><span>Ghi chú</span><input name="note" maxlength="80" placeholder="vd: Sự kiện Tết, tặng bạn A…" /></label>
+            <p class="form-error" id="gift-error"></p>
+            <div class="btns"><button class="btn btn-red btn-sm">${icon("plus")} Tạo giftcode</button></div>
           </form>
-          ${a.codes.length ? `<div class="cx-table">${a.codes.map((c) => `
-            <div class="cx-row">
-              <span><b class="cx-code">${c.code}</b><small>${c.coins ? `${c.coins.toLocaleString("vi-VN")} Coin` : `ChillX ${c.months} tháng`}${c.note ? ` · ${esc(c.note)}` : ""}</small></span>
-              <em class="cx-st ${c.usedBy ? "paid" : "pending"}">${c.usedBy ? `Đã dùng · ${esc(c.usedBy)}` : "Chưa dùng"}</em>
-              <span class="btns">${c.usedBy ? "" : `<button class="btn btn-gray btn-sm" data-copy="${c.code}">Sao chép</button>
-                <button class="btn btn-gray btn-sm" data-cx-del-code="${c.code}">Xoá</button>`}</span>
-            </div>`).join("")}</div>` : `<p class="muted">Chưa có giftcode nào. Giftcode dùng để tặng hoặc bán ngoài (tiền mặt, ví…): người nhận nhập ở Tài khoản → Giftcode.</p>`}
         </section>
+        <div class="chips gift-filter">${[["all", "Tất cả"], ["live", "Đang hoạt động"], ["used", "Đã dùng hết"], ["expired", "Hết hạn"], ["off", "Đã tắt"]]
+          .map(([k, l]) => `<button class="chip${giftFilter === k ? " active" : ""}" data-gift-filter="${k}">${l} (${counts[k]})</button>`).join("")}
+          ${counts.live ? `<button class="chip" data-copy="${esc(a.codes.filter((c) => giftState(c) === "live").map((c) => c.code).join("\n"))}">${icon("link")} Sao chép mã đang hoạt động</button>` : ""}</div>
+        ${list.length ? `<div class="gift-list">${list.map((c) => {
+          const [cls, label] = GIFT_ST[giftState(c)];
+          return `
+          <div class="gift-card ${giftState(c)}">
+            <div class="gift-top">
+              <button class="gift-code" data-copy="${esc(c.code)}" title="Sao chép">${esc(c.code)} ${icon("link")}</button>
+              <em class="cx-st ${cls}">${label}</em>
+            </div>
+            <div class="gift-meta">
+              <span>${icon("gift")} ${giftReward(c)}</span>
+              <span>${icon("user")} ${esc(giftTarget(c))}</span>
+              <span>${icon("check")} ${c.uses}/${c.max} lượt</span>
+              ${c.expires ? `<span>${icon("clock")} Hết hạn ${dateVi(c.expires)}</span>` : ""}
+            </div>
+            ${c.max > 1 ? `<div class="upload-bar"><i style="width:${Math.min(100, (c.uses / c.max) * 100)}%"></i></div>` : ""}
+            ${c.note ? `<p class="muted small">${esc(c.note)}</p>` : ""}
+            ${c.by.length ? `<details class="gift-by"><summary>${c.by.length} người đã dùng</summary>
+              <ul>${c.by.slice(0, 50).map((x) => `<li><b>@${esc(x.name)}</b> · ${new Date(x.at).toLocaleString("vi-VN")}</li>`).join("")}</ul></details>` : ""}
+            <div class="btns">
+              <button class="btn btn-gray btn-sm" data-gift-toggle="${c.key}" data-on="${c.active ? 0 : 1}">${c.active ? "Tắt" : "Bật lại"}</button>
+              <button class="btn btn-gray btn-sm" data-cx-del-code="${c.key}">${icon("trash")} Xoá</button>
+            </div>
+          </div>`;
+        }).join("")}</div>` : `<p class="empty">${a.codes.length ? "Không có giftcode nào trong mục này." : "Chưa có giftcode nào. Giftcode dùng để tặng / bán ngoài, tổ chức sự kiện…: người nhận đổi ở Tài khoản → Giftcode."}</p>`}
+      </div>`;
+  }
+
+  // ---------- Thống kê xem phim (độc quyền ChillX) ----------
+  const fmtHours = (sec) => { if (sec > 0 && sec < 60) return "dưới 1 phút"; const h = Math.floor(sec / 3600), m = Math.round((sec % 3600) / 60); return h ? `${h} giờ ${m} phút` : `${m} phút`; };
+  function renderStats() {
+    const prog = getProgress(), watched = getWatched();
+    const ids = [...new Set([...watched, ...Object.keys(prog)])];
+    const items = ids.map((id) => [id, byId(id)]).filter(([, m]) => m);
+    let total = 0;
+    const genres = {}, countries = {}, shows = {};
+    const SKIP = new Set(["Phim của tôi", "Phim bộ", "Phim lẻ"]);
+    for (const [id, m] of items) {
+      const e = prog[id];
+      total += e ? Math.min(e.time, e.duration) : (watched.includes(id) ? m.seconds || 0 : 0);
+      for (const g of m.genres || []) if (!SKIP.has(g)) genres[g] = (genres[g] || 0) + 1;
+      for (const c of m.countries || []) countries[c] = (countries[c] || 0) + 1;
+      if (m.showId) shows[m.showId] = (shows[m.showId] || 0) + 1;
+    }
+    const days = store.get(daysKey(), {});
+    const last14 = Array.from({ length: 14 }, (_, i) => { const t = Date.now() - (13 - i) * 86_400_000; return [dayOf(t), new Date(t)]; });
+    const peak = Math.max(60, ...last14.map(([k]) => days[k] || 0));
+    // Chuỗi ngày xem: các ngày liền nhau xem ít nhất 1 phút (hôm nay chưa xem thì tính từ hôm qua)
+    let streak = 0;
+    for (let i = (days[dayOf()] || 0) >= 60 ? 0 : 1; i < 400 && (days[dayOf(Date.now() - i * 86_400_000)] || 0) >= 60; i++) streak++;
+    const best = Object.entries(days).sort((a, b) => b[1] - a[1])[0];
+    const top = (o, n) => Object.entries(o).sort((a, b) => b[1] - a[1]).slice(0, n);
+    const hbars = (list) => { const max = Math.max(1, ...list.map(([, v]) => v)); return list.map(([k, v]) => `
+      <div class="st-hrow" title="${esc(k)}: ${v}"><span>${esc(k)}</span><i><b style="width:${(v / max) * 100}%"></b></i><em>${v}</em></div>`).join(""); };
+    const loves = Object.values(P.get("ratings", {})).filter((r) => r && !r.deleted && r.v >= 2).length;
+    const locked = !Cloud.chillx();
+    app.innerHTML = `
+      <div class="page account st-page${locked ? " st-locked" : ""}">
+        <h1 class="cx-title">Thống kê <b>xem phim</b></h1>
+        <p class="cx-sub">Của hồ sơ ${esc(P.active()?.name || "này")} · <span class="chillx-pill">${icon("spark")}ChillX</span></p>
+        <div class="st-body">
+          <div class="ck-summary st-tiles">
+            <div><b>${fmtHours(total)}</b><small>tổng thời gian xem</small></div>
+            <div><b>${watched.filter((id) => byId(id)).length}</b><small>tập / phim đã xem hết</small></div>
+            <div><b>${streak} ngày</b><small>chuỗi ngày xem liên tiếp</small></div>
+            <div><b>${loves}</b><small>phim đã thích</small></div>
+          </div>
+          <section class="st-card">
+            <h2>Thời gian xem 14 ngày qua <small class="muted">· trên thiết bị này</small></h2>
+            <div class="st-bars" role="img" aria-label="Biểu đồ số phút xem mỗi ngày trong 14 ngày qua">
+              ${last14.map(([k, d]) => { const v = days[k] || 0; return `
+                <div class="st-bar" title="${d.toLocaleDateString("vi-VN", { weekday: "short", day: "2-digit", month: "2-digit" })}: ${Math.round(v / 60)} phút">
+                  <i style="height:${v ? Math.max(4, (v / peak) * 100) : 0}%"></i><span>${d.getDate()}</span></div>`; }).join("")}
+            </div>
+            <p class="muted small">${best ? `Ngày xem nhiều nhất: ${new Date(best[0]).toLocaleDateString("vi-VN")} — ${fmtHours(best[1])}.` : "Bắt đầu xem phim để có số liệu theo ngày."}</p>
+          </section>
+          <div class="st-grid">
+            <section class="st-card"><h2>Thể loại xem nhiều</h2>${Object.keys(genres).length ? hbars(top(genres, 6)) : `<p class="muted small">Chưa đủ dữ liệu.</p>`}</section>
+            <section class="st-card"><h2>Quốc gia</h2>${Object.keys(countries).length ? hbars(top(countries, 5)) : `<p class="muted small">Chưa đủ dữ liệu.</p>`}</section>
+          </div>
+          <section class="st-card"><h2>Bộ phim cày nhiều nhất</h2>
+            ${Object.keys(shows).length ? `<div class="st-shows">${top(shows, 5).map(([sid, n]) => { const sh = byId(sid); return sh ? `
+              <a class="st-show" href="#/title/${encodeURIComponent(sid)}"><span ${bgAttr(sh, "st-thumb")}></span>
+                <span><b>${esc(sh.title)}</b><small>${n}/${sh.episodes?.length || n} tập đã xem</small></span></a>` : ""; }).join("")}</div>`
+              : `<p class="muted small">Chưa xem bộ phim nào.</p>`}
+          </section>
+        </div>
+        ${locked ? `<div class="st-lock"><span class="cx-gift-ic">${icon("lock")}</span><h2>Tính năng độc quyền ChillX</h2>
+          <p class="muted">Xem thời gian xem phim, thể loại yêu thích, chuỗi ngày xem và bộ phim bạn cày nhiều nhất.</p>
+          <a class="cx-agree inline" href="#/chillx">${icon("spark")} Nâng cấp ChillX</a></div>` : ""}
       </div>`;
   }
 
@@ -2572,6 +2755,7 @@
     f.querySelector("[data-avatar-remove]").hidden = true;
   }
   document.addEventListener("change", async (e) => {
+    if (e.target.matches?.('#cx-code-form [name="target"]')) { document.querySelector("[data-gift-user]").hidden = e.target.value !== "user"; return; }
     if (e.target.matches("[data-avatar-file]")) {
       const input = e.target, f = input.closest("form"), file = input.files[0];
       input.value = "";
@@ -2634,6 +2818,7 @@
     else if (page === "account") renderAccount();
     else if (page === "history") renderHistory();
     else if (page === "notices") renderNotices();
+    else if (page === "stats") renderStats();
     else if (page === "liked") renderLiked();
     else if (page === "users") Cloud.renderUsers(app);
     else if (page === "chillx") renderChillx();
@@ -3002,7 +3187,14 @@
     const acn = t.closest("[data-cx-admin-cancel]");
     if (acn) { cxAct(() => Cloud.send(`/api/chillx/orders/${acn.dataset.cxAdminCancel}/cancel`), renderChillxAdmin); return; }
     const dcode = t.closest("[data-cx-del-code]");
-    if (dcode) { cxAct(() => Cloud.call(`/api/chillx/codes/${dcode.dataset.cxDelCode}`, { method: "DELETE" }), renderChillxAdmin); return; }
+    if (dcode) {
+      if (!confirm("Xoá giftcode này? Người đã đổi vẫn giữ phần thưởng.")) return;
+      cxAct(() => Cloud.call(`/api/chillx/codes/${dcode.dataset.cxDelCode}`, { method: "DELETE" }), renderChillxAdmin); return;
+    }
+    const gt = t.closest("[data-gift-toggle]");
+    if (gt) { cxAct(() => Cloud.send(`/api/chillx/codes/${gt.dataset.giftToggle}`, { active: gt.dataset.on === "1" }, "PATCH"), renderChillxAdmin); return; }
+    const gfl = t.closest("[data-gift-filter]");
+    if (gfl) { giftFilter = gfl.dataset.giftFilter; renderChillxAdmin(); return; }
     const acc = t.closest("[data-accent]");
     if (acc) { store.set(accentKey(), acc.dataset.accent); applyAccent(); renderChillx(); return; }
     const cxr = t.closest("[data-chillx-req]");
@@ -3152,11 +3344,13 @@
       const err = document.getElementById("cx-redeem-error");
       err.textContent = "";
       try {
-        const r = await Cloud.send("/api/account/chillx/redeem", { code: cf.elements.code.value });
+        const btn = cf.querySelector("button"); btn.disabled = true;
+        const r = await Cloud.send("/api/account/chillx/redeem", { code: cf.elements.code.value }).finally(() => { btn.disabled = false; });
         await Cloud.refreshMe().catch(() => {});
         await Promise.all([cxFetch("info"), Cloud.user()?.owner ? null : cxFetch("wallet")]).catch(() => {});
-        toast(r.coins ? `🎉 Đã cộng ${r.coins.toLocaleString("vi-VN")} Coin vào ví` : `🎉 Đã kích hoạt ChillX ${r.months} tháng — hết hạn ${dateVi(r.chillxUntil)}`);
+        giftHistory = null;
         rerender();
+        giftWon(r);
       } catch (e2) { err.textContent = e2.message; }
       return;
     }
@@ -3177,14 +3371,18 @@
     if (cf.id === "cx-code-form") {
       e.preventDefault();
       try {
-        const k = cf.elements.kind.value;
-        const r = await Cloud.send("/api/chillx/codes", { [k[0] === "c" ? "coins" : "months"]: Number(k.slice(1)), count: Number(cf.elements.count.value), note: cf.elements.note.value });
+        const el = cf.elements;
+        const r = await Cloud.send("/api/chillx/codes", {
+          code: el.code.value, count: Number(el.count.value), months: Number(el.months.value), coins: Number(el.coins.value) || 0,
+          max: Number(el.max.value) || 1, expires: el.expires.value ? new Date(el.expires.value + "T23:59:59").getTime() : null,
+          target: el.target.value, username: el.username.value, note: el.note.value,
+        });
         await renderChillxAdmin();
-        openModal(`<div class="form-pad"><h2>Đã tạo ${r.codes.length} mã</h2>
+        openModal(`<div class="form-pad"><h2>Đã tạo ${r.codes.length} giftcode</h2>
           <textarea class="cx-codes-out" rows="${Math.min(10, r.codes.length + 1)}" readonly>${r.codes.join("\n")}</textarea>
           <div class="btns"><button class="btn btn-red btn-sm" data-copy="${r.codes.join("\n")}">Sao chép tất cả</button>
           <button class="btn btn-gray btn-sm" data-close>Đóng</button></div></div>`, { narrow: true });
-      } catch (e2) { toast(e2.message, { error: true }); }
+      } catch (e2) { document.getElementById("gift-error").textContent = e2.message; }
       return;
     }
     if (e.target.id !== "profile-form") return;

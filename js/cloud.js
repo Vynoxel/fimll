@@ -214,6 +214,7 @@ window.Cloud = (() => {
       id: "u-" + v.id, cloudId: v.id, title: v.title, mine: true, source: v.source || null,
       series: v.series, episode: v.episode,
       label: v.series ? `${v.series} · Tập ${v.episode ?? "?"}` : v.title,
+      seconds: v.duration || 0,
       year: v.meta?.year || new Date(v.created).getFullYear(), duration: fmtDur(v.duration),
       rating: v.meta?.imdbRating || v.meta?.rating || null, imdb: !!v.meta?.rating, meta: v.meta || {},
       originalTitle: v.meta?.originalTitle || "", age: v.meta?.age || null, vposter: v.vposter || null,
@@ -224,6 +225,7 @@ window.Cloud = (() => {
       userDescription: v.description || "",
       video: v.video, poster: v.thumb, subtitle: v.subtitle, storageName: v.storageName, size: v.size,
       hq: v.hq || null, // bản chất lượng cao (4K) — chỉ ChillX phát được
+      vip: v.vip || null, // độc quyền ChillX ({ until }: ChillX xem trước, mở cho mọi người từ lúc đó)
       created: v.created,
     };
   }
@@ -256,6 +258,9 @@ window.Cloud = (() => {
       const first = show.episodes[0];
       const meta = seriesMeta[show.title.toLowerCase()];
       show.customPoster = meta?.poster || null;
+      // Độc quyền ChillX: cả bộ (mọi tập) hoặc chỉ vài tập (xem sớm tập mới)
+      show.vipEps = show.episodes.filter((e) => e.vip).length;
+      show.vip = show.vipEps === show.episodes.length ? show.episodes[0].vip : null;
       show.poster = meta?.poster || (show.episodes.find((e) => e.poster) || first).poster;
       show.created = Math.max(...show.episodes.map((e) => e.created));
       show.year = show.meta?.year || new Date(first.created).getFullYear();
@@ -1051,6 +1056,24 @@ window.Cloud = (() => {
     <label class="btn btn-gray btn-sm">${F().icon("upload")} Tải thêm tập
       <input type="file" accept="${VIDEO_ACCEPT}" multiple hidden data-upload-to="${esc(name)}" /></label>`;
 
+  // Ai được xem: mọi người / chỉ ChillX / ChillX xem trước đến ngày…
+  function vipField(cur, { mixed = false } = {}) {
+    const mode = mixed ? "keep" : !cur ? "all" : cur.until ? "early" : "chillx";
+    const day = cur?.until ? new Date(cur.until).toISOString().slice(0, 10) : new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10);
+    return `
+      <div class="field vip-field"><span>${F().icon("spark")} Ai được xem</span>
+        <select name="vip" class="select" style="width:100%">
+          ${mixed ? `<option value="keep" selected>Giữ nguyên từng tập (đang có tập độc quyền)</option>` : ""}
+          <option value="all"${mode === "all" ? " selected" : ""}>Mọi người</option>
+          <option value="chillx"${mode === "chillx" ? " selected" : ""}>Độc quyền ChillX</option>
+          <option value="early"${mode === "early" ? " selected" : ""}>ChillX xem trước, mở cho mọi người từ ngày…</option>
+        </select>
+        <input type="date" name="vipUntil" value="${day}" min="${new Date(Date.now() + 86_400_000).toISOString().slice(0, 10)}" ${mode === "early" ? "" : "hidden"} />
+        <small>Người chưa có ChillX thấy phim nhưng bị khoá, kèm lời mời nâng cấp. Máy chủ chặn luôn file phim.</small></div>`;
+  }
+  const vipBody = (form) => ({ vip: form.elements.vip.value,
+    vipUntil: form.elements.vip.value === "early" ? new Date(form.elements.vipUntil.value + "T00:00:00").getTime() : null });
+
   function seriesForm(show) {
     F().openModal(`
       <form class="form-pad" id="series-form" data-ids="${show.episodes.map((e) => e.cloudId).join(",")}" data-from="${esc(show.title)}" data-intro="${show.introEnd || ""}">
@@ -1060,6 +1083,7 @@ window.Cloud = (() => {
         <label class="field"><span>Mô tả</span>
           <textarea name="description" rows="3" maxlength="2000" placeholder="Nội dung bộ phim… (không bắt buộc)">${esc(show.userDescription || "")}</textarea></label>
         ${coverField(show.poster, show.customPoster ? "Đang dùng ảnh bìa riêng của bộ." : "Đang dùng ảnh của tập đầu. Chọn ảnh để đặt ảnh bìa riêng cho cả bộ.")}
+        ${vipField(show.vip, { mixed: show.vipEps > 0 && !show.vip })}
         ${metaFields(show.meta || {}, { series: true })}
         ${show.customPoster ? `<label class="check"><input type="checkbox" name="resetCover" /> Bỏ ảnh bìa riêng, dùng ảnh của tập đầu</label>` : ""}
         <label class="field"><span>Phần mở đầu kết thúc lúc (phút:giây)</span>
@@ -1859,6 +1883,7 @@ window.Cloud = (() => {
         <label class="field"><span>Mô tả</span>
           <textarea name="description" rows="3" maxlength="2000" placeholder="Nội dung, ghi chú… (không bắt buộc)">${esc(v.description || "")}</textarea></label>
         ${coverField(v.thumb, "Ảnh ngang 16:9 đẹp nhất. Có thể chụp khung hình khi đang xem: nút “Chụp làm ảnh bìa”.")}
+        ${vipField(v.vip)}
         ${metaFields(v.meta || {})}
         <p class="form-error" id="edit-error"></p>
         <div class="btns">
@@ -2054,6 +2079,7 @@ window.Cloud = (() => {
           episode: form.elements.episode.value,
           description: form.elements.description.value,
           meta: readMeta(form),
+          ...vipBody(form),
         }, "PATCH");
         const vp = form.elements.vposter.files[0];
         if (vp) await uploadVPoster(`/api/videos/${id}/vposter`, vp);
@@ -2088,6 +2114,7 @@ window.Cloud = (() => {
         const from = form.dataset.from;
         if (name !== from) await bulk("rename-series", form.dataset.ids.split(","), { series: name, from });
         await post("/api/series", { name, description: form.elements.description.value, meta: readMeta(form) }, "PUT");
+        if (form.elements.vip.value !== "keep") await bulk("vip", form.dataset.ids.split(","), vipBody(form));
         const vp = form.elements.vposter.files[0];
         if (vp) await uploadVPoster(`/api/series/vposter?name=${encodeURIComponent(name)}`, vp);
         const intro = parseClock(form.elements.introEnd.value);
@@ -2397,6 +2424,7 @@ window.Cloud = (() => {
       return;
     }
     if (e.target.matches?.("[data-check-deep]")) { check.deep = e.target.checked; return; }
+    if (e.target.matches?.('.vip-field select[name="vip"]')) { e.target.parentElement.querySelector('[name="vipUntil"]').hidden = e.target.value !== "early"; return; }
     if (e.target.id === "file-input") {
       uploadDialog([...e.target.files]);
       e.target.value = "";

@@ -126,7 +126,19 @@ async function db(env) {
     const kcols = (await env.DB.prepare("PRAGMA table_info(chillx_codes)").all()).results.map((c) => c.name);
     if (!kcols.includes("coins")) await alter(env, "ALTER TABLE chillx_codes ADD COLUMN coins INTEGER"); // mã nạp Coin
     if (!ocols.includes("credited")) await alter(env, "ALTER TABLE chillx_orders ADD COLUMN credited INTEGER");
+    // Giftcode kiểu cũ (mỗi mã một lần) → bảng giftcode mới (chạy một lần)
+    if (!(await getSetting(env.DB, "gift_v2"))) {
+      await env.DB.batch([
+        env.DB.prepare(`INSERT OR IGNORE INTO gift_codes (key, code, months, coins, uses_max, uses, note, created)
+          SELECT REPLACE(code, '-', ''), code, months, COALESCE(coins, 0), 1, CASE WHEN used_by IS NULL THEN 0 ELSE 1 END, note, created FROM chillx_codes`),
+        env.DB.prepare(`INSERT OR IGNORE INTO gift_redeems (key, user_id, at)
+          SELECT REPLACE(code, '-', ''), used_by, COALESCE(used_at, created) FROM chillx_codes WHERE used_by IS NOT NULL`),
+      ]);
+      await setSetting(env.DB, "gift_v2", "1");
+    }
     if (!ucols.includes("chillx_until")) await alter(env, "ALTER TABLE users ADD COLUMN chillx_until INTEGER"); // ChillX còn hạn đến
+    if (!cols.includes("vip")) await alter(env, "ALTER TABLE videos ADD COLUMN vip INTEGER"); // 1 = độc quyền ChillX
+    if (!cols.includes("vip_until")) await alter(env, "ALTER TABLE videos ADD COLUMN vip_until INTEGER"); // xem sớm: mở cho mọi người từ lúc này
     if (!cols.includes("hq_of")) await alter(env, "ALTER TABLE videos ADD COLUMN hq_of TEXT"); // bản chất lượng cao (4K) của phim nào
     if (!ucols.includes("chillx_req")) await alter(env, "ALTER TABLE users ADD COLUMN chillx_req INTEGER"); // lúc gửi yêu cầu nâng cấp
     if (!pcols.includes("avatar")) await alter(env, "ALTER TABLE profiles ADD COLUMN avatar INTEGER"); // mốc giờ ảnh đại diện
@@ -390,11 +402,20 @@ async function listComments(d, url, user) {
       JOIN comments c ON c.id = l.comment WHERE c.title = ? GROUP BY l.comment, COALESCE(l.emoji, 'like')`).bind(title).all()).results) {
     (reacts[r.comment] ||= {})[r.emoji] = r.n;
   }
+  // Người bình luận đang có ChillX → huy hiệu + tên vàng
+  const uids = [...new Set(rows.map((r) => r.user_id).filter((x) => x && x !== "owner"))];
+  const cx = new Set(rows.some((r) => r.user_id === "owner") ? ["owner"] : []);
+  for (let i = 0; i < uids.length; i += 90) {
+    const part = uids.slice(i, i + 90);
+    for (const u of (await d.prepare(`SELECT id, role, chillx, chillx_until FROM users WHERE id IN (${part.map(() => "?").join(",")})`).bind(...part).all()).results) {
+      if (auth.chillxOf(u)) cx.add(u.id);
+    }
+  }
   return rows.map((r) => {
     const reactions = reacts[r.id] || {};
     return { id: r.id, author: r.author, kind: r.kind, stars: r.stars, text: r.text, parent: r.parent || null,
       spoiler: !!r.spoiler, created: r.created, reactions, likes: Object.values(reactions).reduce((a, n) => a + n, 0),
-      myReaction: r.my_reaction || null, mine: !!user && r.user_id === user.id };
+      myReaction: r.my_reaction || null, mine: !!user && r.user_id === user.id, cx: cx.has(r.user_id) };
   });
 }
 // Cảm xúc kiểu mạng xã hội cho bình luận và cho phim: mỗi người một cảm xúc, bấm lại để bỏ.
@@ -468,6 +489,16 @@ async function handleExplore(env, d, url, path, user) {
 // ---------- Tài khoản ----------
 const publicUser = (u) => (u ? { username: u.username, role: u.role, owner: !!u.owner, chillx: !!u.chillx, chillxLife: !!u.chillxLife,
   chillxUntil: u.chillxUntil || null, chillxReq: u.chillxReq || null, balance: u.balance || 0 } : null);
+function vipFields(body) {
+  const mode = body.vip;
+  if (mode === "chillx") return [1, null];
+  if (mode === "early") {
+    const until = Number(new Date(body.vipUntil)) || Number(body.vipUntil);
+    if (!Number.isFinite(until) || until < Date.now()) throw new HttpError(400, "Ngày mở cho mọi người phải ở tương lai");
+    return [1, until];
+  }
+  return [0, null];
+}
 const asHttp = (e) => { throw new HttpError(e.status || 500, e.message); };
 function withCookies(res, cookies) {
   for (const c of cookies) res.headers.append("set-cookie", c);
@@ -570,7 +601,7 @@ const titleCleanup = (d, title) => [
 ];
 
 const videoRows = async (d) => (await d.prepare(`SELECT id, title, duration, size, type, storage, created, updated,
-    series, episode, description, meta, source, hq_of, poster_v IS NOT NULL AS has_vposter,
+    series, episode, description, meta, source, hq_of, vip, vip_until, poster_v IS NOT NULL AS has_vposter,
     thumb IS NOT NULL AS has_thumb, subtitle IS NOT NULL AS has_sub
     FROM videos WHERE status = 'ready' ORDER BY created DESC`).all()).results;
 
@@ -596,6 +627,8 @@ function publicVideo(v, storageNames) {
     id: v.id, title: v.title, duration: v.duration, size: v.size, type: v.type,
     series: v.series || null, episode: v.episode ?? null, description: v.description || "", source: v.source || null,
     meta: parseMeta(v.meta),
+    // Độc quyền ChillX (vip_until: mở cho mọi người từ lúc này — "ChillX xem trước")
+    vip: v.vip && (!v.vip_until || v.vip_until > Date.now()) ? { until: v.vip_until || null } : null,
     vposter: v.has_vposter ? `/media/${v.id}/vposter.jpg?v=${v.updated}` : null,
     storage: v.storage, storageName: v.storage === "link" ? "Liên kết" : storageNames[v.storage] || "?",
     created: v.created,
@@ -768,7 +801,7 @@ async function handleApi(request, env, url) {
     await auth.changeOwnPassword(d, user, await readJson(request)).catch(asHttp);
     return json({ ok: true });
   }
-  if (path.startsWith("/api/account/chillx/") || path.startsWith("/api/account/wallet") || (path === "/api/account/chillx" && method === "GET")) {
+  if (path.startsWith("/api/account/chillx/") || path.startsWith("/api/account/wallet") || path === "/api/account/giftcodes" || (path === "/api/account/chillx" && method === "GET")) {
     const r = await chillx.handleAccount(request, d, path, method, user, readJson).catch(asHttp);
     if (r) return json(r);
   }
@@ -1195,6 +1228,13 @@ async function handleApi(request, env, url) {
       return json({ ok: true, count: ids.length });
     }
     // Đánh số lại tập (nhận diện thứ tự tập): episodes[i] là số tập mới của ids[i]
+    // Độc quyền ChillX cho nhiều phim / cả bộ: mode "all" (mọi người) | "chillx" (chỉ ChillX) | "early" (ChillX xem trước đến until)
+    if (body.action === "vip") {
+      const [vip, until] = vipFields(body);
+      await d.batch(ids.map((id) => d.prepare("UPDATE videos SET vip = ?, vip_until = ?, updated = ? WHERE id = ?").bind(vip, until, now, id)));
+      mediaVideo.clear();
+      return json({ ok: true });
+    }
     if (body.action === "renumber") {
       const eps = Array.isArray(body.episodes) ? body.episodes.map(Number) : [];
       if (eps.length !== ids.length || !eps.every((n) => Number.isInteger(n) && n >= 1 && n <= 9999)) throw new HttpError(400, "Số tập không hợp lệ");
@@ -1332,6 +1372,7 @@ async function handleApi(request, env, url) {
       const description = String(body.description ?? "").trim().slice(0, 2000) || null;
       await touch("UPDATE videos SET title = ?, series = ?, episode = ?, description = ?, updated = ? WHERE id = ?",
         title, series, episode, description);
+      if ("vip" in body) { const [vip, until] = vipFields(body); await touch("UPDATE videos SET vip = ?, vip_until = ?, updated = ? WHERE id = ?", vip, until); mediaVideo.clear(); }
       if ("meta" in body) {
         const old = await d.prepare("SELECT meta FROM videos WHERE id = ?").bind(id).first();
         const meta = body.meta ? mergeMeta(old?.meta, body.meta) : null;
@@ -1430,16 +1471,17 @@ async function streamVideo(request, env, d, id) {
   // Chỉ lấy vài cột cần thiết (không kéo theo ảnh bìa / phụ đề) và nhớ ngắn hạn
   let v = mediaVideo.get(id);
   if (!v) {
-    v = await d.prepare("SELECT id, storage, ref, url, type, hq_of FROM videos WHERE id = ? AND status = 'ready'").bind(id).first();
+    v = await d.prepare("SELECT id, storage, ref, url, type, hq_of, vip, vip_until FROM videos WHERE id = ? AND status = 'ready'").bind(id).first();
     if (!v) throw new HttpError(404, "Không tìm thấy phim");
     mediaVideo.set(id, v);
   }
-  // Bản 4K: chỉ tài khoản ChillX còn hạn
-  if (v.hq_of) {
+  // Bản 4K và phim độc quyền / xem trước: chỉ tài khoản ChillX còn hạn
+  const vipNow = v.vip && (!v.vip_until || v.vip_until > Date.now());
+  if (v.hq_of || vipNow) {
     const ck = "x:" + (request.headers.get("cookie") || "");
     let ok = mediaChillx.get(ck);
     if (ok === undefined) ok = mediaChillx.set(ck, !!(await auth.currentUser(request, env, d))?.chillx);
-    if (!ok) throw new HttpError(403, "Bản chất lượng cao chỉ dành cho tài khoản ChillX");
+    if (!ok) throw new HttpError(403, v.hq_of ? "Bản chất lượng cao chỉ dành cho tài khoản ChillX" : "Phim độc quyền ChillX");
   }
   if (v.storage === "link") return Response.redirect(v.url, 302);
 
