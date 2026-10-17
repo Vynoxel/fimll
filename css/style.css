@@ -970,3 +970,38 @@ a.score-card:hover { background: rgba(255,255,255,.1); }
   border-radius: 6px; padding: 6px 10px; cursor: pointer; font: inherit; font-size: .85rem; }
 .c-login, .c-empty { padding: 12px 0; }
 .c-login .btn { margin-right: 6px; }
+
+/* ---------- Trả lời & thích bình luận ---------- */
+.c-tools { display: flex; align-items: center; gap: 14px; margin-top: 6px; }
+.c-like, .c-reply-btn { background: none; border: 0; color: var(--muted-2); cursor: pointer; font: inherit; font-size: .85rem;
+  display: inline-flex; align-items: center; gap: 4px; padding: 2px 0; }
+.c-like .i { width: 16px; height: 16px; }
+.c-like.on { color: #e50914; }
+.c-like:disabled { cursor: default; }
+.c-like:not(:disabled):hover, .c-reply-btn:hover { color: #fff; }
+.c-replies { list-style: none; margin: 6px 0 0; padding: 0 0 0 4px; border-left: 2px solid rgba(255,255,255,.1); }
+.c-item.reply { padding: 10px 0 6px 12px; border-top: 0; }
+.c-item.reply .mini-avatar { width: 28px; height: 28px; font-size: .85rem; }
+.c-reply-form { margin: 10px 0 0; }
+.c-reply-form .c-actions span { display: inline-flex; gap: 8px; }
+
+/* ---------- Duyệt phim ---------- */
+.filters { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 16px; }
+.filters select { background: #1f1f1f; color: #fff; border: 1px solid #444; border-radius: 4px; padding: 8px 10px; font: inherit; font-size: .9rem; }
+
+/* ---------- Bảng xếp hạng ---------- */
+.rank-tabs { margin-bottom: 18px; }
+.rank-list { max-width: 860px; }
+.rank-item { display: flex; align-items: center; gap: 14px; padding: 10px 8px; border-radius: 8px; }
+.rank-item:hover { background: rgba(255,255,255,.06); }
+.rank-no { width: 34px; text-align: center; font-size: 1.4rem; font-weight: 800; color: var(--muted-2); flex: none; }
+.rank-no.top { color: #f5c518; }
+.rank-poster { width: 48px; height: 72px; border-radius: 4px; background-size: cover; background-position: center; flex: none; }
+.rank-poster.noimg { background: hsl(var(--hue) 40% 25%); }
+.rank-info { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1; }
+.rank-info b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rank-right { display: flex; flex-direction: column; align-items: flex-end; flex: none; }
+.rank-right small { color: var(--muted-2); font-size: .72rem; }
+.rank-score { font-weight: 800; font-size: 1.15rem; color: var(--c, #fff); }
+.rank-score.plain { color: #fff; }
+.feed .feed-title { color: #fff; font-weight: 600; text-decoration: underline; }

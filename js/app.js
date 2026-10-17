@@ -362,6 +362,107 @@
       </div>`;
   }
 
+  // ---------- Duyệt phim: lọc theo thể loại, loại, năm; sắp xếp ----------
+  const browse = { genre: "Tất cả", type: "all", decade: "all", sort: "new" };
+  // Gộp thể loại trùng nhau: "Chính kịch" / "Chính Kịch" / "Phim Chính Kịch" (TMDB)
+  const genreKey = (g) => g.toLocaleLowerCase("vi").replace(/^phim\s+(?=\S+\s)/, "");
+  function renderBrowse() {
+    const all = catalog();
+    const labels = new Map();
+    for (const g of all.flatMap((m) => m.genres.filter((x) => !NEUTRAL.includes(x)))) {
+      const k = genreKey(g), cur = labels.get(k);
+      if (!cur || (/^Phim /.test(cur) && !/^Phim /.test(g)) || (cur !== cur.toLowerCase() && g.slice(1) === g.slice(1).toLowerCase())) labels.set(k, g);
+    }
+    const genres = ["Tất cả", ...[...labels.values()].sort((a, b) => a.localeCompare(b, "vi"))];
+    const decades = [...new Set(all.map((m) => m.year && Math.floor(m.year / 10) * 10).filter(Boolean))].sort((a, b) => b - a);
+    if (!genres.includes(browse.genre)) browse.genre = "Tất cả";
+    const list = all
+      .filter((m) => browse.genre === "Tất cả" || m.genres.some((g) => genreKey(g) === genreKey(browse.genre)))
+      .filter((m) => browse.type === "all" || (browse.type === "series" ? m.show : !m.show))
+      .filter((m) => browse.decade === "all" || Math.floor((m.year || 0) / 10) * 10 === Number(browse.decade))
+      .sort((a, b) => browse.sort === "score" ? (scoreOf(b)?.value || 0) - (scoreOf(a)?.value || 0)
+        : browse.sort === "year" ? (b.year || 0) - (a.year || 0)
+        : browse.sort === "az" ? a.title.localeCompare(b.title, "vi")
+        : browse.sort === "match" ? (matchOf(b) ?? 0) - (matchOf(a) ?? 0)
+        : (b.created || 0) - (a.created || 0) || (b.year || 0) - (a.year || 0));
+    const sel = (key, opts) => `<select data-browse="${key}" aria-label="${key}">${opts.map(([v, l]) =>
+      `<option value="${v}"${String(browse[key]) === String(v) ? " selected" : ""}>${l}</option>`).join("")}</select>`;
+    app.innerHTML = `
+      <div class="page">
+        <div class="page-head"><h1>Duyệt phim</h1></div>
+        <div class="filters">
+          ${sel("type", [["all", "Tất cả loại"], ["movie", "Phim lẻ"], ["series", "Phim bộ"]])}
+          ${sel("decade", [["all", "Mọi năm"], ...decades.map((d) => [d, `Thập niên ${d}`])])}
+          ${sel("sort", [["new", "Mới thêm"], ["score", "Điểm cao"], ["match", "Phù hợp với bạn"], ["year", "Năm mới nhất"], ["az", "Tên A → Z"]])}
+          <span class="muted small">${list.length} phim</span>
+        </div>
+        <div class="chips">${genres.map((g) =>
+          `<button class="chip ${g === browse.genre ? "active" : ""}" data-bgenre="${esc(g)}">${esc(g)}</button>`).join("")}</div>
+        ${list.length ? `<div class="grid">${list.map(card).join("")}</div>` : `<p class="empty">Không có phim nào khớp bộ lọc.</p>`}
+      </div>`;
+  }
+
+  // ---------- Bảng xếp hạng ----------
+  let rankTab = "score";
+  const rankData = { summary: null, recent: null, at: 0 };
+  async function loadRankData() {
+    if (!Cloud.online() || (!Cloud.authed() && !Cloud.guest())) return;
+    if (Date.now() - rankData.at < 60_000) return;
+    const base = Cloud.authed() ? "/api/comments" : "/api/public/comments";
+    try {
+      const [a, b] = await Promise.all([fetch(base + "/summary", { credentials: "same-origin" }), fetch(base + "/recent", { credentials: "same-origin" })]);
+      if (a.ok) rankData.summary = await a.json();
+      if (b.ok) rankData.recent = await b.json();
+    } catch {}
+    rankData.at = Date.now();
+  }
+  function rankItem(m, i, right) {
+    return `<a class="rank-item" href="#/title/${encodeURIComponent(m.id)}">
+      <span class="rank-no${i < 3 ? " top" : ""}">${i + 1}</span>
+      <span ${bgAttr({ ...m, poster: m.vposter || m.poster }, "rank-poster")}></span>
+      <span class="rank-info"><b>${esc(m.title)}</b>
+        <small class="muted">${[m.year, m.show ? `${m.episodes.length} tập` : m.duration, ...m.genres.filter((g) => !NEUTRAL.includes(g)).slice(0, 2)].filter(Boolean).map(esc).join(" · ")}</small></span>
+      <span class="rank-right">${right}</span></a>`;
+  }
+  function renderRanking() {
+    const online = Cloud.online() && (Cloud.authed() || Cloud.guest());
+    if (online && !rankData.at) { app.innerHTML = `<div class="page"><p class="empty">Đang tải…</p></div>`; loadRankData().then(() => currentPage === "ranking" && renderRanking()); return; }
+    const sum = rankData.summary || {};
+    const all = catalog();
+    const tabs = [["score", "Điểm IMDb / TMDB"], ...(online ? [["community", "Người xem chấm cao"], ["talked", "Bàn luận nhiều"], ["recent", "Bình luận mới"]] : [])];
+    if (!tabs.some(([k]) => k === rankTab)) rankTab = "score";
+    let body = "";
+    if (rankTab === "score") {
+      const list = all.filter((m) => scoreOf(m)).sort((a, b) => scoreOf(b).value - scoreOf(a).value).slice(0, 50);
+      body = list.map((m, i) => { const s = scoreOf(m);
+        return rankItem(m, i, `<span class="rank-score" style="--c:${scoreColor(s.value)}">${s.value.toFixed(1)}</span><small>${s.source === "Điểm" ? "★" : s.source}</small>`); }).join("");
+    } else if (rankTab === "community") {
+      const list = all.filter((m) => sum[m.id]?.reviews).sort((a, b) => sum[b.id].avg - sum[a.id].avg || sum[b.id].reviews - sum[a.id].reviews).slice(0, 50);
+      body = list.map((m, i) => rankItem(m, i, `<span class="rank-score" style="--c:${scoreColor(sum[m.id].avg)}">${sum[m.id].avg.toFixed(1)}</span><small>${sum[m.id].reviews} đánh giá</small>`)).join("")
+        || `<p class="empty">Chưa có ai chấm điểm. Vào trang phim → mục Đánh giá để chấm.</p>`;
+    } else if (rankTab === "talked") {
+      const list = all.filter((m) => sum[m.id]?.n).sort((a, b) => sum[b.id].n - sum[a.id].n || sum[b.id].last - sum[a.id].last).slice(0, 50);
+      body = list.map((m, i) => rankItem(m, i, `<span class="rank-score plain">${sum[m.id].n}</span><small>bình luận</small>`)).join("")
+        || `<p class="empty">Chưa có bình luận nào.</p>`;
+    } else {
+      const items = (rankData.recent || []).map((c) => [c, byId(c.title)]).filter(([, m]) => m);
+      body = items.length ? `<ul class="c-list feed">${items.map(([c, m]) => `
+        <li class="c-item"><span class="mini-avatar" style="background:hsl(${hueOf(c.author)} 45% 40%)">${esc(c.author[0]?.toUpperCase() || "?")}</span>
+          <div class="c-body"><div class="c-head"><b>${esc(c.author)}</b><span class="muted small">· ${ago(c.created)} · về</span>
+            <a class="feed-title" href="#/title/${encodeURIComponent(m.id)}">${esc(m.title)}</a></div>
+            ${c.kind === "review" ? `<div class="c-stars">${starsHtml(c.stars)}</div>` : ""}
+            ${c.spoiler ? `<p class="muted small">⚠ Bình luận có tiết lộ nội dung — mở trang phim để đọc.</p>` : c.text ? `<p class="c-text">${esc(c.text)}</p>` : ""}
+          </div></li>`).join("")}</ul>` : `<p class="empty">Chưa có bình luận nào.</p>`;
+    }
+    app.innerHTML = `
+      <div class="page">
+        <div class="page-head"><h1>Bảng xếp hạng</h1></div>
+        <div class="tabs rank-tabs" role="tablist">${tabs.map(([k, l]) =>
+          `<button role="tab" class="tab${k === rankTab ? " active" : ""}" aria-selected="${k === rankTab}" data-rank-tab="${k}">${l}</button>`).join("")}</div>
+        <div class="rank-list">${body || `<p class="empty">Chưa có phim nào có điểm.</p>`}</div>
+      </div>`;
+  }
+
   function renderList() {
     const favs = getFavs().map(byId).filter(Boolean);
     app.innerHTML = `
@@ -684,9 +785,10 @@
     return data;
   }
   const starsHtml = (n) => `<span class="stars-mini" aria-label="${n}/10 sao">${"★".repeat(Math.round(n / 2))}${"☆".repeat(5 - Math.round(n / 2))}</span> <b>${n}/10</b>`;
-  function commentItem(c) {
+  function commentItem(c, replies = []) {
     const body = c.text ? `<p class="c-text">${esc(c.text).replace(/\n/g, "<br />")}</p>` : "";
-    return `<li class="c-item${c.kind === "review" ? " review" : ""}">
+    const authed = Cloud.authed();
+    return `<li class="c-item${c.kind === "review" ? " review" : ""}${c.parent ? " reply" : ""}" data-cid="${esc(c.id)}">
       <span class="mini-avatar" style="background:hsl(${hueOf(c.author)} 45% 40%)">${esc(c.author[0]?.toUpperCase() || "?")}</span>
       <div class="c-body">
         <div class="c-head"><b>${esc(c.author)}</b>${c.mine ? ` <span class="c-you">Bạn</span>` : ""}
@@ -694,6 +796,13 @@
           ${c.mine || Cloud.canEdit() ? `<button class="c-del" data-del-comment="${esc(c.id)}" aria-label="Xoá" title="Xoá">${icon("close")}</button>` : ""}</div>
         ${c.kind === "review" ? `<div class="c-stars">${starsHtml(c.stars)}</div>` : ""}
         ${c.spoiler ? `<button class="c-spoiler" data-reveal>⚠ Có tiết lộ nội dung — bấm để xem</button><div class="c-hidden" hidden>${body}</div>` : body}
+        <div class="c-tools">
+          <button class="c-like${c.liked ? " on" : ""}" ${authed ? `data-like-comment="${esc(c.id)}"` : "disabled"} aria-pressed="${c.liked}"
+            title="${authed ? "Thích bình luận" : "Đăng nhập để thích"}">${icon("heart")}<span>${c.likes || ""}</span></button>
+          ${authed && !c.parent ? `<button class="c-reply-btn" data-reply="${esc(c.id)}">Trả lời</button>` : ""}
+        </div>
+        ${replies.length ? `<ul class="c-replies">${replies.map((r) => commentItem(r)).join("")}</ul>` : ""}
+        <div class="c-reply-slot"></div>
       </div></li>`;
   }
   function commentsShell(m) {
@@ -712,7 +821,7 @@
     const box = document.getElementById("comments");
     if (!box || box.dataset.title !== m.id) return;
     const reviews = list.filter((c) => c.kind === "review");
-    document.getElementById("c-count").textContent = `(${list.length})`;
+    document.getElementById("c-count").textContent = `(${list.filter((c) => !c.parent).length})`;
     const cs = document.getElementById("community-score");
     if (cs) {
       cs.hidden = !reviews.length;
@@ -724,9 +833,12 @@
             <i class="score-bar"><i style="width:${avg * 10}%;background:${scoreColor(avg)}"></i></i></div>`;
       }
     }
-    const shown = list.filter((c) => c.kind === commentKind)
+    const replies = {};
+    for (const c of list) if (c.parent) (replies[c.parent] ||= []).unshift(c); // cũ trước
+    const shown = list.filter((c) => c.kind === commentKind && !c.parent)
       .sort((a, b) => commentSort === "old" ? a.created - b.created
-        : commentSort === "top" ? (b.stars || 0) - (a.stars || 0) || b.created - a.created : b.created - a.created);
+        : commentSort === "top" ? (b.stars || 0) - (a.stars || 0) || b.created - a.created
+        : commentSort === "liked" ? (b.likes || 0) - (a.likes || 0) || b.created - a.created : b.created - a.created);
     const mineReview = reviews.find((c) => c.mine);
     const profileName = P.active()?.name || Cloud.user()?.username || "";
     const form = !Cloud.authed()
@@ -752,9 +864,10 @@
         <select data-csort>
           <option value="new"${commentSort === "new" ? " selected" : ""}>Mới nhất</option>
           <option value="old"${commentSort === "old" ? " selected" : ""}>Cũ nhất</option>
+          <option value="liked"${commentSort === "liked" ? " selected" : ""}>Nhiều lượt thích</option>
           ${commentKind === "review" ? `<option value="top"${commentSort === "top" ? " selected" : ""}>Điểm cao nhất</option>` : ""}
         </select></label></div>` : ""}
-      ${shown.length ? `<ul class="c-list">${shown.map(commentItem).join("")}</ul>`
+      ${shown.length ? `<ul class="c-list">${shown.map((c) => commentItem(c, replies[c.id] || [])).join("")}</ul>`
         : `<p class="muted c-empty">${commentKind === "review" ? "Chưa có đánh giá nào. Hãy là người đầu tiên chấm điểm!" : "Chưa có bình luận nào."}</p>`}`;
   }
   async function loadComments(m, force) {
@@ -1374,6 +1487,8 @@
           ${P.online() ? `<button class="acc-item" data-switch-profile="">${icon("user")}<span>Đổi hồ sơ</span>${icon("right")}</button>` : ""}
           ${P.online() ? link("#/profiles", "edit", "Quản lý hồ sơ") : ""}
           ${link("#/list", "plus", "Danh sách của tôi")}
+          ${link("#/browse", "search", "Duyệt phim")}
+          ${link("#/ranking", "star", "Bảng xếp hạng")}
           ${link("#/history", "clock", "Lịch sử xem")}
           <button class="acc-item" data-random>${icon("dice")}<span>Xem ngẫu nhiên</span>${icon("right")}</button>
           ${authed && !P.isKids() && Cloud.canEdit() ? link("#/mine", "upload", "Phim của tôi") : ""}
@@ -1460,6 +1575,8 @@
     }
     else if (page === "watch") renderWatch(arg);
     else if (page === "classics") renderClassics();
+    else if (page === "browse") renderBrowse();
+    else if (page === "ranking") { if (Date.now() - rankData.at > 60_000) rankData.at = 0; renderRanking(); }
     else if (page === "list") renderList();
     else if (page === "search") {
       if (!searchInput.value) { searchInput.value = arg; searchBox.classList.add("open"); }
@@ -1503,6 +1620,32 @@
       document.querySelectorAll("[data-star]").forEach((b) => { const n = Number(b.dataset.star);
         b.classList.toggle("on", n <= commentStars); b.setAttribute("aria-checked", n === commentStars); });
       document.getElementById("star-label").textContent = `${commentStars}/10 · ${scoreWord(commentStars)}`; return; }
+    const lc = t.closest("[data-like-comment]");
+    if (lc) {
+      fetch(`/api/comments/${lc.dataset.likeComment}/like`, { method: "POST", credentials: "same-origin" })
+        .then((r) => r.json()).then((r) => {
+          lc.classList.toggle("on", r.liked); lc.setAttribute("aria-pressed", r.liked);
+          lc.querySelector("span").textContent = r.likes || "";
+          const id = document.getElementById("comments")?.dataset.title;
+          const c = commentsCache[id]?.list.find((x) => x.id === lc.dataset.likeComment);
+          if (c) { c.liked = r.liked; c.likes = r.likes; }
+        }).catch(() => toast("Không thích được, thử lại sau", { error: true }));
+      return;
+    }
+    const rb = t.closest("[data-reply]");
+    if (rb) {
+      const slot = rb.closest(".c-body").querySelector(":scope > .c-reply-slot");
+      if (slot.firstChild) { slot.innerHTML = ""; return; }
+      document.querySelectorAll(".c-reply-slot").forEach((x) => { x.innerHTML = ""; });
+      slot.innerHTML = `<form class="c-form c-reply-form" data-parent="${esc(rb.dataset.reply)}">
+          <textarea name="text" rows="2" maxlength="2000" placeholder="Trả lời ${esc(rb.closest(".c-body").querySelector("b").textContent)}…"></textarea>
+          <div class="c-actions"><label class="c-check"><input type="checkbox" name="spoiler" /> Có tiết lộ nội dung</label>
+            <span><button type="button" class="btn btn-gray btn-sm" data-reply="${esc(rb.dataset.reply)}">Huỷ</button>
+            <button class="btn btn-red btn-sm">Gửi</button></span></div>
+          <p class="form-error"></p></form>`;
+      slot.querySelector("textarea").focus();
+      return;
+    }
     const rv = t.closest("[data-reveal]");
     if (rv) { rv.nextElementSibling.hidden = false; rv.remove(); return; }
     const dc = t.closest("[data-del-comment]");
@@ -1691,6 +1834,10 @@
       track.scrollBy({ left: Number(slide.dataset.slide) * (track.clientWidth - 40), behavior: "smooth" });
       return;
     }
+    const bg = t.closest("[data-bgenre]");
+    if (bg) { browse.genre = bg.dataset.bgenre; renderBrowse(); return; }
+    const rt = t.closest("[data-rank-tab]");
+    if (rt) { rankTab = rt.dataset.rankTab; renderRanking(); return; }
     const chip = t.closest("[data-genre]");
     if (chip) { classicGenre = chip.dataset.genre; renderClassics(); return; }
 
@@ -1787,10 +1934,27 @@
   window.addEventListener("resize", updateSliders);
 
   document.addEventListener("change", (e) => {
+    if (e.target.matches("[data-browse]")) { browse[e.target.dataset.browse] = e.target.value; renderBrowse(); return; }
     if (!e.target.matches("[data-csort]")) return;
     commentSort = e.target.value;
     const m = byId(document.getElementById("comments")?.dataset.title);
     if (m) loadComments(m);
+  });
+  document.addEventListener("submit", async (e) => {
+    if (!e.target.classList.contains("c-reply-form")) return;
+    e.preventDefault();
+    const f = e.target, m = byId(document.getElementById("comments")?.dataset.title);
+    const text = f.elements.text.value.trim();
+    if (!m) return;
+    if (!text) { f.querySelector(".form-error").textContent = "Hãy viết câu trả lời"; return; }
+    try {
+      const res = await fetch("/api/comments", { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ title: m.id, parent: f.dataset.parent, text, spoiler: f.elements.spoiler.checked, author: P.active()?.name || "" }) });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Lỗi " + res.status);
+      toast("Đã trả lời");
+      await loadComments(m, true);
+    } catch (err) { f.querySelector(".form-error").textContent = err.message; }
   });
   document.addEventListener("submit", async (e) => {
     if (e.target.id !== "comment-form") return;

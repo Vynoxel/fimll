@@ -82,6 +82,8 @@ async function db(env) {
         id TEXT PRIMARY KEY, title TEXT NOT NULL, user_id TEXT NOT NULL, author TEXT NOT NULL,
         kind TEXT NOT NULL, stars INTEGER, text TEXT NOT NULL, spoiler INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL)`),
       env.DB.prepare("CREATE INDEX IF NOT EXISTS comments_title ON comments (title, created)"),
+      env.DB.prepare(`CREATE TABLE IF NOT EXISTS comment_likes (
+        comment TEXT NOT NULL, user_id TEXT NOT NULL, PRIMARY KEY (comment, user_id))`),
       env.DB.prepare(`CREATE TABLE IF NOT EXISTS profiles (
         id TEXT PRIMARY KEY, name TEXT NOT NULL, color TEXT NOT NULL, kids INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL)`),
       env.DB.prepare(`CREATE TABLE IF NOT EXISTS profile_state (
@@ -101,6 +103,8 @@ async function db(env) {
     if (!scols.includes("poster_v")) await env.DB.prepare("ALTER TABLE series ADD COLUMN poster_v BLOB").run();
     if (!cols.includes("meta")) await env.DB.prepare("ALTER TABLE videos ADD COLUMN meta TEXT").run();
     if (!cols.includes("poster_v")) await env.DB.prepare("ALTER TABLE videos ADD COLUMN poster_v BLOB").run();
+    const ccols = (await env.DB.prepare("PRAGMA table_info(comments)").all()).results.map((c) => c.name);
+    if (!ccols.includes("parent")) await env.DB.prepare("ALTER TABLE comments ADD COLUMN parent TEXT").run();
 
     // Bucket R2 gắn thẳng vào Worker: tự thêm làm nguồn lưu (một lần) và nhập phim của bản cũ.
     if (env.MEDIA) {
@@ -321,10 +325,26 @@ const omdbKey = async (env, d) => env.OMDB_KEY || (await getSetting(d, "omdb_key
 // Bình luận & đánh giá của một phim, mới nhất trước.
 async function listComments(d, url, user) {
   const title = String(url.searchParams.get("title") || "").slice(0, 120);
-  const rows = (await d.prepare(`SELECT id, user_id, author, kind, stars, text, spoiler, created FROM comments
-      WHERE title = ? ORDER BY created DESC LIMIT 300`).bind(title).all()).results;
-  return rows.map((r) => ({ id: r.id, author: r.author, kind: r.kind, stars: r.stars, text: r.text,
-    spoiler: !!r.spoiler, created: r.created, mine: !!user && r.user_id === user.id }));
+  const rows = (await d.prepare(`SELECT c.id, c.user_id, c.author, c.kind, c.stars, c.text, c.spoiler, c.created, c.parent,
+      (SELECT COUNT(*) FROM comment_likes l WHERE l.comment = c.id) AS likes,
+      EXISTS (SELECT 1 FROM comment_likes l WHERE l.comment = c.id AND l.user_id = ?) AS liked
+      FROM comments c WHERE c.title = ? ORDER BY c.created DESC LIMIT 500`).bind(user?.id || "", title).all()).results;
+  return rows.map((r) => ({ id: r.id, author: r.author, kind: r.kind, stars: r.stars, text: r.text, parent: r.parent || null,
+    spoiler: !!r.spoiler, created: r.created, likes: r.likes, liked: !!r.liked, mine: !!user && r.user_id === user.id }));
+}
+// Tổng hợp cho bảng xếp hạng: số bình luận, số đánh giá và điểm trung bình của từng phim.
+async function commentSummary(d) {
+  const rows = (await d.prepare(`SELECT title, COUNT(*) AS n, SUM(kind = 'review') AS reviews,
+      AVG(CASE WHEN kind = 'review' THEN stars END) AS avg, MAX(created) AS last FROM comments GROUP BY title`).all()).results;
+  return Object.fromEntries(rows.map((r) => [r.title, { n: r.n, reviews: r.reviews || 0,
+    avg: r.avg ? Math.round(r.avg * 10) / 10 : null, last: r.last }]));
+}
+// Bình luận mới nhất trên toàn trang (không kèm nội dung tiết lộ).
+async function recentComments(d) {
+  const rows = (await d.prepare(`SELECT id, title, author, kind, stars, text, spoiler, created FROM comments
+      WHERE parent IS NULL ORDER BY created DESC LIMIT 30`).all()).results;
+  return rows.map((r) => ({ id: r.id, title: r.title, author: r.author, kind: r.kind, stars: r.stars,
+    text: r.spoiler ? "" : r.text.slice(0, 280), spoiler: !!r.spoiler, created: r.created }));
 }
 
 // ---------- Tài khoản ----------
@@ -446,6 +466,11 @@ async function handleApi(request, env, url) {
     if (!(await publicCatalogOn(env))) throw new HttpError(403, "Đăng nhập để xem bình luận");
     return json(await listComments(await db(env), url, null));
   }
+  if ((path === "/api/public/comments/summary" || path === "/api/public/comments/recent") && method === "GET") {
+    if (!(await publicCatalogOn(env))) throw new HttpError(403, "Đăng nhập để xem bình luận");
+    const d = await db(env);
+    return json(path.endsWith("summary") ? await commentSummary(d) : await recentComments(d));
+  }
   if (!env.FIMLL_PASSWORD) throw new HttpError(503, "Chưa đặt mật khẩu FIMLL_PASSWORD cho Worker.");
 
   if (path === "/api/login" && method === "POST") {
@@ -467,6 +492,8 @@ async function handleApi(request, env, url) {
   if (user.role !== "admin" && !viewerOk) throw new HttpError(403, "Tài khoản của bạn chỉ có quyền xem, không sửa được.");
 
   // ----- Bình luận & đánh giá -----
+  if (path === "/api/comments/summary" && method === "GET") return json(await commentSummary(d));
+  if (path === "/api/comments/recent" && method === "GET") return json(await recentComments(d));
   if (path === "/api/comments" && method === "GET") {
     return json(await listComments(d, url, user));
   }
@@ -474,29 +501,52 @@ async function handleApi(request, env, url) {
     const body = await readJson(request);
     const title = String(body.title || "").slice(0, 120);
     const text = String(body.text || "").trim().slice(0, 2000);
-    const kind = body.kind === "review" ? "review" : "comment";
+    let parent = null;
+    if (body.parent) { // trả lời: luôn là bình luận, gắn vào bình luận gốc cùng phim
+      const pc = await d.prepare("SELECT id, title, parent FROM comments WHERE id = ?").bind(String(body.parent)).first();
+      if (!pc || pc.title !== String(body.title || "")) throw new HttpError(404, "Bình luận gốc đã bị xoá");
+      parent = pc.parent || pc.id;
+    }
+    const kind = body.kind === "review" && !parent ? "review" : "comment";
     const stars = kind === "review" ? Math.round(Number(body.stars)) : null;
     if (!title) throw new HttpError(400, "Thiếu phim");
     if (kind === "review" && !(stars >= 1 && stars <= 10)) throw new HttpError(400, "Hãy chọn số sao (1–10)");
-    if (kind === "comment" && !text) throw new HttpError(400, "Hãy viết bình luận");
+    if (kind === "comment" && !text) throw new HttpError(400, parent ? "Hãy viết câu trả lời" : "Hãy viết bình luận");
     const recent = (await d.prepare("SELECT COUNT(*) AS n FROM comments WHERE user_id = ? AND created > ?")
       .bind(user.id, Date.now() - 3_600_000).first()).n;
     if (recent >= 60) throw new HttpError(429, "Bạn bình luận nhanh quá, thử lại sau ít phút");
     const author = (String(body.author || "").trim().slice(0, 30) || user.username) + (body.author ? ` (${user.username})` : "");
-    if (kind === "review") { // mỗi người một đánh giá cho mỗi phim: viết lại thì thay bản cũ
-      await d.prepare("DELETE FROM comments WHERE title = ? AND user_id = ? AND kind = 'review'").bind(title, user.id).run();
+    if (kind === "review") { // mỗi người một đánh giá cho mỗi phim: viết lại thì sửa bản cũ (giữ câu trả lời, lượt thích)
+      const old = await d.prepare("SELECT id FROM comments WHERE title = ? AND user_id = ? AND kind = 'review'").bind(title, user.id).first();
+      if (old) {
+        await d.prepare("UPDATE comments SET author = ?, stars = ?, text = ?, spoiler = ?, created = ? WHERE id = ?")
+          .bind(author, stars, text, body.spoiler ? 1 : 0, Date.now(), old.id).run();
+        return json({ id: old.id });
+      }
     }
     const id = newId();
-    await d.prepare("INSERT INTO comments (id, title, user_id, author, kind, stars, text, spoiler, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
-      .bind(id, title, user.id, author, kind, stars, text, body.spoiler ? 1 : 0, Date.now()).run();
+    await d.prepare("INSERT INTO comments (id, title, user_id, author, kind, stars, text, spoiler, created, parent) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .bind(id, title, user.id, author, kind, stars, text, body.spoiler ? 1 : 0, Date.now(), parent).run();
     return json({ id });
+  }
+  const cl = path.match(/^\/api\/comments\/([a-z0-9]{12})\/like$/);
+  if (cl && method === "POST") {
+    if (!(await d.prepare("SELECT 1 FROM comments WHERE id = ?").bind(cl[1]).first())) throw new HttpError(404, "Không tìm thấy bình luận");
+    const had = await d.prepare("SELECT 1 FROM comment_likes WHERE comment = ? AND user_id = ?").bind(cl[1], user.id).first();
+    await d.prepare(had ? "DELETE FROM comment_likes WHERE comment = ? AND user_id = ?" : "INSERT INTO comment_likes (comment, user_id) VALUES (?, ?)")
+      .bind(cl[1], user.id).run();
+    const n = (await d.prepare("SELECT COUNT(*) AS n FROM comment_likes WHERE comment = ?").bind(cl[1]).first()).n;
+    return json({ liked: !had, likes: n });
   }
   const cm = path.match(/^\/api\/comments\/([a-z0-9]{12})$/);
   if (cm && method === "DELETE") {
     const c = await d.prepare("SELECT user_id FROM comments WHERE id = ?").bind(cm[1]).first();
     if (!c) throw new HttpError(404, "Không tìm thấy bình luận");
     if (c.user_id !== user.id && user.role !== "admin") throw new HttpError(403, "Bạn chỉ xoá được bình luận của mình");
-    await d.prepare("DELETE FROM comments WHERE id = ?").bind(cm[1]).run();
+    await d.batch([ // xoá kèm các câu trả lời và lượt thích
+      d.prepare("DELETE FROM comment_likes WHERE comment = ? OR comment IN (SELECT id FROM comments WHERE parent = ?)").bind(cm[1], cm[1]),
+      d.prepare("DELETE FROM comments WHERE id = ? OR parent = ?").bind(cm[1], cm[1]),
+    ]);
     return json({ ok: true });
   }
 

@@ -36,6 +36,12 @@ hoặc Cloudflare Workers (thêm mục Phim của tôi để tải phim lên).
   Tên hiện theo hồ sơ đang dùng. Người viết xoá được bình luận của mình, quản trị xoá được mọi bình luận.
   Tài khoản chỉ xem cũng bình luận được; khách chỉ đọc (khi danh sách phim công khai).
 - Hàng **"Điểm cao — đáng xem"** trên trang chủ.
+- **Trả lời & thích bình luận**: bấm "Trả lời" dưới một bình luận / đánh giá, bấm ♥ để thích; sắp xếp theo "Nhiều lượt thích".
+  Xoá bình luận gốc thì xoá luôn các câu trả lời.
+- **Duyệt phim** (`#/browse`): lọc theo thể loại (tự gộp thể loại trùng tên), phim lẻ / phim bộ, thập niên;
+  sắp xếp theo mới thêm, điểm cao, phù hợp với bạn, năm, tên A → Z.
+- **Bảng xếp hạng** (`#/ranking`): điểm IMDb / TMDB, người xem chấm cao, bàn luận nhiều, và dòng bình luận mới nhất trên toàn trang
+  (bình luận có tiết lộ nội dung không hiện ở đây).
 - **Đổi ảnh tập phim**: trong tab Tập phim → "Đổi ảnh tập" (hoặc tắt Rút gọn), mỗi tập có nút chọn ảnh từ máy
   và nút "Lấy ảnh từ phim" (tự chụp một khung hình); nút "Tạo ảnh cho N tập chưa có ảnh" làm hàng loạt.
 - **🔔 Thông báo tập mới** cho các bộ phim trong Danh sách hoặc đang xem; mở bộ phim là đánh dấu đã biết.
