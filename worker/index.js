@@ -77,7 +77,7 @@ async function alter(env, sql) {
 let schemaReady = false, schemaRun = null;
 // Phiên bản cấu trúc cơ sở dữ liệu — TĂNG mỗi khi thêm bảng / cột bên dưới.
 // Máy chủ mới khởi động chỉ cần 1 câu lệnh đọc phiên bản (thay vì ~30 câu kiểm tra) nếu đã đúng phiên bản.
-const SCHEMA_V = "2026-10-17c";
+const SCHEMA_V = "2026-10-17d";
 async function db(env) {
   if (!env.DB) throw new HttpError(503, "Chưa gắn cơ sở dữ liệu D1 (binding DB). Xem README.");
   if (!schemaReady) {
@@ -153,6 +153,7 @@ async function migrate(env) {
     }
     if (!ucols.includes("trial_at")) await alter(env, "ALTER TABLE users ADD COLUMN trial_at INTEGER"); // đã nhận phiếu trải nghiệm
     const gcols = (await env.DB.prepare("PRAGMA table_info(gift_codes)").all()).results.map((c) => c.name);
+    if (!gcols.includes("kind")) await alter(env, "ALTER TABLE gift_codes ADD COLUMN kind TEXT NOT NULL DEFAULT 'gift'"); // gift | trial (phiếu trải nghiệm)
     if (!gcols.includes("days")) await alter(env, "ALTER TABLE gift_codes ADD COLUMN days INTEGER NOT NULL DEFAULT 0"); // thưởng ngày ChillX
     if (!ucols.includes("chillx_until")) await alter(env, "ALTER TABLE users ADD COLUMN chillx_until INTEGER"); // ChillX còn hạn đến
     if (!cols.includes("vip")) await alter(env, "ALTER TABLE videos ADD COLUMN vip INTEGER"); // 1 = độc quyền ChillX

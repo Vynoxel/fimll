@@ -2340,7 +2340,6 @@
         <h1 class="cx-title">Tài khoản Chill<b>X</b></h1>
         <p class="cx-sub">Sở hữu tài khoản ChillX để nhận nhiều quyền lợi và tăng trải nghiệm xem phim.</p>
         ${cxUserCard(i)}
-        ${i.trial?.eligible ? `<a class="cx-gift-link trial" href="#/giftcode">${icon("gift")} Nhận phiếu dùng thử ChillX ${i.trial.days} ngày miễn phí ${icon("right")}</a>` : ""}
         ${canBuy && i.plans.length ? `
         <h2 class="cx-big">${on ? "Gia hạn tài khoản ChillX" : "Nâng cấp tài khoản ChillX ngay bây giờ"}</h2>
         <div class="cx-plans">${i.plans.map((p) => `
@@ -2381,6 +2380,7 @@
       <ul class="cx-gift-how">
         <li>${icon("spark")}<span><b>Giftcode ChillX</b> — cộng thêm tháng sử dụng ChillX, nối tiếp hạn đang có.</span></li>
         <li>${icon("wallet")}<span><b>Giftcode Coin</b> — cộng Coin vào ví để mua / gia hạn gói.</span></li>
+        <li>${icon("gift")}<span><b>Phiếu trải nghiệm</b> — dùng thử ChillX miễn phí vài ngày (mỗi tài khoản một phiếu, dùng khi chưa có ChillX).</span></li>
         <li>${icon("lock")}<span>Mỗi giftcode dùng được một lần. Nhập sai 10 lần sẽ tạm khoá 15 phút.</span></li>
       </ul>
     </section>`;
@@ -2391,27 +2391,9 @@
     paintRedeem();
     cxFetch("info").then(() => { if (currentPage === "giftcode" && !typing()) { cxInfo = withMe(cxCached("info")); paintRedeem(); } }).catch(() => {});
   }
-  // Phiếu trải nghiệm ChillX: dùng thử miễn phí các tính năng mới (mỗi tài khoản một lần)
+  // Tính năng ChillX để dùng thử bằng phiếu trải nghiệm
   const TRIAL_PERKS = [["lock", "Phim độc quyền & xem sớm tập mới"], ["film", "Chất lượng 4K"], ["star", "Lưu khoảnh khắc & thống kê xem phim"],
     ["speed", "Tốc độ phát tới 3x"], ["chat", "Huy hiệu vàng trong bình luận"], ["image", "Màu giao diện riêng"]];
-  function trialHtml(i) {
-    const t = i?.trial;
-    if (!t) return "";
-    const state = t.eligible ? "" : t.used ? "Bạn đã dùng phiếu này" : "Dành cho tài khoản chưa từng dùng ChillX";
-    return `
-      <section class="voucher${t.eligible ? "" : " used"}">
-        <div class="voucher-left">
-          <span class="voucher-tag">PHIẾU TRẢI NGHIỆM</span>
-          <b class="voucher-title">Dùng thử ChillX <em>${t.days} ngày</em></b>
-          <ul>${TRIAL_PERKS.map(([ic, txt]) => `<li>${icon(ic)}${txt}</li>`).join("")}</ul>
-        </div>
-        <div class="voucher-right">
-          <strong>${t.days}</strong><small>ngày<br />miễn phí</small>
-          ${t.eligible ? `<button class="voucher-btn" data-trial>Nhận phiếu</button>` : `<span class="voucher-done">${state}</span>`}
-        </div>
-      </section>`;
-  }
-
   let giftHistory = null;
   function paintRedeem() {
     app.innerHTML = `
@@ -2419,7 +2401,6 @@
         <h1 class="cx-title">Gift<b>code</b></h1>
         <p class="cx-sub">Nhận giftcode từ Quản Trị Viên (quà tặng, sự kiện, mua ngoài…) rồi nhập vào đây để đổi quà.</p>
         ${cxInfo ? cxUserCard(cxInfo) : ""}
-        ${trialHtml(cxInfo)}
         ${redeemBox()}
         <div id="gift-history">${giftHistoryHtml()}</div>
       </div>`;
@@ -2433,10 +2414,29 @@
     <h2 class="section">Giftcode đã đổi</h2>
     <div class="acc-list cx-orders">${giftHistory.map((g) => `
       <div class="acc-item">${icon("gift")}<span><b class="cx-code">${esc(g.code)}</b><small>${new Date(g.at).toLocaleString("vi-VN")}</small></span>
-          <em class="cx-amt in">${[g.months ? `+${g.months} tháng ChillX` : "", g.days ? `+${g.days} ngày ChillX` : "", g.coins ? `+${kfmt(g.coins)} Coin` : ""].filter(Boolean).join(" · ")}</em></div>`).join("")}
+          <em class="cx-amt in">${g.kind === "trial" ? `Phiếu trải nghiệm ${g.days} ngày` : [g.months ? `+${g.months} tháng ChillX` : "", g.days ? `+${g.days} ngày ChillX` : "", g.coins ? `+${kfmt(g.coins)} Coin` : ""].filter(Boolean).join(" · ")}</em></div>`).join("")}
     </div>` : "");
   // Đổi quà thành công: hộp chúc mừng kèm phần thưởng
   function giftWon(r) {
+    if (r.kind === "trial") {
+      openModal(`
+        <div class="form-pad gift-won">
+          <div class="gw-burst">${Array.from({ length: 14 }, (_, i) => `<i style="--a:${i * 26}deg;--d:${(i % 4) * 60}ms"></i>`).join("")}<span class="cx-gift-ic">${icon("gift")}</span></div>
+          <h2>Đã kích hoạt phiếu trải nghiệm!</h2>
+          <section class="voucher">
+            <div class="voucher-left">
+              <span class="voucher-tag">PHIẾU TRẢI NGHIỆM · <span class="nowrap">${esc(r.code)}</span></span>
+              <b class="voucher-title">ChillX <em>${r.days} ngày</em></b>
+              <ul>${TRIAL_PERKS.map(([ic, txt]) => `<li>${icon(ic)}${txt}</li>`).join("")}</ul>
+            </div>
+            <div class="voucher-right"><strong>${r.days}</strong><small>ngày<br />dùng thử</small></div>
+          </section>
+          <p class="muted small">Hết hạn ${dateVi(r.chillxUntil)}. Thích thì gia hạn bằng Coin ở trang ChillX.</p>
+          <div class="btns" style="justify-content:center"><a class="cx-agree inline" href="#/chillx">${icon("spark")} Khám phá ChillX</a>
+            <button class="cx-close inline" data-close>Đóng</button></div>
+        </div>`, { narrow: true });
+      return;
+    }
     const rows = [
       r.months || r.days ? `<div class="gw-row">${icon("spark")}<span><b>+${[r.months ? `${r.months} tháng` : "", r.days ? `${r.days} ngày` : ""].filter(Boolean).join(" ")} ChillX</b><small>Hết hạn ${dateVi(r.chillxUntil)}</small></span></div>` : "",
       r.coins ? `<div class="gw-row">${icon("wallet")}<span><b>+${r.coins.toLocaleString("vi-VN")} Coin</b><small>Số dư: ${(r.balance ?? 0).toLocaleString("vi-VN")} Coin</small></span></div>` : "",
@@ -2642,15 +2642,17 @@
   }
 
   // ----- Giftcode (quản trị) -----
-  let giftFilter = "all";
+  let giftFilter = "all", giftType = "all";
+  const giftTypeOf = (c) => (c.kind === "trial" ? "trial" : c.months || c.days ? "chillx" : "coin");
   const giftState = (c) => !c.active ? "off" : c.expires && c.expires < Date.now() ? "expired" : c.uses >= c.max ? "used" : "live";
   const GIFT_ST = { live: ["pending", "Đang hoạt động"], used: ["paid", "Đã dùng hết"], expired: ["cancelled", "Hết hạn"], off: ["cancelled", "Đã tắt"] };
-  const giftReward = (c) => [c.months ? `ChillX ${c.months} tháng` : "", c.days ? `ChillX ${c.days} ngày` : "", c.coins ? `${kfmt(c.coins)} Coin` : ""].filter(Boolean).join(" + ");
+  const giftReward = (c) => (c.kind === "trial" ? `Phiếu trải nghiệm · dùng thử ChillX ${c.days} ngày`
+    : [c.months ? `ChillX ${c.months} tháng` : "", c.days ? `ChillX ${c.days} ngày` : "", c.coins ? `${kfmt(c.coins)} Coin` : ""].filter(Boolean).join(" + "));
   const giftTarget = (c) => (c.target === "new" ? "Chỉ tài khoản chưa từng có ChillX" : c.target === "user" ? `Riêng @${c.forUser || "?"}` : "Mọi người");
   function giftAdmin(a, tabs) {
     const counts = { all: a.codes.length, live: 0, used: 0, expired: 0, off: 0 };
     for (const c of a.codes) counts[giftState(c)]++;
-    const list = a.codes.filter((c) => giftFilter === "all" || giftState(c) === giftFilter);
+    const list = a.codes.filter((c) => (giftFilter === "all" || giftState(c) === giftFilter) && (giftType === "all" || giftTypeOf(c) === giftType));
     const redeemed = a.codes.reduce((n, c) => n + c.uses, 0);
     app.innerHTML = `
       <div class="page cx-admin">
@@ -2662,30 +2664,27 @@
           <div><b>${redeemed}</b><small>lượt đã đổi</small></div>
           <div class="warn"><b>${counts.used + counts.expired}</b><small>hết lượt / hết hạn</small></div>
         </div>
-        <section class="cx-card trial-admin">
-          <h2>${icon("spark")} Phiếu trải nghiệm ChillX ${a.trial.enabled ? `<span class="role-pill chillx">Đang bật</span>` : `<span class="role-pill locked">Đang tắt</span>`}</h2>
-          <p class="muted small">Tài khoản chưa từng dùng ChillX tự nhận ở Tài khoản → Giftcode: dùng thử miễn phí các tính năng ChillX (mỗi tài khoản một lần).
-            Đã có ${a.trial.used} tài khoản nhận.</p>
-          <form id="trial-form" class="btns">
-            <select name="days" class="select">${[1, 3, 7, 14].map((n) => `<option value="${n}"${n === a.trial.days ? " selected" : ""}>Dùng thử ${n} ngày</option>`).join("")}</select>
-            <label class="check"><input type="checkbox" name="enabled" ${a.trial.enabled ? "checked" : ""} /> Bật phiếu trải nghiệm</label>
-            <button class="btn btn-gold btn-sm">Lưu</button>
-          </form>
-        </section>
         <section class="cx-card">
           <h2>${icon("gift")} Tạo giftcode</h2>
-          <form id="cx-code-form" class="gift-form">
+          <form id="cx-code-form" class="gift-form" data-kind="chillx">
+            <div class="field gift-kinds"><span>Loại giftcode</span>
+              <div class="seg">
+                <label><input type="radio" name="gkind" value="chillx" checked /><b>${icon("spark")} ChillX</b></label>
+                <label><input type="radio" name="gkind" value="coin" /><b>${icon("wallet")} Coin</b></label>
+                <label><input type="radio" name="gkind" value="trial" /><b>${icon("gift")} Phiếu trải nghiệm</b></label>
+              </div>
+              <small data-for="trial">Dùng thử ChillX miễn phí. Mỗi tài khoản chỉ dùng được <b>một</b> phiếu trải nghiệm, và chỉ khi chưa có ChillX.</small></div>
             <label class="field"><span>Mã</span>
-              <input name="code" maxlength="24" placeholder="Để trống = tạo ngẫu nhiên (CHX-XXXX-XXXX) · hoặc tự đặt, vd TET2027" autocapitalize="characters" autocomplete="off" /></label>
+              <input name="code" maxlength="24" placeholder="Để trống = tạo ngẫu nhiên (CHX-… / phiếu trải nghiệm: TRY-…) · hoặc tự đặt, vd TET2027" autocapitalize="characters" autocomplete="off" /></label>
             <label class="field"><span>Số lượng mã (khi tạo ngẫu nhiên)</span><input name="count" type="number" min="1" max="50" value="1" /></label>
-            <div class="field"><span>Phần thưởng</span>
-              <div class="gift-reward">
-                <select name="months" class="select" aria-label="ChillX"><option value="0">Không tặng ChillX</option>
-                  ${[1, 3, 7, 14].map((n) => `<option value="d${n}">+ ${n} ngày ChillX</option>`).join("")}
-                  ${[1, 3, 6, 12].map((m) => `<option value="${m}">+ ${m} tháng ChillX</option>`).join("")}</select>
-                <span>và</span>
-                <input name="coins" type="number" min="0" step="1000" placeholder="Coin (0 = không)" aria-label="Coin" />
-              </div></div>
+            <label class="field" data-for="chillx"><span>Thời hạn ChillX</span>
+              <select name="months" class="select">
+                ${[1, 3, 7, 14].map((n) => `<option value="d${n}">+ ${n} ngày ChillX</option>`).join("")}
+                ${[1, 3, 6, 12].map((m) => `<option value="${m}"${m === 1 ? " selected" : ""}>+ ${m} tháng ChillX</option>`).join("")}</select></label>
+            <label class="field" data-for="chillx coin"><span><span data-for="chillx">Tặng kèm Coin (không bắt buộc)</span><span data-for="coin">Số Coin</span></span>
+              <input name="coins" type="number" min="0" step="1000" placeholder="vd 50000" /></label>
+            <label class="field" data-for="trial"><span>Thời gian dùng thử</span>
+              <select name="trialDays" class="select">${[1, 3, 7, 14, 30].map((n) => `<option value="${n}"${n === 3 ? " selected" : ""}>Dùng thử ${n} ngày</option>`).join("")}</select></label>
             <label class="field"><span>Số lượt dùng (mỗi tài khoản 1 lần)</span><input name="max" type="number" min="1" max="100000" value="1" /></label>
             <label class="field"><span>Hết hạn (không bắt buộc)</span><input name="expires" type="date" min="${new Date(Date.now() + 86_400_000).toISOString().slice(0, 10)}" /></label>
             <label class="field"><span>Ai được dùng</span>
@@ -2697,13 +2696,15 @@
             <div class="btns"><button class="btn btn-red btn-sm">${icon("plus")} Tạo giftcode</button></div>
           </form>
         </section>
+        <div class="chips gift-filter">${[["all", "Mọi loại"], ["chillx", "ChillX"], ["coin", "Coin"], ["trial", "Phiếu trải nghiệm"]]
+          .map(([k, l]) => `<button class="chip${giftType === k ? " active" : ""}" data-gift-type="${k}">${l} (${k === "all" ? a.codes.length : a.codes.filter((c) => giftTypeOf(c) === k).length})</button>`).join("")}</div>
         <div class="chips gift-filter">${[["all", "Tất cả"], ["live", "Đang hoạt động"], ["used", "Đã dùng hết"], ["expired", "Hết hạn"], ["off", "Đã tắt"]]
           .map(([k, l]) => `<button class="chip${giftFilter === k ? " active" : ""}" data-gift-filter="${k}">${l} (${counts[k]})</button>`).join("")}
           ${counts.live ? `<button class="chip" data-copy="${esc(a.codes.filter((c) => giftState(c) === "live").map((c) => c.code).join("\n"))}">${icon("link")} Sao chép mã đang hoạt động</button>` : ""}</div>
         ${list.length ? `<div class="gift-list">${list.map((c) => {
           const [cls, label] = GIFT_ST[giftState(c)];
           return `
-          <div class="gift-card ${giftState(c)}">
+          <div class="gift-card ${giftState(c)}${c.kind === "trial" ? " trial" : ""}">
             <div class="gift-top">
               <button class="gift-code" data-copy="${esc(c.code)}" title="Sao chép">${esc(c.code)} ${icon("link")}</button>
               <em class="cx-st ${cls}">${label}</em>
@@ -2875,6 +2876,7 @@
     f.querySelector("[data-avatar-remove]").hidden = true;
   }
   document.addEventListener("change", async (e) => {
+    if (e.target.matches?.('#cx-code-form [name="gkind"]')) { e.target.form.dataset.kind = e.target.value; return; }
     if (e.target.matches?.('#cx-code-form [name="target"]')) { document.querySelector("[data-gift-user]").hidden = e.target.value !== "user"; return; }
     if (e.target.matches("[data-avatar-file]")) {
       const input = e.target, f = input.closest("form"), file = input.files[0];
@@ -2987,6 +2989,7 @@
   window.addEventListener("hashchange", () => {
     clearTimeout(saveT);
     navDepth++;
+    closeModal(); // chuyển trang (kể cả nút Back) thì đóng hộp thoại đang mở
     route();
     const y = history.state?.y;
     if (location.hash.startsWith("#/watch")) return;
@@ -3313,20 +3316,10 @@
     }
     const gt = t.closest("[data-gift-toggle]");
     if (gt) { cxAct(() => Cloud.send(`/api/chillx/codes/${gt.dataset.giftToggle}`, { active: gt.dataset.on === "1" }, "PATCH"), renderChillxAdmin); return; }
+    const gty = t.closest("[data-gift-type]");
+    if (gty) { giftType = gty.dataset.giftType; renderChillxAdmin(); return; }
     const gfl = t.closest("[data-gift-filter]");
     if (gfl) { giftFilter = gfl.dataset.giftFilter; renderChillxAdmin(); return; }
-    const trialBtn = t.closest("[data-trial]");
-    if (trialBtn) {
-      const tr = trialBtn;
-      tr.disabled = true;
-      Cloud.send("/api/account/chillx/trial").then(async (r) => {
-        await Cloud.refreshMe().catch(() => {});
-        await cxFetch("info").catch(() => {});
-        rerender();
-        giftWon({ code: "Phiếu trải nghiệm", days: r.days, chillxUntil: r.chillxUntil });
-      }).catch((err) => { toast(err.message, { error: true }); tr.disabled = false; });
-      return;
-    }
     const md = t.closest("[data-moment-del]");
     if (md) { removeMoment(md.dataset.momentDel, Number(md.dataset.t)); md.closest(".moment").remove(); toast("Đã xoá khoảnh khắc"); return; }
     const acc = t.closest("[data-accent]");
@@ -3526,23 +3519,16 @@
       } catch (e2) { document.getElementById("cx-pay-error").textContent = e2.message; }
       return;
     }
-    if (cf.id === "trial-form") {
-      e.preventDefault();
-      try {
-        await Cloud.send("/api/chillx/trial", { enabled: cf.elements.enabled.checked, days: Number(cf.elements.days.value) }, "PUT");
-        toast("Đã lưu phiếu trải nghiệm");
-        renderChillxAdmin();
-      } catch (e2) { toast(e2.message, { error: true }); }
-      return;
-    }
     if (cf.id === "cx-code-form") {
       e.preventDefault();
       try {
         const el = cf.elements;
-        const mv = el.months.value;
+        const mv = el.months.value, gk = el.gkind.value;
+        const reward = gk === "trial" ? { kind: "trial", days: Number(el.trialDays.value) }
+          : gk === "coin" ? { coins: Number(el.coins.value) || 0 }
+          : { months: mv[0] === "d" ? 0 : Number(mv), days: mv[0] === "d" ? Number(mv.slice(1)) : 0, coins: Number(el.coins.value) || 0 };
         const r = await Cloud.send("/api/chillx/codes", {
-          code: el.code.value, count: Number(el.count.value), months: mv[0] === "d" ? 0 : Number(mv), days: mv[0] === "d" ? Number(mv.slice(1)) : 0,
-          coins: Number(el.coins.value) || 0,
+          code: el.code.value, count: Number(el.count.value), ...reward,
           max: Number(el.max.value) || 1, expires: el.expires.value ? new Date(el.expires.value + "T23:59:59").getTime() : null,
           target: el.target.value, username: el.username.value, note: el.note.value,
         });

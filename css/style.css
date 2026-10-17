@@ -1822,3 +1822,20 @@ body.watching, body.watching .player-page { overscroll-behavior: none; }
 .search .mic { display: none; }
 .search.open .mic { display: grid; }
 .mic.on { color: #ff6b6b; animation: pulse .7s infinite alternate; }
+/* Loại giftcode */
+.seg { display: flex; gap: 6px; flex-wrap: wrap; }
+.seg label { flex: 1 1 120px; }
+.seg input { position: absolute; opacity: 0; pointer-events: none; }
+.seg b { display: flex; align-items: center; justify-content: center; gap: 6px; padding: 10px; border-radius: 12px; border: 1.5px solid rgba(255,255,255,.12);
+  background: #1d1e23; color: var(--text-2); cursor: pointer; font-size: .92rem; }
+.seg b svg.i { width: 16px; height: 16px; }
+.seg input:checked + b { border-color: #f5b301; background: rgba(245,179,1,.14); color: #fff; }
+.seg input:focus-visible + b { outline: 2px solid #fff; }
+.gift-kinds { grid-column: 1 / -1; }
+.gift-form [data-for] { display: none; }
+.gift-form[data-kind="chillx"] [data-for~="chillx"], .gift-form[data-kind="coin"] [data-for~="coin"], .gift-form[data-kind="trial"] [data-for~="trial"] { display: revert; }
+.gift-form label.field[data-for] { }
+.gift-card.trial { border-color: rgba(180,140,255,.5); background: linear-gradient(160deg, rgba(180,140,255,.1), #17181c 60%); }
+.gift-card.trial .gift-code { color: #d2bcff; border-color: rgba(180,140,255,.6); background: rgba(180,140,255,.12); }
+.gift-won .voucher { text-align: left; margin-top: 8px; }
+.voucher-tag .nowrap { white-space: nowrap; }
