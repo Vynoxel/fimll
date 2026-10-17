@@ -1200,3 +1200,19 @@ button.c-heart:hover { color: #fff; background: rgba(255,255,255,.08); }
 .player-page.sub-l video::cue { font-size: 130%; }
 .player-page.sub-xl video::cue { font-size: 165%; }
 .player-page video::cue { background: rgba(0,0,0,.6); }
+.title-similar.row { max-width: none; padding: 0; margin: 40px 0 0; }
+.title-similar[hidden] { display: none; }
+
+/* ---------- Trình phát: lấp đầy, khoá cảm ứng, cử chỉ ---------- */
+.player-page.fill video { object-fit: cover; }
+.touch-lock { position: absolute; inset: 0; z-index: 30; display: flex; align-items: flex-end; justify-content: center; padding-bottom: 40px; }
+.touch-lock[hidden] { display: none; }
+.touch-lock .btn { opacity: 0; transition: opacity .3s; pointer-events: auto; }
+.touch-lock.hint .btn, .touch-lock .btn:focus { opacity: 1; }
+.player-page.locked .player-top, .player-page.locked .ep-drawer { display: none; }
+.gesture-osd { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 7; pointer-events: none;
+  display: flex; align-items: center; gap: 12px; padding: 12px 18px; border-radius: 14px; background: rgba(0,0,0,.65); font-size: 1.3rem; font-weight: 700; }
+.gesture-osd[hidden] { display: none; }
+.g-bar { position: relative; width: 6px; height: 70px; border-radius: 3px; background: rgba(255,255,255,.25); overflow: hidden; }
+.g-bar > i { position: absolute; left: 0; right: 0; bottom: 0; background: #fff; border-radius: 3px; }
+.title-similar .row-title { margin: 0 var(--gutter) 10px; }

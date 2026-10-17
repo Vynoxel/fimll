@@ -376,5 +376,18 @@ window.Explore = (() => {
     if (q) location.hash = "#/explore/search/" + encodeURIComponent(q);
   });
 
-  return { renderExplore, renderTitle, available };
+  // Trang phim của bạn: thêm phim TMDB gợi ý ("Có thể bạn cũng thích") vào hàng đề xuất
+  async function fillSimilar(track, type, id) {
+    if (!track || !available() || !id) return;
+    let t;
+    try { t = await api(`/api/explore/title/${type === "movie" ? "movie" : "tv"}/${Number(id)}`); } catch { return; }
+    if (!track.isConnected) return;
+    const items = t.similar.filter((x) => !inLibrary(x)).slice(0, 16);
+    if (!items.length) return;
+    track.insertAdjacentHTML("beforeend", items.map(xcard).join(""));
+    track.closest(".title-similar")?.removeAttribute("hidden");
+    F().updateSliders();
+  }
+
+  return { renderExplore, renderTitle, available, fillSimilar };
 })();

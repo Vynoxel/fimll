@@ -613,11 +613,12 @@ window.Cloud = (() => {
     const paint = () => {
       const done = base + (bg.uploaded || 0);
       job.pct = Math.min(100, (done / job.file.size) * 100);
-      if (!bg.result) job.state = `Đang tải dưới nền → ${job.target || "R2"} · ${job.pct.toFixed(0)}% — có thể tắt màn hình hoặc rời trang`;
+      if (!bg.result) job.state = bg.uploaded ? `Đang tải dưới nền → ${job.target || "R2"} · ${job.pct.toFixed(0)}% — có thể tắt màn hình hoặc rời trang`
+        : "Đang chờ tải dưới nền (trình duyệt tải lần lượt từng phim)…";
       else if (bg.result === "success") job.state = "Đang hoàn tất…";
       else {
-        job.error = true; job.resumable = true; job.bg = null;
-        job.state = "Tải dưới nền bị gián đoạn — bấm “Tải tiếp” để tải nốt phần còn lại";
+        job.error = true; job.resumable = !!job.file.slice; job.bg = null;
+        job.state = "Tải dưới nền bị gián đoạn — đang kiểm tra…"; // service worker báo lỗi chi tiết ngay sau
       }
       paintUploads();
     };
@@ -638,9 +639,16 @@ window.Cloud = (() => {
       emit();
       scheduleOrderCheck(videos.find((v) => v.id === m.id)?.series);
       F().toast(`Đã tải xong “${job?.file.name ? fileTitle(job.file.name) : "phim"}”`);
+    } else if (job && job.file.slice) {
+      // Tải dưới nền lỗi nhưng trang còn mở: tự tải tiếp trực tiếp các phần còn thiếu
+      job.bg = null; job.bgFailed = true;
+      job.error = false; job.resumable = true;
+      job.state = "Tải dưới nền gặp lỗi (" + (m.error || "mất kết nối") + ") — đang tải tiếp trực tiếp…";
+      paintUploads();
+      retryJob(job);
     } else if (job) {
-      job.error = true; job.resumable = !!job.file.slice; job.bg = null;
-      job.state = "Chưa tải xong (" + (m.error || "mất kết nối") + ") — " + (job.file.slice ? "bấm “Tải tiếp”" : "mở mục Phim tải dở để tải tiếp");
+      job.error = true; job.resumable = false; job.bg = null;
+      job.state = "Chưa tải xong (" + (m.error || "mất kết nối") + ") — vào mục Phim tải dở, chọn lại file để tải tiếp";
       paintUploads();
       loadPending();
     } else loadPending();

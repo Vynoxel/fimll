@@ -961,7 +961,10 @@ async function handleApi(request, env, url) {
       if (!(Number.isInteger(n) && n >= 1 && n <= total)) throw new HttpError(400, "Số thứ tự phần không hợp lệ");
       const offset = (n - 1) * chunk;
       const length = Math.min(chunk, state.size - offset);
-      if (Number(request.headers.get("content-length")) !== length || !request.body) {
+      // Có trình duyệt (tải dưới nền trên điện thoại) gửi không kèm content-length: vẫn nhận, độ dài được
+      // kiểm tra khi ghi (FixedLengthStream báo lỗi nếu thiếu / thừa byte).
+      const cl = request.headers.get("content-length");
+      if ((cl !== null && Number(cl) !== length) || !request.body) {
         throw new HttpError(400, `Phần ${n} phải dài đúng ${length} byte`);
       }
       if (Array.isArray(state.parts)) { // R2 / S3: các phần độc lập, tải song song được

@@ -1,7 +1,7 @@
 // Service worker của Net & Chill: cho phép cài như ứng dụng và mở được giao diện khi mạng yếu.
 // Luôn lấy bản mới từ mạng trước (để cập nhật ngay sau mỗi lần triển khai), chỉ dùng bản lưu khi mất mạng.
 // Không bao giờ lưu /api/* và /media/* (dữ liệu riêng tư, phim, đăng nhập).
-const CACHE = "netchill-v12";
+const CACHE = "netchill-v13";
 const SHELL = ["./", "index.html", "css/style.css", "js/config.js", "js/cloud.js", "js/profiles.js", "js/explore.js", "js/app.js",
   "manifest.webmanifest", "icons/icon-192.png"];
 
@@ -46,7 +46,22 @@ async function finishUpload(e, ok) {
       const data = await res.json().catch(() => ({}));
       done = res.ok; id = data.id || null; error = data.error || "";
     } catch (err) { error = err.message; }
-  } else error = e.registration.failureReason || "mất kết nối";
+  } else {
+    // Ghi lại lỗi cụ thể của các phần hỏng (mã HTTP) để trang hiện và tự tải tiếp
+    error = e.registration.failureReason || "mất kết nối";
+    try {
+      const bad = [];
+      for (const rec of await e.registration.matchAll()) {
+        const res = await rec.responseReady.catch(() => null);
+        if (!res || !res.ok) {
+          const n = new URL(rec.request.url).searchParams.get("n");
+          const msg = res ? (await res.json().catch(() => ({}))).error || "" : "";
+          bad.push(`phần ${n}: ${res ? res.status : "mất kết nối"}${msg ? " " + msg : ""}`);
+        }
+      }
+      if (bad.length) error = bad.slice(0, 3).join("; ") + (bad.length > 3 ? ` (+${bad.length - 3})` : "");
+    } catch {}
+  }
   await e.updateUI?.({ title: done ? "Đã tải lên xong — phim đã có trên Net & Chill" : "Tải lên chưa xong — mở Net & Chill để tải tiếp" }).catch(() => {});
   for (const c of await self.clients.matchAll({ type: "window" })) c.postMessage({ type: "bg-upload", uploadId, ok: done, id, error });
 }

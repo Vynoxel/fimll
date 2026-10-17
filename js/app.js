@@ -15,6 +15,7 @@
     check: '<path d="M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z"/>',
     info: '<path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 2a8 8 0 1 1 0 16 8 8 0 0 1 0-16zm-1 6h2v8h-2zm0-4h2v2h-2z"/>',
     down: '<path d="m12 15.6-7-7L6.4 7.2l5.6 5.6 5.6-5.6L19 8.6z"/>',
+    expand: '<path d="M4 4h6v2H6v4H4zm10 0h6v6h-2V6h-4zM4 14h2v4h4v2H4zm14 0h2v6h-6v-2h4z"/>',
     pip: '<path d="M3 5h18a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zm1 2v10h16V7zm8 5h7v4h-7z"/>',
     up: '<path d="m12 8.4 7 7-1.4 1.4-5.6-5.6-5.6 5.6L5 15.4z"/>',
     left: '<path d="M15.4 5.4 14 4l-8 8 8 8 1.4-1.4L8.8 12z"/>',
@@ -55,7 +56,7 @@
   $("#search-toggle").innerHTML = icon("search");
 
   // ---------- Lưu trữ cục bộ ----------
-  const PREF_DEFAULTS = { autoNext: true, previews: true, mobileFullscreen: true };
+  const PREF_DEFAULTS = { autoNext: true, previews: true, mobileFullscreen: true, autoSkipIntro: false };
   const getPrefs = () => ({ ...PREF_DEFAULTS, ...store.get("fimll:prefs", {}) });
   const isTouch = matchMedia("(pointer: coarse)").matches;
   const fmtTime = (t) => {
@@ -1073,17 +1074,23 @@
             </section>
           </div>
         </div>
-        ${similar.length ? `
-          <section class="title-similar">
-            <h2>Có thể bạn cũng thích</h2>
-            <div class="grid">${similar.map(card).join("")}</div>
-          </section>` : ""}
+        <section class="title-similar row"${similar.length ? "" : " hidden"}>
+          <h2 class="row-title">Có thể bạn cũng thích</h2>
+          <div class="slider">
+            <button class="slider-btn prev disabled" data-slide="-1" aria-label="Xem trước">${icon("left")}</button>
+            <div class="slider-track" id="similar-track">${similar.map(card).join("")}</div>
+            <button class="slider-btn next" data-slide="1" aria-label="Xem tiếp">${icon("right")}</button>
+          </div>
+        </section>
         <section class="title-tabs-wrap">
           ${titleTabs(m, { eps, next, progress, watched, epInfo })}
         </section>
         ${Cloud.online() ? commentsShell(m) : ""}
       </article>`;
     if (Cloud.online()) loadComments(m);
+    updateSliders();
+    // Phim đã liên kết TMDB: thêm gợi ý từ TMDB vào hàng "Có thể bạn cũng thích"
+    if (m.meta?.tmdbId) Explore.fillSimilar(document.getElementById("similar-track"), m.meta.tmdbType || (m.show ? "tv" : "movie"), m.meta.tmdbId);
   }
 
   // ---------- Trình phát ----------
@@ -1135,6 +1142,8 @@
               </div>
             </div>
             <button class="btn btn-gray btn-sm" data-speed title="Tốc độ phát (phím < >)">1x</button>
+            <button class="btn btn-gray btn-sm" data-fit title="Lấp đầy màn hình / vừa khung (phím Z)">${icon("expand")}</button>
+            ${isTouch ? `<button class="btn btn-gray btn-sm" data-lock title="Khoá cảm ứng (tránh chạm nhầm)">${icon("lock")}</button>` : ""}
             ${pip ? `<button class="btn btn-gray btn-sm" data-pip title="Hình trong hình — xem trong cửa sổ nhỏ khi làm việc khác (phím P)">${icon("pip")}</button>` : ""}
             ${show ? `<button class="btn btn-gray btn-sm" data-ep-drawer title="Danh sách tập (phím E)">${icon("list")} Tập</button>` : ""}
             ${prevEp ? `<a class="btn btn-gray btn-sm" href="#/watch/${prevEp.id}" title="Tập trước (phím B)">${icon("left")}</a>` : ""}
@@ -1149,6 +1158,8 @@
         <button class="big-play" data-big-play aria-label="Phát" hidden>${icon("play")}</button>
         <div class="resume-note" hidden></div>
         <div class="sleep-note" hidden></div>
+        <div class="gesture-osd" hidden><span class="g-icon"></span><i class="g-bar"><i></i></i></div>
+        <div class="touch-lock" hidden><button class="btn btn-white" data-unlock>${icon("lock")} Chạm để mở khoá</button></div>
         ${show ? `<aside class="ep-drawer" hidden>
           <div class="ep-drawer-head"><b>${esc(show.title)}</b><span class="muted">${show.episodes.length} tập</span>
             <button class="circle-btn" data-ep-drawer aria-label="Đóng">${icon("close")}</button></div>
@@ -1404,6 +1415,89 @@
       } else lastTap = now;
     });
 
+    // Lấp đầy màn hình (cắt viền đen trên điện thoại dài) / vừa khung — nhớ lựa chọn
+    const setFit = (fill) => { page.classList.toggle("fill", fill); store.set("fimll:fill", fill); };
+    setFit(store.get("fimll:fill", false));
+    page.querySelector("[data-fit]").addEventListener("click", () => {
+      setFit(!page.classList.contains("fill"));
+      flash(page.classList.contains("fill") ? "Lấp đầy màn hình" : "Vừa khung hình");
+    });
+
+    // Khoá cảm ứng: chặn mọi thao tác chạm cho tới khi bấm mở khoá
+    const lockBox = page.querySelector(".touch-lock");
+    page.querySelector("[data-lock]")?.addEventListener("click", () => { lockBox.hidden = false; page.classList.add("locked"); flash("🔒 Đã khoá cảm ứng"); });
+    lockBox.addEventListener("click", (e) => {
+      if (e.target.closest("[data-unlock]")) { lockBox.hidden = true; page.classList.remove("locked"); flash("🔓 Đã mở khoá"); return; }
+      lockBox.classList.add("hint"); setTimeout(() => lockBox.classList.remove("hint"), 1500);
+    });
+
+    // Tự bỏ qua phần mở đầu (Cài đặt phát)
+    if (show?.introEnd && prefs.autoSkipIntro) {
+      let skipped = false;
+      video.addEventListener("timeupdate", () => {
+        if (skipped || !(video.currentTime > 1 && video.currentTime < show.introEnd - 1)) return;
+        skipped = true;
+        video.currentTime = show.introEnd;
+        flash("⏭ Đã tự bỏ qua phần mở đầu");
+      });
+    }
+
+    // Cử chỉ trên điện thoại: giữ để xem nhanh 2x; vuốt dọc nửa phải = âm lượng, nửa trái = độ sáng
+    const gOsd = page.querySelector(".gesture-osd");
+    const showGesture = (iconTxt, v) => {
+      gOsd.querySelector(".g-icon").textContent = iconTxt;
+      gOsd.querySelector(".g-bar > i").style.height = Math.round(v * 100) + "%";
+      gOsd.hidden = false;
+    };
+    let bright = store.get("fimll:bright", 1);
+    const applyBright = () => { video.style.filter = bright === 1 ? "" : `brightness(${bright})`; };
+    applyBright();
+    let g = null, holdTimer = null, holding = false, holdRate = 1;
+    video.addEventListener("touchstart", (e) => {
+      if (e.touches.length !== 1) { g = null; return; }
+      const t = e.touches[0], r = video.getBoundingClientRect();
+      if (t.clientY > r.bottom - 90) { g = null; return; } // vùng thanh điều khiển của trình duyệt
+      g = { x: t.clientX, y: t.clientY, right: t.clientX > r.left + r.width / 2, h: r.height, mode: null, vol: video.volume, br: bright };
+      clearTimeout(holdTimer);
+      holdTimer = setTimeout(() => {
+        if (!g || g.mode || video.paused) return;
+        holding = true; holdRate = video.playbackRate;
+        video.playbackRate = 2;
+        showGesture("⏩ 2x", 1);
+      }, 550);
+    }, { passive: true });
+    video.addEventListener("touchmove", (e) => {
+      if (!g) return;
+      const t = e.touches[0], dx = t.clientX - g.x, dy = t.clientY - g.y;
+      if (!g.mode) {
+        if (Math.abs(dy) < 18 || Math.abs(dx) > Math.abs(dy)) return;
+        clearTimeout(holdTimer);
+        if (holding) return;
+        g.mode = g.right ? "vol" : "br";
+      }
+      e.preventDefault();
+      const delta = -dy / (g.h * 0.6);
+      if (g.mode === "vol") {
+        video.volume = Math.max(0, Math.min(1, g.vol + delta));
+        video.muted = video.volume === 0;
+        showGesture(video.volume === 0 ? "🔇" : "🔊", video.volume);
+      } else {
+        bright = Math.max(0.3, Math.min(1.5, g.br + delta));
+        applyBright();
+        showGesture("☀", (bright - 0.3) / 1.2);
+      }
+    }, { passive: false });
+    const endGesture = () => {
+      clearTimeout(holdTimer);
+      if (holding) { holding = false; video.playbackRate = holdRate; }
+      if (g?.mode === "br") store.set("fimll:bright", bright);
+      g = null;
+      setTimeout(() => { gOsd.hidden = true; }, 400);
+    };
+    video.addEventListener("touchend", endGesture);
+    video.addEventListener("touchcancel", endGesture);
+    video.addEventListener("contextmenu", (e) => { if (isTouch) e.preventDefault(); });
+
     // Danh sách tập ngay trong trình phát
     const drawer = page.querySelector(".ep-drawer");
     const toggleDrawer = () => {
@@ -1452,6 +1546,7 @@
       if (e.ctrlKey || e.metaKey || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName)) return;
       const k = e.key.toLowerCase();
       if (k === "p" && pip) togglePip();
+      else if (k === "z") page.querySelector("[data-fit]").click();
       else if (k === "e" && drawer) toggleDrawer();
       else if (k === "b" && prevEp) location.hash = "#/watch/" + prevEp.id;
       else return;
@@ -1696,13 +1791,15 @@
           ${row("autoNext", "Tự phát tập / phim tiếp theo", "Hết tập sẽ tự chuyển sang tập sau (5 giây) hoặc phim gợi ý (10 giây).")}
           ${row("previews", "Tự phát xem trước ở trang chủ", "Ảnh lớn đầu trang tự chạy một đoạn phim không tiếng sau vài giây (chỉ trên máy tính).")}
           ${row("mobileFullscreen", "Toàn màn hình khi xem trên điện thoại", "Vào xem là tự mở toàn màn hình và xoay ngang.")}
+          ${row("autoSkipIntro", "Tự bỏ qua phần mở đầu", "Bộ phim đã đánh dấu mốc mở đầu sẽ tự nhảy qua, không cần bấm nút.")}
           <label class="toggle-row"><span><b>Cỡ chữ phụ đề</b><br /><small class="muted">Áp dụng cho phụ đề tải kèm phim (.srt / .vtt).</small></span>
             <select data-pref-select="subSize" class="select">${[["s", "Nhỏ"], ["m", "Vừa"], ["l", "Lớn"], ["xl", "Rất lớn"]].map(([v, l]) =>
               `<option value="${v}"${(p.subSize || "m") === v ? " selected" : ""}>${l}</option>`).join("")}</select></label>
         </div>
         <p class="muted" style="margin-top:24px">Phím tắt khi xem: Space phát/dừng · ← → tua 10 giây · ↑ ↓ âm lượng · F toàn màn hình ·
           M tắt tiếng · N tập tiếp · B tập trước · E danh sách tập · P hình trong hình · &lt; &gt; tốc độ.
-          Điện thoại: chạm 2 lần vào nửa trái / phải để lùi / tới 10 giây.</p>
+          Z lấp đầy màn hình.<br />Điện thoại: chạm 2 lần vào nửa trái / phải để lùi / tới 10 giây · giữ ngón tay để xem nhanh 2x ·
+          vuốt dọc bên phải chỉnh âm lượng, bên trái chỉnh độ sáng · nút 🔒 khoá cảm ứng.</p>
       </div>`;
   }
   document.addEventListener("change", (e) => {
