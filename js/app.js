@@ -773,6 +773,8 @@
         ${Cloud.canEdit() && !P.isKids() && eps.some((e) => !e.poster) ? `
           <button class="sub-chip" data-bulk-thumbs="${m.id}">${icon("camera")} Tạo ảnh cho ${eps.filter((e) => !e.poster).length} tập chưa có ảnh</button>` : ""}
         ${Cloud.canEdit() && !P.isKids() && eps.length > 1 ? `<button class="sub-chip" data-cloud="check-order" data-item="${m.id}">${icon("list")} Kiểm tra thứ tự tập</button>` : ""}
+        ${Cloud.canEdit() && !P.isKids() && compact ? `
+          <button class="sub-chip" data-ep-compact-off title="Hiện tập dạng ảnh lớn — đổi ảnh trong nút ⋮ của từng tập">${icon("image")} Đổi ảnh tập</button>` : ""}
         ${pages > 1 ? Array.from({ length: pages }, (_, i) => `
           <button class="chip${i === epPage ? " active" : ""}" data-ep-page="${i}">Tập ${i * PAGE + 1}–${Math.min(eps.length, (i + 1) * PAGE)}</button>`).join("") : ""}
       </div>
@@ -1864,6 +1866,7 @@
       })();
       return;
     }
+    if (t.closest("[data-ep-compact-off]")) { store.set("fimll:epCompact", false); rerender(); return; }
     const tab = t.closest("[data-tab]");
     if (tab) { titleTab = tab.dataset.tab; rerender(); return; }
     const pg = t.closest("[data-ep-page]");
