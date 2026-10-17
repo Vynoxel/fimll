@@ -21,11 +21,12 @@ Trang xem phim HTML/CSS/JS thuần, không cần build, chạy trên Cloudflare 
   - Kết quả TMDB được lưu đệm 6–12 giờ trên Cloudflare nên nhanh và ít tốn lượt gọi.
 - Tìm kiếm không dấu theo tên, thể loại, quốc gia, diễn viên (phím tắt `/`)
 - Cửa sổ chi tiết phim, trang xem phim với trình phát video
-- **Trình phát**: danh sách tập ngay khi đang xem (nút "Tập" / phím E), nút tập trước (phím B), **hình trong hình** (phím P),
-  điều khiển ở màn hình khoá / thông báo / tai nghe (phát, dừng, tua 10 giây, tập trước / tiếp, có tên tập và ảnh),
-  chỉnh **cỡ chữ phụ đề** trong Cài đặt phát; điện thoại chạm 2 lần nửa trái / phải để tua, **giữ ngón tay để xem nhanh 2x**,
-  **vuốt dọc** bên phải chỉnh âm lượng / bên trái chỉnh độ sáng, nút **lấp đầy màn hình** (phím Z), **khoá cảm ứng** 🔒,
-  tuỳ chọn **tự bỏ qua phần mở đầu**.
+- **Trình phát kiểu ứng dụng** (điều khiển riêng, không dùng thanh mặc định của trình duyệt): trên cùng ✕, tên phim, "Tập tiếp", menu ⋮;
+  giữa màn hình ⏮ tập trước · ⏪ 10 giây · ⏯ · ⏩ 10 giây · ⏭ tập tiếp; thanh tua kéo được; dưới cùng **Khoá** (khoá cảm ứng),
+  **Xoay**, **Tỷ lệ** (Vừa khung / Lấp đầy / Kéo giãn), **Tập** (danh sách tập). Menu ⋮: **Tốc độ chơi video**, **Hẹn giờ tắt**,
+  **Tùy chỉnh các cử chỉ** (bật/tắt: vuốt ngang để tua, vuốt dọc chỉnh âm lượng & ánh sáng, nhấn giữ phát nhanh 2x), hình trong hình,
+  đặt mốc mở đầu (quản trị). Chạm để ẩn / hiện điều khiển, chạm 2 lần nửa trái / phải để tua 10 giây. Máy tính: bấm để phát / dừng,
+  bấm đúp toàn màn hình, phím tắt như cũ. Điều khiển được từ màn hình khoá / tai nghe; cỡ phụ đề trong Cài đặt phát.
 - Trang phim: hàng **"Có thể bạn cũng thích"** trượt ngang gồm phim cùng thể loại của bạn và gợi ý từ TMDB (phim đã liên kết).
 - **Xem tiếp**: tự lưu vị trí đang xem và phát lại từ đó
 - **Danh sách của tôi**: lưu phim muốn xem trong trình duyệt (localStorage)

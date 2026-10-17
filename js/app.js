@@ -15,6 +15,16 @@
     check: '<path d="M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z"/>',
     info: '<path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 2a8 8 0 1 1 0 16 8 8 0 0 1 0-16zm-1 6h2v8h-2zm0-4h2v2h-2z"/>',
     down: '<path d="m12 15.6-7-7L6.4 7.2l5.6 5.6 5.6-5.6L19 8.6z"/>',
+    pause: '<path d="M6 4h4v16H6zm8 0h4v16h-4z"/>',
+    rew: '<path d="M11 6.5v11L3 12zm9 0v11L12 12z"/>',
+    fwd: '<path d="M13 6.5v11L21 12zm-9 0v11L12 12z"/>',
+    prevEp: '<path d="M6 5h2v14H6zm3 7 10-7v14z"/>',
+    nextEp: '<path d="M16 5h2v14h-2zM5 5l10 7-10 7z"/>',
+    rotate: '<path d="M7.3 4.3 9.4 2.2l1.4 1.4-1 1A8 8 0 0 1 20 12h-2a6 6 0 0 0-8.3-5.5l1.1 1.1-1.4 1.4zM16.7 19.7l-2.1 2.1-1.4-1.4 1-1A8 8 0 0 1 4 12h2a6 6 0 0 0 8.3 5.5l-1.1-1.1 1.4-1.4zM9 9l6 6-1.5 1.5-6-6z"/>',
+    aspect: '<path d="M3 5h18a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zm1 2v10h16V7zm2 5 3-3v2h6V9l3 3-3 3v-2H9v2z"/>',
+    speed: '<path d="M12 4a9 9 0 0 0-7.8 13.5l1.7-1A7 7 0 1 1 19 12h2a9 9 0 0 0-9-8zm-2 5v6l5-3z"/>',
+    timer: '<path d="M9 1h6v2H9zm3 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zm0 2a7 7 0 1 1 0 14 7 7 0 0 1 0-14zm-1 2v5.4l4 2.4 1-1.7-3-1.8V8z"/>',
+    gesture: '<path d="M10 9.5V5a2 2 0 0 1 4 0v4.6l3.9 1a2.5 2.5 0 0 1 1.8 2.9L18.6 20a2 2 0 0 1-2 1.7H11a2 2 0 0 1-1.6-.8L5.3 15a1.6 1.6 0 0 1 2.3-2.2L10 15zM5 3h4v2H6.4l1.3 1.3-1.4 1.4L3 4.4V3zm14 0v1.4l-3.3 3.3-1.4-1.4L15.6 5H15V3z"/>',
     expand: '<path d="M4 4h6v2H6v4H4zm10 0h6v6h-2V6h-4zM4 14h2v4h4v2H4zm14 0h2v6h-6v-2h4z"/>',
     pip: '<path d="M3 5h18a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zm1 2v10h16V7zm8 5h7v4h-7z"/>',
     up: '<path d="m12 8.4 7 7-1.4 1.4-5.6-5.6-5.6 5.6L5 15.4z"/>',
@@ -1126,35 +1136,69 @@
     const nextEp = show ? show.episodes[epIdx + 1] : null;
     const prevEp = show && epIdx > 0 ? show.episodes[epIdx - 1] : null;
     const pip = document.pictureInPictureEnabled;
+    const canRotate = isTouch && !!screen.orientation?.lock;
+    const canIntro = show && !P.isKids() && Cloud.canEdit();
     // Xem tiếp: báo trình duyệt tải thẳng từ chỗ đang xem (#t=giây) thay vì tải từ đầu rồi mới tua
     const resumeAt = (() => { const e = getProgress()[m.id]; return e && e.time > 5 && (!e.duration || e.time < e.duration - 5) ? Math.floor(e.time) : 0; })();
     const startSrc = resumeAt ? `${m.video}#t=${resumeAt}` : m.video;
+    const FITS = [["contain", "Vừa khung"], ["cover", "Lấp đầy"], ["fill", "Kéo giãn"]];
+    const titleText = show ? `${show.title} · Tập ${m.episode ?? "?"}` : m.title;
+    const barBtn = (attr, ic, label, extra = "") => `<button class="vp-bar-btn" ${attr} ${extra}>${icon(ic)}<span>${label}</span></button>`;
+
     app.innerHTML = `
-      <div class="player-page sub-${esc(getPrefs().subSize || "m")}" id="player">
-        <video controls playsinline autoplay preload="auto" src="${esc(startSrc)}" ${m.poster ? `poster="${esc(m.poster)}"` : ""}>
+      <div class="player-page vp sub-${esc(getPrefs().subSize || "m")}" id="player">
+        <video playsinline autoplay preload="auto" src="${esc(startSrc)}" ${m.poster ? `poster="${esc(m.poster)}"` : ""}>
           ${m.subtitle ? `<track kind="subtitles" srclang="vi" label="Tiếng Việt" src="${esc(m.subtitle)}" ${getPrefs().subtitles !== false ? "default" : ""} />` : ""}
         </video>
-        <div class="player-top">
-          <button class="player-back" data-back aria-label="Quay lại">${icon("back")}</button>
-          <div class="player-title">${show
-            ? `<b>${esc(show.title)}</b> · Tập ${m.episode ?? "?"}<span class="muted"> — ${esc(m.title)}</span>`
-            : `Đang xem <b>${esc(m.title)}</b>`}</div>
-          <div class="player-tools">
-            ${show && !P.isKids() && Cloud.canEdit() ? `<button class="btn btn-gray btn-sm" data-mark-intro title="Đánh dấu: phần mở đầu kết thúc ở thời điểm đang xem">${icon("skip")} Mốc mở đầu</button>` : ""}
-            <div class="cap-wrap">
-              <button class="btn btn-gray btn-sm" data-sleep title="Hẹn giờ tắt">${icon("moon")}<span data-sleep-label></span></button>
-              <div class="dropdown cap-menu sleep-menu" hidden>
-                ${[["0", "Tắt hẹn giờ"], ["15", "Sau 15 phút"], ["30", "Sau 30 phút"], ["60", "Sau 60 phút"], ["end", "Hết tập / phim này"]]
-                  .map(([v, l]) => `<button data-sleep-set="${v}">${l}</button>`).join("")}
+        <div class="vp-ui">
+          <div class="vp-top">
+            <button class="vp-ic" data-back aria-label="Đóng">${icon("close")}</button>
+            <div class="vp-title" title="${esc(titleText)}">${show
+              ? `<b>${esc(show.title)}</b> · Tập ${m.episode ?? "?"}<span> — ${esc(m.title)}</span>` : `<b>${esc(m.title)}</b>`}</div>
+            ${nextEp ? `<a class="vp-pill" href="#/watch/${nextEp.id}" title="Tập tiếp (phím N)">Tập tiếp ${icon("right")}</a>` : ""}
+            <button class="vp-ic" data-vp-menu aria-label="Tuỳ chọn">${icon("more")}</button>
+          </div>
+          <div class="vp-center">
+            ${prevEp ? `<a class="vp-ic vp-ep" href="#/watch/${prevEp.id}" aria-label="Tập trước" title="Tập trước (phím B)">${icon("prevEp")}</a>` : ""}
+            <button class="vp-ic vp-skip" data-rew aria-label="Lùi 10 giây">${icon("rew")}</button>
+            <button class="vp-ic vp-main" data-toggle aria-label="Phát / dừng">${icon("pause")}</button>
+            <button class="vp-ic vp-skip" data-fwd aria-label="Tới 10 giây">${icon("fwd")}</button>
+            ${nextEp ? `<a class="vp-ic vp-ep" href="#/watch/${nextEp.id}" aria-label="Tập tiếp" title="Tập tiếp (phím N)">${icon("nextEp")}</a>` : ""}
+          </div>
+          <div class="vp-bottom">
+            <div class="vp-seekrow">
+              <span class="vp-cur">00:00</span>
+              <div class="vp-seek">
+                <i class="vp-track"><i class="vp-buf"></i><i class="vp-played"></i></i><i class="vp-knob"></i>
+                <span class="vp-tip" hidden></span>
+                <input type="range" min="0" max="1000" step="1" value="0" aria-label="Tua phim" />
               </div>
+              <span class="vp-dur">--:--</span>
             </div>
-            <button class="btn btn-gray btn-sm" data-speed title="Tốc độ phát (phím < >)">1x</button>
-            <button class="btn btn-gray btn-sm" data-fit title="Lấp đầy màn hình / vừa khung (phím Z)">${icon("expand")}</button>
-            ${isTouch ? `<button class="btn btn-gray btn-sm" data-lock title="Khoá cảm ứng (tránh chạm nhầm)">${icon("lock")}</button>` : ""}
-            ${pip ? `<button class="btn btn-gray btn-sm" data-pip title="Hình trong hình — xem trong cửa sổ nhỏ khi làm việc khác (phím P)">${icon("pip")}</button>` : ""}
-            ${show ? `<button class="btn btn-gray btn-sm" data-ep-drawer title="Danh sách tập (phím E)">${icon("list")} Tập</button>` : ""}
-            ${prevEp ? `<a class="btn btn-gray btn-sm" href="#/watch/${prevEp.id}" title="Tập trước (phím B)">${icon("left")}</a>` : ""}
-            ${nextEp ? `<a class="btn btn-gray btn-sm" href="#/watch/${nextEp.id}">Tập tiếp ${icon("right")}</a>` : ""}
+            <div class="vp-bar">
+              ${isTouch ? barBtn("data-lock", "lock", "Khoá") : barBtn("data-mute", "volOn", "Âm thanh")}
+              ${canRotate ? barBtn("data-rotate", "rotate", "Xoay") : ""}
+              ${barBtn("data-fit", "aspect", "Tỷ lệ")}
+              ${show ? barBtn("data-ep-drawer", "list", "Tập") : barBtn("data-vp-speed", "speed", "Tốc độ")}
+              ${isTouch ? "" : barBtn("data-fs", "expand", "Toàn màn hình")}
+            </div>
+          </div>
+        </div>
+        <div class="vp-spin" hidden></div>
+        <div class="vp-menu" hidden role="menu">
+          <button data-vp-speed>${icon("speed")}<span>Tốc độ chơi video (<b data-speed-label>1.0x</b>)</span></button>
+          <button data-vp-sleep>${icon("timer")}<span>Hẹn giờ tắt<b data-sleep-label></b></span></button>
+          <button data-vp-gestures>${icon("gesture")}<span>Tùy chỉnh các cử chỉ</span></button>
+          ${pip ? `<button data-pip>${icon("pip")}<span>Hình trong hình</span></button>` : ""}
+          ${canIntro ? `<button data-mark-intro>${icon("skip")}<span>Đặt mốc hết phần mở đầu tại đây</span></button>` : ""}
+        </div>
+        <div class="vp-sheet" hidden role="menu"></div>
+        <div class="vp-dialog-wrap" hidden>
+          <div class="vp-dialog" role="dialog" aria-label="Tùy chỉnh các cử chỉ">
+            <h3>Tùy chỉnh các cử chỉ</h3>
+            ${[["h", "Vuốt ngang để tua nhanh"], ["v", "Vuốt dọc để điều chỉnh âm lượng & ánh sáng"], ["hold", "Nhấn giữ để phát nhanh 2x"]]
+              .map(([k, l]) => `<label class="vp-switch"><span>${l}</span><input type="checkbox" data-gesture="${k}" /><i></i></label>`).join("")}
+            <div class="vp-dialog-btns"><button class="vp-ok" data-gestures-ok>OK</button></div>
           </div>
         </div>
         <div class="osd" hidden></div>
@@ -1162,7 +1206,6 @@
         <div class="player-msg" hidden></div>
         <div class="up-next" hidden></div>
         <button class="btn btn-white unmute-btn" data-unmute hidden>🔇 Bấm để bật tiếng</button>
-        <button class="big-play" data-big-play aria-label="Phát" hidden>${icon("play")}</button>
         <div class="resume-note" hidden></div>
         <div class="sleep-note" hidden></div>
         <div class="gesture-osd" hidden><span class="g-icon"></span><i class="g-bar"><i></i></i></div>
@@ -1181,50 +1224,244 @@
 
     const page = $("#player");
     const video = page.querySelector("video");
-    // Nhớ âm lượng và tốc độ phát giữa các lần xem
-    const SPEEDS = [0.75, 1, 1.25, 1.5, 2];
-    const speedBtn = page.querySelector("[data-speed]");
+    const $p = (sel) => page.querySelector(sel);
+    const prefs = getPrefs();
+
+    // ---------- Thông báo nhỏ giữa màn hình ----------
+    const osd = $p(".osd");
+    let osdTimer;
+    const flash = (text) => {
+      osd.textContent = text;
+      osd.hidden = false;
+      clearTimeout(osdTimer);
+      osdTimer = setTimeout(() => { osd.hidden = true; }, 700);
+    };
+    const seek = (delta) => {
+      video.currentTime = Math.max(0, Math.min(video.duration || 0, video.currentTime + delta));
+      flash(delta < 0 ? `⏪ ${-delta} giây` : `${delta} giây ⏩`);
+    };
+    const togglePlay = () => { video.paused ? video.play().catch(() => {}) : video.pause(); };
+
+    // ---------- Hiện / ẩn thanh điều khiển ----------
+    let idleTimer;
+    const showUi = () => {
+      page.classList.remove("idle");
+      clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => { if (!video.paused && !openPanel()) page.classList.add("idle"); }, 3500);
+    };
+    const hideUi = () => { clearTimeout(idleTimer); if (!video.paused) page.classList.add("idle"); };
+    const openPanel = () => !$p(".vp-menu").hidden || !$p(".vp-sheet").hidden || !$p(".vp-dialog-wrap").hidden;
+    // Chạm trên điện thoại còn sinh thêm "di chuột" giả: bỏ qua để chạm ẩn / hiện không bị bật hai lần
+    let lastTouch = 0;
+    page.addEventListener("touchstart", () => { lastTouch = Date.now(); }, { passive: true, capture: true });
+    page.addEventListener("mousemove", () => { if (Date.now() - lastTouch > 1000) showUi(); });
+    video.addEventListener("pause", showUi);
+    video.addEventListener("play", showUi);
+    showUi();
+
+    // ---------- Nút phát / tua ----------
+    const mainBtn = $p("[data-toggle]");
+    const paintPlay = () => { mainBtn.innerHTML = icon(video.paused ? "play" : "pause"); };
+    video.addEventListener("play", paintPlay);
+    video.addEventListener("pause", paintPlay);
+    mainBtn.addEventListener("click", (e) => { e.stopPropagation(); togglePlay(); showUi(); });
+    $p("[data-rew]").addEventListener("click", (e) => { e.stopPropagation(); seek(-10); showUi(); });
+    $p("[data-fwd]").addEventListener("click", (e) => { e.stopPropagation(); seek(10); showUi(); });
+    const spin = $p(".vp-spin");
+    video.addEventListener("waiting", () => { spin.hidden = false; });
+    for (const ev of ["playing", "canplay", "pause", "seeked"]) video.addEventListener(ev, () => { spin.hidden = true; });
+
+    // ---------- Thanh tua ----------
+    const range = $p(".vp-seek input"), played = $p(".vp-played"), buf = $p(".vp-buf"), knob = $p(".vp-knob"), tip = $p(".vp-tip");
+    const cur = $p(".vp-cur"), dur = $p(".vp-dur");
+    let dragging = false;
+    const paintSeek = (t = video.currentTime) => {
+      const d = video.duration || 0;
+      const pct = d ? (t / d) * 100 : 0;
+      played.style.width = pct + "%";
+      knob.style.left = pct + "%";
+      cur.textContent = fmtTime(t);
+      if (d) dur.textContent = fmtTime(d);
+      if (!dragging) range.value = d ? Math.round((t / d) * 1000) : 0;
+    };
+    const paintBuf = () => {
+      const d = video.duration, b = video.buffered;
+      if (!d || !b.length) return;
+      let end = 0;
+      for (let i = 0; i < b.length; i++) if (b.start(i) <= video.currentTime + 1) end = Math.max(end, b.end(i));
+      buf.style.width = (end / d) * 100 + "%";
+    };
+    video.addEventListener("timeupdate", () => paintSeek());
+    video.addEventListener("loadedmetadata", () => paintSeek());
+    video.addEventListener("progress", paintBuf);
+    range.addEventListener("input", () => {
+      dragging = true;
+      const t = (range.value / 1000) * (video.duration || 0);
+      paintSeek(t);
+      tip.textContent = fmtTime(t);
+      tip.style.left = range.value / 10 + "%";
+      tip.hidden = false;
+      showUi();
+    });
+    range.addEventListener("change", () => {
+      video.currentTime = (range.value / 1000) * (video.duration || 0);
+      dragging = false;
+      tip.hidden = true;
+    });
+
+    // ---------- Âm lượng & tốc độ: nhớ giữa các lần xem ----------
+    const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
+    const speedLabel = $p("[data-speed-label]");
     const setSpeed = (r) => {
       video.playbackRate = r;
-      speedBtn.textContent = r + "x";
+      speedLabel.textContent = (r === 1 ? "1.0" : String(r)) + "x";
       store.set("fimll:speed", r);
     };
     const savedVol = store.get("fimll:volume", null);
     if (savedVol) { video.volume = savedVol.volume; video.muted = savedVol.muted; }
-    video.addEventListener("volumechange", () => store.set("fimll:volume", { volume: video.volume, muted: video.muted }));
+    const muteBtn = $p("[data-mute]");
+    const paintMute = () => { if (muteBtn) muteBtn.querySelector("svg").outerHTML = icon(video.muted || !video.volume ? "volOff" : "volOn"); };
+    video.addEventListener("volumechange", () => { store.set("fimll:volume", { volume: video.volume, muted: video.muted }); paintMute(); });
+    paintMute();
+    muteBtn?.addEventListener("click", () => { video.muted = !video.muted; flash(video.muted ? "🔇 Tắt tiếng" : "🔊 Bật tiếng"); });
     video.addEventListener("loadedmetadata", () => setSpeed(store.get("fimll:speed", 1)), { once: true });
     const stepSpeed = (dir) => {
       const i = SPEEDS.indexOf(video.playbackRate);
-      const next = SPEEDS[Math.min(SPEEDS.length - 1, Math.max(0, (i < 0 ? 1 : i) + dir))];
+      const next = SPEEDS[Math.min(SPEEDS.length - 1, Math.max(0, (i < 0 ? 2 : i) + dir))];
       setSpeed(next);
       return next;
     };
-    // Nút "Bỏ qua phần mở đầu" hiện từ giây 1 tới trước mốc mở đầu của bộ phim
-    const skipBtn = page.querySelector("[data-skip-intro]");
+
+    // ---------- Menu ⋮ và các bảng chọn ----------
+    const menu = $p(".vp-menu"), sheet = $p(".vp-sheet"), dlgWrap = $p(".vp-dialog-wrap");
+    const closePanels = () => { menu.hidden = true; sheet.hidden = true; dlgWrap.hidden = true; showUi(); };
+    const openSheet = (title, items, current, onPick) => {
+      menu.hidden = true;
+      sheet.innerHTML = `<div class="vp-sheet-title">${title}</div>` + items.map(([v, l]) =>
+        `<button data-v="${v}" class="${String(v) === String(current) ? "on" : ""}">${String(v) === String(current) ? icon("check") : "<i></i>"}<span>${l}</span></button>`).join("");
+      sheet.hidden = false;
+      sheet.onclick = (e) => { const b = e.target.closest("[data-v]"); if (!b) return; onPick(b.dataset.v); closePanels(); };
+    };
+    $p("[data-vp-menu]").addEventListener("click", (e) => { e.stopPropagation(); const open = menu.hidden; closePanels(); menu.hidden = !open; });
+    const speedSheet = () => openSheet("Tốc độ chơi video", SPEEDS.map((s) => [s, s === 1 ? "Bình thường" : s + "x"]), video.playbackRate,
+      (v) => { setSpeed(Number(v)); flash(`Tốc độ ${v}x`); });
+    page.querySelectorAll("[data-vp-speed]").forEach((b) => b.addEventListener("click", (e) => { e.stopPropagation(); speedSheet(); }));
+
+    // Hẹn giờ tắt: dừng phim sau N phút hoặc khi hết tập này
+    let sleepMode = "0", sleepTimer, sleepTick;
+    const sleepLabel = $p("[data-sleep-label]");
+    const showSleepNote = () => {
+      video.pause();
+      if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+      const n = $p(".sleep-note");
+      n.innerHTML = `${icon("moon")} Đã tạm dừng theo hẹn giờ. Chúc ngủ ngon!`;
+      n.hidden = false;
+      sleepMode = "0"; sleepLabel.textContent = "";
+    };
+    $p("[data-vp-sleep]").addEventListener("click", (e) => {
+      e.stopPropagation();
+      openSheet("Hẹn giờ tắt", [["0", "Tắt"], ["15", "Sau 15 phút"], ["30", "Sau 30 phút"], ["60", "Sau 60 phút"], ["end", "Hết tập / phim này"]], sleepMode, (v) => {
+        clearTimeout(sleepTimer); clearInterval(sleepTick);
+        sleepMode = v;
+        if (v === "0") { sleepLabel.textContent = ""; flash("Đã tắt hẹn giờ"); return; }
+        if (v === "end") { sleepLabel.textContent = " · hết tập"; flash("Dừng khi hết tập này"); return; }
+        const until = Date.now() + Number(v) * 60_000;
+        const paintLeft = () => { sleepLabel.textContent = " · còn " + Math.ceil((until - Date.now()) / 60_000) + " phút"; };
+        paintLeft();
+        sleepTick = setInterval(paintLeft, 15_000);
+        sleepTimer = setTimeout(() => { clearInterval(sleepTick); showSleepNote(); }, until - Date.now());
+        flash(`Tắt sau ${v} phút`);
+      });
+    });
+
+    // Tùy chỉnh các cử chỉ (lưu trên máy)
+    const gest = { h: true, v: true, hold: true, ...store.get("fimll:gestures", {}) };
+    $p("[data-vp-gestures]").addEventListener("click", (e) => {
+      e.stopPropagation();
+      menu.hidden = true;
+      dlgWrap.querySelectorAll("[data-gesture]").forEach((c) => { c.checked = !!gest[c.dataset.gesture]; });
+      dlgWrap.hidden = false;
+    });
+    dlgWrap.addEventListener("change", (e) => {
+      const c = e.target.closest("[data-gesture]");
+      if (c) { gest[c.dataset.gesture] = c.checked; store.set("fimll:gestures", gest); }
+    });
+    $p("[data-gestures-ok]").addEventListener("click", closePanels);
+    dlgWrap.addEventListener("click", (e) => { if (e.target === dlgWrap) closePanels(); });
+
+    // Mốc mở đầu (quản trị)
+    $p("[data-mark-intro]")?.addEventListener("click", async () => {
+      closePanels();
+      const t = Math.round(video.currentTime);
+      const label = `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`;
+      if (!confirm(`Đặt mốc: phần mở đầu của “${show.title}” kết thúc lúc ${label}?\nMọi tập sẽ có nút “Bỏ qua phần mở đầu”.`)) return;
+      try { await Cloud.setIntro(show.title, t); } catch (err) { toast(err.message, { error: true }); }
+    });
+
+    // ---------- Thanh dưới: Khoá, Xoay, Tỷ lệ, Tập, Toàn màn hình ----------
+    let fit = store.get("fimll:fit", store.get("fimll:fill", false) ? "cover" : "contain");
+    const applyFit = () => { video.style.objectFit = fit; };
+    applyFit();
+    $p("[data-fit]").addEventListener("click", () => {
+      const i = FITS.findIndex(([k]) => k === fit);
+      fit = FITS[(i + 1) % FITS.length][0];
+      store.set("fimll:fit", fit);
+      applyFit();
+      flash(FITS.find(([k]) => k === fit)[1]);
+    });
+    $p("[data-rotate]")?.addEventListener("click", async () => {
+      const land = (screen.orientation.type || "").startsWith("landscape");
+      try {
+        if (!document.fullscreenElement) await page.requestFullscreen();
+        await screen.orientation.lock(land ? "portrait" : "landscape");
+      } catch { toast("Máy này không cho xoay từ trang web", { error: true }); }
+    });
+    const toggleFs = () => (document.fullscreenElement ? document.exitFullscreen() : page.requestFullscreen?.())?.catch?.(() => {});
+    $p("[data-fs]")?.addEventListener("click", toggleFs);
+    const lockBox = $p(".touch-lock");
+    $p("[data-lock]")?.addEventListener("click", () => { lockBox.hidden = false; page.classList.add("locked"); hideUi(); flash("🔒 Đã khoá cảm ứng"); });
+    lockBox.addEventListener("click", (e) => {
+      if (e.target.closest("[data-unlock]")) { lockBox.hidden = true; page.classList.remove("locked"); showUi(); flash("🔓 Đã mở khoá"); return; }
+      lockBox.classList.add("hint"); setTimeout(() => lockBox.classList.remove("hint"), 1500);
+    });
+    const drawer = $p(".ep-drawer");
+    const toggleDrawer = () => {
+      if (!drawer) return;
+      drawer.hidden = !drawer.hidden;
+      if (!drawer.hidden) drawer.querySelector(".current")?.scrollIntoView({ block: "center" });
+    };
+    page.querySelectorAll("[data-ep-drawer]").forEach((b) => b.addEventListener("click", (e) => { e.stopPropagation(); toggleDrawer(); }));
+    const togglePip = async () => {
+      closePanels();
+      try {
+        if (document.pictureInPictureElement) await document.exitPictureInPicture();
+        else await video.requestPictureInPicture();
+      } catch { toast("Không mở được hình trong hình", { error: true }); }
+    };
+    $p("[data-pip]")?.addEventListener("click", togglePip);
+
+    // ---------- Bỏ qua phần mở đầu ----------
+    const skipBtn = $p("[data-skip-intro]");
     if (skipBtn) {
       video.addEventListener("timeupdate", () => {
         skipBtn.hidden = !(video.currentTime > 1 && video.currentTime < show.introEnd - 1);
       });
       skipBtn.addEventListener("click", () => { video.currentTime = show.introEnd; skipBtn.hidden = true; flash("⏭ Đã bỏ qua"); });
     }
-    page.querySelector("[data-mark-intro]")?.addEventListener("click", async () => {
-      const t = Math.round(video.currentTime);
-      const label = `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`;
-      if (!confirm(`Đặt mốc: phần mở đầu của “${show.title}” kết thúc lúc ${label}?\nMọi tập sẽ có nút “Bỏ qua phần mở đầu”.`)) return;
-      try { await Cloud.setIntro(show.title, t); } catch (err) { toast(err.message, { error: true }); }
-    });
-    speedBtn.addEventListener("click", () => {
-      const i = SPEEDS.indexOf(video.playbackRate);
-      setSpeed(SPEEDS[(i + 1) % SPEEDS.length]);
-    });
-    const saved = getProgress()[m.id];
-    const prefs = getPrefs();
-    const unmuteBtn = page.querySelector("[data-unmute]");
-    const bigPlay = page.querySelector("[data-big-play]");
-    const userMuted = video.muted; // người xem tự tắt tiếng từ lần trước → không hiện nút bật tiếng
+    if (show?.introEnd && prefs.autoSkipIntro) {
+      let skipped = false;
+      video.addEventListener("timeupdate", () => {
+        if (skipped || !(video.currentTime > 1 && video.currentTime < show.introEnd - 1)) return;
+        skipped = true;
+        video.currentTime = show.introEnd;
+        flash("⏭ Đã tự bỏ qua phần mở đầu");
+      });
+    }
 
-    // Tự động phát: thử phát có tiếng; trình duyệt chặn thì phát không tiếng + nút "Bật tiếng";
-    // bị chặn hẳn thì hiện nút ▶ lớn.
+    // ---------- Tự động phát ----------
+    const saved = getProgress()[m.id];
+    const unmuteBtn = $p("[data-unmute]");
+    const userMuted = video.muted; // người xem tự tắt tiếng từ lần trước → không hiện nút bật tiếng
     let started = false;
     const autoplay = async () => {
       if (started) return;
@@ -1234,11 +1471,9 @@
       try {
         await video.play();
         if (!userMuted) unmuteBtn.hidden = false;
-      } catch { bigPlay.hidden = false; }
+      } catch { paintPlay(); showUi(); }
     };
     unmuteBtn.addEventListener("click", () => { video.muted = false; unmuteBtn.hidden = true; });
-    bigPlay.addEventListener("click", () => { bigPlay.hidden = true; video.play().catch(() => {}); });
-    video.addEventListener("playing", () => { bigPlay.hidden = true; });
     video.addEventListener("volumechange", () => { if (!video.muted) unmuteBtn.hidden = true; });
 
     // Điện thoại: tự vào toàn màn hình và xoay ngang (khi được trình duyệt cho phép)
@@ -1252,7 +1487,7 @@
     video.addEventListener("loadedmetadata", () => {
       if (saved && saved.time > 5 && saved.time < video.duration - 5) {
         if (Math.abs(video.currentTime - saved.time) > 3) video.currentTime = saved.time;
-        const note = page.querySelector(".resume-note");
+        const note = $p(".resume-note");
         note.innerHTML = `Đang xem tiếp từ <b>${fmtTime(saved.time)}</b> <button class="btn btn-gray btn-sm" data-restart>Xem từ đầu</button>`;
         note.hidden = false;
         note.querySelector("[data-restart]").onclick = () => { video.currentTime = 0; note.hidden = true; video.play().catch(() => {}); };
@@ -1271,26 +1506,15 @@
     });
     video.addEventListener("pause", () => saveProgress(m.id, video.currentTime, video.duration));
     video.addEventListener("error", () => {
-      const msg = page.querySelector(".player-msg");
+      spin.hidden = true;
+      const msg = $p(".player-msg");
       msg.hidden = false;
       msg.innerHTML = `<h2>Không phát được phim này</h2><p class="muted">${m.mine
         ? "Có thể trình duyệt không hỗ trợ định dạng của file (nên dùng MP4 H.264), hoặc nguồn lưu đang lỗi."
         : "Máy chủ chứa phim có thể đang bận. Hãy thử lại sau ít phút."}</p>`;
     });
 
-    // Ẩn thanh tiêu đề khi không di chuột
-    let idleTimer;
-    const wake = () => {
-      page.classList.remove("idle");
-      clearTimeout(idleTimer);
-      idleTimer = setTimeout(() => { if (!video.paused) page.classList.add("idle"); }, 3000);
-    };
-    page.addEventListener("mousemove", wake);
-    page.addEventListener("touchstart", wake, { passive: true });
-    video.addEventListener("pause", wake);
-    wake();
-
-    // Hết phim → gợi ý phim tiếp theo, tự phát sau 10 giây
+    // ---------- Hết phim → gợi ý phim tiếp theo ----------
     let countdown;
     video.addEventListener("ended", () => {
       saveProgress(m.id, video.duration, video.duration);
@@ -1299,7 +1523,7 @@
         x.genres.some((g) => m.genres.includes(g))) || catalog().find((x) => x.id !== m.id && !x.show);
       if (sleepMode === "end") { showSleepNote(); return; }
       if (!next) return;
-      const box = page.querySelector(".up-next");
+      const box = $p(".up-next");
       let left = show ? 5 : 10;
       const paint = () => {
         box.innerHTML = `
@@ -1325,145 +1549,66 @@
       });
     });
 
-    // Hẹn giờ tắt: dừng phim sau N phút hoặc khi hết tập này
-    let sleepMode = "0", sleepTimer, sleepTick;
-    const sleepLabel = page.querySelector("[data-sleep-label]");
-    const sleepMenu = page.querySelector(".sleep-menu");
-    const showSleepNote = () => {
-      video.pause();
-      if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
-      const n = page.querySelector(".sleep-note");
-      n.innerHTML = `${icon("moon")} Đã tạm dừng theo hẹn giờ. Chúc ngủ ngon!`;
-      n.hidden = false;
-      sleepMode = "0"; sleepLabel.textContent = "";
-    };
-    page.querySelector("[data-sleep]").addEventListener("click", (e) => { e.stopPropagation(); sleepMenu.hidden = !sleepMenu.hidden; });
-    sleepMenu.querySelectorAll("[data-sleep-set]").forEach((b) => b.addEventListener("click", () => {
-      sleepMenu.hidden = true;
-      clearTimeout(sleepTimer); clearInterval(sleepTick);
-      sleepMode = b.dataset.sleepSet;
-      if (sleepMode === "0") { sleepLabel.textContent = ""; flash("Đã tắt hẹn giờ"); return; }
-      if (sleepMode === "end") { sleepLabel.textContent = " Hết tập"; flash("Dừng khi hết tập này"); return; }
-      const until = Date.now() + Number(sleepMode) * 60_000;
-      const paintLeft = () => { sleepLabel.textContent = " " + Math.ceil((until - Date.now()) / 60_000) + "′"; };
-      paintLeft();
-      sleepTick = setInterval(paintLeft, 15_000);
-      sleepTimer = setTimeout(() => { clearInterval(sleepTick); showSleepNote(); }, until - Date.now());
-      flash(`Tắt sau ${sleepMode} phút`);
-    }));
-
-    // Hiện thông báo nhỏ giữa màn hình (tua, âm lượng…)
-    const osd = page.querySelector(".osd");
-    let osdTimer;
-    const flash = (text) => {
-      osd.textContent = text;
-      osd.hidden = false;
-      clearTimeout(osdTimer);
-      osdTimer = setTimeout(() => { osd.hidden = true; }, 700);
-    };
-    const seek = (delta) => {
-      video.currentTime = Math.max(0, Math.min(video.duration || 0, video.currentTime + delta));
-      flash(delta < 0 ? `⏪ ${-delta} giây` : `${delta} giây ⏩`);
-    };
-
-    // Phím tắt: Space/K phát-dừng, ←/J lùi 10s, →/L tới 10s, ↑↓ âm lượng, F toàn màn hình, M tắt tiếng, N tập tiếp
-    const onKey = (e) => {
-      if (e.ctrlKey || e.metaKey || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName)) return;
-      const k = e.key.toLowerCase();
-      const handled = {
-        " ": () => { video.paused ? video.play() : video.pause(); flash(video.paused ? "⏸" : "▶"); },
-        k: () => { video.paused ? video.play() : video.pause(); flash(video.paused ? "⏸" : "▶"); },
-        arrowleft: () => seek(-10), j: () => seek(-10),
-        arrowright: () => seek(10), l: () => seek(10),
-        arrowup: () => { video.volume = Math.min(1, video.volume + 0.1); video.muted = false; flash(`🔊 ${Math.round(video.volume * 100)}%`); },
-        arrowdown: () => { video.volume = Math.max(0, video.volume - 0.1); flash(`🔉 ${Math.round(video.volume * 100)}%`); },
-        m: () => { video.muted = !video.muted; flash(video.muted ? "🔇 Tắt tiếng" : "🔊 Bật tiếng"); },
-        f: () => (document.fullscreenElement ? document.exitFullscreen() : page.requestFullscreen?.())?.catch?.(() => {}),
-        n: () => { if (nextEp) location.hash = "#/watch/" + nextEp.id; },
-        ">": () => flash(`Tốc độ ${stepSpeed(1)}x`), ".": () => flash(`Tốc độ ${stepSpeed(1)}x`),
-        "<": () => flash(`Tốc độ ${stepSpeed(-1)}x`), ",": () => flash(`Tốc độ ${stepSpeed(-1)}x`),
-      }[k];
-      if (!handled) return;
-      e.preventDefault();
-      e.stopPropagation();
-      handled();
-      wake();
-    };
-    window.addEventListener("keydown", onKey, true);
-
-    // Chạm 2 lần vào nửa trái / phải màn hình để lùi / tới 10 giây (điện thoại)
-    let lastTap = 0;
-    video.addEventListener("touchend", (e) => {
-      const now = Date.now();
-      const x = e.changedTouches[0].clientX / innerWidth;
-      if (now - lastTap < 300 && (x < 0.35 || x > 0.65)) {
-        e.preventDefault();
-        seek(x < 0.35 ? -10 : 10);
-        lastTap = 0;
-      } else lastTap = now;
-    });
-
-    // Lấp đầy màn hình (cắt viền đen trên điện thoại dài) / vừa khung — nhớ lựa chọn
-    const setFit = (fill) => { page.classList.toggle("fill", fill); store.set("fimll:fill", fill); };
-    setFit(store.get("fimll:fill", false));
-    page.querySelector("[data-fit]").addEventListener("click", () => {
-      setFit(!page.classList.contains("fill"));
-      flash(page.classList.contains("fill") ? "Lấp đầy màn hình" : "Vừa khung hình");
-    });
-
-    // Khoá cảm ứng: chặn mọi thao tác chạm cho tới khi bấm mở khoá
-    const lockBox = page.querySelector(".touch-lock");
-    page.querySelector("[data-lock]")?.addEventListener("click", () => { lockBox.hidden = false; page.classList.add("locked"); flash("🔒 Đã khoá cảm ứng"); });
-    lockBox.addEventListener("click", (e) => {
-      if (e.target.closest("[data-unlock]")) { lockBox.hidden = true; page.classList.remove("locked"); flash("🔓 Đã mở khoá"); return; }
-      lockBox.classList.add("hint"); setTimeout(() => lockBox.classList.remove("hint"), 1500);
-    });
-
-    // Tự bỏ qua phần mở đầu (Cài đặt phát)
-    if (show?.introEnd && prefs.autoSkipIntro) {
-      let skipped = false;
-      video.addEventListener("timeupdate", () => {
-        if (skipped || !(video.currentTime > 1 && video.currentTime < show.introEnd - 1)) return;
-        skipped = true;
-        video.currentTime = show.introEnd;
-        flash("⏭ Đã tự bỏ qua phần mở đầu");
+    // ---------- Chạm / chuột trên vùng phim ----------
+    // Máy tính: bấm = phát / dừng, bấm đúp = toàn màn hình.
+    // Điện thoại: chạm = hiện / ẩn điều khiển, chạm 2 lần nửa trái / phải = lùi / tới 10 giây,
+    // giữ = phát nhanh 2x, vuốt ngang = tua, vuốt dọc phải / trái = âm lượng / độ sáng (bật tắt trong Tùy chỉnh các cử chỉ).
+    const surface = $p(".vp-ui");
+    const onControl = (t) => t.closest("button, a, input, .vp-bottom, .vp-top");
+    if (!isTouch) {
+      let clickTimer;
+      surface.addEventListener("click", (e) => {
+        if (onControl(e.target)) return;
+        if (openPanel()) { closePanels(); return; }
+        clearTimeout(clickTimer);
+        clickTimer = setTimeout(() => { togglePlay(); flash(video.paused ? "⏸" : "▶"); }, 200);
       });
+      surface.addEventListener("dblclick", (e) => { if (onControl(e.target)) return; clearTimeout(clickTimer); toggleFs(); });
     }
-
-    // Cử chỉ trên điện thoại: giữ để xem nhanh 2x; vuốt dọc nửa phải = âm lượng, nửa trái = độ sáng
-    const gOsd = page.querySelector(".gesture-osd");
+    const gOsd = $p(".gesture-osd");
     const showGesture = (iconTxt, v) => {
       gOsd.querySelector(".g-icon").textContent = iconTxt;
-      gOsd.querySelector(".g-bar > i").style.height = Math.round(v * 100) + "%";
+      const bar = gOsd.querySelector(".g-bar");
+      bar.hidden = v == null;
+      if (v != null) bar.firstElementChild.style.height = Math.round(v * 100) + "%";
       gOsd.hidden = false;
     };
     let bright = store.get("fimll:bright", 1);
     const applyBright = () => { video.style.filter = bright === 1 ? "" : `brightness(${bright})`; };
     applyBright();
-    let g = null, holdTimer = null, holding = false, holdRate = 1;
-    video.addEventListener("touchstart", (e) => {
-      if (e.touches.length !== 1) { g = null; return; }
-      const t = e.touches[0], r = video.getBoundingClientRect();
-      if (t.clientY > r.bottom - 90) { g = null; return; } // vùng thanh điều khiển của trình duyệt
-      g = { x: t.clientX, y: t.clientY, right: t.clientX > r.left + r.width / 2, h: r.height, mode: null, vol: video.volume, br: bright };
+    let g = null, holdTimer = null, holding = false, holdRate = 1, lastTap = 0, tapTimer;
+    surface.addEventListener("touchstart", (e) => {
+      if (e.touches.length !== 1 || onControl(e.target)) { g = null; return; }
+      const t = e.touches[0], r = page.getBoundingClientRect();
+      g = { x: t.clientX, y: t.clientY, w: r.width, h: r.height, right: t.clientX > r.left + r.width / 2,
+        mode: null, vol: video.volume, br: bright, t0: video.currentTime, moved: false };
       clearTimeout(holdTimer);
-      holdTimer = setTimeout(() => {
+      if (gest.hold) holdTimer = setTimeout(() => {
         if (!g || g.mode || video.paused) return;
         holding = true; holdRate = video.playbackRate;
         video.playbackRate = 2;
-        showGesture("⏩ 2x", 1);
+        showGesture("⏩ 2x");
       }, 550);
     }, { passive: true });
-    video.addEventListener("touchmove", (e) => {
+    surface.addEventListener("touchmove", (e) => {
       if (!g) return;
       const t = e.touches[0], dx = t.clientX - g.x, dy = t.clientY - g.y;
       if (!g.mode) {
-        if (Math.abs(dy) < 18 || Math.abs(dx) > Math.abs(dy)) return;
+        if (Math.max(Math.abs(dx), Math.abs(dy)) < 16) return;
         clearTimeout(holdTimer);
         if (holding) return;
-        g.mode = g.right ? "vol" : "br";
+        if (Math.abs(dx) > Math.abs(dy)) { if (!gest.h || !video.duration) return; g.mode = "seek"; }
+        else { if (!gest.v) return; g.mode = g.right ? "vol" : "br"; }
       }
       e.preventDefault();
+      g.moved = true;
+      if (g.mode === "seek") {
+        const delta = (dx / g.w) * 120; // vuốt hết chiều ngang = 2 phút
+        g.target = Math.max(0, Math.min(video.duration, g.t0 + delta));
+        showGesture(`${delta < 0 ? "⏪ −" : "⏩ +"}${fmtTime(Math.abs(g.target - g.t0))}  (${fmtTime(g.target)})`);
+        paintSeek(g.target);
+        return;
+      }
       const delta = -dy / (g.h * 0.6);
       if (g.mode === "vol") {
         video.volume = Math.max(0, Math.min(1, g.vol + delta));
@@ -1475,36 +1620,39 @@
         showGesture("☀", (bright - 0.3) / 1.2);
       }
     }, { passive: false });
-    const endGesture = () => {
+    const endGesture = (e) => {
       clearTimeout(holdTimer);
+      const wasHold = holding;
       if (holding) { holding = false; video.playbackRate = holdRate; }
+      if (g?.mode === "seek" && g.target != null) video.currentTime = g.target;
       if (g?.mode === "br") store.set("fimll:bright", bright);
+      const tap = g && !g.moved && !g.mode && !wasHold && e.type === "touchend";
+      const x = g ? g.x / g.w : 0.5;
       g = null;
       setTimeout(() => { gOsd.hidden = true; }, 400);
+      if (!tap) return;
+      // Chạm 1 lần: hiện / ẩn điều khiển; chạm 2 lần nửa trái / phải: tua 10 giây
+      const now = Date.now();
+      if (now - lastTap < 300 && (x < 0.4 || x > 0.6)) {
+        clearTimeout(tapTimer);
+        seek(x < 0.4 ? -10 : 10);
+        lastTap = 0;
+        return;
+      }
+      lastTap = now;
+      clearTimeout(tapTimer);
+      tapTimer = setTimeout(() => {
+        if (openPanel()) { closePanels(); return; }
+        page.classList.contains("idle") ? showUi() : hideUi();
+      }, 260);
     };
-    video.addEventListener("touchend", endGesture);
-    video.addEventListener("touchcancel", endGesture);
-    video.addEventListener("contextmenu", (e) => { if (isTouch) e.preventDefault(); });
+    surface.addEventListener("touchend", endGesture);
+    surface.addEventListener("touchcancel", endGesture);
+    page.addEventListener("contextmenu", (e) => { if (isTouch) e.preventDefault(); });
+    // Bấm ra ngoài menu thì đóng menu
+    page.addEventListener("click", (e) => { if (!e.target.closest(".vp-menu, .vp-sheet, .vp-dialog, [data-vp-menu]") && openPanel()) closePanels(); });
 
-    // Danh sách tập ngay trong trình phát
-    const drawer = page.querySelector(".ep-drawer");
-    const toggleDrawer = () => {
-      if (!drawer) return;
-      drawer.hidden = !drawer.hidden;
-      if (!drawer.hidden) drawer.querySelector(".current")?.scrollIntoView({ block: "center" });
-    };
-    page.querySelectorAll("[data-ep-drawer]").forEach((b) => b.addEventListener("click", (e) => { e.stopPropagation(); toggleDrawer(); }));
-
-    // Hình trong hình
-    const togglePip = async () => {
-      try {
-        if (document.pictureInPictureElement) await document.exitPictureInPicture();
-        else await video.requestPictureInPicture();
-      } catch { toast("Không mở được hình trong hình", { error: true }); }
-    };
-    page.querySelector("[data-pip]")?.addEventListener("click", togglePip);
-
-    // Điều khiển ở màn hình khoá / thông báo / tai nghe (Media Session)
+    // ---------- Điều khiển ở màn hình khoá / thông báo / tai nghe (Media Session) ----------
     const ms = navigator.mediaSession;
     if (ms && window.MediaMetadata) {
       const abs = (u) => (u ? new URL(u, location.href).href : null);
@@ -1529,21 +1677,40 @@
         try { ms.setPositionState({ duration: video.duration, playbackRate: video.playbackRate, position: Math.min(video.currentTime, video.duration) }); } catch {}
       });
     }
-    // Phím tắt thêm: P hình trong hình, E danh sách tập, B tập trước
-    const onKey2 = (e) => {
+
+    // ---------- Phím tắt ----------
+    // Space/K phát-dừng, ←/J lùi 10s, →/L tới 10s, ↑↓ âm lượng, F toàn màn hình, M tắt tiếng, N tập tiếp, B tập trước,
+    // E danh sách tập, P hình trong hình, Z tỷ lệ khung hình, < > tốc độ
+    const onKey = (e) => {
       if (e.ctrlKey || e.metaKey || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName)) return;
       const k = e.key.toLowerCase();
-      if (k === "p" && pip) togglePip();
-      else if (k === "z") page.querySelector("[data-fit]").click();
-      else if (k === "e" && drawer) toggleDrawer();
-      else if (k === "b" && prevEp) location.hash = "#/watch/" + prevEp.id;
-      else return;
+      const handled = {
+        " ": () => { togglePlay(); flash(video.paused ? "⏸" : "▶"); },
+        k: () => { togglePlay(); flash(video.paused ? "⏸" : "▶"); },
+        arrowleft: () => seek(-10), j: () => seek(-10),
+        arrowright: () => seek(10), l: () => seek(10),
+        arrowup: () => { video.volume = Math.min(1, video.volume + 0.1); video.muted = false; flash(`🔊 ${Math.round(video.volume * 100)}%`); },
+        arrowdown: () => { video.volume = Math.max(0, video.volume - 0.1); flash(`🔉 ${Math.round(video.volume * 100)}%`); },
+        m: () => { video.muted = !video.muted; flash(video.muted ? "🔇 Tắt tiếng" : "🔊 Bật tiếng"); },
+        f: toggleFs,
+        n: () => { if (nextEp) location.hash = "#/watch/" + nextEp.id; },
+        b: () => { if (prevEp) location.hash = "#/watch/" + prevEp.id; },
+        e: toggleDrawer,
+        p: () => { if (pip) togglePip(); },
+        z: () => $p("[data-fit]").click(),
+        escape: () => { if (openPanel()) closePanels(); else return false; },
+        ">": () => flash(`Tốc độ ${stepSpeed(1)}x`), ".": () => flash(`Tốc độ ${stepSpeed(1)}x`),
+        "<": () => flash(`Tốc độ ${stepSpeed(-1)}x`), ",": () => flash(`Tốc độ ${stepSpeed(-1)}x`),
+      }[k];
+      if (!handled) return;
+      if (handled() === false) return;
       e.preventDefault();
+      e.stopPropagation();
+      showUi();
     };
-    window.addEventListener("keydown", onKey2, true);
+    window.addEventListener("keydown", onKey, true);
 
     leaveWatch = () => {
-      window.removeEventListener("keydown", onKey2, true);
       if (ms) {
         ms.metadata = null;
         for (const k of ["play", "pause", "seekbackward", "seekforward", "seekto", "previoustrack", "nexttrack"]) { try { ms.setActionHandler(k, null); } catch {} }
