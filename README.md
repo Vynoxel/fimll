@@ -150,7 +150,8 @@ Phim luôn đi qua Worker (có kiểm tra đăng nhập), nên bucket để ch�
   Chọn tên một bộ đã có để thêm phim vào bộ đó.
 - **Tải lên — gộp vào đâu?**: chọn file xong (hoặc kéo thả) hiện cửa sổ chọn: **bộ phim có sẵn** (thêm thành tập tiếp theo),
   **bộ phim mới** (gõ tên), **phim lẻ**, hoặc **tự nhận theo tên file**. File tên số từ điện thoại (`1000187335.mp4`) được chọn sẵn
-  bộ mới nhất. Trên trang bộ phim / trong Sửa bộ phim có nút **"Tải thêm tập"** tải thẳng vào bộ đó.
+  bộ mới nhất. **Giữ nguyên tên file**: tên phim là đúng tên file (bỏ đuôi .mp4). Trên Android, ô chọn file mở trình quản lý
+  tệp (Tệp / Downloads) để giữ tên gốc — chọn từ Thư viện ảnh / video thì Android đổi tên thành số. Trên trang bộ phim / trong Sửa bộ phim có nút **"Tải thêm tập"** tải thẳng vào bộ đó.
   Tên bộ đọc từ tên file khớp bộ đã có dù khác dấu / hoa thường ("thanh tra mau muc tap 5" → "Thanh Tra Mẫu Mực");
   phim lẻ trùng tên một bộ thì Phim của tôi hiện nút **Gộp vào bộ**.
 - **Xoá phim**: bấm bút ✎ trên thẻ phim → "Xoá phim" / "Xoá cả bộ"; hoặc nút Xoá trên trang phim, "Xoá tập" ở từng tập, **"Xoá cả bộ"** trên trang bộ phim hoặc trong

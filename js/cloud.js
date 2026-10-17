@@ -167,6 +167,8 @@ window.Cloud = (() => {
     let base = raw.replace(/[._]+/g, " ").replace(/\s+/g, " ").trim();
     // Bỏ thẻ nhóm phát hành ở đầu: [Nhóm] Tên…
     base = base.replace(/^(\s*\[[^\]]*\]\s*)+/, "").trim();
+    // Tên file từ trang xem phim: "Xem Phim Thanh Tra Mẫu Mực Tập 2 - Vietsub - Motch"
+    base = base.replace(/^xem\s+phim\s+/i, "").trim() || base;
     // Thông tin kỹ thuật không phải số tập
     const NOISE = /\b(2160|1440|1080|720|576|480|360)[pi]\b|\b(4k|uhd|fhd|hdr10?|hdr|sdr|x26[45]|h\.?26[45]|hevc|avc|av1|10 ?bit|8 ?bit|web[ -]?dl|webrip|web|bluray|blu-ray|brrip|bdrip|hdrip|dvdrip|hdtv|remux|aac\s?\d?(?: \d)?|ac3|eac3|ddp?\s?\d(?: \d)?|dts|atmos|nf|amzn|dsnp|vietsub|viet ?sub|thuyết minh|thuyet minh|lồng tiếng|long tieng|full ?hd|hd)\b|\b\d+(?:[.,]\d+)?\s?(?:gb|mb)\b/gi;
     const clean = base.replace(/[\[(][^\])]*[\])]/g, (x) => (/\d/.test(x) && !NOISE.test(x) && !/\b(19|20)\d{2}\b/.test(x) ? x : " "))
@@ -203,6 +205,9 @@ window.Cloud = (() => {
     }
     return { title, series: null, episode: null };
   }
+
+  // Tên phim khi tải lên: giữ nguyên tên file, chỉ bỏ đuôi (.mp4, .mkv…)
+  const fileTitle = (name) => name.replace(/\.[a-z0-9]{2,5}$/i, "").trim().slice(0, 200) || name;
 
   function toMovie(v) {
     return {
@@ -391,7 +396,7 @@ window.Cloud = (() => {
       const { thumb, duration } = job.probe || (job.probe = await probe(file));
       if (job.cancelled) return remove();
       const ext = ((file.name.match(/\.([a-z0-9]{1,5})$/i) || [])[1] || "mp4").toLowerCase();
-      const title = job.resume?.title || parseName(file.name).title;
+      const title = job.resume?.title || fileTitle(file.name);
       if (job.resume) { // tải tiếp lượt tải dở: dùng lại phiên cũ, bỏ qua các phần đã xong
         job.start ||= { id: job.resume.id, uploadId: job.resume.uploadId, chunkSize: job.resume.chunkSize, storageName: job.resume.storageName };
         job.done ||= new Set(job.resume.done);
@@ -630,7 +635,7 @@ window.Cloud = (() => {
       if (m.id) await autoLookupFor(m.id).catch(() => {});
       emit();
       scheduleOrderCheck(videos.find((v) => v.id === m.id)?.series);
-      F().toast(`Đã tải xong “${job?.file.name ? parseName(job.file.name).title : "phim"}”`);
+      F().toast(`Đã tải xong “${job?.file.name ? fileTitle(job.file.name) : "phim"}”`);
     } else if (job) {
       job.error = true; job.resumable = !!job.file.slice; job.bg = null;
       job.state = "Chưa tải xong (" + (m.error || "mất kết nối") + ") — " + (job.file.slice ? "bấm “Tải tiếp”" : "mở mục Phim tải dở để tải tiếp");
@@ -701,7 +706,7 @@ window.Cloud = (() => {
             <span class="muted">· ${fmtSize(p.size)} · ${new Date(p.created).toLocaleString("vi-VN")}</span></div>
           <span class="pending-btns">
             <label class="btn btn-red btn-sm">${F().icon("upload")} Tải tiếp
-              <input type="file" accept="video/*,.mkv,.mov" hidden data-resume="${p.uploadId}" /></label>
+              <input type="file" accept="${VIDEO_ACCEPT}" hidden data-resume="${p.uploadId}" /></label>
             <button class="btn btn-gray btn-sm" data-cloud="pending-abort" data-upload="${p.uploadId}">Huỷ</button>
           </span>
           <div class="upload-bar"><i style="width:${pct}%"></i></div>
@@ -903,10 +908,21 @@ window.Cloud = (() => {
     return list;
   }
 
+  // Ô chọn file: thêm application/octet-stream để Chrome Android mở trình quản lý tệp (giữ nguyên tên file)
+  // thay vì trình chọn ảnh/video của Android (đổi tên thành số, vd 1000187335.mp4). File không phải video bị lọc bỏ.
+  const VIDEO_ACCEPT = "video/*,.mp4,.mkv,.mov,.webm,.m4v,application/octet-stream";
+  const isVideo = (f) => f.type.startsWith("video/") || /\.(mp4|mkv|mov|webm|m4v|avi|ts|3gp)$/i.test(f.name);
+  function onlyVideos(files) {
+    const ok = files.filter((f) => f.size && isVideo(f));
+    if (ok.length < files.length) F().toast(`Bỏ qua ${files.length - ok.length} file không phải video`, { error: !ok.length });
+    return ok;
+  }
+  const numericName = (f) => /^\d{6,}\.[a-z0-9]+$/i.test(f.name);
+
   // Chọn file xong → hỏi gộp vào đâu: bộ có sẵn (tập nối tiếp), bộ mới, phim lẻ, hoặc tự nhận theo tên file.
   let chosenFiles = [];
   function uploadDialog(files) {
-    files = files.filter((f) => f.size);
+    files = onlyVideos(files);
     if (!files.length) return;
     const shows = library().filter((m) => m.show).sort((a, b) => b.created - a.created);
     const parsed = files.map((f) => parseName(f.name));
@@ -931,6 +947,8 @@ window.Cloud = (() => {
             ? `Nhận ra tên bộ ở ${known}/${files.length} file (ví dụ “${esc(parsed.find((p) => p.series).series)}” tập ${parsed.find((p) => p.series).episode})`
             : "Không file nào có tên bộ / số tập — sẽ thành phim lẻ")}
         </div>
+        ${files.some(numericName) ? `<p class="muted small">Tên file đang là số (vd ${esc(files.find(numericName).name)}) do điện thoại đổi khi chọn từ
+          Thư viện ảnh / video. Muốn giữ tên gốc: bấm Tải phim lên → chọn mục <b>Tệp</b> / <b>Downloads</b> thay vì Ảnh.</p>` : ""}
         <ul class="muted small pick-files">${files.slice(0, 5).map((f) => `<li>${esc(f.name)}</li>`).join("")}${files.length > 5 ? `<li>… và ${files.length - 5} file khác</li>` : ""}</ul>
         <p class="form-error" id="upload-to-error"></p>
         <div class="btns">
@@ -943,7 +961,7 @@ window.Cloud = (() => {
   // Nút chọn video để tải thêm tập vào một bộ (đánh số nối tiếp)
   const addEpisodesBtn = (name) => storages?.length === 0 ? "" : `
     <label class="btn btn-gray btn-sm">${F().icon("upload")} Tải thêm tập
-      <input type="file" accept="video/*,.mkv,.mov" multiple hidden data-upload-to="${esc(name)}" /></label>`;
+      <input type="file" accept="${VIDEO_ACCEPT}" multiple hidden data-upload-to="${esc(name)}" /></label>`;
 
   function seriesForm(show) {
     F().openModal(`
@@ -1029,7 +1047,7 @@ window.Cloud = (() => {
           <div class="toolbar">
             ${storages.length ? `
               <label class="btn btn-red btn-sm" id="upload-btn">${F().icon("upload")} Tải phim lên
-                <input type="file" id="file-input" accept="video/*,.mkv,.mov" multiple hidden />
+                <input type="file" id="file-input" accept="${VIDEO_ACCEPT}" multiple hidden />
               </label>` : ""}
             <button class="btn btn-gray btn-sm" data-cloud="add-link">${F().icon("link")} Thêm bằng liên kết</button>
             ${bgSupported() && storages.length ? `<label class="switch-row bg-toggle" title="Trình duyệt tự tải tiếp kể cả khi tắt màn hình hoặc đóng trang">Tải dưới nền
@@ -2011,7 +2029,7 @@ window.Cloud = (() => {
     }
     if (e.target.dataset?.uploadTo) {
       const into = e.target.dataset.uploadTo;
-      const files = [...e.target.files];
+      const files = onlyVideos([...e.target.files]);
       enqueue(files, into);
       e.target.value = "";
       if (e.target.dataset.uploadTo && files.length) {
