@@ -293,7 +293,8 @@ window.Cloud = (() => {
   function putPart(job, url, blob, onProgress) {
     return new Promise((resolve, reject) => {
       const xhr = new XMLHttpRequest();
-      job.xhr = xhr;
+      (job.xhrs ||= new Set()).add(xhr);
+      xhr.addEventListener("loadend", () => job.xhrs.delete(xhr));
       xhr.open("PUT", url);
       xhr.upload.onprogress = (e) => onProgress(e.loaded);
       xhr.onload = () => {
@@ -349,35 +350,49 @@ window.Cloud = (() => {
       const t0 = Date.now();
       const doneBytes = () => [...job.done].reduce((a, n) => a + Math.min(chunkSize, file.size - (n - 1) * chunkSize), 0);
       const base0 = doneBytes();
-      for (let n = 1; n <= total; n++) {
-        if (job.done.has(n)) continue;
+      // Tải nhiều phần cùng lúc (R2 / S3); Google Drive phải tải tuần tự
+      const todo = Array.from({ length: total }, (_, i) => i + 1).filter((n) => !job.done.has(n));
+      const inflight = new Map(); // phần đang gửi → số byte đã gửi
+      const report = () => {
+        const done = doneBytes() + [...inflight.values()].reduce((a, x) => a + x, 0);
+        job.pct = (done / file.size) * 100;
+        const speed = (done - base0) / Math.max(1, (Date.now() - t0) / 1000);
+        const left = (file.size - done) / Math.max(1, speed);
+        job.state = `→ ${job.target} · ${job.pct.toFixed(0)}% · ${(speed / 1e6).toFixed(1)} MB/s · còn ${fmtDur(left) || "vài giây"}` +
+          (inflight.size > 1 ? ` · ${inflight.size} luồng` : "");
+        paintUploads();
+      };
+      let next = 0, failed = null;
+      const sendPart = async (n) => {
         const offset = (n - 1) * chunkSize;
-        const before = doneBytes();
         const blob = file.slice(offset, Math.min(file.size, offset + chunkSize));
-        let lastErr;
         for (let attempt = 0; attempt < 5; attempt++) {
           if (job.cancelled) throw Object.assign(new Error("Đã huỷ"), { cancelled: true });
+          if (failed) return;
           try {
-            await putPart(job, `/api/upload/${uploadId}/part?n=${n}`, blob, (loaded) => {
-              const done = before + loaded;
-              job.pct = (done / file.size) * 100;
-              const speed = (done - base0) / Math.max(1, (Date.now() - t0) / 1000);
-              const left = (file.size - done) / Math.max(1, speed);
-              job.state = `→ ${job.target} · ${job.pct.toFixed(0)}% · ${(speed / 1e6).toFixed(1)} MB/s · còn ${fmtDur(left) || "vài giây"}`;
-              paintUploads();
-            });
-            lastErr = null;
+            await putPart(job, `/api/upload/${uploadId}/part?n=${n}`, blob, (loaded) => { inflight.set(n, loaded); report(); });
+            inflight.delete(n);
             job.done.add(n);
-            break;
+            report();
+            return;
           } catch (e) {
+            inflight.delete(n);
             if (e.cancelled || e.status === 400 || e.status === 404) throw e;
-            lastErr = e;
+            if (attempt === 4) throw Object.assign(e, { resumable: true });
             job.state = `Lỗi mạng, thử lại (${attempt + 1}/5)…`; paintUploads();
             await new Promise((r) => setTimeout(r, 2000 * (attempt + 1)));
           }
         }
-        if (lastErr) throw Object.assign(lastErr, { resumable: true });
-      }
+      };
+      const lanes = job.start.parallel === false || job.resume?.parallel === false ? 1 : uploadLanes();
+      await Promise.all(Array.from({ length: Math.min(lanes, todo.length) }, async () => {
+        while (next < todo.length && !failed) {
+          try { await sendPart(todo[next++]); } catch (e) {
+            if (!failed) { failed = e; for (const x of job.xhrs || []) x.abort(); }
+          }
+        }
+      }));
+      if (failed) throw failed;
       job.state = "Đang hoàn tất…"; paintUploads();
       await post(`/api/upload/${uploadId}/complete`);
       if (thumb) await api(`/api/videos/${job.start.id}/thumb`, { method: "PUT", body: thumb }).catch(() => {});
@@ -399,6 +414,13 @@ window.Cloud = (() => {
       paintUploads();
       keepAwake();
     }
+  }
+
+  // Số luồng tải song song: máy tính 4, điện thoại 3, mạng tiết kiệm / 2G-3G 2
+  function uploadLanes() {
+    const c = navigator.connection;
+    if (c?.saveData || /(^|-)(2g|3g)$/.test(c?.effectiveType || "")) return 2;
+    return matchMedia("(pointer: coarse)").matches ? 3 : 4;
   }
 
   // ---------- Tải dưới nền (Background Fetch: Chrome / Edge trên Android và máy tính) ----------
@@ -1661,7 +1683,7 @@ window.Cloud = (() => {
         const job = queue.find((j) => j.key === btn.dataset.job);
         if (!job) return;
         job.cancelled = true;
-        job.xhr?.abort();
+        for (const x of job.xhrs || []) x.abort();
         if (job.bg && action === "cancel") { // huỷ lượt tải dưới nền
           await job.bg.abort().catch(() => {});
           await post(`/api/upload/${job.start.uploadId}/abort`).catch(() => {});

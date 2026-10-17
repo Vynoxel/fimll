@@ -167,6 +167,11 @@ Phim luôn đi qua Worker (có kiểm tra đăng nhập), nên bucket để ch�
 - Đăng nhập được nhớ 30 ngày trên mỗi thiết bị. Đổi mật khẩu sẽ đăng xuất mọi thiết bị.
 - Chỉ tải lên phim bạn có quyền sử dụng; điều khoản của các dịch vụ lưu trữ cấm nội dung vi phạm bản quyền.
 
+### Tốc độ tải lên
+Phim được chia thành từng phần 20 MB và gửi **nhiều phần cùng lúc** (máy tính 4 luồng, điện thoại 3, mạng yếu 2) lên R2,
+nên dùng hết băng thông tải lên hơn so với gửi từng phần; rớt mạng chỉ phải gửi lại phần 20 MB đó.
+Tốc độ cuối cùng vẫn phụ thuộc tốc độ **tải lên (upload)** của mạng bạn — Wi-Fi thường nhanh hơn 4G nhiều.
+
 ### Tải dưới nền
 Trên **Chrome / Edge (Android, máy tính)**, bật "Tải dưới nền" trong Phim của tôi (mặc định bật): trình duyệt tự tải phim
 lên kể cả khi tắt màn hình, chuyển ứng dụng hay đóng trang, có thông báo tiến độ; tải xong phim tự hiện. Safari / iPhone và

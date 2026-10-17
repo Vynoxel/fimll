@@ -10,7 +10,11 @@ import { omdb } from "./omdb.js";
 import { explore } from "./explore.js";
 import * as auth from "./auth.js";
 
-const CHUNK = 50 * 1024 * 1024; // bội số của 256 KiB (Google Drive) và ≥ 5 MB (S3); < 100 MB/request của Workers
+// Mỗi phần 20 MiB: bội số của 256 KiB (Google Drive), ≥ 5 MB (S3), < 100 MB/request của Workers.
+// Phần nhỏ + tải nhiều phần cùng lúc → nhanh hơn và rớt mạng chỉ phải gửi lại ít.
+const CHUNK = 20 * 1024 * 1024;
+const OLD_CHUNK = 50 * 1024 * 1024; // lượt tải dở từ bản cũ
+const chunkOf = (state) => state.chunk || OLD_CHUNK;
 const ID_RE = /^[a-z0-9]{12}$/;
 const EXT_RE = /^[a-z0-9]{1,5}$/;
 const MAX_TITLE = 200;
@@ -873,7 +877,7 @@ async function handleApi(request, env, url) {
         .bind(id, title, Number(body.duration) || null, size, type, storageId, key, now, now,
           ...Object.values(seriesFields(body))),
       d.prepare("INSERT INTO uploads (id, video, state, created) VALUES (?, ?, ?, ?)")
-        .bind(uploadId, id, JSON.stringify({ ...state, size, storage: storageId }), now),
+        .bind(uploadId, id, JSON.stringify({ ...state, size, storage: storageId, chunk: CHUNK }), now),
     ]);
     return json({ id, uploadId, chunkSize: CHUNK, storage: storageId, storageName: storage.name, parallel: Array.isArray(state.parts) });
   }
@@ -889,7 +893,7 @@ async function handleApi(request, env, url) {
       const st = JSON.parse(r.state);
       const done = [...new Set([...(st.done || []), ...(st.parts || []).map((x) => x.n), ...(partsOf[r.uploadId] || [])])].sort((a, b) => a - b);
       return { uploadId: r.uploadId, id: r.id, title: r.title, series: r.series, episode: r.episode, size: r.size,
-        created: r.created, storageName: names[r.storage] || "", chunkSize: CHUNK, total: Math.ceil(r.size / CHUNK), done,
+        created: r.created, storageName: names[r.storage] || "", chunkSize: chunkOf(st), total: Math.ceil(r.size / chunkOf(st)), done,
         parallel: Array.isArray(st.parts) };
     }));
   }
@@ -905,10 +909,11 @@ async function handleApi(request, env, url) {
 
     if (action === "part" && method === "PUT") {
       const n = Number(url.searchParams.get("n"));
-      const total = Math.ceil(state.size / CHUNK);
+      const chunk = chunkOf(state);
+      const total = Math.ceil(state.size / chunk);
       if (!(Number.isInteger(n) && n >= 1 && n <= total)) throw new HttpError(400, "Số thứ tự phần không hợp lệ");
-      const offset = (n - 1) * CHUNK;
-      const length = Math.min(CHUNK, state.size - offset);
+      const offset = (n - 1) * chunk;
+      const length = Math.min(chunk, state.size - offset);
       if (Number(request.headers.get("content-length")) !== length || !request.body) {
         throw new HttpError(400, `Phần ${n} phải dài đúng ${length} byte`);
       }
@@ -932,7 +937,7 @@ async function handleApi(request, env, url) {
         const rows = (await d.prepare("SELECT n, info FROM upload_parts WHERE upload = ?").bind(uploadId).all()).results;
         const byN = new Map(state.parts.map((x) => [x.n, x]));
         for (const r of rows) byN.set(r.n, JSON.parse(r.info));
-        const total = Math.ceil(state.size / CHUNK);
+        const total = Math.ceil(state.size / chunkOf(state));
         const missing = Array.from({ length: total }, (_, i) => i + 1).filter((n) => !byN.has(n));
         if (missing.length) throw new HttpError(409, `Còn thiếu ${missing.length} phần, hãy tải tiếp`);
         state.parts = [...byN.values()];
