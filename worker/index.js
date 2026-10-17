@@ -1196,9 +1196,23 @@ async function handleApi(request, env, url) {
 }
 
 // ---------- Phát phim ----------
+// Phát phim nhanh hơn: trình duyệt gửi nhiều yêu cầu tải từng đoạn (Range) khi bắt đầu xem / tua.
+// Ghi nhớ ngắn hạn trong Worker: phiên đăng nhập (60 giây), thông tin file phim (2 phút), nguồn lưu (5 phút)
+// để mỗi đoạn không phải tra cơ sở dữ liệu lại.
+const memo = (ttl, max = 500) => {
+  const m = new Map();
+  return {
+    get(k) { const e = m.get(k); if (e && e.exp > Date.now()) return e.v; m.delete(k); return undefined; },
+    set(k, v) { if (m.size >= max) m.clear(); m.set(k, { v, exp: Date.now() + ttl }); return v; },
+  };
+};
+const mediaAuth = memo(60_000), mediaVideo = memo(120_000), mediaStorage = memo(300_000, 50);
+
 async function handleMedia(request, env, url) {
   const isImage = /^\/media\/(series-poster|series-vposter|[a-z0-9]{12}\/(thumb|vposter)\.jpg)$/.test(url.pathname);
-  const authed = await isAuthed(request, env);
+  const ck = request.headers.get("cookie") || "";
+  let authed = !!(ck && mediaAuth.get(ck));
+  if (!authed) { authed = await isAuthed(request, env); if (authed && ck) mediaAuth.set(ck, true); }
   if (!authed && !(isImage && (await publicCatalogOn(env)))) throw new HttpError(401, "Cần đăng nhập");
   if (url.pathname === "/media/series-poster" || url.pathname === "/media/series-vposter") {
     const col = url.pathname.endsWith("vposter") ? "poster_v" : "poster";
@@ -1213,6 +1227,7 @@ async function handleMedia(request, env, url) {
   if (!m) throw new HttpError(404, "Không tìm thấy");
   const [, id, what] = m;
   const d = await db(env);
+  if (what === "video") return streamVideo(request, env, d, id);
   const v = await d.prepare("SELECT * FROM videos WHERE id = ? AND status = 'ready'").bind(id).first();
   if (!v) throw new HttpError(404, "Không tìm thấy phim");
   const cache = { "cache-control": "private, max-age=86400" };
@@ -1229,9 +1244,20 @@ async function handleMedia(request, env, url) {
     if (!v.subtitle) throw new HttpError(404, "Chưa có phụ đề");
     return new Response(v.subtitle, { headers: { "content-type": "text/vtt; charset=utf-8", ...cache } });
   }
+  throw new HttpError(404, "Không tìm thấy");
+}
+
+async function streamVideo(request, env, d, id) {
+  // Chỉ lấy vài cột cần thiết (không kéo theo ảnh bìa / phụ đề) và nhớ ngắn hạn
+  let v = mediaVideo.get(id);
+  if (!v) {
+    v = await d.prepare("SELECT id, storage, ref, url, type FROM videos WHERE id = ? AND status = 'ready'").bind(id).first();
+    if (!v) throw new HttpError(404, "Không tìm thấy phim");
+    mediaVideo.set(id, v);
+  }
   if (v.storage === "link") return Response.redirect(v.url, 302);
 
-  const storage = await loadStorage(d, v.storage);
+  const storage = mediaStorage.get(v.storage) || mediaStorage.set(v.storage, await loadStorage(d, v.storage));
   const upstream = await providerFor(storage.kind, env).serve(storage.config, v.ref, request);
   if (!upstream.ok) throw new HttpError(upstream.status === 404 ? 404 : 502, `Nguồn lưu trả về lỗi ${upstream.status}`);
   const headers = new Headers();

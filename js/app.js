@@ -1093,6 +1093,19 @@
     if (m.meta?.tmdbId) Explore.fillSimilar(document.getElementById("similar-track"), m.meta.tmdbType || (m.show ? "tv" : "movie"), m.meta.tmdbId);
   }
 
+  // Sắp bấm xem (rê chuột / chạm vào nút Phát): khởi động trước đường tải phim để bấm là phát ngay
+  const warmed = new Set();
+  const warmUp = (e) => {
+    const a = e.target.closest?.('a[href^="#/watch/"]');
+    if (!a) return;
+    const m = byId(decodeURIComponent(a.getAttribute("href").slice(8)));
+    if (!m?.video || m.locked || warmed.has(m.id)) return;
+    warmed.add(m.id);
+    fetch(m.video, { headers: { range: "bytes=0-65535" }, credentials: "same-origin" }).then((r) => r.body?.cancel()).catch(() => {});
+  };
+  document.addEventListener("pointerover", warmUp, { passive: true });
+  document.addEventListener("touchstart", warmUp, { passive: true });
+
   // ---------- Trình phát ----------
   let leaveWatch = null;
   function renderWatch(id) {
@@ -1113,9 +1126,12 @@
     const nextEp = show ? show.episodes[epIdx + 1] : null;
     const prevEp = show && epIdx > 0 ? show.episodes[epIdx - 1] : null;
     const pip = document.pictureInPictureEnabled;
+    // Xem tiếp: báo trình duyệt tải thẳng từ chỗ đang xem (#t=giây) thay vì tải từ đầu rồi mới tua
+    const resumeAt = (() => { const e = getProgress()[m.id]; return e && e.time > 5 && (!e.duration || e.time < e.duration - 5) ? Math.floor(e.time) : 0; })();
+    const startSrc = resumeAt ? `${m.video}#t=${resumeAt}` : m.video;
     app.innerHTML = `
       <div class="player-page sub-${esc(getPrefs().subSize || "m")}" id="player">
-        <video controls playsinline preload="auto" src="${esc(m.video)}" ${m.poster ? `poster="${esc(m.poster)}"` : ""}>
+        <video controls playsinline autoplay preload="auto" src="${esc(startSrc)}" ${m.poster ? `poster="${esc(m.poster)}"` : ""}>
           ${m.subtitle ? `<track kind="subtitles" srclang="vi" label="Tiếng Việt" src="${esc(m.subtitle)}" ${getPrefs().subtitles !== false ? "default" : ""} />` : ""}
         </video>
         <div class="player-top">
@@ -1243,7 +1259,7 @@
     const autoplay = async () => {
       if (started) return;
       started = true;
-      try { await video.play(); return; } catch (e) { if (e.name !== "NotAllowedError") return; }
+      try { await video.play(); return; } catch (e) { if (e.name !== "NotAllowedError") { started = false; return; } } // lỗi tạm: thử lại khi canplay
       video.muted = true;
       try {
         await video.play();
@@ -1265,7 +1281,7 @@
 
     video.addEventListener("loadedmetadata", () => {
       if (saved && saved.time > 5 && saved.time < video.duration - 5) {
-        video.currentTime = saved.time;
+        if (Math.abs(video.currentTime - saved.time) > 3) video.currentTime = saved.time;
         const note = page.querySelector(".resume-note");
         note.innerHTML = `Đang xem tiếp từ <b>${fmtTime(saved.time)}</b> <button class="btn btn-gray btn-sm" data-restart>Xem từ đầu</button>`;
         note.hidden = false;
@@ -1275,6 +1291,8 @@
       autoplay();
     }, { once: true });
     video.addEventListener("canplay", autoplay, { once: true });
+    // Phát ngay khi vào trang (vẫn trong lượt bấm của người xem nên được phát có tiếng), không chờ tải xong thông tin phim
+    autoplay();
     let last = 0;
     video.addEventListener("timeupdate", () => {
       if (Date.now() - last < 3000) return;
