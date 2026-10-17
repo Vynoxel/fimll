@@ -54,6 +54,8 @@
     chat: '<path d="M4 3h16a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H8l-5 4V5a2 2 0 0 1 1-2zm3 6v2h10V9zm0 4v2h7v-2z"/>',
     star: '<path d="M12 17.3 18.2 21l-1.6-7L22 9.2l-7.2-.6L12 2 9.2 8.6 2 9.2 7.5 14l-1.7 7z"/>',
     list: '<path d="M3 6h18v2H3zm0 5h12v2H3zm0 5h18v2H3z"/>',
+    wallet: '<path d="M4 5h14a2 2 0 0 1 2 2v1h-6a4 4 0 0 0 0 8h6v1a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zm10 5h8v4h-8a2 2 0 0 1 0-4zm0 1.2a.8.8 0 1 0 0 1.6.8.8 0 0 0 0-1.6z"/>',
+    bank: '<path d="M12 2 2 7v2h20V7zM4 11v7h3v-7zm6.5 0v7h3v-7zM17 11v7h3v-7zM2 20v2h20v-2z"/>',
     spark: '<path d="M10 3l1.9 5.1L17 10l-5.1 1.9L10 17l-1.9-5.1L3 10l5.1-1.9zm8 10 .9 2.1L21 16l-2.1.9L18 19l-.9-2.1L15 16l2.1-.9zM18 2l.7 1.3L20 4l-1.3.7L18 6l-.7-1.3L16 4l1.3-.7z"/>',
     home: '<path d="M12 3 2 12h3v8h5v-6h4v6h5v-8h3z"/>',
     moon: '<path d="M12.3 2a10 10 0 1 0 9.7 12.6A8 8 0 0 1 12.3 2z"/>',
@@ -2012,6 +2014,7 @@
         </section>
         <nav class="acc-list">
           ${P.isKids() || !Cloud.movies().length ? "" : row("#/notices", "bell", "Thông báo", notices ? `<b class="acc-badge">${notices}</b>` : "")}
+          ${authed && !P.isKids() && !Cloud.user()?.owner ? row("#/wallet", "wallet", "Nạp Coin", `<b class="acc-badge gold">${kfmt(Cloud.user()?.balance || 0)} C</b>`) : ""}
           ${authed && !P.isKids() ? row("#/chillx", "spark", Cloud.chillx() ? "ChillX của bạn" : "Nâng cấp ChillX",
             Cloud.chillx() && Cloud.user()?.chillxUntil && !Cloud.user()?.chillxLife && !Cloud.canEdit()
               ? `<b class="acc-badge gold">Còn ${daysLeft(Cloud.user().chillxUntil)} ngày</b>`
@@ -2060,6 +2063,26 @@
   let cxInfo = null, cxPoll = null;
   const stopCxPoll = () => { clearTimeout(cxPoll); cxPoll = null; };
 
+  // Coin: 1 Coin = 1đ; hiện gọn kiểu 29K
+  const kfmt = (n) => (n >= 1000 && n % 1000 === 0 ? (n / 1000).toLocaleString("vi-VN") + "K" : Number(n).toLocaleString("vi-VN"));
+  const coin = `<i class="coin" aria-label="Coin">C</i>`;
+  // Thẻ người dùng: ảnh, tên, trạng thái ChillX, số dư Coin
+  function cxUserCard(i, { history = false } = {}) {
+    const a = P.active();
+    const status = Cloud.canEdit() ? "Quản Trị Viên — luôn có ChillX" : i.chillxLife ? "Bạn đang là thành viên ChillX vĩnh viễn"
+      : i.chillxUntil ? `ChillX còn hạn đến ${dateVi(i.chillxUntil)} · còn ${daysLeft(i.chillxUntil)} ngày` : "Bạn đang là thành viên miễn phí";
+    return `
+      <section class="cx-user">
+        ${a ? pfp(a, "cx-avatar" + (i.chillx ? " gold" : "")) : `<span class="cx-avatar">${icon("user")}</span>`}
+        <div class="cx-user-info">
+          <b>${esc(a?.name || Cloud.user()?.username || "")}${i.chillx ? ` <span class="chillx-pill">${icon("spark")}ChillX</span>` : ""}</b>
+          <span class="muted">${status}</span>
+          ${i.wallet !== false ? `<span class="cx-bal">${icon("wallet")} Số dư <b>${Number(i.balance || 0).toLocaleString("vi-VN")}</b> ${coin}
+            ${history ? `<a href="#/wallet/history" class="cx-link">Xem lịch sử nạp ${icon("right")}</a>` : `<a href="#/wallet" class="cx-nap">${icon("plus")} Nạp</a>`}</span>` : ""}
+        </div>
+      </section>`;
+  }
+
   async function renderChillx() {
     if (!Cloud.authed()) { location.replace("#/login/" + encodeURIComponent("#/chillx")); return; }
     stopCxPoll();
@@ -2068,39 +2091,34 @@
     catch (err) { app.innerHTML = `<div class="page account"><p class="empty">${esc(err.message)}</p></div>`; return; }
     if (currentPage !== "chillx") return;
     const i = cxInfo, on = i.chillx, admin = Cloud.canEdit();
-    const pending = i.orders.find((o) => o.status === "pending");
     const cur = store.get(accentKey(), ACCENTS[0][0]);
-    const per = (m) => (i.pay.prices[m] / m);
-    const best = i.pay ? Math.min(...Object.keys(i.pay.prices).map(per)) : 0;
+    const canBuy = !admin && !i.chillxLife && i.wallet;
     app.innerHTML = `
       <div class="page account chillx-page">
-        <section class="cx-hero">
-          <div class="cx-logo">${icon("spark")}<span>Chill<b>X</b></span></div>
-          ${on ? `<span class="chillx-pill big">${icon("check")}${admin ? "Quản Trị Viên — luôn có ChillX" : i.chillxLife ? "ChillX vĩnh viễn" : "Đang dùng ChillX"}</span>
-              ${i.chillxUntil && !i.chillxLife && !admin ? `<p>Còn hạn đến <b>${dateVi(i.chillxUntil)}</b> · còn ${daysLeft(i.chillxUntil)} ngày</p>` : ""}`
-            : `<p>Mở khoá chất lượng 4K, tốc độ 3x, thêm hồ sơ và nhiều tính năng khác.</p>`}
-        </section>
-        ${pending ? payBox(pending) : ""}
-        ${i.pay && !admin && !i.chillxLife && !pending ? `
-        <h2 class="section">${on ? "Gia hạn ChillX" : "Chọn gói ChillX"}</h2>
-        <div class="cx-plans">${Object.entries(i.pay.prices).map(([m, p]) => `
-          <button class="cx-plan${per(m) === best && Object.keys(i.pay.prices).length > 1 ? " best" : ""}" data-cx-buy="${m}">
-            ${per(m) === best && Object.keys(i.pay.prices).length > 1 ? `<em>Tiết kiệm nhất</em>` : ""}
-            <b>${m} tháng</b><strong>${vnd(p)}</strong><small>${vnd(Math.round(p / m))} / tháng</small></button>`).join("")}
-        </div>
-        <p class="muted small">Thanh toán bằng chuyển khoản ngân hàng (quét mã VietQR)${i.pay.auto ? " — tự kích hoạt sau vài giây khi tiền về." : " — Quản Trị Viên xác nhận rồi kích hoạt cho bạn."}
-          Gia hạn được cộng nối tiếp vào hạn hiện tại.</p>` : ""}
-        ${!admin && !i.chillxLife ? `
+        <h1 class="cx-title">Tài khoản Chill<b>X</b></h1>
+        <p class="cx-sub">Sở hữu tài khoản ChillX để nhận nhiều quyền lợi và tăng trải nghiệm xem phim.</p>
+        ${cxUserCard(i)}
+        ${canBuy && i.plans.length ? `
+        <h2 class="cx-big">${on ? "Gia hạn tài khoản ChillX" : "Nâng cấp tài khoản ChillX ngay bây giờ"}</h2>
+        <div class="cx-plans">${i.plans.map((p) => `
+          <div class="cx-plan">
+            <b class="cx-pm">${p.months} tháng</b>
+            <div class="cx-price">${p.original ? `<s>${kfmt(p.original)}</s>` : ""}<strong>${kfmt(p.price)}</strong>${coin}${p.off ? `<em>Giảm ${p.off}%</em>` : ""}</div>
+            <ul>${PERKS.map(([, t]) => `<li>${icon("check")}${t}</li>`).join("")}</ul>
+            <button class="cx-choose" data-cx-choose="${p.months}">Chọn ${icon("up")}</button>
+          </div>`).join("")}
+        </div>` : ""}
+        ${canBuy ? `
         <h2 class="section">Nhập mã kích hoạt</h2>
         <form class="cx-redeem" id="cx-redeem">
           <input name="code" required maxlength="20" placeholder="CHX-XXXX-XXXX" autocapitalize="characters" autocomplete="off" spellcheck="false" />
           <button class="acc-pill gold">Kích hoạt</button>
         </form>
         <p class="form-error" id="cx-redeem-error"></p>` : ""}
-        ${!i.pay && !on ? (i.chillxReq ? `<div class="cx-wait"><b>Đã gửi yêu cầu</b> — chờ Quản Trị Viên duyệt (${dateVi(i.chillxReq)}).
+        ${!on && !i.plans.length ? (i.chillxReq ? `<div class="cx-wait"><b>Đã gửi yêu cầu</b> — chờ Quản Trị Viên duyệt (${dateVi(i.chillxReq)}).
             <button class="acc-pill" data-chillx-req="0">Huỷ yêu cầu</button></div>`
-          : `<p class="muted">Chưa bật thanh toán online. Bạn có thể <button class="link-btn" data-chillx-req="1">gửi yêu cầu nâng cấp</button> tới Quản Trị Viên.</p>`) : ""}
-        <h2 class="section">Tính năng ChillX</h2>
+          : `<p class="muted">Chưa mở bán gói. Bạn có thể <button class="link-btn" data-chillx-req="1">gửi yêu cầu nâng cấp</button> tới Quản Trị Viên.</p>`) : ""}
+        <h2 class="section">Quyền lợi ChillX</h2>
         <div class="acc-list cx-perks">
           ${PERKS.map(([ic, t, d]) => `<div class="acc-item">${icon(ic)}<span><b>${t}</b><small>${d}</small></span>${on ? `<i class="cx-ok">${icon("check")}</i>` : `<i class="cx-lock">${icon("lock")}</i>`}</div>`).join("")}
         </div>
@@ -2109,12 +2127,91 @@
         <div class="cx-colors">${ACCENTS.map(([c, n]) => `
           <button class="cx-color${c === cur ? " on" : ""}" style="--c:${c}" data-accent="${c}" aria-pressed="${c === cur}"><i></i><span>${n}</span></button>`).join("")}
         </div>` : ""}
-        ${i.orders.some((o) => o.status !== "pending") ? `
-        <h2 class="section">Lịch sử mua</h2>
-        <div class="acc-list cx-orders">${i.orders.filter((o) => o.status !== "pending").map((o) => `
-          <div class="acc-item"><span><b>ChillX ${o.months} tháng · ${vnd(o.amount)}</b><small>${dateVi(o.created)} · mã ${o.code}</small></span>
-            <em class="cx-st ${o.status}">${ORDER_ST[o.status] || o.status}</em></div>`).join("")}</div>` : ""}
-        ${admin ? `<p style="margin-top:20px"><a class="btn btn-gold btn-sm" href="#/chillx-admin">${icon("gear")} Cài đặt thanh toán, đơn hàng &amp; mã kích hoạt</a></p>` : ""}
+        ${admin ? `<p style="margin-top:20px"><a class="btn btn-gold btn-sm" href="#/chillx-admin">${icon("gear")} Cài đặt nạp Coin, giá gói, đơn hàng &amp; mã kích hoạt</a></p>` : ""}
+      </div>`;
+  }
+
+  // Chọn gói → xác nhận (ngày bắt đầu / hết hạn) → trừ Coin; thiếu Coin → mời đi nạp
+  function cxChoose(months) {
+    const p = cxInfo?.plans.find((x) => x.months === months);
+    if (!p) return;
+    if ((cxInfo.balance || 0) < p.price) return cxNoCoin(p.price - (cxInfo.balance || 0));
+    const start = Math.max(Date.now(), cxInfo.chillxUntil || 0);
+    openModal(`
+      <div class="form-pad cx-confirm">
+        <h2>Xác nhận</h2>
+        <p>Bạn đang chọn gói <b>${months} tháng</b> (${kfmt(p.price)} ${coin})</p>
+        <p class="muted">Bắt đầu: ${dateVi(start)} · Hết hạn: ${dateVi(start + months * 30 * 86_400_000)}</p>
+        <p class="muted small">Số dư sau khi mua: ${(cxInfo.balance - p.price).toLocaleString("vi-VN")} ${coin}</p>
+        <button class="cx-agree" data-cx-agree="${months}">${icon("check")} Đồng ý</button>
+        <button class="cx-close" data-close>Đóng</button>
+      </div>`, { narrow: true });
+  }
+  function cxNoCoin(missing) {
+    openModal(`
+      <div class="form-pad cx-confirm">
+        <span class="cx-coin-big">C</span>
+        <h2>Coin không đủ</h2>
+        <p class="muted">Nạp thêm Coin vào ví để nâng cấp / gia hạn tài khoản${missing ? ` (còn thiếu ${missing.toLocaleString("vi-VN")} Coin)` : ""}.</p>
+        <div class="btns" style="justify-content:center"><a class="cx-agree inline" href="#/wallet">Đi đến trang nạp ${icon("right")}</a>
+          <button class="cx-close inline" data-close>Đóng</button></div>
+      </div>`, { narrow: true });
+  }
+
+  // ----- Nạp Coin -----
+  let walletInfo = null, walletPack = null;
+  const ORDER_KIND = (o) => (o.kind === "topup" ? `Nạp ${kfmt(o.amount)} Coin` : `ChillX ${o.months} tháng`);
+  async function renderWallet(sub) {
+    if (!Cloud.authed()) { location.replace("#/login/" + encodeURIComponent("#/wallet")); return; }
+    stopCxPoll();
+    if (!walletInfo) app.innerHTML = `<div class="page account"><p class="empty">Đang tải…</p></div>`;
+    try { [walletInfo, cxInfo] = await Promise.all([Cloud.call("/api/account/wallet"), Cloud.call("/api/account/chillx")]); }
+    catch (err) { app.innerHTML = `<div class="page account"><p class="empty">${esc(err.message)}</p></div>`; return; }
+    if (currentPage !== "wallet") return;
+    const w = walletInfo;
+    if (sub === "history") {
+      app.innerHTML = `
+        <div class="page account chillx-page">
+          <h1 class="cx-title">Lịch sử ví</h1>
+          ${cxUserCard({ ...cxInfo, balance: w.balance })}
+          <h2 class="section">Giao dịch Coin</h2>
+          ${w.tx.length ? `<div class="acc-list cx-orders">${w.tx.map((t) => `
+            <div class="acc-item"><span><b>${esc(t.note || t.kind)}</b><small>${new Date(t.created).toLocaleString("vi-VN")} · số dư ${t.balance.toLocaleString("vi-VN")}</small></span>
+              <em class="cx-amt ${t.amount > 0 ? "in" : "out"}">${t.amount > 0 ? "+" : "−"}${Math.abs(t.amount).toLocaleString("vi-VN")}</em></div>`).join("")}</div>`
+            : `<p class="muted">Chưa có giao dịch nào.</p>`}
+          ${w.orders.length ? `<h2 class="section">Đơn nạp</h2><div class="acc-list cx-orders">${w.orders.map((o) => `
+            <div class="acc-item"><span><b>${ORDER_KIND(o)} · ${vnd(o.amount)}</b><small>${new Date(o.created).toLocaleString("vi-VN")} · mã ${o.code}</small></span>
+              <em class="cx-st ${o.status}">${ORDER_ST[o.status] || o.status}</em></div>`).join("")}</div>` : ""}
+          <p style="margin-top:18px"><a class="acc-pill" href="#/wallet">${icon("back")} Về trang nạp</a></p>
+        </div>`;
+      return;
+    }
+    const pending = w.orders.find((o) => o.status === "pending" && o.qr);
+    if (!w.packs.includes(walletPack)) walletPack = w.packs[0] ?? null;
+    app.innerHTML = `
+      <div class="page account chillx-page">
+        <h1 class="cx-title">Nạp Coin vào tài khoản</h1>
+        ${cxUserCard({ ...cxInfo, balance: w.balance }, { history: true })}
+        ${pending ? payBox(pending) : !w.pay ? `<p class="empty">Quản Trị Viên chưa bật nạp Coin.</p>` : `
+        <h2 class="cx-step"><span>Bước 1:</span> Chọn gói Coin thích hợp</h2>
+        <div class="cx-packs">${w.packs.map((n) => `
+          <button class="cx-pack${n === walletPack ? " on" : ""}" data-cx-pack="${n}" aria-pressed="${n === walletPack}">
+            <b>Gói ${kfmt(n)} ${coin}</b><small>${n.toLocaleString("vi-VN")} vnđ</small><i class="cx-radio">${n === walletPack ? icon("check") : ""}</i>
+          </button>`).join("")}
+        </div>
+        ${walletPack ? `<p class="cx-chosen">Bạn đang chọn gói <b>Gói ${kfmt(walletPack)}</b> ${coin} với giá <b>${walletPack.toLocaleString("vi-VN")} vnđ</b>.</p>` : ""}
+        <h2 class="cx-step"><span>Bước 2:</span> Chọn phương thức thanh toán</h2>
+        <div class="cx-method">
+          <div class="cx-method-head">${icon("bank")}<span><b>Chuyển khoản ngân hàng (VietQR)</b>
+            <small>${esc(w.pay.bank)} · ${w.pay.auto ? "Coin được cộng tự động sau vài giây" : "Quản Trị Viên xác nhận rồi cộng Coin"}</small></span></div>
+          <button class="cx-method-btn" data-cx-topup ${walletPack ? "" : "disabled"}>Chọn</button>
+        </div>`}
+        <section class="cx-what">
+          ${icon("spark")}
+          <div><b>Coin là gì?</b>
+            <p>Với Coin, bạn có thể nâng cấp tài khoản lên ChillX để xem phim chất lượng cao 4K, phát nhanh tới 3x, thêm hồ sơ và đổi màu giao diện.
+              1 Coin = 1đ. Coin chỉ dùng trong Net &amp; Chill và không đổi lại thành tiền. Chúc bạn xem phim vui vẻ!</p></div>
+        </section>
       </div>`;
     if (pending) pollOrder(pending.id);
   }
@@ -2124,7 +2221,7 @@
     const copy = (v, label) => `<button class="cx-copy" data-copy="${esc(String(v))}" title="Sao chép">${esc(label ?? String(v))} ${icon("link")}</button>`;
     return `
       <section class="cx-pay" data-order="${o.id}">
-        <h2>Thanh toán ChillX ${o.months} tháng</h2>
+        <h2>${o.kind === "topup" ? `Nạp ${kfmt(o.amount)} Coin` : `Thanh toán ChillX ${o.months} tháng`}</h2>
         <div class="cx-pay-body">
           <img class="cx-qr" src="${esc(o.qr)}" alt="Mã VietQR chuyển khoản ${vnd(o.amount)}" width="280" height="280" />
           <dl>
@@ -2142,16 +2239,18 @@
   }
   function pollOrder(id) {
     stopCxPoll();
+    const page = currentPage;
     const tick = async () => {
-      if (currentPage !== "chillx" || document.hidden) { cxPoll = setTimeout(tick, 5000); return; }
+      if (currentPage !== page) return;
+      if (document.hidden) { cxPoll = setTimeout(tick, 5000); return; }
       try {
         const o = await Cloud.call(`/api/account/chillx/order/${id}`);
         if (o.status === "paid") {
           await Cloud.refreshMe().catch(() => {});
-          toast(`🎉 Đã kích hoạt ChillX ${o.months} tháng. Cảm ơn bạn!`);
-          return renderChillx();
+          toast(o.kind === "topup" ? `🎉 Đã nạp ${(o.credited || o.amount).toLocaleString("vi-VN")} Coin vào ví` : `🎉 Đã kích hoạt ChillX ${o.months} tháng`);
+          return page === "wallet" ? renderWallet() : renderChillx();
         }
-        if (o.status !== "pending") return renderChillx();
+        if (o.status !== "pending") return page === "wallet" ? renderWallet() : renderChillx();
       } catch {}
       cxPoll = setTimeout(tick, 4000);
     };
@@ -2171,14 +2270,16 @@
       <div class="page cx-admin">
         <div class="page-head"><h1>ChillX &amp; thanh toán</h1><a class="btn btn-gray btn-sm" href="#/users">Quản lý tài khoản</a></div>
         <section class="cx-card">
-          <h2>Nhận tiền qua chuyển khoản (VietQR) ${p.enabled ? `<span class="role-pill chillx">Đang bật</span>` : `<span class="role-pill locked">Chưa bật</span>`}</h2>
+          <h2>Nạp Coin qua chuyển khoản (VietQR) ${p.enabled ? `<span class="role-pill chillx">Đang bật</span>` : `<span class="role-pill locked">Chưa bật</span>`}</h2>
           <form id="cx-pay-form" class="cx-pay-form">
             <label class="field"><span>Ngân hàng</span><select name="bank" class="select">
               <option value="">— Chọn ngân hàng —</option>
               ${a.banks.map(([b, n]) => `<option value="${b}"${b === p.bank ? " selected" : ""}>${esc(n)}</option>`).join("")}</select></label>
             <label class="field"><span>Số tài khoản</span><input name="account" value="${esc(p.account)}" maxlength="30" inputmode="numeric" /></label>
             <label class="field"><span>Tên chủ tài khoản</span><input name="name" value="${esc(p.name)}" maxlength="60" placeholder="NGUYEN VAN A" /></label>
-            <div class="field"><span>Giá gói (để trống = không bán gói đó)</span>
+            <label class="field"><span>Gói nạp Coin (đồng, cách nhau dấu phẩy · 1 Coin = 1đ)</span>
+              <input name="packs" value="${p.packs.join(", ")}" placeholder="20000, 50000, 100000, 200000, 500000" /></label>
+            <div class="field"><span>Giá gói ChillX bằng Coin (để trống = không bán gói đó)</span>
               <div class="cx-price-grid">${a.plans.map((m) => `<label><small>${m} tháng</small>
                 <input name="price${m}" type="number" min="0" step="1000" value="${p.prices[m] || ""}" placeholder="0" /></label>`).join("")}</div></div>
             <label class="field"><span>Tự kích hoạt khi tiền về — khoá API webhook SePay ${p.sepay ? `<span class="role-pill chillx">Đã có</span>` : ""}</span>
@@ -2195,7 +2296,7 @@
           ${a.orders.length ? `<div class="cx-table">${a.orders.map((o) => `
             <div class="cx-row">
               <span><b>${esc(o.username)}</b><small>${new Date(o.created).toLocaleString("vi-VN")} · ${o.code}${o.via ? ` · ${o.via === "sepay" ? "tự động" : "xác nhận tay"}` : ""}</small></span>
-              <span>${o.months} tháng<small>${vnd(o.amount)}</small></span>
+              <span>${ORDER_KIND(o)}<small>${vnd(o.amount)}${o.credited && o.credited !== o.amount ? ` · nhận ${vnd(o.credited)}` : ""}</small></span>
               <em class="cx-st ${o.status}">${ORDER_ST[o.status] || o.status}</em>
               <span class="btns">${o.status !== "paid" ? `<button class="btn btn-gold btn-sm" data-cx-confirm="${o.id}">Đã nhận tiền</button>` : ""}
                 ${o.status === "pending" ? `<button class="btn btn-gray btn-sm" data-cx-admin-cancel="${o.id}">Huỷ</button>` : ""}</span>
@@ -2367,6 +2468,7 @@
     else if (page === "users") Cloud.renderUsers(app);
     else if (page === "chillx") renderChillx();
     else if (page === "chillx-admin") renderChillxAdmin();
+    else if (page === "wallet") renderWallet(arg);
     else if (page === "profiles") renderWho(true);
     else if (page === "title") {
       if (lastTitle !== arg) { titleTab = null; epPage = 0; lastTitle = arg; loadLikes(); }
@@ -2687,10 +2789,28 @@
     if (t.closest("[data-profile-new]")) { profileForm(null); return; }
     // ----- ChillX: mua gói, sao chép, quản trị đơn / mã -----
     const cxAct = async (fn, after) => { try { await fn(); } catch (err) { toast(err.message, { error: true }); } after(); };
-    const buy = t.closest("[data-cx-buy]");
-    if (buy) { buy.disabled = true; cxAct(() => Cloud.send("/api/account/chillx/order", { months: Number(buy.dataset.cxBuy) }), renderChillx); return; }
+    const cxRe = () => (currentPage === "wallet" ? renderWallet() : renderChillx());
+    const choose = t.closest("[data-cx-choose]");
+    if (choose) { cxChoose(Number(choose.dataset.cxChoose)); return; }
+    const agree = t.closest("[data-cx-agree]");
+    if (agree) {
+      agree.disabled = true;
+      Cloud.send("/api/account/chillx/buy", { months: Number(agree.dataset.cxAgree) })
+        .then(async (r) => {
+          closeModal();
+          await Cloud.refreshMe().catch(() => {});
+          toast(`🎉 Đã ${cxInfo?.chillx ? "gia hạn" : "nâng cấp"} ChillX ${r.months} tháng — hết hạn ${dateVi(r.chillxUntil)}`);
+          renderChillx();
+        })
+        .catch((err) => { closeModal(); if (err.status === 402) cxNoCoin(); else toast(err.message, { error: true }); });
+      return;
+    }
+    const pack = t.closest("[data-cx-pack]");
+    if (pack) { walletPack = Number(pack.dataset.cxPack); renderWallet(); return; }
+    const topup = t.closest("[data-cx-topup]");
+    if (topup) { topup.disabled = true; cxAct(() => Cloud.send("/api/account/wallet/topup", { amount: walletPack }), renderWallet); return; }
     const cxc = t.closest("[data-cx-cancel]");
-    if (cxc) { cxAct(() => Cloud.call(`/api/account/chillx/order/${cxc.dataset.cxCancel}`, { method: "DELETE" }), renderChillx); return; }
+    if (cxc) { cxAct(() => Cloud.call(`/api/account/chillx/order/${cxc.dataset.cxCancel}`, { method: "DELETE" }), cxRe); return; }
     const cp = t.closest("[data-copy]");
     if (cp) { navigator.clipboard?.writeText(cp.dataset.copy).then(() => toast("Đã sao chép"), () => toast(cp.dataset.copy)); return; }
     const conf = t.closest("[data-cx-confirm]");
@@ -2864,6 +2984,7 @@
       try {
         await Cloud.send("/api/chillx/pay", {
           bank: el.bank.value, account: el.account.value, name: el.name.value, sepayKey: el.sepayKey.value,
+          packs: el.packs.value.split(/[,;\s]+/).map((x) => Number(x.replace(/[.k]/gi, (c) => (c.toLowerCase() === "k" ? "000" : "")))).filter(Boolean),
           prices: Object.fromEntries([1, 3, 6, 12].map((m) => [m, Number(el["price" + m]?.value) || 0])),
         }, "PUT");
         toast("Đã lưu cài đặt thanh toán");

@@ -1,4 +1,5 @@
-// ChillX: gói nâng cấp có thời hạn.
+// ChillX: gói nâng cấp có thời hạn, mua bằng Coin trong ví.
+// - Ví Coin: 1 Coin = 1đ. Nạp Coin bằng chuyển khoản (VietQR), rồi dùng Coin mua / gia hạn gói ChillX.
 // - Quản Trị Viên luôn có ChillX; thành viên có ChillX khi còn hạn (chillx_until) hoặc được tặng vĩnh viễn (chillx = 1).
 // - Gia hạn: mua qua chuyển khoản ngân hàng (mã VietQR, tự xác nhận khi có webhook SePay hoặc quản trị viên
 //   xác nhận tay), nhập mã kích hoạt do quản trị viên tạo, hoặc quản trị viên tặng trực tiếp.
@@ -7,6 +8,11 @@ export const SCHEMA = [
     id TEXT PRIMARY KEY, user_id TEXT NOT NULL, months INTEGER NOT NULL, amount INTEGER NOT NULL, code TEXT NOT NULL UNIQUE,
     status TEXT NOT NULL, created INTEGER NOT NULL, paid INTEGER, ref TEXT, via TEXT)`,
   "CREATE INDEX IF NOT EXISTS chillx_orders_user ON chillx_orders (user_id, created)",
+  // Lịch sử ví: + nạp / tặng, − mua gói; balance = số dư sau giao dịch
+  `CREATE TABLE IF NOT EXISTS wallet_tx (
+    id TEXT PRIMARY KEY, user_id TEXT NOT NULL, amount INTEGER NOT NULL, balance INTEGER NOT NULL, kind TEXT NOT NULL,
+    note TEXT, created INTEGER NOT NULL)`,
+  "CREATE INDEX IF NOT EXISTS wallet_tx_user ON wallet_tx (user_id, created)",
   `CREATE TABLE IF NOT EXISTS chillx_codes (
     code TEXT PRIMARY KEY, months INTEGER NOT NULL, note TEXT, created INTEGER NOT NULL, used_by TEXT, used_at INTEGER)`,
 ];
@@ -15,6 +21,7 @@ const DAY = 86_400_000;
 const MONTH = 30 * DAY;
 export const PLAN_MONTHS = [1, 3, 6, 12];
 const DEFAULT_PRICES = { 1: 29000, 3: 79000, 6: 149000, 12: 279000 };
+const DEFAULT_PACKS = [20000, 50000, 100000, 200000, 500000];
 // Ngân hàng hỗ trợ VietQR (mã BIN theo NAPAS)
 export const BANKS = [
   ["970436", "Vietcombank"], ["970422", "MB Bank"], ["970407", "Techcombank"], ["970416", "ACB"], ["970415", "VietinBank"],
@@ -45,9 +52,16 @@ export async function payConfig(d) {
     const p = Number(c.prices?.[m] ?? DEFAULT_PRICES[m]);
     if (p > 0) prices[m] = Math.round(p);
   }
-  return { bank: c.bank || "", account: c.account || "", name: c.name || "", prices, sepayKey: c.sepayKey || "" };
+  const packs = (Array.isArray(c.packs) && c.packs.length ? c.packs : DEFAULT_PACKS).map(Number).filter((x) => x >= 1000).sort((a, b) => a - b);
+  return { bank: c.bank || "", account: c.account || "", name: c.name || "", prices, packs, sepayKey: c.sepayKey || "" };
 }
-const payEnabled = (c) => !!(c.bank && c.account && c.name && Object.keys(c.prices).length);
+const payEnabled = (c) => !!(c.bank && c.account && c.name && c.packs.length);
+// Gói ChillX bán bằng Coin; "giá gốc" = mua lẻ từng tháng (để hiện mức tiết kiệm của gói dài)
+const plansOf = (c) => Object.entries(c.prices).map(([m, price]) => {
+  m = Number(m);
+  const base = c.prices[1] ? c.prices[1] * m : 0;
+  return { months: m, price, original: base > price ? base : null, off: base > price ? Math.round((1 - price / base) * 100) : 0 };
+});
 const bankName = (bin) => BANKS.find(([b]) => b === bin)?.[1] || bin;
 const qrUrl = (c, amount, content) =>
   `https://img.vietqr.io/image/${c.bank}-${encodeURIComponent(c.account)}-compact2.png?amount=${amount}` +
@@ -55,7 +69,8 @@ const qrUrl = (c, amount, content) =>
 const transferText = (code) => `CHILLX ${code}`;
 
 function orderOut(o, c) {
-  const out = { id: o.id, months: o.months, amount: o.amount, code: o.code, status: o.status, created: o.created, paid: o.paid || null, via: o.via || null };
+  const out = { id: o.id, kind: o.kind || "chillx", months: o.months, amount: o.amount, code: o.code, status: o.status, created: o.created,
+    paid: o.paid || null, via: o.via || null, credited: o.credited || null };
   if (o.status === "pending" && c && payEnabled(c)) {
     Object.assign(out, { content: transferText(o.code), qr: qrUrl(c, o.amount, transferText(o.code)),
       bank: bankName(c.bank), account: c.account, name: c.name, auto: !!c.sepayKey });
@@ -72,37 +87,81 @@ export async function extend(d, userId, months) {
   return until;
 }
 
-async function markPaid(d, order, via, ref) {
+// Ví: cộng / trừ Coin trong một câu lệnh (không âm, không mất tiền khi hai yêu cầu chạy cùng lúc)
+export async function credit(d, userId, amount, kind, note) {
+  const r = await d.prepare("UPDATE users SET balance = balance + ? WHERE id = ? RETURNING balance").bind(amount, userId).first();
+  if (!r) throw err(404, "Không tìm thấy tài khoản");
+  await logTx(d, userId, amount, r.balance, kind, note);
+  return r.balance;
+}
+async function debit(d, userId, amount, kind, note) {
+  const r = await d.prepare("UPDATE users SET balance = balance - ? WHERE id = ? AND balance >= ? RETURNING balance")
+    .bind(amount, userId, amount).first();
+  if (!r) return null;
+  await logTx(d, userId, -amount, r.balance, kind, note);
+  return r.balance;
+}
+const logTx = (d, userId, amount, balance, kind, note) =>
+  d.prepare("INSERT INTO wallet_tx (id, user_id, amount, balance, kind, note, created) VALUES (?, ?, ?, ?, ?, ?, ?)")
+    .bind(randomCode(12).toLowerCase(), userId, amount, balance, kind, note || null, Date.now()).run();
+
+// amount: số tiền thực nhận (nạp ví cộng đúng số tiền đã chuyển)
+async function markPaid(d, order, via, ref, amount = order.amount) {
   // Chỉ một lần: đơn đang chờ (hoặc đã huỷ / hết hạn nhưng tiền vẫn về) → đã thanh toán
-  const r = await d.prepare("UPDATE chillx_orders SET status = 'paid', paid = ?, via = ?, ref = ? WHERE id = ? AND status != 'paid'")
-    .bind(Date.now(), via, ref || null, order.id).run();
-  if (r.meta?.changes) await extend(d, order.user_id, order.months);
-  return !!r.meta?.changes;
+  const r = await d.prepare("UPDATE chillx_orders SET status = 'paid', paid = ?, via = ?, ref = ?, credited = ? WHERE id = ? AND status != 'paid'")
+    .bind(Date.now(), via, ref || null, amount, order.id).run();
+  if (!r.meta?.changes) return false;
+  if (order.kind === "topup") await credit(d, order.user_id, amount, "topup", `Nạp ${amount.toLocaleString("vi-VN")} Coin · ${via === "sepay" ? "chuyển khoản" : "quản trị viên xác nhận"} · ${order.code}`);
+  else await extend(d, order.user_id, order.months); // đơn mua gói trực tiếp kiểu cũ
+  return true;
 }
 
 // ----- Thành viên -----
 export async function handleAccount(request, d, path, method, user, readJson) {
   if (path === "/api/account/chillx" && method === "GET") {
     const c = await payConfig(d);
-    const orders = (await d.prepare("SELECT * FROM chillx_orders WHERE user_id = ? ORDER BY created DESC LIMIT 10").bind(user.id).all()).results;
+    const u = await d.prepare("SELECT balance FROM users WHERE id = ?").bind(user.id).first();
     return {
       chillx: !!user.chillx, chillxLife: !!user.chillxLife, chillxUntil: user.chillxUntil || null, chillxReq: user.chillxReq || null,
-      pay: payEnabled(c) ? { prices: c.prices, bank: bankName(c.bank), auto: !!c.sepayKey } : null,
-      orders: orders.map((o) => orderOut(o, c)),
+      balance: u?.balance || 0, wallet: !user.owner, plans: plansOf(c),
     };
   }
-  if (path === "/api/account/chillx/order" && method === "POST") {
-    if (user.owner) throw err(400, "Chủ trang luôn có ChillX");
+  // Mua / gia hạn gói bằng Coin
+  if (path === "/api/account/chillx/buy" && method === "POST") {
+    if (user.owner || user.role === "admin") throw err(400, "Quản Trị Viên luôn có ChillX");
+    if (user.chillxLife) throw err(400, "Bạn đang có ChillX vĩnh viễn");
     const c = await payConfig(d);
-    if (!payEnabled(c)) throw err(400, "Quản Trị Viên chưa bật thanh toán");
     const months = Number((await readJson(request)).months);
-    const amount = c.prices[months];
-    if (!amount) throw err(400, "Gói không hợp lệ");
+    const price = c.prices[months];
+    if (!price) throw err(400, "Gói không hợp lệ");
+    const balance = await debit(d, user.id, price, "buy", `ChillX ${months} tháng`);
+    if (balance == null) throw err(402, "Coin không đủ");
+    const until = await extend(d, user.id, months);
+    return { balance, chillxUntil: until, months };
+  }
+  // Ví Coin: số dư, gói nạp, lịch sử, đơn nạp đang chờ
+  if (path === "/api/account/wallet" && method === "GET") {
+    if (user.owner) throw err(400, "Chủ trang không dùng ví");
+    const c = await payConfig(d);
+    const u = await d.prepare("SELECT balance FROM users WHERE id = ?").bind(user.id).first();
+    const tx = (await d.prepare("SELECT amount, balance, kind, note, created FROM wallet_tx WHERE user_id = ? ORDER BY created DESC LIMIT 50").bind(user.id).all()).results;
+    const orders = (await d.prepare("SELECT * FROM chillx_orders WHERE user_id = ? ORDER BY created DESC LIMIT 20").bind(user.id).all()).results;
+    return {
+      balance: u?.balance || 0, packs: payEnabled(c) ? c.packs : [], pay: payEnabled(c) ? { bank: bankName(c.bank), auto: !!c.sepayKey } : null,
+      tx, orders: orders.map((o) => orderOut(o, c)),
+    };
+  }
+  if (path === "/api/account/wallet/topup" && method === "POST") {
+    if (user.owner) throw err(400, "Chủ trang không dùng ví");
+    const c = await payConfig(d);
+    if (!payEnabled(c)) throw err(400, "Quản Trị Viên chưa bật nạp Coin");
+    const amount = Number((await readJson(request)).amount);
+    if (!c.packs.includes(amount)) throw err(400, "Gói nạp không hợp lệ");
     // Mỗi tài khoản chỉ giữ một đơn đang chờ
     await d.prepare("UPDATE chillx_orders SET status = 'cancelled' WHERE user_id = ? AND status = 'pending'").bind(user.id).run();
-    const o = { id: randomCode(12).toLowerCase(), user_id: user.id, months, amount, code: randomCode(6), status: "pending", created: Date.now() };
-    await d.prepare("INSERT INTO chillx_orders (id, user_id, months, amount, code, status, created) VALUES (?, ?, ?, ?, ?, ?, ?)")
-      .bind(o.id, o.user_id, o.months, o.amount, o.code, o.status, o.created).run();
+    const o = { id: randomCode(12).toLowerCase(), kind: "topup", user_id: user.id, months: 0, amount, code: randomCode(6), status: "pending", created: Date.now() };
+    await d.prepare("INSERT INTO chillx_orders (id, kind, user_id, months, amount, code, status, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+      .bind(o.id, o.kind, o.user_id, o.months, o.amount, o.code, o.status, o.created).run();
     return orderOut(o, c);
   }
   const om = path.match(/^\/api\/account\/chillx\/order\/([a-z0-9]{12})$/);
@@ -141,7 +200,7 @@ export async function handleAdmin(request, d, url, path, method, readJson) {
     const codes = (await d.prepare(`SELECT c.*, u.username FROM chillx_codes c LEFT JOIN users u ON u.id = c.used_by
       ORDER BY c.created DESC LIMIT 100`).all()).results;
     return {
-      pay: { bank: c.bank, account: c.account, name: c.name, prices: c.prices, sepay: !!c.sepayKey, enabled: payEnabled(c) },
+      pay: { bank: c.bank, account: c.account, name: c.name, prices: c.prices, packs: c.packs, sepay: !!c.sepayKey, enabled: payEnabled(c) },
       banks: BANKS, plans: PLAN_MONTHS,
       webhook: `${url.origin}/api/pay/sepay`,
       orders: orders.map((o) => ({ ...orderOut(o, null), username: o.username, ref: o.ref })),
@@ -166,10 +225,13 @@ export async function handleAdmin(request, d, url, path, method, readJson) {
         prices[m] = p;
       }
     }
+    const packs = [...new Set((Array.isArray(b.packs) ? b.packs : []).map((x) => Math.round(Number(x)) || 0))]
+      .filter((x) => x >= 1000 && x <= 50_000_000).sort((x, y) => x - y).slice(0, 8);
+    if (!packs.length) throw err(400, "Cần ít nhất một gói nạp (tối thiểu 1.000đ)");
     // Khoá SePay: để trống = giữ nguyên; "-" = xoá
     let sepayKey = old.sepayKey;
     if (typeof b.sepayKey === "string" && b.sepayKey.trim()) sepayKey = b.sepayKey.trim() === "-" ? "" : b.sepayKey.trim().slice(0, 200);
-    const value = JSON.stringify({ bank, account, name, prices, sepayKey });
+    const value = JSON.stringify({ bank, account, name, prices, packs, sepayKey });
     await d.prepare("INSERT INTO settings (key, value) VALUES ('chillx_pay', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(value).run();
     return { ok: true };
   }
@@ -206,6 +268,12 @@ export async function grant(d, id, body) {
   if (body.chillx === "life") await d.prepare("UPDATE users SET chillx = 1, chillx_req = NULL WHERE id = ?").bind(id).run();
   else if (body.chillx === false) await d.prepare("UPDATE users SET chillx = 0, chillx_until = NULL, chillx_req = NULL WHERE id = ?").bind(id).run();
   else if (PLAN_MONTHS.includes(Number(body.chillxAdd))) await extend(d, id, Number(body.chillxAdd));
+  const coins = Math.round(Number(body.walletAdd) || 0);
+  if (coins) {
+    if (Math.abs(coins) > 50_000_000) throw err(400, "Số Coin không hợp lệ");
+    if (coins > 0) await credit(d, id, coins, "gift", "Quản Trị Viên tặng");
+    else if ((await debit(d, id, -coins, "adjust", "Quản Trị Viên trừ")) == null) throw err(400, "Số dư không đủ để trừ");
+  }
 }
 
 // ----- Webhook SePay: tiền vào tài khoản → tự kích hoạt -----
@@ -223,7 +291,9 @@ export async function sepayWebhook(request, d, timingSafeEqual) {
   if (!m) return { success: true, note: "không có mã đơn" };
   const o = await d.prepare("SELECT * FROM chillx_orders WHERE code = ?").bind(m[1]).first();
   if (!o) return { success: true, note: "không tìm thấy đơn" };
-  if (Number(b.transferAmount) < o.amount) return { success: true, note: "thiếu tiền" };
-  const done = await markPaid(d, o, "sepay", b.id != null ? String(b.id).slice(0, 60) : null);
-  return { success: true, note: done ? "đã kích hoạt" : "đơn đã xử lý" };
+  const got = Math.floor(Number(b.transferAmount) || 0);
+  // Nạp ví: cộng đúng số tiền đã chuyển (chuyển thiếu vẫn cộng phần đã nhận); mua gói kiểu cũ: phải đủ tiền
+  if (o.kind === "topup" ? got < 1000 : got < o.amount) return { success: true, note: "thiếu tiền" };
+  const done = await markPaid(d, o, "sepay", b.id != null ? String(b.id).slice(0, 60) : null, o.kind === "topup" ? got : o.amount);
+  return { success: true, note: done ? (o.kind === "topup" ? "đã cộng Coin" : "đã kích hoạt") : "đơn đã xử lý" };
 }

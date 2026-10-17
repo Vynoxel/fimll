@@ -65,10 +65,10 @@ export async function currentUser(request, env, d) {
     if (s && s.expires > Date.now()) {
       if (s.user_id === OWNER.id) user = env.FIMLL_PASSWORD ? OWNER : null;
       else {
-        const u = await d.prepare("SELECT id, username, role, disabled, chillx, chillx_until, chillx_req FROM users WHERE id = ?").bind(s.user_id).first();
+        const u = await d.prepare("SELECT id, username, role, disabled, chillx, chillx_until, chillx_req, balance FROM users WHERE id = ?").bind(s.user_id).first();
         if (u && !u.disabled) {
           const role = u.role === "admin" ? "admin" : "viewer";
-          user = { id: u.id, username: u.username, role, ...chillxState(u, role), chillxReq: u.chillx_req || null };
+          user = { id: u.id, username: u.username, role, ...chillxState(u, role), chillxReq: u.chillx_req || null, balance: u.balance || 0 };
         }
       }
     }
@@ -114,10 +114,10 @@ export async function login(request, env, d, url, body) {
   if (username === "admin" && env.FIMLL_PASSWORD && timingSafeEqual(await sha256(password), await sha256(env.FIMLL_PASSWORD))) {
     user = OWNER;
   } else {
-    const u = await d.prepare("SELECT id, username, pass, role, disabled, chillx, chillx_until, chillx_req FROM users WHERE username = ?").bind(username).first();
+    const u = await d.prepare("SELECT id, username, pass, role, disabled, chillx, chillx_until, chillx_req, balance FROM users WHERE username = ?").bind(username).first();
     if (u && (await verifyPassword(password, u.pass))) {
       if (u.disabled) throw Object.assign(new Error("Tài khoản đang bị khoá. Hãy liên hệ chủ trang."), { status: 403 });
-      user = { id: u.id, username: u.username, role: u.role, ...chillxState(u, u.role), chillxReq: u.chillx_req || null };
+      user = { id: u.id, username: u.username, role: u.role, ...chillxState(u, u.role), chillxReq: u.chillx_req || null, balance: u.balance || 0 };
       await d.prepare("UPDATE users SET last_login = ? WHERE id = ?").bind(now, u.id).run();
     }
   }
@@ -127,7 +127,7 @@ export async function login(request, env, d, url, body) {
   }
   await d.prepare("DELETE FROM login_fail WHERE key = ?").bind(key).run();
   const cookies = await createSession(d, request, url, user.id);
-  return { user: { username: user.username, role: user.role, owner: !!user.owner, chillx: !!user.chillx, chillxLife: !!user.chillxLife, chillxUntil: user.chillxUntil || null, chillxReq: user.chillxReq || null }, cookies };
+  return { user: { username: user.username, role: user.role, owner: !!user.owner, chillx: !!user.chillx, chillxLife: !!user.chillxLife, chillxUntil: user.chillxUntil || null, chillxReq: user.chillxReq || null, balance: user.balance || 0 }, cookies };
 }
 
 export async function logout(request, d, url, { all = false, user = null } = {}) {
@@ -149,7 +149,7 @@ export async function changeOwnPassword(d, user, body) {
 
 // ----- Quản lý tài khoản (chỉ quản trị) -----
 export async function listUsers(d) {
-  const rows = (await d.prepare(`SELECT u.id, u.username, u.role, u.disabled, u.created, u.last_login, u.chillx, u.chillx_until, u.chillx_req,
+  const rows = (await d.prepare(`SELECT u.id, u.username, u.role, u.disabled, u.created, u.last_login, u.chillx, u.chillx_until, u.chillx_req, u.balance,
       (SELECT COUNT(*) FROM sessions s WHERE s.user_id = u.id AND s.expires > ?) AS sessions
       FROM users u ORDER BY u.created`).bind(Date.now()).all()).results;
   return rows.map((r) => {
@@ -176,7 +176,7 @@ export async function updateUser(d, id, body) {
   const u = await d.prepare("SELECT id FROM users WHERE id = ?").bind(id).first();
   if (!u) throw Object.assign(new Error("Không tìm thấy tài khoản"), { status: 404 });
   // ChillX: quản trị viên bật / tắt cho thành viên (bật hoặc tắt đều xoá yêu cầu đang chờ)
-  if ("chillx" in body || "chillxAdd" in body) await grantChillx(d, id, body);
+  if ("chillx" in body || "chillxAdd" in body || "walletAdd" in body) await grantChillx(d, id, body);
   if ("role" in body) await d.prepare("UPDATE users SET role = ? WHERE id = ?").bind(body.role === "admin" ? "admin" : "viewer", id).run();
   if ("disabled" in body) {
     await d.prepare("UPDATE users SET disabled = ? WHERE id = ?").bind(body.disabled ? 1 : 0, id).run();

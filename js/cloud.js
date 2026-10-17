@@ -1744,6 +1744,18 @@ window.Cloud = (() => {
       return;
     }
 
+    if (form.id === "coin-form") {
+      e.preventDefault();
+      const n = Number(form.elements.coins.value) || 0;
+      const sub = e.submitter?.value === "sub";
+      try {
+        await post(`/api/users/${form.dataset.id}`, { walletAdd: sub ? -n : n }, "PATCH");
+        F().closeModal();
+        F().toast(sub ? `Đã trừ ${n.toLocaleString("vi-VN")} Coin` : `Đã cộng ${n.toLocaleString("vi-VN")} Coin`);
+        F().rerender();
+      } catch (err) { document.getElementById("coin-error").textContent = err.message; }
+      return;
+    }
     if (form.id === "hq-form") {
       e.preventDefault();
       try {
@@ -2163,6 +2175,7 @@ window.Cloud = (() => {
                 <b>${esc(u.username)}</b>
                 <span class="role-pill ${u.role}">${u.role === "admin" ? "Quản Trị Viên" : "Thành Viên"}</span>
                 ${u.role === "admin" || u.chillx ? `<span class="role-pill chillx">ChillX${u.role === "admin" || u.chillx_life ? "" : ` đến ${new Date(u.chillx_until).toLocaleDateString("vi-VN")}`}</span>` : ""}
+                ${u.balance ? `<span class="role-pill req">${Number(u.balance).toLocaleString("vi-VN")} Coin</span>` : ""}
                 ${u.role !== "admin" && !u.chillx && u.chillx_req ? `<span class="role-pill req">Muốn nâng cấp ChillX</span>` : ""}
                 ${u.disabled ? `<span class="role-pill locked">Đã khoá</span>` : ""}
                 <div class="muted small">Đăng nhập gần nhất: ${when(u.last_login)} · ${u.sessions} thiết bị đang đăng nhập</div>
@@ -2173,7 +2186,7 @@ window.Cloud = (() => {
                   <option value="admin" ${u.role === "admin" ? "selected" : ""}>Quản Trị Viên</option>
                 </select>
                 ${u.role === "admin" ? "" : `<button class="btn ${!u.chillx && u.chillx_req ? "btn-gold" : "btn-gray"} btn-sm" data-cloud="user-chillx-dlg" data-id="${u.id}"
-                  data-name="${esc(u.username)}" data-life="${u.chillx_life ? 1 : 0}" data-until="${u.chillx_until || ""}">${!u.chillx && u.chillx_req ? "Duyệt ChillX" : "ChillX…"}</button>`}
+                  data-name="${esc(u.username)}" data-life="${u.chillx_life ? 1 : 0}" data-until="${u.chillx_until || ""}" data-balance="${u.balance || 0}">${!u.chillx && u.chillx_req ? "Duyệt ChillX" : "ChillX…"}</button>`}
                 <button class="btn btn-gray btn-sm" data-cloud="user-reset" data-id="${u.id}" data-name="${esc(u.username)}">Đặt lại mật khẩu</button>
                 <button class="btn btn-gray btn-sm" data-cloud="user-lock" data-id="${u.id}" data-on="${u.disabled ? 0 : 1}">${u.disabled ? "Mở khoá" : "Khoá"}</button>
                 ${u.sessions ? `<button class="btn btn-gray btn-sm" data-cloud="user-kick" data-id="${u.id}">Đăng xuất mọi máy</button>` : ""}
@@ -2186,7 +2199,7 @@ window.Cloud = (() => {
   }
 
   // Tặng / gia hạn / tắt ChillX cho một thành viên
-  function chillxDialog({ id, name, life, until }) {
+  function chillxDialog({ id, name, life, until, balance }) {
     const now = life === "1" ? "ChillX vĩnh viễn" : until ? `ChillX còn hạn đến ${new Date(Number(until)).toLocaleDateString("vi-VN")}` : "Chưa có ChillX";
     const b = (v, label, cls = "btn-gray") => `<button class="btn ${cls} btn-sm" type="button" data-cloud="user-grant" data-id="${id}" data-v="${v}">${label}</button>`;
     F().openModal(`
@@ -2194,8 +2207,15 @@ window.Cloud = (() => {
         <h2>ChillX · ${esc(name)}</h2>
         <p class="muted">${now}. Gia hạn được cộng nối tiếp vào hạn hiện tại.</p>
         <div class="btns">${b(1, "+1 tháng", "btn-gold")}${b(3, "+3 tháng", "btn-gold")}${b(6, "+6 tháng", "btn-gold")}${b(12, "+12 tháng", "btn-gold")}</div>
-        <div class="btns" style="margin-top:10px">${b("life", "Tặng vĩnh viễn")}${life === "1" || until ? b("off", "Tắt ChillX") : ""}
-          <button class="btn btn-gray btn-sm" type="button" data-close>Đóng</button></div>
+        <div class="btns" style="margin-top:10px">${b("life", "Tặng vĩnh viễn")}${life === "1" || until ? b("off", "Tắt ChillX") : ""}</div>
+        <h3 style="margin:20px 0 6px">Ví Coin · số dư ${Number(balance || 0).toLocaleString("vi-VN")}</h3>
+        <form class="btns" id="coin-form" data-id="${id}">
+          <input name="coins" type="number" step="1000" min="1000" required placeholder="Số Coin" class="cx-coin-input" />
+          <button class="btn btn-gold btn-sm" name="op" value="add">Cộng Coin</button>
+          <button class="btn btn-gray btn-sm" name="op" value="sub">Trừ</button>
+        </form>
+        <p class="form-error" id="coin-error"></p>
+        <div class="btns" style="margin-top:10px"><button class="btn btn-gray btn-sm" type="button" data-close>Đóng</button></div>
       </div>`, { narrow: true });
   }
 

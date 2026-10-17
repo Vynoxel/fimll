@@ -120,6 +120,10 @@ async function db(env) {
     if (!pcols.includes("owner")) await alter(env, "ALTER TABLE profiles ADD COLUMN owner TEXT");
     const ucols = (await env.DB.prepare("PRAGMA table_info(users)").all()).results.map((c) => c.name);
     if (!ucols.includes("chillx")) await alter(env, "ALTER TABLE users ADD COLUMN chillx INTEGER NOT NULL DEFAULT 0");
+    if (!ucols.includes("balance")) await alter(env, "ALTER TABLE users ADD COLUMN balance INTEGER NOT NULL DEFAULT 0"); // Coin trong ví
+    const ocols = (await env.DB.prepare("PRAGMA table_info(chillx_orders)").all()).results.map((c) => c.name);
+    if (!ocols.includes("kind")) await alter(env, "ALTER TABLE chillx_orders ADD COLUMN kind TEXT NOT NULL DEFAULT 'chillx'"); // topup = nạp Coin
+    if (!ocols.includes("credited")) await alter(env, "ALTER TABLE chillx_orders ADD COLUMN credited INTEGER");
     if (!ucols.includes("chillx_until")) await alter(env, "ALTER TABLE users ADD COLUMN chillx_until INTEGER"); // ChillX còn hạn đến
     if (!cols.includes("hq_of")) await alter(env, "ALTER TABLE videos ADD COLUMN hq_of TEXT"); // bản chất lượng cao (4K) của phim nào
     if (!ucols.includes("chillx_req")) await alter(env, "ALTER TABLE users ADD COLUMN chillx_req INTEGER"); // lúc gửi yêu cầu nâng cấp
@@ -461,7 +465,7 @@ async function handleExplore(env, d, url, path, user) {
 
 // ---------- Tài khoản ----------
 const publicUser = (u) => (u ? { username: u.username, role: u.role, owner: !!u.owner, chillx: !!u.chillx, chillxLife: !!u.chillxLife,
-  chillxUntil: u.chillxUntil || null, chillxReq: u.chillxReq || null } : null);
+  chillxUntil: u.chillxUntil || null, chillxReq: u.chillxReq || null, balance: u.balance || 0 } : null);
 const asHttp = (e) => { throw new HttpError(e.status || 500, e.message); };
 function withCookies(res, cookies) {
   for (const c of cookies) res.headers.append("set-cookie", c);
@@ -751,7 +755,7 @@ async function handleApi(request, env, url) {
     await auth.changeOwnPassword(d, user, await readJson(request)).catch(asHttp);
     return json({ ok: true });
   }
-  if (path.startsWith("/api/account/chillx/") || (path === "/api/account/chillx" && method === "GET")) {
+  if (path.startsWith("/api/account/chillx/") || path.startsWith("/api/account/wallet") || (path === "/api/account/chillx" && method === "GET")) {
     const r = await chillx.handleAccount(request, d, path, method, user, readJson).catch(asHttp);
     if (r) return json(r);
   }
