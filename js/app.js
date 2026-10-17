@@ -1245,6 +1245,9 @@
     const resumeAt = startAt || (() => { const e = getProgress()[m.id]; return e && e.time > 5 && (!e.duration || e.time < e.duration - 5) ? Math.floor(e.time) : 0; })();
     // Bản 4K (ChillX): nhớ lựa chọn trên thiết bị này
     let hqOn = !!(m.hq && Cloud.chillx() && store.get("fimll:hq", false));
+    // Nhãn chất lượng theo độ phân giải thật (phim nén: 720p thường / 1080p gốc…); phim cũ chưa có thông tin: HD / 4K
+    const resName = (r) => (r >= 2000 ? "4K" : r >= 1400 ? "2K" : r >= 1000 ? "1080p" : r ? r + "p" : "");
+    const qStd = resName(m.res) || "HD", qHq = resName(m.hq?.res) || "4K";
     const baseSrc = hqOn ? m.hq.video : m.video;
     const startSrc = resumeAt ? `${baseSrc}#t=${resumeAt}` : baseSrc;
     const FITS = [["contain", "Vừa màn hình"], ["cover", "Đầy màn hình"], ["fill", "Kéo giãn"]];
@@ -1261,7 +1264,7 @@
             <button class="vp-ic" data-back aria-label="Đóng">${icon("close")}</button>
             <div class="vp-title" title="${esc(titleText)}">${show
               ? `<b>${esc(show.title)}</b> · Tập ${m.episode ?? "?"}<span> — ${esc(m.title)}</span>` : `<b>${esc(m.title)}</b>`}</div>
-            ${m.hq ? `<button class="vp-q${hqOn ? " on" : ""}" data-hq aria-label="Chất lượng" title="Chất lượng">${hqOn ? "4K" : "HD"}</button>` : ""}
+            ${m.hq ? `<button class="vp-q${hqOn ? " on" : ""}" data-hq aria-label="Chất lượng" title="Chất lượng">${hqOn ? qHq : qStd}</button>` : ""}
             ${pip ? `<button class="vp-ic" data-pip aria-label="Hình trong hình" title="Hình trong hình (phím P)">${icon("pip")}</button>` : ""}
             <button class="vp-ic" data-vp-menu aria-label="Tuỳ chọn">${icon("more")}</button>
           </div>
@@ -1500,13 +1503,13 @@
       video.src = `${hq ? m.hq.video : m.video}#t=${Math.floor(t)}`;
       if (!wasPaused) video.play().catch(() => {});
       const q = $p("[data-hq]");
-      q.textContent = hq ? "4K" : "HD"; q.classList.toggle("on", hq);
-      flash(note || (hq ? "Chất lượng cao 4K" : "Chất lượng thường"));
+      q.textContent = hq ? qHq : qStd; q.classList.toggle("on", hq);
+      flash(note || (hq ? `Chất lượng cao ${qHq}` : `Chất lượng thường ${qStd}`));
     };
     $p("[data-hq]")?.addEventListener("click", (e) => {
       e.stopPropagation();
-      openSheet("Chất lượng", [["std", "HD · Thường"], ["hq", Cloud.chillx() ? "4K · Chất lượng cao" : "4K · Chất lượng cao 🔒 ChillX"]], hqOn ? "hq" : "std", (v) => {
-        if (v === "hq" && !Cloud.chillx()) { flash("Bản 4K dành cho tài khoản ChillX — nâng cấp trong Tài khoản"); return; }
+      openSheet("Chất lượng", [["std", `${qStd} · Thường`], ["hq", `${qHq} · Chất lượng cao${Cloud.chillx() ? "" : " 🔒 ChillX"}`]], hqOn ? "hq" : "std", (v) => {
+        if (v === "hq" && !Cloud.chillx()) { flash(`Bản ${qHq} dành cho tài khoản ChillX — nâng cấp trong Tài khoản`); return; }
         if ((v === "hq") === hqOn) return;
         store.set("fimll:hq", v === "hq");
         switchQuality(v === "hq");
@@ -1696,7 +1699,7 @@
     video.addEventListener("pause", () => saveProgress(m.id, video.currentTime, video.duration));
     video.addEventListener("error", () => {
       // Bản 4K không phát được (hết hạn ChillX, trình duyệt không hỗ trợ định dạng…) → tự quay về bản thường
-      if (hqOn) { switchQuality(false, "Không phát được bản 4K — đã chuyển về bản thường"); return; }
+      if (hqOn) { switchQuality(false, `Không phát được bản ${qHq} — đã chuyển về bản thường`); return; }
       spin.hidden = true;
       const msg = $p(".player-msg");
       msg.hidden = false;

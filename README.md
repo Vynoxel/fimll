@@ -157,7 +157,13 @@ Phim tải dở: chọn lại file (hoặc *Tải tiếp tất cả* nhiều fil
   đến một ngày. Máy chủ chặn file phim với tài khoản chưa có ChillX. Thành viên ChillX còn có huy hiệu vàng trong bình luận
   và trang *Thống kê xem phim*.
 - **Bản 4K**: tải bản chất lượng cao lên như phim thường, rồi ở phim gốc bấm **Gắn bản 4K**. Bản 4K ẩn khỏi danh sách; trong trình phát
-  có nút **HD / 4K**, chỉ tài khoản ChillX còn hạn mới phát được (máy chủ kiểm tra).
+  có nút chất lượng (vd **720p / 1080p / 4K**), chỉ tài khoản ChillX còn hạn mới phát được (máy chủ kiểm tra).
+- **Nén phim** (ngay trong trình duyệt, không tốn phí — Chrome / Edge / Safari bản mới, nên dùng máy tính): khi tải lên chọn
+  *Nén + giữ bản gốc* (mọi người xem bản nén, bản gốc thành bản chất lượng cao chỉ cho ChillX) hoặc *Chỉ bản nén*
+  (tiết kiệm nhất), mức 1080p (~1,2 GB/giờ) / 720p (~650 MB/giờ) / 480p (~370 MB/giờ). Phim đã tải lên: Phim của tôi →
+  mở phim → **Nén phim**, hoặc *Chọn nhiều* → **Nén phim** — phim giữ nguyên tên, tập, tiến độ xem, bình luận.
+  Phim đã đủ nhẹ (nén không bớt được 20%) được giữ nguyên. Giữ trang mở trong lúc nén; nén xong tập nào tải lên tập đó.
+  Thư viện nén: [Mediabunny](https://mediabunny.dev) (MPL-2.0), file `js/vendor/`.
 
 ### Nguồn lưu phim: Cloudflare R2
 Phim tải lên được lưu trong **Cloudflare R2** (10 GB miễn phí, xem phim không tính phí băng thông).

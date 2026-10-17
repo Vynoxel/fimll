@@ -1,0 +1,119 @@
+// Nén phim ngay trong trình duyệt (WebCodecs — dùng chip đồ hoạ của máy nếu có), không cần ffmpeg / máy chủ.
+// Thư viện Mediabunny (MPL-2.0) chỉ tải về khi thật sự nén. Bản nén ghi thẳng ra ổ đĩa riêng của trang (OPFS)
+// nên phim vài GB cũng không làm đầy bộ nhớ RAM.
+const LIB = new URL("./vendor/mediabunny-1.60.0.min.mjs", import.meta.url).href;
+
+// Bitrate hình (bit/giây) cho từng mức — H.264, đủ nét khi xem trên TV / máy tính ở mức tương ứng
+export const PRESETS = {
+  1080: { height: 1080, video: 2_500_000, label: "1080p" },
+  720: { height: 720, video: 1_300_000, label: "720p" },
+  480: { height: 480, video: 700_000, label: "480p" },
+};
+const AUDIO = 128_000;
+
+export const supported = () => typeof VideoEncoder === "function" && typeof VideoDecoder === "function" && typeof AudioEncoder === "function";
+
+// Ước lượng dung lượng bản nén (byte) theo độ dài phim
+export const estimate = (seconds, preset) => Math.round(((PRESETS[preset].video + AUDIO) / 8) * seconds * 1.03);
+
+const opfs = async () => {
+  try {
+    const root = await navigator.storage?.getDirectory?.();
+    if (!root) return null;
+    const probe = await root.getFileHandle("nen-probe.tmp", { create: true });
+    const ok = typeof probe.createWritable === "function"; // Safari cũ: không ghi được kiểu này
+    await root.removeEntry("nen-probe.tmp").catch(() => {});
+    return ok ? root : null;
+  } catch { return null; }
+};
+
+// Dọn bản nén còn sót (tải xong / đóng trang giữa chừng). keep: tên file đang dùng.
+export async function cleanup(keep = new Set()) {
+  try {
+    const root = await navigator.storage?.getDirectory?.();
+    if (!root?.entries) return;
+    for await (const [name] of root.entries()) if (name.startsWith("nen-") && !keep.has(name)) await root.removeEntry(name).catch(() => {});
+  } catch {}
+}
+
+const why = {
+  undecodable_source_codec: "trình duyệt không giải mã được định dạng này",
+  unknown_source_codec: "không nhận ra định dạng",
+  no_encodable_target_codec: "trình duyệt không nén được (thiếu bộ mã hoá H.264 / AAC)",
+};
+
+// source: File (máy) hoặc { url, size } (phim đã có trên web, đọc từng đoạn). → { file, height, cleanup }
+// Ném lỗi { skip: true } khi phim đã đủ nhẹ, nén cũng không nhỏ hơn đáng kể.
+export async function compress(source, { preset = 720, name = "phim", onProgress, signal, force = false } = {}) {
+  const MB = await import(LIB);
+  const P = PRESETS[preset] || PRESETS[720];
+  const input = new MB.Input({
+    source: source instanceof Blob ? new MB.BlobSource(source) : new MB.UrlSource(source.url, { requestInit: { credentials: "same-origin" }, parallelism: 4 }),
+    formats: MB.ALL_FORMATS,
+  });
+  let root = null, fileName = null, writable = null;
+  const drop = async () => { if (root && fileName) await root.removeEntry(fileName).catch(() => {}); };
+  try {
+    const track = await input.getPrimaryVideoTrack();
+    if (!track) throw new Error("File không có hình");
+    const seconds = await input.computeDuration();
+    // So theo cạnh ngắn (phim quay dọc cũng đúng); không phóng to phim nhỏ; H.264 cần kích thước chẵn
+    const W = track.displayWidth, H = track.displayHeight, short = Math.min(W, H);
+    const height = Math.min(P.height, short) & ~1, scale = height / short;
+    const dims = { width: Math.max(2, Math.round((W * scale) / 2) * 2), height: Math.max(2, Math.round((H * scale) / 2) * 2), fit: "fill" };
+    const size = source instanceof Blob ? source.size : Number(source.size) || 0;
+    // Bản gốc đã nhẹ (bitrate thấp hơn hoặc gần bằng mức nén) → bỏ qua, nén chỉ làm xấu hình mà không bớt bao nhiêu
+    if (!force && size && seconds && estimate(seconds, preset) > size * 0.8) {
+      throw Object.assign(new Error(`Phim đã đủ nhẹ (${((size * 8) / seconds / 1e6).toFixed(1)} Mbps) — nén ${P.label} không bớt được bao nhiêu`), { skip: true });
+    }
+    let target;
+    root = await opfs();
+    if (root) {
+      fileName = `nen-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}.mp4`;
+      const fh = await root.getFileHandle(fileName, { create: true });
+      writable = await fh.createWritable();
+      target = new MB.StreamTarget(writable, { chunked: true });
+    } else target = new MB.BufferTarget();
+    const output = new MB.Output({ format: new MB.Mp4OutputFormat({ fastStart: root ? false : "in-memory" }), target });
+    // Không có bộ nén H.264 (Chromium tự build, một số máy Linux…) thì không nén được; thiếu AAC (Firefox) → tiếng Opus
+    if (!(await MB.canEncodeVideo("avc", { width: dims.width, height: dims.height, bitrate: P.video }))) {
+      throw new Error("Trình duyệt này không nén được H.264 — hãy dùng Chrome / Edge / Safari bản mới");
+    }
+    const audioCodec = (await MB.canEncodeAudio("aac", { numberOfChannels: 2, sampleRate: 48000, bitrate: AUDIO })) ? "aac" : "opus";
+    const conversion = await MB.Conversion.init({
+      input, output, tracks: "primary",
+      video: {
+        ...dims,
+        codec: "avc", quality: new MB.Quality({ bitrate: P.video, bitrateMode: "variable" }), forceTranscode: true, keyFrameInterval: 4,
+      },
+      audio: { codec: audioCodec, quality: new MB.Quality({ bitrate: AUDIO }), numberOfChannels: 2 },
+    });
+    const lost = conversion.discardedTracks.filter((t) => t.reason !== "discarded_by_user");
+    const lostVideo = lost.find((t) => t.track.type === "video"), lostAudio = lost.find((t) => t.track.type === "audio");
+    if (!conversion.isValid || lostVideo) throw new Error("Không nén được hình: " + (why[lostVideo?.reason] || "định dạng không hỗ trợ"));
+    // Mất tiếng thì không nhận (phim câm) — để tải bản gốc lên thay vì bản nén lỗi
+    if (lostAudio && !conversion.utilizedTracks.some((t) => t.type === "audio")) throw new Error("Không nén được tiếng: " + (why[lostAudio.reason] || "định dạng không hỗ trợ"));
+    const t0 = Date.now();
+    conversion.onProgress = (p, at) => {
+      const spent = (Date.now() - t0) / 1000;
+      onProgress?.({ pct: p * 100, speed: spent > 2 ? at / spent : 0, left: p > 0.01 ? (spent / p) * (1 - p) : null });
+    };
+    const stop = () => conversion.cancel().catch(() => {});
+    signal?.addEventListener("abort", stop, { once: true });
+    try { await conversion.execute(); } finally { signal?.removeEventListener("abort", stop); }
+    if (signal?.aborted) throw Object.assign(new Error("Đã huỷ"), { cancelled: true });
+    const out = root ? await (await root.getFileHandle(fileName)).getFile() : new Blob([target.buffer], { type: "video/mp4" });
+    if (out.size < 1024) throw new Error("Bản nén bị rỗng");
+    return {
+      file: new File([out], name.replace(/\.[a-z0-9]{1,5}$/i, "") + ".mp4", { type: "video/mp4" }),
+      height, srcHeight: short, seconds, opfsName: fileName, cleanup: drop,
+    };
+  } catch (e) {
+    try { await writable?.abort?.(); } catch {}
+    await drop();
+    if (e?.name === "ConversionCanceledError" || signal?.aborted) throw Object.assign(new Error("Đã huỷ"), { cancelled: true });
+    throw e;
+  } finally {
+    input.dispose?.();
+  }
+}

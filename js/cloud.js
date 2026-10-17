@@ -144,6 +144,11 @@ window.Cloud = (() => {
     init().then(() => { if (status) F().rerender(); });
   }
   addEventListener("online", reconnect);
+  // Dọn bản nén tạm còn sót trên máy (đóng trang khi đang nén / tải bản nén)
+  if (navigator.storage?.getDirectory) setTimeout(() => {
+    const keep = new Set(queue.map((j) => j.squeezeDone?.opfsName).filter(Boolean));
+    if (!queue.some((j) => j.squeeze && !j.squeezed)) compressor().then((C) => C.cleanup(keep)).catch(() => {});
+  }, 8000);
   document.addEventListener("visibilitychange", () => { if (!document.hidden) reconnect(); });
 
   function init() {
@@ -231,7 +236,7 @@ window.Cloud = (() => {
       description: v.description || "",
       locked: !!v.locked,
       userDescription: v.description || "",
-      video: v.video, poster: v.thumb, subtitle: v.subtitle, storageName: v.storageName, size: v.size,
+      video: v.video, poster: v.thumb, subtitle: v.subtitle, storageName: v.storageName, size: v.size, res: v.res || null,
       hq: v.hq || null, // bản chất lượng cao (4K) — chỉ ChillX phát được
       vip: v.vip || null, // độc quyền ChillX ({ until }: ChillX xem trước, mở cho mọi người từ lúc đó)
       created: v.created,
@@ -305,8 +310,9 @@ window.Cloud = (() => {
         if (done) return;
         done = true;
         URL.revokeObjectURL(url);
+        const height = Math.min(v.videoWidth, v.videoHeight) || null; // cạnh ngắn: 720, 1080, 2160…
         v.removeAttribute("src"); v.load();
-        resolve({ thumb, duration: Number.isFinite(duration) ? duration : null });
+        resolve({ thumb, duration: Number.isFinite(duration) ? duration : null, height });
       };
       v.muted = true; v.preload = "metadata"; v.src = url;
       v.onloadedmetadata = () => { v.currentTime = Math.min((v.duration || 0) * 0.1, 90); };
@@ -333,11 +339,12 @@ window.Cloud = (() => {
 
   // series: tải thẳng vào bộ phim này (tập nối tiếp, theo thứ tự tên file); bỏ trống thì tự nhận theo tên file.
   // single: luôn là phim lẻ, không tự gộp.
-  function enqueue(files, series = "", { single = false } = {}) {
+  // squeeze: { mode: "keep" (nén + giữ bản gốc cho ChillX) | "only" (chỉ giữ bản nén), preset: 1080 | 720 | 480 }
+  function enqueue(files, series = "", { single = false, squeeze = null } = {}) {
     files = files.filter((f) => f.size);
     if (series) files.sort((a, b) => natural(a.name, b.name));
     for (const file of files) {
-      const job = { key: Math.random().toString(36).slice(2), file, pct: 0, state: "Đang chờ…", single };
+      const job = { key: Math.random().toString(36).slice(2), file, pct: 0, state: squeeze ? "Chờ nén…" : "Đang chờ…", single, squeeze };
       if (series) {
         const p = parseName(file.name);
         job.series = matchSeries(series) || series;
@@ -349,6 +356,75 @@ window.Cloud = (() => {
     }
     paintUploads();
     pump();
+  }
+
+  // ---------- Nén phim trong trình duyệt ----------
+  // Mỗi lần nén một phim (nén dùng nhiều CPU / chip đồ hoạ); phim nén xong vào hàng tải lên ngay,
+  // trong lúc đó phim sau tiếp tục được nén → nén và tải lên chạy song song.
+  const compressor = () => import(new URL("js/compress.js", document.baseURI).href);
+  const canSqueeze = () => typeof VideoEncoder === "function" && typeof AudioEncoder === "function";
+  const resLabel = (r) => (!r ? "" : r >= 2000 ? "4K" : r >= 1400 ? "2K" : r >= 1000 ? "1080p" : r + "p");
+  let squeezing = false;
+  function pumpSqueeze() {
+    if (squeezing) return;
+    const job = queue.find((j) => j.squeeze && !j.squeezed && !j.error && !j.cancelled);
+    if (!job) return;
+    squeezing = true;
+    runSqueeze(job).finally(() => { squeezing = false; pumpSqueeze(); pump(); });
+  }
+  async function runSqueeze(job) {
+    keepAwake();
+    const title = job.title || fileTitle(job.file.name);
+    try {
+      job.state = "Đang chuẩn bị nén…"; paintUploads();
+      if (!job.parent) job.probe ||= await probe(job.file); // ảnh bìa, độ dài, độ phân giải lấy từ bản gốc
+      if (job.cancelled) return;
+      const C = await compressor();
+      const label = C.PRESETS[job.squeeze.preset]?.label || "";
+      job.abort = new AbortController();
+      const t0 = Date.now();
+      const r = await C.compress(job.parent ? job.src : job.file, {
+        preset: job.squeeze.preset, name: job.file.name, signal: job.abort.signal,
+        onProgress: ({ pct, speed, left }) => {
+          job.pct = pct;
+          job.state = `Đang nén ${label} · ${pct.toFixed(0)}%` + (speed ? ` · nhanh gấp ${speed.toFixed(1)} lần thời lượng phim` : "") +
+            (left != null && Date.now() - t0 > 4000 ? ` · còn ${fmtDur(left) || "vài giây"}` : "");
+          paintUploads();
+        },
+      });
+      if (job.cancelled) { r.cleanup(); return; }
+      job.orig = job.file;
+      job.squeezeDone = r;
+      job.file = r.file;
+      job.res = r.height;
+      // MKV… trình duyệt không mở được để lấy ảnh bìa / độ dài → lấy từ bản nén (MP4)
+      const src = job.probe || {};
+      if (!job.parent && (!src.thumb || !src.duration)) {
+        const p2 = await probe(r.file);
+        job.probe = { thumb: src.thumb || p2.thumb, duration: src.duration || p2.duration || r.seconds || null, height: src.height };
+      }
+      if (job.probe) job.probe.height ||= r.srcHeight;
+      job.bgFailed = true; // bản nén nằm trong bộ nhớ riêng của trang → tải lên ngay trên trang, không giao cho tải dưới nền
+      job.pct = 0;
+      job.state = `Đã nén ${fmtSize(job.orig.size)} → ${fmtSize(r.file.size)} · chờ tải lên…`;
+    } catch (e) {
+      if (e.cancelled || job.cancelled) return;
+      if (job.parent) { // phim đã có trên web: không nén được thì thôi, phim vẫn giữ nguyên
+        job.error = true;
+        job.state = (e.skip ? "Bỏ qua: " : "Không nén được: ") + e.message;
+        paintUploads();
+        return;
+      }
+      // Phim mới: không nén được (định dạng lạ, trình duyệt thiếu bộ mã hoá…) → tải bản gốc lên như bình thường
+      job.squeezeSkipped = e.message;
+      job.pct = 0;
+      job.state = "Đang chờ…";
+      F().toast(`“${title}”: ${e.message} — tải bản gốc lên`, { error: !e.skip, type: e.skip ? "info" : undefined });
+    } finally {
+      job.abort = null;
+      if (!job.cancelled) job.squeezed = true;
+      paintUploads();
+    }
   }
 
   // Tên bộ đã có khớp với tên này (không phân biệt hoa thường, dấu, khoảng trắng): "Thanh tra mau muc" ↔ "Thanh Tra Mẫu Mực"
@@ -366,9 +442,10 @@ window.Cloud = (() => {
 
   async function pump() {
     if (starting) return;
+    pumpSqueeze();
     const parallel = Math.max(1, storages?.length || 1);
     while (running < parallel) {
-      const job = queue.find((j) => !j.error && !j.cancelled && !j.begun);
+      const job = queue.find((j) => !j.error && !j.cancelled && !j.begun && (!j.squeeze || j.squeezed));
       if (!job) break;
       job.begun = true;
       running++;
@@ -402,22 +479,28 @@ window.Cloud = (() => {
 
   async function runJob(job) {
     const { file } = job;
-    const remove = () => { const i = queue.indexOf(job); if (i >= 0) queue.splice(i, 1); paintUploads(); keepAwake(); };
+    const remove = () => {
+      const i = queue.indexOf(job); if (i >= 0) queue.splice(i, 1);
+      job.squeezeDone?.cleanup(); // xoá bản nén tạm trên máy
+      paintUploads(); keepAwake();
+    };
     keepAwake();
     try {
       job.error = false;
       job.state = "Đang chuẩn bị…"; paintUploads();
-      const { thumb, duration } = job.probe || (job.probe = await probe(file));
+      const { thumb: thumb0, duration, height } = job.probe || (job.probe = await probe(file));
+      const thumb = job.hqOf || job.parent ? null : thumb0; // bản gắn kèm không cần ảnh bìa riêng
       if (job.cancelled) return remove();
       const ext = ((file.name.match(/\.([a-z0-9]{1,5})$/i) || [])[1] || "mp4").toLowerCase();
       let title = job.resume?.title || job.title || fileTitle(file.name);
+      const attach = job.hqOf || job.parent || null; // tải lên để gắn vào một phim có sẵn (ẩn khỏi danh sách)
       if (job.resume) { // tải tiếp lượt tải dở: dùng lại phiên cũ, bỏ qua các phần đã xong
         job.start ||= { id: job.resume.id, uploadId: job.resume.uploadId, chunkSize: job.resume.chunkSize, storageName: job.resume.storageName };
         job.done ||= new Set(job.resume.done);
         job.onStarted?.(); job.onStarted = null;
       }
       if (!job.start) {
-        if (!job.series && !job.single) {
+        if (!job.series && !job.single && !attach) {
           const p = parseName(file.name);
           // Gộp vào bộ đã có khi tên bộ đọc từ file khớp (kể cả khác dấu / hoa thường),
           // hoặc khi phim không có số tập nhưng tên trùng một bộ đã có → thành tập tiếp theo.
@@ -430,7 +513,8 @@ window.Cloud = (() => {
         // Tên file bị Android đổi thành số (1000187335.mp4) mà đã vào một bộ → đặt tên "Tập N" thay cho dãy số
         if (numericName(file) && series && episode) title = `Tập ${episode}`;
         job.start = await post("/api/upload/start", {
-          title, series, episode, ext, type: file.type || "video/" + ext, size: file.size, duration, filename: file.name,
+          title: job.parent ? `${title} (bản nén)` : title, series, episode, ext, type: file.type || "video/" + ext, size: file.size, duration,
+          filename: file.name, res: job.res || height || null, hqOf: attach,
         }).finally(() => { job.onStarted?.(); job.onStarted = null; });
       }
       job.onStarted?.(); job.onStarted = null;
@@ -517,22 +601,48 @@ window.Cloud = (() => {
         return remove();
       }
       if (thumb) await api(`/api/videos/${job.start.id}/thumb`, { method: "PUT", body: thumb }).catch(() => {});
+      if (attach) {
+        // Nén phim đã có: đổi file → phim giữ nguyên mọi thứ nhưng phát bản nén; file gốc thành bản chất lượng cao (hoặc xoá)
+        if (job.parent) {
+          try {
+            await post(`/api/videos/${job.parent}/swap`, { with: job.start.id, dropOriginal: job.squeeze.mode === "only" });
+          } catch (e) { // không đổi được → bỏ bản nén vừa tải, phim giữ nguyên
+            await api(`/api/videos/${job.start.id}`, { method: "DELETE" }).catch(() => {});
+            remove();
+            throw Object.assign(e, { cancelled: true, notice: true });
+          }
+        }
+        remove();
+        pending = pending.filter((p) => p.uploadId !== uploadId);
+        await Promise.all([loadVideos(), loadStorages()]);
+        emit();
+        F().toast(job.parent
+          ? `Đã nén “${title}”: ${fmtSize(job.orig.size)} → ${fmtSize(file.size)}${job.squeeze.mode === "only" ? " (đã xoá bản gốc)" : " · bản gốc thành bản chất lượng cao cho ChillX"}`
+          : `Đã gắn bản gốc chất lượng cao (${resLabel(job.res) || "gốc"}) cho “${title}” — chỉ ChillX xem được`);
+        return;
+      }
       if (job.replaceId) { // tải lại file hỏng: bản mới đã lên → xoá bản hỏng, chuyển tiến độ xem sang bản mới
         await api(`/api/videos/${job.replaceId}`, { method: "DELETE" }).catch(() => {});
         delete check.results[job.replaceId]; delete check.play[job.replaceId];
         F().forget?.(["u-" + job.replaceId]);
       }
       await autoLookupFor(job.start.id).catch(() => {});
+      // Nén + giữ bản gốc: tải tiếp bản gốc (xếp cuối hàng, để các tập nén xong được lên web trước) rồi gắn làm bản chất lượng cao
+      if (job.orig && job.squeeze?.mode === "keep") {
+        queue.push({ key: Math.random().toString(36).slice(2), file: job.orig, pct: 0, state: "Chờ tải bản gốc…", single: true,
+          hqOf: job.start.id, title, res: job.probe?.height || null, probe: { thumb: null, duration, height: job.probe?.height } });
+      }
       remove();
       pending = pending.filter((p) => p.uploadId !== uploadId);
       await Promise.all([loadVideos(), loadStorages()]);
       emit();
       scheduleOrderCheck(videos.find((v) => v.id === job.start.id)?.series);
-      F().toast(`Đã tải “${title}” lên ${job.target}`);
+      F().toast(`Đã tải “${title}” lên ${job.target}` + (job.orig ? ` (bản nén ${resLabel(job.res)}, ${fmtSize(file.size)})` : ""));
     } catch (e) {
       // Mất mạng / máy ngủ giữa chừng: giữ phiên tải để bấm "Tải tiếp" (không phải tải lại từ đầu)
       const keep = job.start && !e.cancelled && !job.cancelled && (e.resumable || !e.status || e.status >= 500);
       if (job.start && !keep) post(`/api/upload/${job.start.uploadId}/abort`).catch(() => {});
+      if (e.notice) F().toast(`Không thay được bản nén cho “${job.title || fileTitle(job.file.name)}”: ${e.message}`, { error: true });
       if (e.cancelled || job.cancelled) return remove();
       if (e.status === 401) { status.authed = false; updateChrome(); emit(); }
       job.error = true;
@@ -787,6 +897,11 @@ window.Cloud = (() => {
     if (box) box.innerHTML = pendingHtml();
   }
   document.addEventListener("change", (e) => {
+    if ((e.target.name === "sq" || e.target.name === "sqPreset") && e.target.form?.querySelector(".sq-box")) {
+      const form = e.target.form;
+      paintSqueezeEstimate(form, form._sqItems || chosenFiles.map((file) => ({ file }))).catch(() => {});
+      return;
+    }
     if (e.target.matches?.("[data-bg-upload]")) {
       try { localStorage.setItem("fimll:bgUpload", e.target.checked ? "1" : "0"); } catch {}
       F().toast(e.target.checked ? "Đã bật tải dưới nền" : "Đã tắt tải dưới nền — giữ trang mở khi tải");
@@ -822,7 +937,8 @@ window.Cloud = (() => {
     return (active ? `<p class="upload-hint">${F().icon("info")} Giữ trang này mở và màn hình sáng cho tới khi tải xong.
       Nếu bị gián đoạn, phim sẽ nằm ở mục “Phim tải dở” để tải tiếp — không mất phần đã tải.</p>` : "") + queue.map((j) => `
       <div class="upload-item ${j.error ? "failed" : ""}" data-up="${j.key}">
-        <div class="upload-name">${esc(j.file.name)} <span class="muted">· ${fmtSize(j.file.size)}</span></div>
+        <div class="upload-name">${esc(j.parent ? j.title : j.file.name)} <span class="muted">· ${fmtSize(j.file.size)}</span>
+          ${j.hqOf ? `<span class="up-tag gold">Bản gốc · ChillX</span>` : j.squeeze && !j.squeezeSkipped ? `<span class="up-tag">Nén ${j.squeeze.preset}p</span>` : ""}</div>
         <span class="pending-btns">
           ${j.error && j.resumable && j.file.slice ? `<button class="btn btn-red btn-sm" data-cloud="retry" data-job="${j.key}">Tải tiếp</button>` : ""}
           <button class="btn btn-gray btn-sm" data-cloud="${j.error ? "dismiss" : "cancel"}" data-job="${j.key}">
@@ -943,6 +1059,7 @@ window.Cloud = (() => {
         <div class="btns">
           <button class="btn btn-white btn-sm" data-cloud="merge" ${vids.length ? "" : "disabled"}>Gộp thành bộ phim</button>
           ${hasSeries ? `<button class="btn btn-gray btn-sm" data-cloud="unmerge">Tách thành phim lẻ</button>` : ""}
+          ${canSqueeze() ? `<button class="btn btn-gray btn-sm" data-cloud="squeeze-selected" ${vids.length ? "" : "disabled"}>${F().icon("film")} Nén phim</button>` : ""}
           <button class="btn btn-gray btn-sm" data-cloud="bulk-delete" ${vids.length ? "" : "disabled"}>${F().icon("trash")} Xoá</button>
           <button class="btn btn-gray btn-sm" data-cloud="select-mode">Huỷ</button>
         </div>
@@ -1014,6 +1131,73 @@ window.Cloud = (() => {
   }
   const numericName = (f) => /^\d{6,}\.[a-z0-9]+$/i.test(f.name);
 
+  // Lựa chọn nén lần trước (nhớ trên máy này)
+  const squeezePref = () => { try { return JSON.parse(localStorage.getItem("fimll:squeeze")) || {}; } catch { return {}; } };
+  const SQ_MODES = [
+    ["off", "Không nén", "Tải nguyên bản lên"],
+    ["keep", "Nén + giữ bản gốc", "Mọi người xem bản nén · bản gốc chất lượng cao chỉ cho ChillX"],
+    ["only", "Chỉ bản nén", "Tiết kiệm dung lượng nhất · không giữ bản gốc"],
+  ];
+  function squeezeHtml({ mode, preset } = squeezePref(), { modes = SQ_MODES } = {}) {
+    mode = modes.some(([k]) => k === mode) ? mode : modes[0][0];
+    preset = [1080, 720, 480].includes(preset) ? preset : 720;
+    if (!canSqueeze()) return `<p class="muted small sq-off">${F().icon("info")} Muốn nén phim trước khi tải lên? Hãy mở trang bằng Chrome / Edge
+      trên máy tính — trình duyệt này chưa hỗ trợ nén video.</p>`;
+    return `
+      <fieldset class="sq-box" data-mode="${mode}">
+        <legend>${F().icon("film")} Nén phim <small class="muted">— ngay trên máy bạn, không tốn phí</small></legend>
+        <div class="seg sq-modes">${modes.map(([k, l, sub]) => `
+          <label title="${esc(sub)}"><input type="radio" name="sq" value="${k}" ${k === mode ? "checked" : ""} /><b>${l}</b></label>`).join("")}</div>
+        <p class="muted small sq-sub">${esc(modes.find(([k]) => k === mode)[2])}</p>
+        <label class="field sq-on"><span>Chất lượng bản nén (cho mọi người)</span>
+          <select name="sqPreset" class="select">
+            <option value="1080" ${preset === 1080 ? "selected" : ""}>1080p · nét (≈ 1,2 GB / giờ)</option>
+            <option value="720" ${preset === 720 ? "selected" : ""}>720p · cân bằng (≈ 650 MB / giờ) — khuyên dùng</option>
+            <option value="480" ${preset === 480 ? "selected" : ""}>480p · siêu nhẹ (≈ 370 MB / giờ)</option>
+          </select></label>
+        <p class="sq-est muted small" aria-live="polite"></p>
+      </fieldset>`;
+  }
+  // Ước tính dung lượng sau khi nén (độ dài lấy từ file; file trình duyệt không đọc được thì ước theo dung lượng)
+  const durCache = new WeakMap();
+  const durationOf = (file) => {
+    if (!durCache.has(file)) durCache.set(file, new Promise((resolve) => {
+      const v = document.createElement("video"), url = URL.createObjectURL(file);
+      let fired = false;
+      const done = (d) => { if (fired) return; fired = true; URL.revokeObjectURL(url); v.removeAttribute("src"); v.load(); resolve(Number.isFinite(d) && d > 0 ? d : null); };
+      v.preload = "metadata"; v.muted = true; v.onloadedmetadata = () => done(v.duration); v.onerror = () => done(null);
+      setTimeout(() => done(null), 8000); v.src = url;
+    }));
+    return durCache.get(file);
+  };
+  async function paintSqueezeEstimate(form, items) {
+    const box = form.querySelector(".sq-box"), out = form.querySelector(".sq-est");
+    if (!box || !out) return;
+    const mode = form.elements.sq.value, preset = Number(form.elements.sqPreset.value);
+    box.dataset.mode = mode;
+    const sub = form.querySelector(".sq-sub"), m = SQ_MODES.find(([k]) => k === mode);
+    if (sub && m) sub.textContent = m[2];
+    try { localStorage.setItem("fimll:squeeze", JSON.stringify({ mode, preset })); } catch {}
+    if (mode === "off") { out.textContent = ""; return; }
+    const C = await compressor();
+    const secs = await Promise.all(items.map((x) => x.seconds || durationOf(x.file)));
+    if (form.elements.sq.value !== mode || Number(form.elements.sqPreset.value) !== preset) return; // đã đổi lựa chọn
+    let before = 0, after = 0, kept = 0, light = 0, total = 0;
+    items.forEach((x, i) => {
+      const size = x.size ?? x.file.size, sec = secs[i];
+      const est = sec ? C.estimate(sec, preset) : size * 0.6;
+      before += size; total += sec || 0;
+      if (est > size * 0.8) { light++; after += size; } else { after += est; kept += size; }
+    });
+    const save = Math.max(0, Math.round((1 - after / before) * 100));
+    out.innerHTML = `${items.length} phim · ${fmtSize(before)}${total ? ` · ${fmtDur(total)} · ${((before * 8) / total / 1e6).toFixed(1)} Mbps` : ""}
+      → bản nén ≈ <b>${fmtSize(after)}</b>${save ? ` <span class="sq-save">−${save}%</span>` : ""}.
+      ${mode === "keep" && kept ? `Giữ thêm bản gốc cho ChillX: tổng lưu ≈ <b>${fmtSize(after + kept)}</b>.` : ""}
+      ${light ? `<br>${light === items.length ? "Phim đã khá nhẹ" : `${light} phim đã khá nhẹ`} — nén ${C.PRESETS[preset].label} không bớt được bao nhiêu nên
+        ${light === items.length ? "sẽ giữ nguyên bản" : "những phim đó giữ nguyên bản"}${preset > 480 ? "; chọn mức thấp hơn nếu muốn tiết kiệm" : ""}.` : ""}
+      ${light < items.length ? `<br>Nén mất khoảng ${total ? `${fmtDur(total / 5)}–${fmtDur(total / 1.5)}` : "vài phút mỗi phim"} tuỳ máy — giữ trang mở trong lúc nén.` : ""}`;
+  }
+
   // Chọn file xong → hỏi gộp vào đâu: bộ có sẵn (tập nối tiếp), bộ mới, phim lẻ, hoặc tự nhận theo tên file.
   let chosenFiles = [];
   function uploadDialog(files) {
@@ -1055,6 +1239,7 @@ window.Cloud = (() => {
         </div>
         ${files.some(numericName) ? `<p class="muted small">Tên file đang là số (vd ${esc(files.find(numericName).name)}) do điện thoại đổi khi chọn từ
           Thư viện ảnh / video. Muốn giữ tên gốc: bấm Tải phim lên → chọn mục <b>Tệp</b> / <b>Downloads</b> thay vì Ảnh.</p>` : ""}
+        ${squeezeHtml()}
         <ul class="muted small pick-files">${files.slice(0, 5).map((f) => `<li>${esc(f.name)}</li>`).join("")}${files.length > 5 ? `<li>… và ${files.length - 5} file khác</li>` : ""}</ul>
         <p class="form-error" id="upload-to-error"></p>
         <div class="btns">
@@ -1062,6 +1247,8 @@ window.Cloud = (() => {
           <button class="btn btn-gray btn-sm" type="button" data-close>Huỷ</button>
         </div>
       </form>`, { narrow: true });
+    const form = document.getElementById("upload-to-form");
+    if (form?.elements.sq) paintSqueezeEstimate(form, files.map((file) => ({ file }))).catch(() => {});
   }
 
   // Nút chọn video để tải thêm tập vào một bộ (đánh số nối tiếp)
@@ -1932,11 +2119,13 @@ window.Cloud = (() => {
           <input type="file" accept=".srt,.vtt" hidden data-cloud-sub="${m.cloudId}" />
         </label>
         ${m.subtitle ? `<button class="btn btn-gray btn-sm" data-cloud="remove-sub" data-id="${m.cloudId}">Bỏ phụ đề</button>` : ""}
-        ${m.hq ? `<button class="btn btn-gray btn-sm" data-cloud="hq-unlink" data-id="${m.hq.id}" title="${esc(m.hq.title)} · ${fmtSize(m.hq.size || 0)}">Gỡ bản 4K</button>`
-          : `<button class="btn btn-gray btn-sm" data-cloud="hq-link" data-id="${m.cloudId}">Gắn bản 4K</button>`}
+        ${m.hq ? `<button class="btn btn-gray btn-sm" data-cloud="hq-unlink" data-id="${m.hq.id}" title="${esc(m.hq.title)} · ${fmtSize(m.hq.size || 0)}">Gỡ bản ${resLabel(m.hq.res) || "4K"}</button>`
+          : `<button class="btn btn-gray btn-sm" data-cloud="hq-link" data-id="${m.cloudId}">Gắn bản 4K</button>
+            ${canSqueeze() && m.storageName !== "Liên kết" ? `<button class="btn btn-gray btn-sm" data-cloud="squeeze" data-id="${m.cloudId}">${F().icon("film")} Nén phim</button>` : ""}`}
         <button class="btn btn-gray btn-sm" data-cloud="delete" data-id="${m.cloudId}">${F().icon("trash")} Xoá</button>
       </div>
-      ${m.hq ? `<p class="muted small">Bản 4K (chỉ ChillX): ${esc(m.hq.title)} · ${fmtSize(m.hq.size || 0)} · ${esc(m.hq.storageName)}</p>` : ""}`;
+      ${m.hq ? `<p class="muted small">Bản chất lượng cao ${resLabel(m.hq.res) || "4K"} (chỉ ChillX): ${esc(m.hq.title)} · ${fmtSize(m.hq.size || 0)} · ${esc(m.hq.storageName)}
+        ${m.res ? ` — mọi người xem bản ${resLabel(m.res)}` : ""}</p>` : ""}`;
   }
 
   async function afterChange(message) {
@@ -2028,7 +2217,8 @@ window.Cloud = (() => {
       uploadChoice = to === "new" ? "s:" + (matchSeries(series) || series) : to;
       chosenFiles = [];
       F().closeModal();
-      enqueue(files, series, { single: to === "single" });
+      const sq = canSqueeze() && form.elements.sq?.value;
+      enqueue(files, series, { single: to === "single", squeeze: sq && sq !== "off" ? { mode: sq, preset: Number(form.elements.sqPreset.value) || 720 } : null });
       return;
     }
     if (form.id === "user-form") {
@@ -2084,6 +2274,18 @@ window.Cloud = (() => {
         F().toast(sub ? `Đã trừ ${n.toLocaleString("vi-VN")} Coin` : `Đã cộng ${n.toLocaleString("vi-VN")} Coin`);
         F().rerender();
       } catch (err) { document.getElementById("coin-error").textContent = err.message; }
+      return;
+    }
+    if (form.id === "squeeze-form") {
+      e.preventDefault();
+      const ids = form.dataset.ids.split(",").filter(Boolean);
+      const mode = form.elements.sq.value;
+      if (mode === "only" && !confirm(`Xoá bản gốc sau khi nén ${ids.length} phim? Không lấy lại được.`)) return;
+      F().closeModal();
+      startSqueeze(ids, { mode, preset: Number(form.elements.sqPreset.value) || 720 });
+      selected.clear(); selecting = false;
+      F().toast(`Đang nén ${ids.length} phim — xem tiến độ ở Phim của tôi. Giữ trang mở trong lúc nén.`);
+      if (!location.hash.startsWith("#/mine")) location.hash = "#/mine"; else F().rerender();
       return;
     }
     if (form.id === "hq-form") {
@@ -2352,12 +2554,15 @@ window.Cloud = (() => {
         if (!job) return;
         if (action === "dismiss") {
           queue.splice(queue.indexOf(job), 1);
+          if (!job.resumable) job.squeezeDone?.cleanup();
           paintUploads();
           if (job.resumable) loadPending(); // vẫn tải tiếp được sau
           return;
         }
         // Huỷ: gỡ khỏi danh sách ngay; phần đang chạy (chuẩn bị / tải / tải dưới nền) tự dừng và dọn trên máy chủ
         job.cancelled = true;
+        job.abort?.abort(); // đang nén → dừng nén
+        job.squeezeDone?.cleanup();
         for (const x of job.xhrs || []) x.abort();
         queue.splice(queue.indexOf(job), 1);
         paintUploads();
@@ -2379,6 +2584,10 @@ window.Cloud = (() => {
         await runCheck([id]);
       } else if (action === "hq-link") {
         hqDialog(id);
+      } else if (action === "squeeze") {
+        squeezeDialog([id]);
+      } else if (action === "squeeze-selected") {
+        squeezeDialog(selectedVideos().map((v) => v.cloudId));
       } else if (action === "hq-unlink") {
         await post(`/api/videos/${id}/hq`, { of: null }, "PUT");
         await afterChange("Đã gỡ bản 4K — file đó trở lại thành phim riêng");
@@ -2601,6 +2810,45 @@ window.Cloud = (() => {
         <div class="btns">${list.length ? `<button class="btn btn-red btn-sm">Gắn</button>` : ""}
           <button type="button" class="btn btn-gray btn-sm" data-close>Huỷ</button></div>
       </form>`, { narrow: true });
+  }
+
+  // Nén phim đã tải lên: đọc thẳng từ nguồn lưu, nén trên máy này, tải bản nén lên rồi đổi file
+  // (phim giữ nguyên mã, tập, tiến độ xem, bình luận…; bản gốc thành bản chất lượng cao cho ChillX hoặc xoá đi)
+  function squeezeDialog(ids) {
+    const vids = ids.map((id) => videos.find((v) => v.id === id)).filter(Boolean);
+    const ok = vids.filter((v) => v.storage !== "link" && !v.hq && !queue.some((j) => j.parent === v.id));
+    const skip = vids.length - ok.length;
+    const pref = squeezePref();
+    F().openModal(`
+      <form class="form-pad" id="squeeze-form" data-ids="${ok.map((v) => v.id).join(",")}">
+        <h2>Nén ${ok.length > 1 ? `${ok.length} phim` : `“${esc(ok[0]?.title || "")}”`}</h2>
+        <p class="muted">Phim được đọc từ nguồn lưu, nén ngay trên máy bạn rồi tải bản nén lên thay thế. Tên, số tập, tiến độ xem,
+          bình luận… giữ nguyên.</p>
+        ${skip ? `<p class="muted small">Bỏ qua ${skip} phim (liên kết ngoài, đã có bản chất lượng cao hoặc đang nén).</p>` : ""}
+        ${ok.length ? squeezeHtml({ mode: pref.mode === "only" ? "only" : "keep", preset: pref.preset }, { modes: SQ_MODES.slice(1) })
+          : `<p class="empty">Không có phim nào nén được.</p>`}
+        <p class="form-error" id="squeeze-error"></p>
+        <div class="btns">${ok.length && canSqueeze() ? `<button class="btn btn-red btn-sm">${F().icon("film")} Bắt đầu nén</button>` : ""}
+          <button type="button" class="btn btn-gray btn-sm" data-close>Huỷ</button></div>
+      </form>`, { narrow: true });
+    const form = document.getElementById("squeeze-form");
+    if (form?.elements.sq) {
+      form._sqItems = ok.map((v) => ({ size: v.size || 0, seconds: v.duration || null }));
+      paintSqueezeEstimate(form, form._sqItems).catch(() => {});
+    }
+  }
+  function startSqueeze(ids, squeeze) {
+    for (const id of ids) {
+      const v = videos.find((x) => x.id === id);
+      if (!v || queue.some((j) => j.parent === id)) continue;
+      queue.push({
+        key: Math.random().toString(36).slice(2), file: { name: v.title + ".mp4", size: v.size || 0 }, pct: 0, state: "Chờ nén…",
+        single: true, squeeze, parent: id, title: v.title, src: { url: new URL(v.video, location.href).href, size: v.size || 0 },
+        probe: { thumb: null, duration: v.duration || null, height: v.res || null },
+      });
+    }
+    paintUploads();
+    pump();
   }
 
   function userForm() {
