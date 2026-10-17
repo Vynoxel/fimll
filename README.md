@@ -167,6 +167,13 @@ Phim luôn đi qua Worker (có kiểm tra đăng nhập), nên bucket để ch�
 - Đăng nhập được nhớ 30 ngày trên mỗi thiết bị. Đổi mật khẩu sẽ đăng xuất mọi thiết bị.
 - Chỉ tải lên phim bạn có quyền sử dụng; điều khoản của các dịch vụ lưu trữ cấm nội dung vi phạm bản quyền.
 
+### Nhận diện số tập
+Khi tải lên, tên bộ và số tập được đọc từ tên file, hiểu nhiều kiểu đặt tên: `S01E07`, `1x07`, `Tập 7`, `Tap.07`, `EP.651`,
+`Tên - 12`, `第12集`, `3화`, `#45`, `Tên 08`; bỏ qua thông tin kỹ thuật (1080p, x264, WEB-DL, Vietsub, năm…).
+Tên file gốc được lưu lại. Tải xong, nếu số tập của bộ bị sai / trùng (ví dụ tải nhiều tập cùng lúc, tải thêm tập về sau),
+trang **tự sửa lại theo tên file** và báo cho bạn; bộ đã liên kết TMDB được cập nhật lại tên tập theo số mới.
+Trong trang bộ phim (quản trị) có nút **"Kiểm tra thứ tự tập"** để xem đề xuất và áp dụng; tập bị tải trùng file được đánh dấu.
+
 ### Tốc độ tải lên
 Phim được chia thành từng phần 20 MB và gửi **nhiều phần cùng lúc** (máy tính 4 luồng, điện thoại 3, mạng yếu 2) lên R2,
 nên dùng hết băng thông tải lên hơn so với gửi từng phần; rớt mạng chỉ phải gửi lại phần 20 MB đó.

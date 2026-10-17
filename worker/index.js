@@ -112,6 +112,7 @@ async function db(env) {
     if (!scols.includes("poster_v")) await env.DB.prepare("ALTER TABLE series ADD COLUMN poster_v BLOB").run();
     if (!cols.includes("meta")) await env.DB.prepare("ALTER TABLE videos ADD COLUMN meta TEXT").run();
     if (!cols.includes("poster_v")) await env.DB.prepare("ALTER TABLE videos ADD COLUMN poster_v BLOB").run();
+    if (!cols.includes("source")) await env.DB.prepare("ALTER TABLE videos ADD COLUMN source TEXT").run(); // tên file gốc
     const ccols = (await env.DB.prepare("PRAGMA table_info(comments)").all()).results.map((c) => c.name);
     if (!ccols.includes("parent")) await env.DB.prepare("ALTER TABLE comments ADD COLUMN parent TEXT").run();
     const lcols = (await env.DB.prepare("PRAGMA table_info(comment_likes)").all()).results.map((c) => c.name);
@@ -494,7 +495,7 @@ function seriesFields(body) {
 }
 
 const videoRows = async (d) => (await d.prepare(`SELECT id, title, duration, size, type, storage, created, updated,
-    series, episode, description, meta, poster_v IS NOT NULL AS has_vposter,
+    series, episode, description, meta, source, poster_v IS NOT NULL AS has_vposter,
     thumb IS NOT NULL AS has_thumb, subtitle IS NOT NULL AS has_sub
     FROM videos WHERE status = 'ready' ORDER BY created DESC`).all()).results;
 
@@ -518,7 +519,7 @@ async function publicCatalogOn(env) {
 function publicVideo(v, storageNames) {
   return {
     id: v.id, title: v.title, duration: v.duration, size: v.size, type: v.type,
-    series: v.series || null, episode: v.episode ?? null, description: v.description || "",
+    series: v.series || null, episode: v.episode ?? null, description: v.description || "", source: v.source || null,
     meta: parseMeta(v.meta),
     vposter: v.has_vposter ? `/media/${v.id}/vposter.jpg?v=${v.updated}` : null,
     storage: v.storage, storageName: v.storage === "link" ? "Liên kết" : storageNames[v.storage] || "?",
@@ -872,10 +873,10 @@ async function handleApi(request, env, url) {
     const state = await provider.start(storage.config, { key, type, size })
       .catch((e) => { throw new HttpError(502, e.message); });
     await d.batch([
-      d.prepare(`INSERT INTO videos (id, title, duration, size, type, storage, ref, status, created, updated, series, episode)
-          VALUES (?, ?, ?, ?, ?, ?, ?, 'uploading', ?, ?, ?, ?)`)
+      d.prepare(`INSERT INTO videos (id, title, duration, size, type, storage, ref, status, created, updated, series, episode, source)
+          VALUES (?, ?, ?, ?, ?, ?, ?, 'uploading', ?, ?, ?, ?, ?)`)
         .bind(id, title, Number(body.duration) || null, size, type, storageId, key, now, now,
-          ...Object.values(seriesFields(body))),
+          ...Object.values(seriesFields(body)), String(body.filename || "").slice(0, 300) || null),
       d.prepare("INSERT INTO uploads (id, video, state, created) VALUES (?, ?, ?, ?)")
         .bind(uploadId, id, JSON.stringify({ ...state, size, storage: storageId, chunk: CHUNK }), now),
     ]);
@@ -981,6 +982,13 @@ async function handleApi(request, env, url) {
         await d.batch(ids.map((id, i) => d.prepare("UPDATE videos SET series = ?, episode = ?, updated = ? WHERE id = ?")
           .bind(series, Math.min(9999, start + i), now, id)));
       }
+      return json({ ok: true, count: ids.length });
+    }
+    // Đánh số lại tập (nhận diện thứ tự tập): episodes[i] là số tập mới của ids[i]
+    if (body.action === "renumber") {
+      const eps = Array.isArray(body.episodes) ? body.episodes.map(Number) : [];
+      if (eps.length !== ids.length || !eps.every((n) => Number.isInteger(n) && n >= 1 && n <= 9999)) throw new HttpError(400, "Số tập không hợp lệ");
+      await d.batch(ids.map((id, i) => d.prepare("UPDATE videos SET episode = ?, updated = ? WHERE id = ? AND series IS NOT NULL").bind(eps[i], now, id)));
       return json({ ok: true, count: ids.length });
     }
     if (body.action === "unmerge") {

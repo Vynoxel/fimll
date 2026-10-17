@@ -767,6 +767,7 @@
           ${icon("cc")} Phụ đề ${subOn ? "bật" : "tắt"} (${withSub}/${eps.length} tập)</button>` : ""}
         ${Cloud.canEdit() && !P.isKids() && eps.some((e) => !e.poster) ? `
           <button class="sub-chip" data-bulk-thumbs="${m.id}">${icon("camera")} Tạo ảnh cho ${eps.filter((e) => !e.poster).length} tập chưa có ảnh</button>` : ""}
+        ${Cloud.canEdit() && !P.isKids() && eps.length > 1 ? `<button class="sub-chip" data-cloud="check-order" data-item="${m.id}">${icon("list")} Kiểm tra thứ tự tập</button>` : ""}
         ${Cloud.canEdit() && !P.isKids() && compact ? `
           <button class="sub-chip" data-ep-compact-off title="Hiện tập dạng ảnh lớn — đổi ảnh trong nút ⋮ của từng tập">${icon("image")} Đổi ảnh tập</button>` : ""}
         ${pages > 1 ? Array.from({ length: pages }, (_, i) => `

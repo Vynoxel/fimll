@@ -141,23 +141,52 @@ window.Cloud = (() => {
   //   "Thanh tra mau muc tap 12.mp4"  → bộ "Thanh tra mau muc", tập 12
   //   "Hoc.Vien.S01E03.1080p.mkv"     → bộ "Hoc Vien", tập 3 (mùa 2 trở đi thêm "Mùa N")
   //   "Phim hay - Ep 05.mp4"          → bộ "Phim hay", tập 5
+  // Nhận diện tên bộ, mùa, số tập từ tên file (S01E07, Tập 5, EP.12, "Tên - 12", 第12集, 3화, #45, "Tên 08"…)
   function parseName(filename) {
-    let base = filename.replace(/\.[^.]+$/, "").replace(/[._]+/g, " ").replace(/\s+/g, " ").trim();
-    base = base.replace(/\s*[\[(]?(2160|1080|720|480)p[\])]?.*$/i, "").trim();
-    let m = base.match(/^(.*?)[\s-]*S(\d{1,2})\s*E(\d{1,4})\b/i);
-    if (m && m[1]) {
-      const season = Number(m[2]);
-      const series = m[1].replace(/[\s-]+$/, "") + (season > 1 ? ` Mùa ${season}` : "");
-      return { title: base, series, episode: Number(m[3]) };
+    const raw = filename.replace(/\.[a-z0-9]{2,4}$/i, "");
+    let base = raw.replace(/[._]+/g, " ").replace(/\s+/g, " ").trim();
+    // Bỏ thẻ nhóm phát hành ở đầu: [Nhóm] Tên…
+    base = base.replace(/^(\s*\[[^\]]*\]\s*)+/, "").trim();
+    // Thông tin kỹ thuật không phải số tập
+    const NOISE = /\b(2160|1440|1080|720|576|480|360)[pi]\b|\b(4k|uhd|fhd|hdr10?|hdr|sdr|x26[45]|h\.?26[45]|hevc|avc|av1|10 ?bit|8 ?bit|web[ -]?dl|webrip|web|bluray|blu-ray|brrip|bdrip|hdrip|dvdrip|hdtv|remux|aac\s?\d?(?: \d)?|ac3|eac3|ddp?\s?\d(?: \d)?|dts|atmos|nf|amzn|dsnp|vietsub|viet ?sub|thuyết minh|thuyet minh|lồng tiếng|long tieng|full ?hd|hd)\b|\b\d+(?:[.,]\d+)?\s?(?:gb|mb)\b/gi;
+    const clean = base.replace(/[\[(][^\])]*[\])]/g, (x) => (/\d/.test(x) && !NOISE.test(x) && !/\b(19|20)\d{2}\b/.test(x) ? x : " "))
+      .replace(NOISE, " ").replace(/\s+/g, " ").trim();
+    const title = clean || base;
+    const tidy = (s) => s.replace(/[\s\-–—:|,]+$/, "").replace(/^[\s\-–—:|,]+/, "").replace(/\s+(?:19|20)\d{2}$/, "").trim();
+    const done = (series, season, ep) => {
+      series = tidy(series || "");
+      if (!series) return { title, series: null, episode: null };
+      return { title, series: series + (season > 1 ? ` Mùa ${season}` : ""), episode: ep };
+    };
+    const pats = [
+      [/^(.*?)\bS(\d{1,2})\s?[ .-]?\s?E[Pp]?(\d{1,4})\b/i, (m) => [m[1], +m[2], +m[3]]],
+      [/^(.*?)\b(\d{1,2})x(\d{1,3})\b/i, (m) => [m[1], +m[2], +m[3]]],
+      [/^(.*?)(?:\b|\s)(?:tập|tap|táºp|ep|episode|e)\s?\.?\s?(\d{1,4})\b/i, (m) => [m[1], 1, +m[2]]],
+      [/^(.*?)第\s?(\d{1,4})\s?[集话話]/, (m) => [m[1], 1, +m[2]]],
+      [/^(.*?)\s(\d{1,4})\s?[화회]/, (m) => [m[1], 1, +m[2]]],
+      [/^(.*?)\s#(\d{1,4})\b/, (m) => [m[1], 1, +m[2]]],
+      [/^(.*?)\s[-–—]\s?(\d{1,4})\b(?!\s*[-–]\s*\d)/, (m) => [m[1], 1, +m[2]]],
+      [/^(.*\D)\s\[?(0\d{1,3})\]?$/, (m) => [m[1], 1, +m[2]]], // "Tên 08" (có số 0 đầu, tránh nhầm "Toy Story 3")
+    ];
+    for (const [re, f] of pats) {
+      const m = clean.match(re);
+      if (!m) continue;
+      let [series, season, ep] = f(m);
+      if (!tidy(series || "")) { // "Tập 05 - Tên phim": tên nằm sau số tập
+        const rest = clean.slice(m[0].length);
+        series = rest;
+      }
+      if (ep >= 1 && ep <= 9999 && !(ep >= 1900 && ep <= 2100)) {
+        const r = done(series, season, ep);
+        if (r.series) return r;
+      }
     }
-    m = base.match(/^(.*?)[\s-]*\b(?:tập|tap|ep|episode|e)\s*(\d{1,4})\b/i);
-    if (m && m[1].trim()) return { title: base, series: m[1].replace(/[\s-]+$/, ""), episode: Number(m[2]) };
-    return { title: base, series: null, episode: null };
+    return { title, series: null, episode: null };
   }
 
   function toMovie(v) {
     return {
-      id: "u-" + v.id, cloudId: v.id, title: v.title, mine: true,
+      id: "u-" + v.id, cloudId: v.id, title: v.title, mine: true, source: v.source || null,
       series: v.series, episode: v.episode,
       label: v.series ? `${v.series} · Tập ${v.episode ?? "?"}` : v.title,
       year: v.meta?.year || new Date(v.created).getFullYear(), duration: fmtDur(v.duration),
@@ -327,7 +356,7 @@ window.Cloud = (() => {
       if (!job.start) {
         const { series, episode } = parseName(file.name);
         job.start = await post("/api/upload/start", {
-          title, series, episode, ext, type: file.type || "video/" + ext, size: file.size, duration,
+          title, series, episode, ext, type: file.type || "video/" + ext, size: file.size, duration, filename: file.name,
         }).finally(() => { job.onStarted?.(); job.onStarted = null; });
       }
       job.onStarted?.(); job.onStarted = null;
@@ -401,6 +430,7 @@ window.Cloud = (() => {
       pending = pending.filter((p) => p.uploadId !== uploadId);
       await Promise.all([loadVideos(), loadStorages()]);
       emit();
+      scheduleOrderCheck(videos.find((v) => v.id === job.start.id)?.series);
       F().toast(`Đã tải “${title}” lên ${job.target}`);
     } catch (e) {
       // Mất mạng / máy ngủ giữa chừng: giữ phiên tải để bấm "Tải tiếp" (không phải tải lại từ đầu)
@@ -414,6 +444,79 @@ window.Cloud = (() => {
       paintUploads();
       keepAwake();
     }
+  }
+
+  // ---------- Nhận diện & sửa thứ tự tập ----------
+  // Số tập lấy từ tên file gốc (hoặc tên phim nếu là phim cũ); tập trùng số / thiếu số được xếp nối tiếp theo tên file.
+  const natural = (a, b) => a.localeCompare(b, "vi", { numeric: true, sensitivity: "base" });
+  const loose = (s) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/gi, "d").toLowerCase().replace(/[^a-z0-9]+/g, "");
+  function orderProposal(show) {
+    const seen = new Set();
+    const rows = show.episodes.map((e) => {
+      const p = parseName(e.source || e.title);
+      // Tên file gốc: tin số tập trong đó. Phim cũ (chỉ có tên): chỉ tin khi tên bộ khớp, tránh nhầm tên tập lấy từ TMDB.
+      const sameShow = p.series && (loose(show.title).startsWith(loose(p.series)) || loose(p.series).startsWith(loose(show.title)));
+      const ok = p.series && (e.source || sameShow);
+      const dup = !!e.source && seen.has(e.source.toLowerCase());
+      if (e.source) seen.add(e.source.toLowerCase());
+      return { e, det: ok ? p.episode : null, fromFile: !!(e.source && p.series), dup };
+    });
+    const sorted = [...rows].sort((a, b) => (a.det ?? a.e.episode ?? 1e9) - (b.det ?? b.e.episode ?? 1e9)
+      || natural(a.e.source || a.e.title, b.e.source || b.e.title) || a.e.created - b.e.created);
+    let prev = 0;
+    for (const r of sorted) {
+      const want = r.det ?? r.e.episode;
+      r.to = want && want > prev ? want : prev + 1;
+      prev = r.to;
+    }
+    const changes = sorted.filter((r) => r.to !== r.e.episode);
+    changes.dups = rows.filter((r) => r.dup).length;
+    return changes;
+  }
+  async function applyOrder(show, changes, { quiet = false } = {}) {
+    await post("/api/videos/bulk", { action: "renumber", ids: changes.map((r) => r.e.cloudId), episodes: changes.map((r) => r.to) });
+    await loadVideos();
+    // Bộ đã liên kết TMDB: cập nhật lại tên / mô tả tập theo số tập mới
+    const fresh = library().find((m) => m.show && m.title === show.title);
+    if (fresh?.meta?.tmdbId) await resync(fresh, { quiet: true }).catch(() => {});
+    emit();
+    if (!quiet) F().toast(`Đã sắp xếp lại ${changes.length} tập của “${show.title}”`);
+  }
+  // Sau khi tải lên: tự sửa nếu số tập nhận diện từ tên file khác số đang lưu
+  const touchedSeries = new Set();
+  let orderTimer;
+  function scheduleOrderCheck(series) {
+    if (!series) return;
+    touchedSeries.add(series.toLowerCase());
+    clearTimeout(orderTimer);
+    orderTimer = setTimeout(async () => {
+      if (queue.some((j) => !j.error && !j.cancelled)) return scheduleOrderCheck(series); // chờ tải xong hết
+      for (const key of [...touchedSeries]) {
+        touchedSeries.delete(key);
+        const show = library().find((m) => m.show && m.title.toLowerCase() === key);
+        if (!show) continue;
+        const changes = orderProposal(show);
+        if (changes.dups) F().toast(`“${show.title}” có ${changes.dups} tập bị tải trùng file — vào trang bộ phim → Kiểm tra thứ tự tập`);
+        else if (changes.length && changes.every((r) => r.fromFile)) {
+          await applyOrder(show, changes, { quiet: true }).catch(() => {});
+          F().toast(`Đã tự sửa thứ tự ${changes.length} tập của “${show.title}” theo tên file`);
+        }
+      }
+    }, 2500);
+  }
+  function orderDialog(show) {
+    const changes = orderProposal(show);
+    if (!changes.length) return F().toast(changes.dups ? `Thứ tự tập đúng, nhưng có ${changes.dups} tập bị tải trùng file` : "Thứ tự tập đã đúng ✓");
+    F().openModal(`<button class="modal-close" data-close aria-label="Đóng">${F().icon("close")}</button>
+      <div class="modal-body"><h2>Sắp xếp lại tập — ${esc(show.title)}</h2>
+        <p class="muted">Nhận diện từ tên file gốc. Kiểm tra rồi bấm Áp dụng.</p>
+        ${changes.dups ? `<p class="form-error">Có ${changes.dups} tập tải trùng cùng một file (đánh dấu “trùng”) — nên xoá bớt bản trùng.</p>` : ""}
+        <table class="order-table"><thead><tr><th>Tên file</th><th>Hiện tại</th><th></th><th>Đúng</th></tr></thead><tbody>
+          ${changes.map((r) => `<tr><td>${esc(r.e.source || r.e.title)}${r.dup ? ` <span class="order-dup">trùng</span>` : ""}</td><td>${r.e.episode ?? "?"}</td><td>→</td><td><b>${r.to}</b></td></tr>`).join("")}
+        </tbody></table>
+        <div class="btns"><button class="btn btn-red" data-cloud="apply-order" data-item="${esc(show.id)}">Áp dụng (${changes.length} tập)</button>
+          <button class="btn btn-gray" data-close>Để sau</button></div>
+      </div>`, { narrow: true });
   }
 
   // Số luồng tải song song: máy tính 4, điện thoại 3, mạng tiết kiệm / 2G-3G 2
@@ -473,6 +576,7 @@ window.Cloud = (() => {
       await Promise.all([loadVideos(), loadStorages()]);
       if (m.id) await autoLookupFor(m.id).catch(() => {});
       emit();
+      scheduleOrderCheck(videos.find((v) => v.id === m.id)?.series);
       F().toast(`Đã tải xong “${job?.file.name ? parseName(job.file.name).title : "phim"}”`);
     } else if (job) {
       job.error = true; job.resumable = !!job.file.slice; job.bg = null;
@@ -1593,6 +1697,15 @@ window.Cloud = (() => {
     const action = btn.dataset.cloud;
     const id = btn.dataset.id;
     try {
+      if (action === "check-order") { const show = library().find((m) => m.id === btn.dataset.item); if (show) orderDialog(show); return; }
+      if (action === "apply-order") {
+        const show = library().find((m) => m.id === btn.dataset.item);
+        if (!show) return;
+        btn.disabled = true;
+        await applyOrder(show, orderProposal(show));
+        F().closeModal();
+        return;
+      }
       if (action === "user-add") userForm();
       else if (action === "change-password") passwordForm();
       else if (action === "logout-all") {

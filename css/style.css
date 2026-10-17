@@ -1144,3 +1144,11 @@ button.c-heart:hover { color: #fff; background: rgba(255,255,255,.08); }
 .key-change summary { cursor: pointer; color: var(--muted-2); font-size: .85rem; display: inline-block; }
 .key-change summary:hover { color: #fff; }
 .key-change[open] summary { margin-bottom: 8px; }
+
+/* ---------- Sắp xếp lại tập ---------- */
+.order-table { width: 100%; border-collapse: collapse; margin: 12px 0 18px; font-size: .9rem; }
+.order-table th { text-align: left; color: var(--muted-2); font-weight: 600; padding: 6px 8px; border-bottom: 1px solid #333; }
+.order-table td { padding: 6px 8px; border-bottom: 1px solid #262626; word-break: break-word; }
+.order-table td:nth-child(n+2) { white-space: nowrap; text-align: center; }
+.order-table b { color: #46d369; }
+.order-dup { font-size: .72rem; background: #e87c03; color: #000; padding: 1px 6px; border-radius: 4px; margin-left: 4px; }
