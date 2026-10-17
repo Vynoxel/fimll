@@ -150,6 +150,8 @@ Phim tải dở: chọn lại file (hoặc *Tải tiếp tất cả* nhiều fil
 - **Giftcode** (Quản lý tài khoản → Giftcode): mã ngẫu nhiên `CHX-XXXX-XXXX` hoặc tự đặt (vd `TET2027`); thưởng tháng ChillX
   và / hoặc Coin; số lượt dùng (mỗi tài khoản 1 lần), ngày hết hạn, đối tượng (mọi người / chỉ tài khoản chưa từng có ChillX /
   riêng một tài khoản); tắt / bật, xem ai đã dùng. Người nhận đổi ở Tài khoản → *Giftcode*. Nhập sai 10 lần bị khoá 15 phút.
+- **Phiếu trải nghiệm**: tài khoản chưa từng dùng ChillX nhận dùng thử miễn phí N ngày (1 / 3 / 7 / 14) ở Tài khoản → Giftcode,
+  mỗi tài khoản một lần; bật / tắt và chọn số ngày ở Quản lý tài khoản → Giftcode. Giftcode cũng thưởng được theo ngày.
 - **Độc quyền ChillX**: trong form sửa phim / bộ phim chọn *Ai được xem*: mọi người, độc quyền ChillX, hoặc ChillX xem trước
   đến một ngày. Máy chủ chặn file phim với tài khoản chưa có ChillX. Thành viên ChillX còn có huy hiệu vàng trong bình luận
   và trang *Thống kê xem phim*.

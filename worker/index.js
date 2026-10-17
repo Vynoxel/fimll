@@ -77,7 +77,7 @@ async function alter(env, sql) {
 let schemaReady = false, schemaRun = null;
 // Phiên bản cấu trúc cơ sở dữ liệu — TĂNG mỗi khi thêm bảng / cột bên dưới.
 // Máy chủ mới khởi động chỉ cần 1 câu lệnh đọc phiên bản (thay vì ~30 câu kiểm tra) nếu đã đúng phiên bản.
-const SCHEMA_V = "2026-10-17b";
+const SCHEMA_V = "2026-10-17c";
 async function db(env) {
   if (!env.DB) throw new HttpError(503, "Chưa gắn cơ sở dữ liệu D1 (binding DB). Xem README.");
   if (!schemaReady) {
@@ -151,6 +151,9 @@ async function migrate(env) {
       ]);
       await setSetting(env.DB, "gift_v2", "1");
     }
+    if (!ucols.includes("trial_at")) await alter(env, "ALTER TABLE users ADD COLUMN trial_at INTEGER"); // đã nhận phiếu trải nghiệm
+    const gcols = (await env.DB.prepare("PRAGMA table_info(gift_codes)").all()).results.map((c) => c.name);
+    if (!gcols.includes("days")) await alter(env, "ALTER TABLE gift_codes ADD COLUMN days INTEGER NOT NULL DEFAULT 0"); // thưởng ngày ChillX
     if (!ucols.includes("chillx_until")) await alter(env, "ALTER TABLE users ADD COLUMN chillx_until INTEGER"); // ChillX còn hạn đến
     if (!cols.includes("vip")) await alter(env, "ALTER TABLE videos ADD COLUMN vip INTEGER"); // 1 = độc quyền ChillX
     if (!cols.includes("vip_until")) await alter(env, "ALTER TABLE videos ADD COLUMN vip_until INTEGER"); // xem sớm: mở cho mọi người từ lúc này
@@ -524,7 +527,7 @@ function withCookies(res, cookies) {
 const MAX_PROFILES = 5;
 const MAX_PROFILES_CHILLX = 8;
 const COLORS = ["#e50914", "#2f80ed", "#27ae60", "#f2994a", "#9b51e0", "#eb5757", "#00b8d9", "#f2c94c"];
-const STATE_KEYS = ["progress", "favs", "watched", "ratings", "tmdb"];
+const STATE_KEYS = ["progress", "favs", "watched", "ratings", "tmdb", "marks"];
 function profileFields(body) {
   const name = String(body.name || "").trim().slice(0, 30);
   if (!name) throw new HttpError(400, "Hãy nhập tên hồ sơ");
@@ -537,7 +540,7 @@ function profileFields(body) {
 // - watched: hợp của hai danh sách
 // - favs: cả danh sách, bản nào cập nhật sau thì thắng
 function mergeState(key, oldVal, newVal, oldUpdated, newUpdated) {
-  if (key === "progress" || key === "ratings" || key === "tmdb") {
+  if (key === "progress" || key === "ratings" || key === "tmdb" || key === "marks") {
     const a = oldVal && typeof oldVal === "object" ? oldVal : {};
     const b = newVal && typeof newVal === "object" ? newVal : {};
     const out = { ...a };

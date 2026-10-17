@@ -1370,6 +1370,7 @@ body.watching, body.watching .player-page { overscroll-behavior: none; }
 .vp-seek { position: relative; flex: 1; height: 30px; display: flex; align-items: center; }
 .vp-track { position: absolute; left: 0; right: 0; height: 4px; border-radius: 2px; background: rgba(255,255,255,.25); overflow: hidden; }
 .vp-buf, .vp-played { position: absolute; left: 0; top: 0; bottom: 0; width: 0; }
+.vp-played { width: 100%; transform-origin: left center; transform: scaleX(0); will-change: transform; }
 .vp-buf { background: rgba(255,255,255,.4); }
 .vp-played { background: #fff; }
 .vp-knob { position: absolute; width: 16px; height: 16px; border-radius: 50%; background: #fff; border: 3px solid #fff; transform: translateX(-50%); box-shadow: 0 0 0 2px rgba(0,0,0,.4); pointer-events: none; }
@@ -1777,3 +1778,47 @@ body.watching, body.watching .player-page { overscroll-behavior: none; }
 .r2-cost > svg.i { width: 18px; height: 18px; color: #f38020; flex: none; margin-top: 2px; }
 .r2-cost span { display: flex; flex-direction: column; gap: 3px; }
 .r2-cost small { color: var(--muted); font-size: .8rem; line-height: 1.4; }
+/* Trình phát: mượt hơn */
+.vp-ui { transition: opacity .2s ease; will-change: opacity; }
+.vp-ic, .vp-bar-btn, .vp-q, .vp-menu button, .vp-sheet button { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+.vp-ic:active, .vp-bar-btn:active { transform: scale(.92); }
+.vp-knob { will-change: left; }
+.vp-cx { font-size: .65rem; padding: 1px 6px; border-radius: 6px; margin-left: 6px; color: #1a1300; background: linear-gradient(90deg, #f5b301, #ffd85a); }
+/* Khoảnh khắc đã lưu */
+.moments { padding: 0 var(--gutter); margin: 6px 0 18px; }
+.moments .row-title { display: flex; align-items: center; gap: 8px; }
+.moments .row-title svg.i { color: #f5b301; }
+.moment-list { display: flex; flex-wrap: wrap; gap: 8px; }
+.moment { display: inline-flex; align-items: center; border-radius: 12px; background: #1d1e23; border: 1px solid rgba(245,179,1,.3); overflow: hidden; }
+.moment-go { display: inline-flex; align-items: center; gap: 8px; padding: 8px 10px 8px 12px; color: var(--text-2); }
+.moment-go:hover { text-decoration: none; background: rgba(255,255,255,.05); }
+.moment-go svg.i { width: 16px; height: 16px; color: #f5b301; }
+.moment-go span { color: var(--muted); font-size: .85rem; }
+.moment-del { background: none; border: 0; border-left: 1px solid rgba(255,255,255,.08); color: var(--muted-2); padding: 8px 10px; }
+.moment-del svg.i { width: 14px; height: 14px; }
+/* Phiếu trải nghiệm */
+.voucher { position: relative; display: flex; margin: 0 0 16px; border-radius: 20px; overflow: hidden; color: #1a1300;
+  background: linear-gradient(120deg, #ffd85a, #f5b301 55%, #e59b00); box-shadow: 0 12px 30px rgba(245,179,1,.25); }
+.voucher::before, .voucher::after { content: ""; position: absolute; right: 118px; width: 22px; height: 22px; border-radius: 50%; background: var(--bg); }
+.voucher::before { top: -11px; } .voucher::after { bottom: -11px; }
+.voucher-left { flex: 1; padding: 18px 18px 16px; min-width: 0; }
+.voucher-tag { font-size: .68rem; font-weight: 900; letter-spacing: .14em; opacity: .75; }
+.voucher-title { display: block; font-size: 1.35rem; margin: 4px 0 10px; }
+.voucher-title em { font-style: normal; text-decoration: underline wavy rgba(26,19,0,.4); }
+.voucher ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 5px; font-size: .86rem; font-weight: 600; }
+.voucher li { display: flex; gap: 7px; align-items: center; }
+.voucher li svg.i { width: 15px; height: 15px; flex: none; }
+.voucher-right { flex: 0 0 130px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 14px 10px;
+  border-left: 2px dashed rgba(26,19,0,.35); text-align: center; }
+.voucher-right strong { font-size: 2.6rem; line-height: 1; }
+.voucher-right small { font-weight: 700; font-size: .8rem; line-height: 1.2; }
+.voucher-btn { margin-top: 6px; padding: 9px 14px; border: 0; border-radius: 12px; background: #1a1300; color: #ffd85a; font-weight: 800; }
+.voucher-btn:hover { filter: brightness(1.2); }
+.voucher-done { font-size: .75rem; font-weight: 700; opacity: .8; }
+.voucher.used { filter: grayscale(.85) brightness(.75); box-shadow: none; }
+.cx-gift-link.trial { border-style: solid; background: rgba(245,179,1,.12); }
+.trial-admin .btns { align-items: center; }
+@media (max-width: 480px) { .voucher-right { flex-basis: 108px; } .voucher::before, .voucher::after { right: 97px; } .voucher-title { font-size: 1.15rem; } }
+.search .mic { display: none; }
+.search.open .mic { display: grid; }
+.mic.on { color: #ff6b6b; animation: pulse .7s infinite alternate; }

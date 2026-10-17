@@ -100,6 +100,37 @@
   const rawProgress = () => P.get("progress", {});
   const getProgress = () => Object.fromEntries(Object.entries(rawProgress()).filter(([, e]) => e && !e.deleted && e.duration));
   const getWatched = () => P.get("watched", []);
+  // Khoảnh khắc đã lưu (ChillX): { [id phim / tập]: { list: [{ t, at }], updated } } — đồng bộ theo hồ sơ
+  const getMarks = () => P.get("marks", {});
+  function addMoment(id, t) {
+    const all = getMarks();
+    const list = all[id] && !all[id].deleted ? [...all[id].list] : [];
+    if (!list.some((x) => Math.abs(x.t - t) < 3)) list.push({ t, at: Date.now() });
+    list.sort((a, b) => a.t - b.t);
+    all[id] = { list: list.slice(-50), updated: Date.now() };
+    P.set("marks", all);
+  }
+  function removeMoment(id, t) {
+    const all = getMarks();
+    const list = (all[id]?.list || []).filter((x) => x.t !== t);
+    all[id] = list.length ? { list, updated: Date.now() } : { deleted: true, updated: Date.now() };
+    P.set("marks", all);
+  }
+  function momentsHtml(m) {
+    const all = getMarks();
+    const eps = m.show ? m.episodes : [m];
+    const rows = eps.flatMap((e) => (all[e.id] && !all[e.id].deleted ? all[e.id].list.map((x) => ({ e, ...x })) : []));
+    if (!rows.length) return "";
+    return `<section class="moments">
+      <h2 class="row-title">${icon("star")} Khoảnh khắc đã lưu <span class="chillx-pill">${icon("spark")}ChillX</span></h2>
+      <div class="moment-list">${rows.map((r) => `
+        <div class="moment">
+          <a href="#/watch/${encodeURIComponent(r.e.id)}?t=${r.t}" class="moment-go">${icon("play")}<b>${fmtTime(r.t)}</b>
+            <span>${m.show ? `Tập ${r.e.episode ?? "?"}` : esc(m.title)}</span></a>
+          <button class="moment-del" data-moment-del="${esc(r.e.id)}" data-t="${r.t}" aria-label="Xoá khoảnh khắc">${icon("close")}</button>
+        </div>`).join("")}</div>
+    </section>`;
+  }
   const markWatched = (id) => {
     const w = getWatched();
     if (!w.includes(id)) P.set("watched", [id, ...w].slice(0, 2000));
@@ -1112,6 +1143,7 @@
             </section>
           </div>
         </div>
+        ${Cloud.chillx() ? momentsHtml(m) : ""}
         <section class="title-similar row"${similar.length ? "" : " hidden"}>
           <h2 class="row-title">Có thể bạn cũng thích</h2>
           <div class="slider">
@@ -1133,13 +1165,17 @@
 
   // Sắp bấm xem (rê chuột / chạm vào nút Phát): khởi động trước đường tải phim để bấm là phát ngay
   const warmed = new Set();
+  const warm = (m) => {
+    if (!m?.video || m.locked || vipLocked(m) || warmed.has(m.id)) return;
+    warmed.add(m.id);
+    fetch(m.video, { headers: { range: "bytes=0-65535" }, credentials: "same-origin" }).then((r) => r.body?.cancel()).catch(() => {});
+  };
   const warmUp = (e) => {
     const a = e.target.closest?.('a[href^="#/watch/"]');
     if (!a) return;
-    const m = byId(decodeURIComponent(a.getAttribute("href").slice(8)));
-    if (!m?.video || m.locked || warmed.has(m.id)) return;
-    warmed.add(m.id);
-    fetch(m.video, { headers: { range: "bytes=0-65535" }, credentials: "same-origin" }).then((r) => r.body?.cancel()).catch(() => {});
+    let id = a.getAttribute("href").slice(8).split("?")[0];
+    try { id = decodeURIComponent(id); } catch {}
+    warm(byId(id));
   };
   document.addEventListener("pointerover", warmUp, { passive: true });
   document.addEventListener("touchstart", warmUp, { passive: true });
@@ -1179,6 +1215,10 @@
   // ---------- Trình phát ----------
   let leaveWatch = null;
   function renderWatch(id) {
+    // #/watch/<id>?t=<giây>: mở đúng thời điểm (liên kết chia sẻ, khoảnh khắc đã lưu)
+    const [rid, tq] = String(id).split("?t=");
+    id = rid;
+    const startAt = Math.max(0, Math.floor(Number(tq) || 0));
     const m = byId(id);
     if (!m) {
       if (id.startsWith("u-") && !Cloud.isReady()) {
@@ -1199,8 +1239,10 @@
     const pip = document.pictureInPictureEnabled;
     const canRotate = isTouch && !!screen.orientation?.lock;
     const canIntro = show && !P.isKids() && Cloud.canEdit();
+    // Toàn màn hình cả trang (không chỉ khung phát): sang tập sau trang được vẽ lại mà không bị thoát toàn màn hình
+    const fsRoot = document.documentElement;
     // Xem tiếp: báo trình duyệt tải thẳng từ chỗ đang xem (#t=giây) thay vì tải từ đầu rồi mới tua
-    const resumeAt = (() => { const e = getProgress()[m.id]; return e && e.time > 5 && (!e.duration || e.time < e.duration - 5) ? Math.floor(e.time) : 0; })();
+    const resumeAt = startAt || (() => { const e = getProgress()[m.id]; return e && e.time > 5 && (!e.duration || e.time < e.duration - 5) ? Math.floor(e.time) : 0; })();
     // Bản 4K (ChillX): nhớ lựa chọn trên thiết bị này
     let hqOn = !!(m.hq && Cloud.chillx() && store.get("fimll:hq", false));
     const baseSrc = hqOn ? m.hq.video : m.video;
@@ -1252,6 +1294,8 @@
           <button data-vp-speed>${icon("speed")}<span>Tốc độ chơi video (<b data-speed-label>1.0x</b>)</span></button>
           <button data-vp-sleep>${icon("timer")}<span>Hẹn giờ tắt<b data-sleep-label></b></span></button>
           <button data-vp-gestures>${icon("gesture")}<span>Tùy chỉnh các cử chỉ</span></button>
+          <button data-vp-share>${icon("link")}<span>Chia sẻ đúng thời điểm này</span></button>
+          <button data-vp-moment>${icon("star")}<span>Lưu khoảnh khắc này${Cloud.chillx() ? "" : ` <b class="vp-cx">ChillX</b>`}</span></button>
           ${canIntro ? `<button data-mark-intro>${icon("skip")}<span>Đặt mốc hết phần mở đầu tại đây</span></button>` : ""}
         </div>
         <div class="vp-sheet" hidden role="menu"></div>
@@ -1306,12 +1350,17 @@
       video.currentTime = Math.max(0, Math.min(video.duration || 0, video.currentTime + delta));
       flash(delta < 0 ? `⏪ ${-delta} giây` : `${delta} giây ⏩`);
     };
-    const togglePlay = () => { video.paused ? video.play().catch(() => {}) : video.pause(); };
+    // Đổi biểu tượng ngay khi bấm (không chờ trình duyệt bắt đầu phát) → bấm là thấy phản hồi
+    const togglePlay = () => {
+      if (video.paused) { $p("[data-toggle]").innerHTML = icon("pause"); video.play().catch(() => { $p("[data-toggle]").innerHTML = icon("play"); }); }
+      else video.pause();
+    };
 
     // ---------- Hiện / ẩn thanh điều khiển ----------
-    let idleTimer;
+    let idleTimer, kickSeek = () => {};
     const showUi = () => {
       page.classList.remove("idle");
+      kickSeek();
       clearTimeout(idleTimer);
       idleTimer = setTimeout(() => { if (!video.paused && !openPanel()) page.classList.add("idle"); }, 3500);
     };
@@ -1334,22 +1383,33 @@
     $p("[data-rew]").addEventListener("click", (e) => { e.stopPropagation(); seek(-10); showUi(); });
     $p("[data-fwd]").addEventListener("click", (e) => { e.stopPropagation(); seek(10); showUi(); });
     const spin = $p(".vp-spin");
-    video.addEventListener("waiting", () => { spin.hidden = false; });
-    for (const ev of ["playing", "canplay", "pause", "seeked"]) video.addEventListener(ev, () => { spin.hidden = true; });
+    // Chỉ hiện vòng chờ khi khựng quá 250 ms (không nháy mỗi lần tải đoạn tiếp)
+    let spinT;
+    video.addEventListener("waiting", () => { clearTimeout(spinT); spinT = setTimeout(() => { spin.hidden = false; }, 250); });
+    for (const ev of ["playing", "canplay", "pause", "seeked"]) video.addEventListener(ev, () => { clearTimeout(spinT); spin.hidden = true; });
 
     // ---------- Thanh tua ----------
     const range = $p(".vp-seek input"), played = $p(".vp-played"), buf = $p(".vp-buf"), knob = $p(".vp-knob"), tip = $p(".vp-tip");
     const cur = $p(".vp-cur"), dur = $p(".vp-dur");
-    let dragging = false;
+    let dragging = false, lastSec = -1;
     const paintSeek = (t = video.currentTime) => {
       const d = video.duration || 0;
-      const pct = d ? (t / d) * 100 : 0;
-      played.style.width = pct + "%";
+      const pct = d ? Math.min(100, (t / d) * 100) : 0;
+      played.style.transform = `scaleX(${pct / 100})`; // vẽ bằng GPU, không tính lại bố cục
       knob.style.left = pct + "%";
-      cur.textContent = fmtTime(t);
-      if (d) dur.textContent = fmtTime(d);
+      const sec = Math.floor(t);
+      if (sec !== lastSec) { lastSec = sec; cur.textContent = fmtTime(t); if (d) dur.textContent = fmtTime(d); }
       if (!dragging) range.value = d ? Math.round((t / d) * 1000) : 0;
     };
+    // Thanh tua chạy mượt theo nhịp màn hình khi đang phát và đang hiện nút (thay vì nhảy 4 lần / giây)
+    let raf = 0;
+    const tick = () => {
+      raf = 0;
+      if (!dragging) paintSeek();
+      if (!video.paused && !page.classList.contains("idle") && !document.hidden) raf = requestAnimationFrame(tick);
+    };
+    kickSeek = () => { if (!raf) raf = requestAnimationFrame(tick); };
+    video.addEventListener("playing", kickSeek);
     const paintBuf = () => {
       const d = video.duration, b = video.buffered;
       if (!d || !b.length) return;
@@ -1412,6 +1472,26 @@
     const speedSheet = () => openSheet("Tốc độ chơi video", SPEEDS.map((s) => [s, s === 1 ? "Bình thường" : s + "x"]), video.playbackRate,
       (v) => { setSpeed(Number(v)); flash(`Tốc độ ${v}x`); });
     page.querySelectorAll("[data-vp-speed]").forEach((b) => b.addEventListener("click", (e) => { e.stopPropagation(); speedSheet(); }));
+
+    // Chia sẻ liên kết mở đúng thời điểm đang xem
+    $p("[data-vp-share]").addEventListener("click", async (e) => {
+      e.stopPropagation(); closePanels();
+      const t = Math.floor(video.currentTime);
+      const url = `${location.origin}${location.pathname}#/watch/${encodeURIComponent(m.id)}?t=${t}`;
+      const text = `${titleText} — xem từ ${fmtTime(t)}`;
+      try {
+        if (navigator.share && isTouch) await navigator.share({ title: titleText, text, url });
+        else { await navigator.clipboard.writeText(url); toastVp(`Đã sao chép liên kết (mở từ ${fmtTime(t)})`); }
+      } catch {}
+    });
+    // Lưu khoảnh khắc (ChillX): mốc thời gian hiện ở trang phim để xem lại
+    $p("[data-vp-moment]").addEventListener("click", (e) => {
+      e.stopPropagation(); closePanels();
+      if (!Cloud.chillx()) { toastVp("Lưu khoảnh khắc là tính năng ChillX — nâng cấp trong Tài khoản"); return; }
+      const t = Math.floor(video.currentTime);
+      addMoment(m.id, t);
+      toastVp(`Đã lưu khoảnh khắc ${fmtTime(t)} — xem ở trang phim`);
+    });
 
     // Chất lượng: bản thường / bản 4K (chỉ ChillX) — giữ nguyên chỗ đang xem khi chuyển
     const switchQuality = (hq, note) => {
@@ -1506,11 +1586,11 @@
     $p("[data-rotate]")?.addEventListener("click", async () => {
       const land = (screen.orientation.type || "").startsWith("landscape");
       try {
-        if (!document.fullscreenElement) await page.requestFullscreen();
+        if (!document.fullscreenElement) await fsRoot.requestFullscreen();
         await screen.orientation.lock(land ? "portrait" : "landscape");
       } catch { toast("Máy này không cho xoay từ trang web", { error: true }); }
     });
-    const toggleFs = () => (document.fullscreenElement ? document.exitFullscreen() : page.requestFullscreen?.())?.catch?.(() => {});
+    const toggleFs = () => (document.fullscreenElement ? document.exitFullscreen() : fsRoot.requestFullscreen?.())?.catch?.(() => {});
     $p("[data-fs]")?.addEventListener("click", toggleFs);
     // Khoá tương tác: ẩn mọi nút, chỉ còn nút khoá tròn (chạm màn hình để hiện lại nút)
     const lockBox = $p(".touch-lock");
@@ -1583,8 +1663,8 @@
 
     // Điện thoại: tự vào toàn màn hình và xoay ngang (khi được trình duyệt cho phép)
     const goFullscreen = () => {
-      if (!(isTouch && prefs.mobileFullscreen) || document.fullscreenElement || !page.requestFullscreen) return;
-      page.requestFullscreen().then(() => screen.orientation?.lock?.("landscape").catch(() => {})).catch(() => {});
+      if (!(isTouch && prefs.mobileFullscreen) || document.fullscreenElement || !fsRoot.requestFullscreen) return;
+      fsRoot.requestFullscreen().then(() => screen.orientation?.lock?.("landscape").catch(() => {})).catch(() => {});
     };
     goFullscreen();
     video.addEventListener("play", goFullscreen, { once: true });
@@ -1603,9 +1683,11 @@
     video.addEventListener("canplay", autoplay, { once: true });
     // Phát ngay khi vào trang (vẫn trong lượt bấm của người xem nên được phát có tiếng), không chờ tải xong thông tin phim
     autoplay();
-    let last = 0;
+    let last = 0, warmedNext = false;
     video.addEventListener("timeupdate", () => {
       const now = Date.now();
+      // Xem được 3/4: chuẩn bị sẵn tập / phim tiếp theo để bấm sang là phát ngay
+      if (!warmedNext && video.duration && video.currentTime / video.duration > 0.75) { warmedNext = true; warm(nextEp); }
       if (now - last < 3000) return;
       if (last && !video.paused) logWatch(Math.min(6, (now - last) / 1000));
       last = now;
@@ -1822,15 +1904,19 @@
     };
     window.addEventListener("keydown", onKey, true);
 
-    leaveWatch = () => {
+    // stay = sang tập / phim khác ngay trong trình phát: giữ toàn màn hình và hướng xoay
+    leaveWatch = (stay = false) => {
+      cancelAnimationFrame(raf); clearTimeout(spinT);
       if (ms) {
         ms.metadata = null;
         for (const k of ["play", "pause", "seekbackward", "seekforward", "seekto", "previoustrack", "nexttrack"]) { try { ms.setActionHandler(k, null); } catch {} }
       }
       if (document.pictureInPictureElement) document.exitPictureInPicture().catch(() => {});
       clearTimeout(sleepTimer); clearInterval(sleepTick);
-      if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
-      try { screen.orientation?.unlock?.(); } catch {}
+      if (!stay) {
+        if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+        try { screen.orientation?.unlock?.(); } catch {}
+      }
       window.removeEventListener("keydown", onKey, true);
       clearTimeout(osdTimer);
       clearInterval(countdown);
@@ -2169,7 +2255,7 @@
   const PERKS = [
     ["lock", "Phim & tập độc quyền", "Xem phim độc quyền ChillX và xem sớm tập mới trước mọi người."],
     ["chat", "Huy hiệu trong bình luận", "Tên vàng và huy hiệu ChillX bên cạnh mọi bình luận của bạn."],
-    ["star", "Thống kê xem phim", "Tổng thời gian xem, thể loại yêu thích, chuỗi ngày xem… của riêng bạn."],
+    ["star", "Lưu khoảnh khắc & thống kê", "Lưu mốc thời gian yêu thích trong phim để xem lại; thống kê thời gian xem, thể loại, chuỗi ngày xem."],
     ["film", "Chất lượng cao 4K", "Xem bản 4K / chất lượng cao của những phim có sẵn (nút chất lượng trong trình phát)."],
     ["speed", "Tốc độ phát tới 3x", "Thêm mức 2.5x và 3x trong trình phát để xem nhanh."],
     ["user", "Tối đa 8 hồ sơ", "Thêm hồ sơ cho cả nhà — tài khoản thường tối đa 5 hồ sơ."],
@@ -2254,6 +2340,7 @@
         <h1 class="cx-title">Tài khoản Chill<b>X</b></h1>
         <p class="cx-sub">Sở hữu tài khoản ChillX để nhận nhiều quyền lợi và tăng trải nghiệm xem phim.</p>
         ${cxUserCard(i)}
+        ${i.trial?.eligible ? `<a class="cx-gift-link trial" href="#/giftcode">${icon("gift")} Nhận phiếu dùng thử ChillX ${i.trial.days} ngày miễn phí ${icon("right")}</a>` : ""}
         ${canBuy && i.plans.length ? `
         <h2 class="cx-big">${on ? "Gia hạn tài khoản ChillX" : "Nâng cấp tài khoản ChillX ngay bây giờ"}</h2>
         <div class="cx-plans">${i.plans.map((p) => `
@@ -2304,6 +2391,27 @@
     paintRedeem();
     cxFetch("info").then(() => { if (currentPage === "giftcode" && !typing()) { cxInfo = withMe(cxCached("info")); paintRedeem(); } }).catch(() => {});
   }
+  // Phiếu trải nghiệm ChillX: dùng thử miễn phí các tính năng mới (mỗi tài khoản một lần)
+  const TRIAL_PERKS = [["lock", "Phim độc quyền & xem sớm tập mới"], ["film", "Chất lượng 4K"], ["star", "Lưu khoảnh khắc & thống kê xem phim"],
+    ["speed", "Tốc độ phát tới 3x"], ["chat", "Huy hiệu vàng trong bình luận"], ["image", "Màu giao diện riêng"]];
+  function trialHtml(i) {
+    const t = i?.trial;
+    if (!t) return "";
+    const state = t.eligible ? "" : t.used ? "Bạn đã dùng phiếu này" : "Dành cho tài khoản chưa từng dùng ChillX";
+    return `
+      <section class="voucher${t.eligible ? "" : " used"}">
+        <div class="voucher-left">
+          <span class="voucher-tag">PHIẾU TRẢI NGHIỆM</span>
+          <b class="voucher-title">Dùng thử ChillX <em>${t.days} ngày</em></b>
+          <ul>${TRIAL_PERKS.map(([ic, txt]) => `<li>${icon(ic)}${txt}</li>`).join("")}</ul>
+        </div>
+        <div class="voucher-right">
+          <strong>${t.days}</strong><small>ngày<br />miễn phí</small>
+          ${t.eligible ? `<button class="voucher-btn" data-trial>Nhận phiếu</button>` : `<span class="voucher-done">${state}</span>`}
+        </div>
+      </section>`;
+  }
+
   let giftHistory = null;
   function paintRedeem() {
     app.innerHTML = `
@@ -2311,6 +2419,7 @@
         <h1 class="cx-title">Gift<b>code</b></h1>
         <p class="cx-sub">Nhận giftcode từ Quản Trị Viên (quà tặng, sự kiện, mua ngoài…) rồi nhập vào đây để đổi quà.</p>
         ${cxInfo ? cxUserCard(cxInfo) : ""}
+        ${trialHtml(cxInfo)}
         ${redeemBox()}
         <div id="gift-history">${giftHistoryHtml()}</div>
       </div>`;
@@ -2324,12 +2433,12 @@
     <h2 class="section">Giftcode đã đổi</h2>
     <div class="acc-list cx-orders">${giftHistory.map((g) => `
       <div class="acc-item">${icon("gift")}<span><b class="cx-code">${esc(g.code)}</b><small>${new Date(g.at).toLocaleString("vi-VN")}</small></span>
-        <em class="cx-amt in">${[g.months ? `+${g.months} tháng ChillX` : "", g.coins ? `+${kfmt(g.coins)} Coin` : ""].filter(Boolean).join(" · ")}</em></div>`).join("")}
+          <em class="cx-amt in">${[g.months ? `+${g.months} tháng ChillX` : "", g.days ? `+${g.days} ngày ChillX` : "", g.coins ? `+${kfmt(g.coins)} Coin` : ""].filter(Boolean).join(" · ")}</em></div>`).join("")}
     </div>` : "");
   // Đổi quà thành công: hộp chúc mừng kèm phần thưởng
   function giftWon(r) {
     const rows = [
-      r.months ? `<div class="gw-row">${icon("spark")}<span><b>+${r.months} tháng ChillX</b><small>Hết hạn ${dateVi(r.chillxUntil)}</small></span></div>` : "",
+      r.months || r.days ? `<div class="gw-row">${icon("spark")}<span><b>+${[r.months ? `${r.months} tháng` : "", r.days ? `${r.days} ngày` : ""].filter(Boolean).join(" ")} ChillX</b><small>Hết hạn ${dateVi(r.chillxUntil)}</small></span></div>` : "",
       r.coins ? `<div class="gw-row">${icon("wallet")}<span><b>+${r.coins.toLocaleString("vi-VN")} Coin</b><small>Số dư: ${(r.balance ?? 0).toLocaleString("vi-VN")} Coin</small></span></div>` : "",
     ].join("");
     openModal(`
@@ -2339,7 +2448,7 @@
         <p class="muted">Giftcode <b class="cx-code">${esc(r.code)}</b></p>
         ${rows}
         <div class="btns" style="justify-content:center;margin-top:16px">
-          ${r.months ? `<a class="cx-agree inline" href="#/chillx">${icon("spark")} Xem quyền lợi ChillX</a>` : `<a class="cx-agree inline" href="#/chillx">Dùng Coin mua ChillX</a>`}
+          ${r.months || r.days ? `<a class="cx-agree inline" href="#/chillx">${icon("spark")} Xem quyền lợi ChillX</a>` : `<a class="cx-agree inline" href="#/chillx">Dùng Coin mua ChillX</a>`}
           <button class="cx-close inline" data-close>Đóng</button></div>
       </div>`, { narrow: true });
   }
@@ -2536,7 +2645,7 @@
   let giftFilter = "all";
   const giftState = (c) => !c.active ? "off" : c.expires && c.expires < Date.now() ? "expired" : c.uses >= c.max ? "used" : "live";
   const GIFT_ST = { live: ["pending", "Đang hoạt động"], used: ["paid", "Đã dùng hết"], expired: ["cancelled", "Hết hạn"], off: ["cancelled", "Đã tắt"] };
-  const giftReward = (c) => [c.months ? `ChillX ${c.months} tháng` : "", c.coins ? `${kfmt(c.coins)} Coin` : ""].filter(Boolean).join(" + ");
+  const giftReward = (c) => [c.months ? `ChillX ${c.months} tháng` : "", c.days ? `ChillX ${c.days} ngày` : "", c.coins ? `${kfmt(c.coins)} Coin` : ""].filter(Boolean).join(" + ");
   const giftTarget = (c) => (c.target === "new" ? "Chỉ tài khoản chưa từng có ChillX" : c.target === "user" ? `Riêng @${c.forUser || "?"}` : "Mọi người");
   function giftAdmin(a, tabs) {
     const counts = { all: a.codes.length, live: 0, used: 0, expired: 0, off: 0 };
@@ -2553,6 +2662,16 @@
           <div><b>${redeemed}</b><small>lượt đã đổi</small></div>
           <div class="warn"><b>${counts.used + counts.expired}</b><small>hết lượt / hết hạn</small></div>
         </div>
+        <section class="cx-card trial-admin">
+          <h2>${icon("spark")} Phiếu trải nghiệm ChillX ${a.trial.enabled ? `<span class="role-pill chillx">Đang bật</span>` : `<span class="role-pill locked">Đang tắt</span>`}</h2>
+          <p class="muted small">Tài khoản chưa từng dùng ChillX tự nhận ở Tài khoản → Giftcode: dùng thử miễn phí các tính năng ChillX (mỗi tài khoản một lần).
+            Đã có ${a.trial.used} tài khoản nhận.</p>
+          <form id="trial-form" class="btns">
+            <select name="days" class="select">${[1, 3, 7, 14].map((n) => `<option value="${n}"${n === a.trial.days ? " selected" : ""}>Dùng thử ${n} ngày</option>`).join("")}</select>
+            <label class="check"><input type="checkbox" name="enabled" ${a.trial.enabled ? "checked" : ""} /> Bật phiếu trải nghiệm</label>
+            <button class="btn btn-gold btn-sm">Lưu</button>
+          </form>
+        </section>
         <section class="cx-card">
           <h2>${icon("gift")} Tạo giftcode</h2>
           <form id="cx-code-form" class="gift-form">
@@ -2561,7 +2680,8 @@
             <label class="field"><span>Số lượng mã (khi tạo ngẫu nhiên)</span><input name="count" type="number" min="1" max="50" value="1" /></label>
             <div class="field"><span>Phần thưởng</span>
               <div class="gift-reward">
-                <select name="months" class="select" aria-label="Tháng ChillX"><option value="0">Không tặng ChillX</option>
+                <select name="months" class="select" aria-label="ChillX"><option value="0">Không tặng ChillX</option>
+                  ${[1, 3, 7, 14].map((n) => `<option value="d${n}">+ ${n} ngày ChillX</option>`).join("")}
                   ${[1, 3, 6, 12].map((m) => `<option value="${m}">+ ${m} tháng ChillX</option>`).join("")}</select>
                 <span>và</span>
                 <input name="coins" type="number" min="0" step="1000" placeholder="Coin (0 = không)" aria-label="Coin" />
@@ -2792,7 +2912,7 @@
   function route() {
     closeModal();
     hidePreview();
-    if (leaveWatch) { leaveWatch(); leaveWatch = null; }
+    if (leaveWatch) { leaveWatch(/^#\/?watch\//.test(location.hash)); leaveWatch = null; }
     document.body.classList.remove("watching");
     $("#nav").classList.remove("open");
 
@@ -3195,6 +3315,20 @@
     if (gt) { cxAct(() => Cloud.send(`/api/chillx/codes/${gt.dataset.giftToggle}`, { active: gt.dataset.on === "1" }, "PATCH"), renderChillxAdmin); return; }
     const gfl = t.closest("[data-gift-filter]");
     if (gfl) { giftFilter = gfl.dataset.giftFilter; renderChillxAdmin(); return; }
+    const trialBtn = t.closest("[data-trial]");
+    if (trialBtn) {
+      const tr = trialBtn;
+      tr.disabled = true;
+      Cloud.send("/api/account/chillx/trial").then(async (r) => {
+        await Cloud.refreshMe().catch(() => {});
+        await cxFetch("info").catch(() => {});
+        rerender();
+        giftWon({ code: "Phiếu trải nghiệm", days: r.days, chillxUntil: r.chillxUntil });
+      }).catch((err) => { toast(err.message, { error: true }); tr.disabled = false; });
+      return;
+    }
+    const md = t.closest("[data-moment-del]");
+    if (md) { removeMoment(md.dataset.momentDel, Number(md.dataset.t)); md.closest(".moment").remove(); toast("Đã xoá khoảnh khắc"); return; }
     const acc = t.closest("[data-accent]");
     if (acc) { store.set(accentKey(), acc.dataset.accent); applyAccent(); renderChillx(); return; }
     const cxr = t.closest("[data-chillx-req]");
@@ -3277,7 +3411,31 @@
     }
   });
 
-  searchInput.addEventListener("blur", () => { if (!searchInput.value) searchBox.classList.remove("open"); });
+  searchInput.addEventListener("blur", () => { if (!searchInput.value && !listening) searchBox.classList.remove("open"); });
+  // Tìm bằng giọng nói (Chrome / Edge / Safari có nhận dạng tiếng Việt)
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const mic = $("#voice-search");
+  let listening = false;
+  if (SR && mic) {
+    mic.hidden = false;
+    mic.innerHTML = '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.9V21h2v-3.1A7 7 0 0 0 19 11z"/></svg>';
+    mic.addEventListener("pointerdown", (e) => e.preventDefault()); // không làm ô tìm kiếm mất focus
+    mic.addEventListener("click", () => {
+      const rec = new SR();
+      rec.lang = "vi-VN"; rec.interimResults = true; rec.maxAlternatives = 1;
+      searchBox.classList.add("open");
+      listening = true; mic.classList.add("on");
+      searchInput.placeholder = "Đang nghe… hãy nói tên phim";
+      rec.onresult = (e) => {
+        searchInput.value = [...e.results].map((r) => r[0].transcript).join(" ").trim();
+        searchInput.dispatchEvent(new Event("input"));
+      };
+      const stop = () => { listening = false; mic.classList.remove("on"); searchInput.placeholder = "Tên phim, thể loại…"; };
+      rec.onend = stop;
+      rec.onerror = (e) => { stop(); if (e.error === "not-allowed") toast("Hãy cho phép dùng micro để tìm bằng giọng nói", { error: true }); };
+      try { rec.start(); } catch { stop(); }
+    });
+  }
   let searchTimer;
   searchInput.addEventListener("input", () => {
     clearTimeout(searchTimer);
@@ -3368,12 +3526,23 @@
       } catch (e2) { document.getElementById("cx-pay-error").textContent = e2.message; }
       return;
     }
+    if (cf.id === "trial-form") {
+      e.preventDefault();
+      try {
+        await Cloud.send("/api/chillx/trial", { enabled: cf.elements.enabled.checked, days: Number(cf.elements.days.value) }, "PUT");
+        toast("Đã lưu phiếu trải nghiệm");
+        renderChillxAdmin();
+      } catch (e2) { toast(e2.message, { error: true }); }
+      return;
+    }
     if (cf.id === "cx-code-form") {
       e.preventDefault();
       try {
         const el = cf.elements;
+        const mv = el.months.value;
         const r = await Cloud.send("/api/chillx/codes", {
-          code: el.code.value, count: Number(el.count.value), months: Number(el.months.value), coins: Number(el.coins.value) || 0,
+          code: el.code.value, count: Number(el.count.value), months: mv[0] === "d" ? 0 : Number(mv), days: mv[0] === "d" ? Number(mv.slice(1)) : 0,
+          coins: Number(el.coins.value) || 0,
           max: Number(el.max.value) || 1, expires: el.expires.value ? new Date(el.expires.value + "T23:59:59").getTime() : null,
           target: el.target.value, username: el.username.value, note: el.note.value,
         });

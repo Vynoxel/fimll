@@ -53,6 +53,14 @@ export function chillxState(row, role) {
   return { chillx: life || (until || 0) > now, chillxLife: life, chillxUntil: until && until > now ? until : null };
 }
 
+// Phiếu trải nghiệm: tài khoản chưa từng có ChillX được dùng thử miễn phí N ngày (một lần)
+const TRIAL_DAYS = [1, 3, 7, 14];
+async function trialConfig(d) {
+  let c = {};
+  try { c = JSON.parse((await d.prepare("SELECT value FROM settings WHERE key = 'chillx_trial'").first())?.value || "{}") || {}; } catch {}
+  return { enabled: c.enabled !== false, days: TRIAL_DAYS.includes(c.days) ? c.days : 3 }; // mặc định: bật, 3 ngày
+}
+
 // Cấu hình thanh toán (lưu trong bảng settings, khoá chillx_pay)
 // Khoá webhook SePay cố định: Secret SEPAY_KEY trên Cloudflare (ưu tiên hơn khoá nhập trong trang cài đặt)
 let envKey = "";
@@ -94,11 +102,18 @@ function orderOut(o, c) {
   return out;
 }
 
+async function trialFor(d, user) {
+  const t = await trialConfig(d);
+  if (!t.enabled || user.owner || user.role === "admin") return null;
+  const u = await d.prepare("SELECT trial_at, chillx, chillx_until FROM users WHERE id = ?").bind(user.id).first();
+  return { days: t.days, used: !!u?.trial_at, eligible: !u?.trial_at && !u?.chillx && !u?.chillx_until };
+}
+
 // Cộng thêm thời hạn (tính từ hạn hiện tại nếu còn, không thì từ bây giờ)
 // Một câu lệnh: hai lần gia hạn cùng lúc đều được cộng đủ (không ghi đè nhau)
-export async function extend(d, userId, months) {
+export async function extend(d, userId, months, days = 0) {
   const r = await d.prepare(`UPDATE users SET chillx_until = MAX(?, COALESCE(chillx_until, 0)) + ?, chillx_req = NULL
-      WHERE id = ? RETURNING chillx_until`).bind(Date.now(), months * MONTH, userId).first();
+      WHERE id = ? RETURNING chillx_until`).bind(Date.now(), months * MONTH + days * DAY, userId).first();
   if (!r) throw err(404, "Không tìm thấy tài khoản");
   return r.chillx_until;
 }
@@ -139,8 +154,18 @@ export async function handleAccount(request, d, path, method, user, readJson) {
     const u = await d.prepare("SELECT balance FROM users WHERE id = ?").bind(user.id).first();
     return {
       chillx: !!user.chillx, chillxLife: !!user.chillxLife, chillxUntil: user.chillxUntil || null, chillxReq: user.chillxReq || null,
-      balance: u?.balance || 0, wallet: !user.owner, plans: plansOf(c),
+      balance: u?.balance || 0, wallet: !user.owner, plans: plansOf(c), trial: await trialFor(d, user),
     };
+  }
+  // Nhận phiếu trải nghiệm (một lần, chỉ tài khoản chưa từng có ChillX) — một câu lệnh, nhận hai lần cùng lúc cũng chỉ được một
+  if (path === "/api/account/chillx/trial" && method === "POST") {
+    const t = await trialConfig(d);
+    if (!t.enabled) throw err(400, "Phiếu trải nghiệm đang tạm tắt");
+    if (user.owner || user.role === "admin") throw err(400, "Quản Trị Viên luôn có ChillX");
+    const r = await d.prepare(`UPDATE users SET trial_at = ? WHERE id = ? AND trial_at IS NULL AND chillx_until IS NULL AND chillx = 0 RETURNING id`)
+      .bind(Date.now(), user.id).first();
+    if (!r) throw err(400, "Phiếu trải nghiệm chỉ dành cho tài khoản chưa từng dùng ChillX (mỗi tài khoản một lần)");
+    return { days: t.days, chillxUntil: await extend(d, user.id, 0, t.days) };
   }
   // Mua / gia hạn gói bằng Coin
   if (path === "/api/account/chillx/buy" && method === "POST") {
@@ -214,7 +239,7 @@ export async function handleAccount(request, d, path, method, user, readJson) {
       const u = await d.prepare("SELECT chillx, chillx_until FROM users WHERE id = ?").bind(user.id).first();
       if (user.role === "admin" || u?.chillx || u?.chillx_until) throw err(400, "Giftcode này chỉ dành cho tài khoản chưa từng dùng ChillX");
     }
-    if (g.months && !g.coins && (user.chillxLife || user.role === "admin")) throw err(400, "Bạn đã có ChillX vĩnh viễn — giftcode này để dành tặng người khác nhé");
+    if ((g.months || g.days) && !g.coins && (user.chillxLife || user.role === "admin")) throw err(400, "Bạn đã có ChillX vĩnh viễn — giftcode này để dành tặng người khác nhé");
     // Mỗi tài khoản một lần (khoá chính), rồi giữ một lượt (chỉ khi còn lượt) — hai người nhập lượt cuối cùng lúc chỉ một người được
     const mine = await d.prepare("INSERT OR IGNORE INTO gift_redeems (key, user_id, at) VALUES (?, ?, ?)").bind(k, user.id, now).run();
     if (!mine.meta?.changes) throw err(400, "Bạn đã dùng giftcode này rồi");
@@ -223,14 +248,14 @@ export async function handleAccount(request, d, path, method, user, readJson) {
       await d.prepare("DELETE FROM gift_redeems WHERE key = ? AND user_id = ?").bind(k, user.id).run();
       throw err(400, "Giftcode đã hết lượt sử dụng");
     }
-    const out = { code: g.code, months: g.months || 0, coins: g.coins || 0 };
-    if (g.months) out.chillxUntil = await extend(d, user.id, g.months);
+    const out = { code: g.code, months: g.months || 0, days: g.days || 0, coins: g.coins || 0 };
+    if (g.months || g.days) out.chillxUntil = await extend(d, user.id, g.months || 0, g.days || 0);
     if (g.coins) out.balance = await credit(d, user.id, g.coins, "code", `Giftcode ${g.code}`);
     return out;
   }
   // Giftcode đã dùng
   if (path === "/api/account/giftcodes" && method === "GET") {
-    return (await d.prepare(`SELECT g.code, g.months, g.coins, r.at FROM gift_redeems r JOIN gift_codes g ON g.key = r.key
+    return (await d.prepare(`SELECT g.code, g.months, g.days, g.coins, r.at FROM gift_redeems r JOIN gift_codes g ON g.key = r.key
       WHERE r.user_id = ? ORDER BY r.at DESC LIMIT 50`).bind(user.id).all()).results;
   }
   return null;
@@ -252,7 +277,8 @@ export async function handleAdmin(request, d, url, path, method, readJson) {
       banks: BANKS, plans: PLAN_MONTHS,
       webhook: `${url.origin}/api/pay/sepay`,
       orders: orders.map((o) => ({ ...orderOut(o, null), username: o.username, ref: o.ref })),
-      codes: codes.map((x) => ({ key: x.key, code: x.code, months: x.months, coins: x.coins, max: x.uses_max, uses: x.uses, expires: x.expires,
+      trial: { ...(await trialConfig(d)), used: (await d.prepare("SELECT COUNT(*) AS n FROM users WHERE trial_at IS NOT NULL").first()).n },
+      codes: codes.map((x) => ({ key: x.key, code: x.code, months: x.months, days: x.days || 0, coins: x.coins, max: x.uses_max, uses: x.uses, expires: x.expires,
         target: x.target, forUser: x.for_name || null, note: x.note, active: !!x.active, created: x.created, by: who[x.key] || [] })),
     };
   }
@@ -296,10 +322,11 @@ export async function handleAdmin(request, d, url, path, method, readJson) {
   // Tạo giftcode: mã tự đặt (1 mã) hoặc ngẫu nhiên (1–50 mã); thưởng tháng ChillX và / hoặc Coin
   if (path === "/api/chillx/codes" && method === "POST") {
     const b = await readJson(request);
-    const months = Math.round(Number(b.months) || 0), coins = Math.round(Number(b.coins) || 0);
+    const months = Math.round(Number(b.months) || 0), coins = Math.round(Number(b.coins) || 0), days = Math.round(Number(b.days) || 0);
     if (months < 0 || months > 24) throw err(400, "Số tháng ChillX từ 0 đến 24");
+    if (days < 0 || days > 90) throw err(400, "Số ngày ChillX từ 0 đến 90");
     if (coins < 0 || coins > 10_000_000 || (coins && coins < 1000)) throw err(400, "Số Coin từ 1.000 đến 10.000.000");
-    if (!months && !coins) throw err(400, "Chọn phần thưởng: tháng ChillX và / hoặc Coin");
+    if (!months && !days && !coins) throw err(400, "Chọn phần thưởng: ChillX (ngày / tháng) và / hoặc Coin");
     const max = Math.round(Number(b.max) || 1);
     if (max < 1 || max > 100_000) throw err(400, "Số lượt dùng từ 1 đến 100.000");
     const expires = b.expires ? Number(new Date(b.expires)) || Number(b.expires) : null;
@@ -320,9 +347,17 @@ export async function handleAdmin(request, d, url, path, method, readJson) {
       codes = [code];
     } else codes = Array.from({ length: Math.min(50, Math.max(1, Number(b.count) || 1)) }, () => `CHX-${randomCode(4)}-${randomCode(4)}`);
     const now = Date.now();
-    await d.batch(codes.map((c) => d.prepare(`INSERT OR IGNORE INTO gift_codes (key, code, months, coins, uses_max, expires, target, for_user, note, created)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(giftKey(c), c, months, coins, max, expires, target, forUser, note, now)));
+    await d.batch(codes.map((c) => d.prepare(`INSERT OR IGNORE INTO gift_codes (key, code, months, days, coins, uses_max, expires, target, for_user, note, created)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(giftKey(c), c, months, days, coins, max, expires, target, forUser, note, now)));
     return { codes };
+  }
+  // Bật / tắt phiếu trải nghiệm và số ngày dùng thử
+  if (path === "/api/chillx/trial" && method === "PUT") {
+    const b = await readJson(request);
+    const days = TRIAL_DAYS.includes(Number(b.days)) ? Number(b.days) : 3;
+    await d.prepare("INSERT INTO settings (key, value) VALUES ('chillx_trial', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+      .bind(JSON.stringify({ enabled: !!b.enabled, days })).run();
+    return { ok: true };
   }
   const cm = path.match(/^\/api\/chillx\/codes\/([A-Z0-9]{4,24})$/);
   if (cm && method === "PATCH") {
