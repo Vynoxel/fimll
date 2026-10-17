@@ -1128,3 +1128,10 @@ button.c-heart:hover { color: #fff; background: rgba(255,255,255,.08); }
 .x-tabs { margin-bottom: 18px; }
 .x-tabs .tab small { font-size: .75rem; opacity: .7; }
 .x-search-link { margin-top: 18px; }
+
+/* ---------- Tải tiếp phim tải dở ---------- */
+.pending-box { margin: 10px 0 16px; padding: 12px 14px; border-radius: 8px; border: 1px dashed rgba(245,197,24,.5); background: rgba(245,197,24,.06); }
+.pending-box .upload-item { margin-top: 10px; }
+.pending-btns { display: inline-flex; gap: 8px; flex-wrap: wrap; }
+.upload-hint { display: flex; gap: 8px; align-items: flex-start; font-size: .85rem; color: #f5c518; margin: 6px 0 10px; }
+.upload-hint svg.i { flex: none; margin-top: 2px; }

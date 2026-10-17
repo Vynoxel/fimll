@@ -309,70 +309,167 @@ window.Cloud = (() => {
 
   async function runJob(job) {
     const { file } = job;
-    const remove = () => { queue.splice(queue.indexOf(job), 1); paintUploads(); };
+    const remove = () => { queue.splice(queue.indexOf(job), 1); paintUploads(); keepAwake(); };
+    keepAwake();
     try {
+      job.error = false;
       job.state = "Đang chuẩn bị…"; paintUploads();
-      const { thumb, duration } = await probe(file);
+      const { thumb, duration } = job.probe || (job.probe = await probe(file));
       if (job.cancelled) return remove();
       const ext = ((file.name.match(/\.([a-z0-9]{1,5})$/i) || [])[1] || "mp4").toLowerCase();
-      const { title, series, episode } = parseName(file.name);
-      job.start = await post("/api/upload/start", {
-        title, series, episode, ext, type: file.type || "video/" + ext, size: file.size, duration,
-      }).finally(() => { job.onStarted?.(); job.onStarted = null; });
+      const title = job.resume?.title || parseName(file.name).title;
+      if (job.resume) { // tải tiếp lượt tải dở: dùng lại phiên cũ, bỏ qua các phần đã xong
+        job.start ||= { id: job.resume.id, uploadId: job.resume.uploadId, chunkSize: job.resume.chunkSize, storageName: job.resume.storageName };
+        job.done ||= new Set(job.resume.done);
+        job.onStarted?.(); job.onStarted = null;
+      }
+      if (!job.start) {
+        const { series, episode } = parseName(file.name);
+        job.start = await post("/api/upload/start", {
+          title, series, episode, ext, type: file.type || "video/" + ext, size: file.size, duration,
+        }).finally(() => { job.onStarted?.(); job.onStarted = null; });
+      }
+      job.onStarted?.(); job.onStarted = null;
+      job.done ||= new Set();
       const { uploadId, chunkSize } = job.start;
       job.target = job.start.storageName;
       const total = Math.ceil(file.size / chunkSize);
       const t0 = Date.now();
+      const doneBytes = () => [...job.done].reduce((a, n) => a + Math.min(chunkSize, file.size - (n - 1) * chunkSize), 0);
+      const base0 = doneBytes();
       for (let n = 1; n <= total; n++) {
+        if (job.done.has(n)) continue;
         const offset = (n - 1) * chunkSize;
+        const before = doneBytes();
         const blob = file.slice(offset, Math.min(file.size, offset + chunkSize));
         let lastErr;
-        for (let attempt = 0; attempt < 4; attempt++) {
+        for (let attempt = 0; attempt < 5; attempt++) {
           if (job.cancelled) throw Object.assign(new Error("Đã huỷ"), { cancelled: true });
           try {
             await putPart(job, `/api/upload/${uploadId}/part?n=${n}`, blob, (loaded) => {
-              const done = offset + loaded;
+              const done = before + loaded;
               job.pct = (done / file.size) * 100;
-              const speed = done / Math.max(1, (Date.now() - t0) / 1000);
+              const speed = (done - base0) / Math.max(1, (Date.now() - t0) / 1000);
               const left = (file.size - done) / Math.max(1, speed);
               job.state = `→ ${job.target} · ${job.pct.toFixed(0)}% · ${(speed / 1e6).toFixed(1)} MB/s · còn ${fmtDur(left) || "vài giây"}`;
               paintUploads();
             });
             lastErr = null;
+            job.done.add(n);
             break;
           } catch (e) {
             if (e.cancelled || e.status === 400 || e.status === 404) throw e;
             lastErr = e;
-            job.state = `Lỗi mạng, thử lại (${attempt + 1}/3)…`; paintUploads();
+            job.state = `Lỗi mạng, thử lại (${attempt + 1}/5)…`; paintUploads();
             await new Promise((r) => setTimeout(r, 2000 * (attempt + 1)));
           }
         }
-        if (lastErr) throw lastErr;
+        if (lastErr) throw Object.assign(lastErr, { resumable: true });
       }
       job.state = "Đang hoàn tất…"; paintUploads();
       await post(`/api/upload/${uploadId}/complete`);
       if (thumb) await api(`/api/videos/${job.start.id}/thumb`, { method: "PUT", body: thumb }).catch(() => {});
       await autoLookupFor(job.start.id).catch(() => {});
       remove();
+      pending = pending.filter((p) => p.uploadId !== uploadId);
       await Promise.all([loadVideos(), loadStorages()]);
       emit();
       F().toast(`Đã tải “${title}” lên ${job.target}`);
     } catch (e) {
-      if (job.start) post(`/api/upload/${job.start.uploadId}/abort`).catch(() => {});
+      // Mất mạng / máy ngủ giữa chừng: giữ phiên tải để bấm "Tải tiếp" (không phải tải lại từ đầu)
+      const keep = job.start && !e.cancelled && !job.cancelled && (e.resumable || !e.status || e.status >= 500);
+      if (job.start && !keep) post(`/api/upload/${job.start.uploadId}/abort`).catch(() => {});
       if (e.cancelled || job.cancelled) return remove();
       if (e.status === 401) { status.authed = false; updateChrome(); emit(); }
       job.error = true;
-      job.state = "Lỗi: " + e.message;
+      job.resumable = keep;
+      job.state = "Lỗi: " + e.message + (keep ? " — bấm “Tải tiếp” để tải nốt phần còn lại" : "");
       paintUploads();
+      keepAwake();
     }
   }
 
+  // Giữ màn hình sáng khi đang tải (điện thoại tắt màn hình sẽ làm trình duyệt dừng tải)
+  let wakeLock = null;
+  async function keepAwake() {
+    const busy = queue.some((j) => !j.error && !j.cancelled);
+    try {
+      if (busy && !wakeLock && document.visibilityState === "visible" && navigator.wakeLock) {
+        wakeLock = await navigator.wakeLock.request("screen");
+        wakeLock.addEventListener("release", () => { wakeLock = null; });
+      } else if (!busy && wakeLock) { await wakeLock.release(); wakeLock = null; }
+    } catch { wakeLock = null; }
+  }
+  // Quay lại trang: giữ màn hình sáng lại và tự tải tiếp các phim bị gián đoạn
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState !== "visible") return;
+    keepAwake();
+    for (const j of queue) if (j.error && j.resumable) retryJob(j);
+  });
+  function retryJob(job) {
+    job.error = false; job.begun = false; job.state = "Đang tải tiếp…";
+    paintUploads();
+    pump();
+  }
+
+  // Lượt tải dở trên máy chủ (đóng trang / tắt máy giữa chừng) → chọn lại đúng file để tải tiếp
+  let pending = [];
+  async function loadPending() {
+    try { pending = await api("/api/uploads"); } catch { pending = []; }
+    paintPending();
+  }
+  function pendingHtml() {
+    const mine = new Set(queue.map((j) => j.start?.uploadId).filter(Boolean));
+    const list = pending.filter((p) => !mine.has(p.uploadId));
+    if (!list.length) return "";
+    return `<div class="pending-box">
+      <b>Phim tải dở</b> <span class="muted small">— chọn lại đúng file trên máy để tải nốt phần còn lại</span>
+      ${list.map((p) => {
+        const pct = Math.round((p.done.length / Math.max(1, p.total)) * 100);
+        return `<div class="upload-item pending">
+          <div class="upload-name">${esc(p.series ? `${p.series} · Tập ${p.episode ?? "?"}` : p.title)}
+            <span class="muted">· ${fmtSize(p.size)} · ${new Date(p.created).toLocaleString("vi-VN")}</span></div>
+          <span class="pending-btns">
+            <label class="btn btn-red btn-sm">${F().icon("upload")} Tải tiếp
+              <input type="file" accept="video/*,.mkv,.mov" hidden data-resume="${p.uploadId}" /></label>
+            <button class="btn btn-gray btn-sm" data-cloud="pending-abort" data-upload="${p.uploadId}">Huỷ</button>
+          </span>
+          <div class="upload-bar"><i style="width:${pct}%"></i></div>
+          <div class="upload-state">Đã tải ${pct}% (${p.done.length}/${p.total} phần) lên ${esc(p.storageName)}</div>
+        </div>`;
+      }).join("")}
+    </div>`;
+  }
+  function paintPending() {
+    const box = document.getElementById("pending-uploads");
+    if (box) box.innerHTML = pendingHtml();
+  }
+  document.addEventListener("change", (e) => {
+    const input = e.target.closest?.("[data-resume]");
+    if (!input || !input.files?.[0]) return;
+    const p = pending.find((x) => x.uploadId === input.dataset.resume);
+    const file = input.files[0];
+    input.value = "";
+    if (!p) return;
+    if (file.size !== p.size) {
+      F().toast(`File này khác file đang tải dở (cần đúng ${fmtSize(p.size)}). Hãy chọn đúng file gốc.`, { error: true });
+      return;
+    }
+    queue.push({ key: Math.random().toString(36).slice(2), file, pct: (p.done.length / p.total) * 100, state: "Đang chờ tải tiếp…", resume: p });
+    paintUploads(); paintPending();
+    pump();
+  });
+
   function uploadsHtml() {
-    return queue.map((j) => `
+    const active = queue.some((j) => !j.error && !j.cancelled);
+    return (active ? `<p class="upload-hint">${F().icon("info")} Giữ trang này mở và màn hình sáng cho tới khi tải xong.
+      Nếu bị gián đoạn, phim sẽ nằm ở mục “Phim tải dở” để tải tiếp — không mất phần đã tải.</p>` : "") + queue.map((j) => `
       <div class="upload-item ${j.error ? "failed" : ""}">
         <div class="upload-name">${esc(j.file.name)} <span class="muted">· ${fmtSize(j.file.size)}</span></div>
-        <button class="btn btn-gray btn-sm" data-cloud="${j.error ? "dismiss" : "cancel"}" data-job="${j.key}">
-          ${j.error ? "Đóng" : "Huỷ"}</button>
+        <span class="pending-btns">
+          ${j.error && j.resumable ? `<button class="btn btn-red btn-sm" data-cloud="retry" data-job="${j.key}">Tải tiếp</button>` : ""}
+          <button class="btn btn-gray btn-sm" data-cloud="${j.error ? "dismiss" : "cancel"}" data-job="${j.key}">
+            ${j.error ? "Đóng" : "Huỷ"}</button></span>
         <div class="upload-bar"><i style="width:${j.pct.toFixed(1)}%"></i></div>
         <div class="upload-state">${esc(j.state)}</div>
       </div>`).join("");
@@ -597,6 +694,7 @@ window.Cloud = (() => {
       await loadStorages();
       return F().rerender();
     }
+    if (!renderMine.pendingAt || Date.now() - renderMine.pendingAt > 15_000) { renderMine.pendingAt = Date.now(); loadPending(); }
     const all = library();
     const movies = all
       .filter((m) => mineFilter === "all" || (mineFilter === "series" ? m.show : !m.show))
@@ -622,6 +720,7 @@ window.Cloud = (() => {
             <a class="btn btn-white btn-sm" href="#/settings">Thêm nguồn lưu</a>
           </div>`}
         ${storages.length ? `<div class="usage-row">${storages.map(usageHtml).join("")}</div>` : ""}
+        <div id="pending-uploads">${pendingHtml()}</div>
         <div class="uploads" id="uploads">${uploadsHtml()}</div>
         ${all.length ? `
           <div class="mine-filters">
@@ -1450,6 +1549,16 @@ window.Cloud = (() => {
         await api(`/api/storages/${id}`, { method: "DELETE" });
         await loadStorages();
         F().rerender();
+      } else if (action === "retry") {
+        const job = queue.find((j) => j.key === btn.dataset.job);
+        if (job) retryJob(job);
+      } else if (action === "pending-abort") {
+        if (!confirm("Huỷ phim đang tải dở? Phần đã tải sẽ bị xoá.")) return;
+        await post(`/api/upload/${btn.dataset.upload}/abort`).catch(() => {});
+        pending = pending.filter((p) => p.uploadId !== btn.dataset.upload);
+        paintPending();
+        await loadStorages();
+        F().rerender();
       } else if (action === "cancel" || action === "dismiss") {
         const job = queue.find((j) => j.key === btn.dataset.job);
         if (!job) return;
@@ -1458,6 +1567,7 @@ window.Cloud = (() => {
         if (action === "dismiss" || !running || queue[0] !== job) {
           queue.splice(queue.indexOf(job), 1);
           paintUploads();
+          if (action === "dismiss" && job.resumable) loadPending(); // vẫn tải tiếp được sau
         }
       } else if (action === "edit-video") {
         editForm(videos.find((x) => x.id === id));

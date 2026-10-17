@@ -167,6 +167,11 @@ Phim luôn đi qua Worker (có kiểm tra đăng nhập), nên bucket để ch�
 - Đăng nhập được nhớ 30 ngày trên mỗi thiết bị. Đổi mật khẩu sẽ đăng xuất mọi thiết bị.
 - Chỉ tải lên phim bạn có quyền sử dụng; điều khoản của các dịch vụ lưu trữ cấm nội dung vi phạm bản quyền.
 
+### Tải dở, tải tiếp
+Phim chỉ hiện sau khi tải xong 100%. Trong lúc tải, trang giữ màn hình sáng; nếu mất mạng, tắt màn hình, chuyển ứng dụng
+hay đóng trang giữa chừng, phần đã tải vẫn được giữ 3 ngày: vào **Phim của tôi → Phim tải dở → Tải tiếp** và chọn lại đúng file
+(trang kiểm tra dung lượng) để tải nốt phần còn lại. Mất mạng ngắn thì trang tự thử lại và tự tải tiếp khi quay lại trang.
+
 ### Giới hạn gói miễn phí của Cloudflare
 - Workers: 100.000 request/ngày; D1: 5 GB. Đều dư cho dùng cá nhân.
 

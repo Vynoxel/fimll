@@ -834,8 +834,8 @@ async function handleApi(request, env, url) {
     const size = Number(body.size);
     if (!(size > 0)) throw new HttpError(400, "Kích thước file không hợp lệ");
 
-    // Dọn các lượt tải bị bỏ dở quá 1 ngày (đóng trình duyệt giữa chừng).
-    const stale = Date.now() - 86_400_000;
+    // Dọn các lượt tải bị bỏ dở quá 3 ngày (đóng trình duyệt giữa chừng mà không tải tiếp).
+    const stale = Date.now() - 3 * 86_400_000;
     await d.batch([
       d.prepare("DELETE FROM videos WHERE status = 'uploading' AND created < ?").bind(stale),
       d.prepare("DELETE FROM uploads WHERE created < ?").bind(stale),
@@ -875,6 +875,18 @@ async function handleApi(request, env, url) {
     return json({ id, uploadId, chunkSize: CHUNK, storage: storageId, storageName: storage.name });
   }
 
+  // Các lượt tải đang dở (để tải tiếp sau khi mất mạng / tắt màn hình / tải lại trang)
+  if (path === "/api/uploads" && method === "GET") {
+    const rows = (await d.prepare(`SELECT u.id AS uploadId, u.state, u.created, v.id, v.title, v.series, v.episode, v.size, v.storage
+        FROM uploads u JOIN videos v ON v.id = u.video WHERE v.status = 'uploading' ORDER BY u.created DESC`).all()).results;
+    const names = Object.fromEntries((await d.prepare("SELECT id, name FROM storages").all()).results.map((x) => [x.id, x.name]));
+    return json(rows.map((r) => {
+      const st = JSON.parse(r.state);
+      return { uploadId: r.uploadId, id: r.id, title: r.title, series: r.series, episode: r.episode, size: r.size,
+        created: r.created, storageName: names[r.storage] || "", chunkSize: CHUNK, total: Math.ceil(r.size / CHUNK), done: st.done || [] };
+    }));
+  }
+
   const um = path.match(/^\/api\/upload\/([a-z0-9]{12})\/(part|complete|abort)$/);
   if (um) {
     const [, uploadId, action] = um;
@@ -895,6 +907,8 @@ async function handleApi(request, env, url) {
       }
       const next = await provider.part(storage.config, state, { n, offset, length, body: sized(request.body, length) })
         .catch((e) => { throw new HttpError(502, e.message); });
+      // Ghi lại các phần đã xong để tải tiếp được nếu bị gián đoạn
+      next.done = [...new Set([...(state.done || []), n])].sort((a, b) => a - b);
       await d.prepare("UPDATE uploads SET state = ? WHERE id = ?").bind(JSON.stringify(next), uploadId).run();
       return json({ ok: true });
     }
