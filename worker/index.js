@@ -495,7 +495,7 @@ function seriesFields(body) {
 }
 
 // Mã trang của bộ phim, giống slug() ở js/cloud.js ("s-" + slug(tên bộ)) — để xoá bình luận của bộ.
-const seriesSlug = (s) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/đ/gi, "d")
+const seriesSlug = (s) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/gi, "d")
   .toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "bo-phim";
 
 // Xoá phim: file trên nguồn lưu, dòng trong D1, bình luận / lượt thích của phim;
