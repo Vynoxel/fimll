@@ -1140,15 +1140,6 @@
             ? `<b>${esc(show.title)}</b> · Tập ${m.episode ?? "?"}<span class="muted"> — ${esc(m.title)}</span>`
             : `Đang xem <b>${esc(m.title)}</b>`}</div>
           <div class="player-tools">
-            ${m.mine && Cloud.canEdit() ? `
-              <div class="cap-wrap">
-                <button class="btn btn-gray btn-sm" data-capture title="Chụp khung hình đang xem làm ảnh bìa">${icon("camera")} Chụp làm ảnh bìa</button>
-                ${show ? `
-                  <div class="dropdown cap-menu" hidden>
-                    <button data-capture-target="episode">Ảnh bìa cho tập này</button>
-                    <button data-capture-target="series">Ảnh bìa cho cả bộ “${esc(show.title)}”</button>
-                  </div>` : ""}
-              </div>` : ""}
             ${show && !P.isKids() && Cloud.canEdit() ? `<button class="btn btn-gray btn-sm" data-mark-intro title="Đánh dấu: phần mở đầu kết thúc ở thời điểm đang xem">${icon("skip")} Mốc mở đầu</button>` : ""}
             <div class="cap-wrap">
               <button class="btn btn-gray btn-sm" data-sleep title="Hẹn giờ tắt">${icon("moon")}<span data-sleep-label></span></button>
@@ -1208,27 +1199,6 @@
       setSpeed(next);
       return next;
     };
-    const capture = async (forSeries) => {
-      if (!video.videoWidth) return toast("Hãy đợi phim tải xong rồi chụp", { error: true });
-      try {
-        await Cloud.captureCover(m, video, { forSeries });
-        flash("📷 Đã chụp");
-      } catch (err) {
-        toast(err.name === "SecurityError"
-          ? "Không chụp được với phim thêm bằng liên kết ngoài. Hãy tải ảnh lên trong Sửa thông tin."
-          : err.message, { error: true });
-      }
-    };
-    page.querySelector("[data-capture]")?.addEventListener("click", (e) => {
-      e.stopPropagation();
-      const menu = page.querySelector(".cap-menu");
-      if (menu) menu.hidden = !menu.hidden;
-      else capture(false);
-    });
-    page.querySelectorAll("[data-capture-target]").forEach((b) => b.addEventListener("click", () => {
-      page.querySelector(".cap-menu").hidden = true;
-      capture(b.dataset.captureTarget === "series");
-    }));
     // Nút "Bỏ qua phần mở đầu" hiện từ giây 1 tới trước mốc mở đầu của bộ phim
     const skipBtn = page.querySelector("[data-skip-intro]");
     if (skipBtn) {
