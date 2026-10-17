@@ -1,4 +1,4 @@
-// Khám phá: tra cứu mọi phim trên TMDB (tiếng Việt), trailer, "Xem ở đâu" tại Việt Nam,
+// Tra cứu (mục riêng): tra cứu mọi phim trên TMDB (tiếng Việt), trailer, "Xem ở đâu" tại Việt Nam,
 // danh sách Muốn xem / Đã xem và điểm cá nhân (đồng bộ theo hồ sơ).
 // Net & Chill không phát những phim này — chỉ dẫn sang dịch vụ đang có phim.
 window.Explore = (() => {
@@ -72,16 +72,6 @@ window.Explore = (() => {
     F().updateSliders();
   }
 
-  // ---------- Trang chủ: thêm vài hàng từ TMDB cho đỡ trống ----------
-  function homeRows() {
-    if (!available()) return "";
-    setTimeout(() => {
-      const box = document.getElementById("x-home");
-      if (box && !box.dataset.done) { box.dataset.done = "1"; fillRows(box, [["trending", "Xu hướng tuần này"], ["now_playing", "Đang chiếu rạp"], ["kr_tv", "Phim bộ Hàn Quốc"], ["vn_movie", "Phim Việt Nam"]]); }
-    });
-    return `<div class="x-home-head"><h2>Khám phá thêm</h2><a href="#/explore" class="row-more">Tất cả ›</a></div><div id="x-home"></div>`;
-  }
-
   // ---------- Trang Khám phá ----------
   const COUNTRIES = [["", "Mọi quốc gia"], ["VN", "Việt Nam"], ["KR", "Hàn Quốc"], ["CN", "Trung Quốc"], ["JP", "Nhật Bản"], ["US", "Mỹ"],
     ["TH", "Thái Lan"], ["TW", "Đài Loan"], ["HK", "Hồng Kông"], ["GB", "Anh"], ["FR", "Pháp"], ["IN", "Ấn Độ"], ["ES", "Tây Ban Nha"]];
@@ -93,12 +83,11 @@ window.Explore = (() => {
     const [sub, ...rest] = (arg || "").split("/");
     if (sub === "list") return renderList(app, rest[0]);
     if (sub === "search") return renderSearchPage(app, rest.join("/"));
+    if (sub === "want" || sub === "seen") return renderMine(app, sub);
     app.innerHTML = `
       <div class="page explore">
-        <div class="page-head"><h1>Khám phá</h1></div>
-        <form class="x-search" id="x-search" role="search">
-          ${icon("search")}<input name="q" type="search" placeholder="Tìm bất kỳ phim nào — tên tiếng Việt hoặc tên gốc" autocomplete="off" />
-        </form>
+        ${head("explore")}
+        ${searchForm()}
         <div class="x-filter" id="x-filter"></div>
         <div id="x-found"></div>
         <div id="x-rows"></div>
@@ -162,13 +151,14 @@ window.Explore = (() => {
     } catch (e) { app.innerHTML = `<div class="page"><p class="empty">${esc(e.message)}</p></div>`; return; }
     const seen = new Set();
     const items = pages.flatMap((p) => p.results).filter((x) => !seen.has(keyOf(x)) && seen.add(keyOf(x)));
-    app.innerHTML = `<div class="page"><div class="page-head"><h1>${esc(pages[0].label)}</h1></div>
+    app.innerHTML = `<div class="page explore">${head("explore")}<h2 class="section">${esc(pages[0].label)}</h2>
       <div class="grid">${items.map(xcard).join("")}</div></div>`;
   }
 
   // ---------- Tìm kiếm ----------
   async function renderSearchPage(app, q) {
-    app.innerHTML = `<div class="page"><p class="muted">Kết quả trên TMDB cho “${esc(q)}”</p><div id="x-search-res"></div></div>`;
+    app.innerHTML = `<div class="page explore">${head("explore")}${searchForm(q)}
+      <p class="muted">Kết quả cho “${esc(q)}”</p><div id="x-search-res"></div></div>`;
     searchInto(document.getElementById("x-search-res"), q, 40);
   }
   // Thêm kết quả TMDB vào trang tìm kiếm chung
@@ -250,6 +240,7 @@ window.Explore = (() => {
       t.type === "tv" ? [t.seasons && `${t.seasons} mùa`, t.episodes && `${t.episodes} tập`].filter(Boolean).join(" · ") : fmtRuntime(t.runtime)].filter(Boolean);
     app.innerHTML = `
       <article class="title-page x-title">
+        <a class="x-back" href="#/explore">${icon("left")} Tra cứu phim</a>
         <div class="title-backdrop" ${t.backdrop ? `style="background-image:url('${esc(t.backdrop)}')"` : ""}></div>
         <div class="title-main">
           <div class="title-poster-wrap">
@@ -296,18 +287,32 @@ window.Explore = (() => {
     F().updateSliders();
   }
 
-  // ---------- Danh sách Muốn xem / Đã xem ----------
-  function listSections() {
-    const items = Object.values(all()).filter((e) => e && !e.deleted).sort((a, b) => b.updated - a.updated);
-    const want = items.filter((e) => e.want && !e.seen), seen = items.filter((e) => e.seen);
-    const sec = (title, list, empty) => `<h2 class="section">${title} <small class="muted">${list.length || ""}</small></h2>
-      ${list.length ? `<div class="grid">${list.map((e) => xcard({ ...e, rating: e.rate || null })).join("")}</div>` : `<p class="muted">${empty}</p>`}`;
-    return `${sec("Muốn xem", want, `Chưa có phim nào. Vào <a href="#/explore"><u>Khám phá</u></a> và bấm “Muốn xem”.`)}
-      ${sec("Đã xem", seen, "Bấm “Đánh dấu đã xem” trên trang phim để lưu lại và chấm điểm.")}`;
+  // ---------- Đầu mục Tra cứu: tiêu đề + thẻ Khám phá / Muốn xem / Đã xem ----------
+  const mine = () => Object.values(all()).filter((e) => e && !e.deleted).sort((a, b) => b.updated - a.updated);
+  function head(tab) {
+    const list = mine();
+    const n = { want: list.filter((e) => e.want && !e.seen).length, seen: list.filter((e) => e.seen).length };
+    return `<div class="page-head"><h1>Tra cứu phim</h1></div>
+      <div class="tabs x-tabs" role="tablist">
+        ${[["explore", "#/explore", "Khám phá"], ["want", "#/explore/want", "Muốn xem"], ["seen", "#/explore/seen", "Đã xem"]].map(([k, h, l]) =>
+          `<a role="tab" class="tab${k === tab ? " active" : ""}" href="${h}" aria-selected="${k === tab}">${l}${n[k] ? ` <small>${n[k]}</small>` : ""}</a>`).join("")}
+      </div>`;
+  }
+  const searchForm = (q = "") => `<form class="x-search" id="x-search" role="search">
+      ${icon("search")}<input name="q" type="search" value="${esc(q)}" placeholder="Tìm bất kỳ phim nào — tên tiếng Việt hoặc tên gốc" autocomplete="off" />
+    </form>`;
+  function renderMine(app, tab) {
+    const list = mine().filter((e) => (tab === "seen" ? e.seen : e.want && !e.seen));
+    if (tab === "seen") list.sort((a, b) => (b.rate || 0) - (a.rate || 0) || b.updated - a.updated);
+    app.innerHTML = `<div class="page explore">${head(tab)}
+      ${list.length ? `<div class="grid">${list.map((e) => xcard({ ...e, rating: e.rate || null })).join("")}</div>`
+        : `<p class="empty">${tab === "seen" ? "Chưa có phim nào. Bấm “Đánh dấu đã xem” hoặc chấm điểm trên trang phim."
+          : "Chưa có phim nào. Bấm “Muốn xem” trên trang phim để lưu vào đây."}</p>`}
+    </div>`;
   }
 
   const gate = (app) => {
-    app.innerHTML = `<div class="page empty-home"><h1>Khám phá</h1>
+    app.innerHTML = `<div class="page empty-home"><h1>Tra cứu phim</h1>
       <p class="muted">${Cloud.online() ? "Đăng nhập để tra cứu phim." : "Mục này cần bản chạy trên Cloudflare Workers."}</p>
       ${Cloud.online() ? `<a class="btn btn-red" href="#/login">Đăng nhập</a>` : ""}</div>`;
   };
@@ -371,5 +376,5 @@ window.Explore = (() => {
     if (q) location.hash = "#/explore/search/" + encodeURIComponent(q);
   });
 
-  return { renderExplore, renderTitle, homeRows, searchInto, listSections, available };
+  return { renderExplore, renderTitle, available };
 })();

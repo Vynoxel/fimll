@@ -1121,3 +1121,10 @@ button.c-heart:hover { color: #fff; background: rgba(255,255,255,.08); }
 .x-section .row-title { padding-left: 0; padding-right: 0; }
 .x-where, .x-rate { text-align: left; }
 @media (max-width: 799px) { .x-rate { justify-content: center; } }
+.x-back { position: absolute; z-index: 2; top: calc(var(--header-h) + 10px); left: var(--gutter); display: inline-flex; align-items: center; gap: 4px;
+  font-size: .9rem; font-weight: 600; color: var(--text-2); padding: 4px 10px 4px 4px; border-radius: 999px; background: rgba(0,0,0,.4); }
+.x-back:hover { color: #fff; }
+.x-back svg.i { font-size: 1.2rem; }
+.x-tabs { margin-bottom: 18px; }
+.x-tabs .tab small { font-size: .75rem; opacity: .7; }
+.x-search-link { margin-top: 18px; }
