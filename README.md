@@ -23,7 +23,7 @@ Trang xem phim HTML/CSS/JS thuần, không cần build, chạy trên Cloudflare 
 - Cửa sổ chi tiết phim, trang xem phim với trình phát video
 - **Trình phát kiểu ứng dụng** (điều khiển riêng, không dùng thanh mặc định của trình duyệt): trên cùng ✕, tên phim, "Tập tiếp", menu ⋮;
   giữa màn hình ⏮ tập trước · ⏪ 10 giây · ⏯ · ⏩ 10 giây · ⏭ tập tiếp; thanh tua kéo được; dưới cùng **Khoá** (khoá cảm ứng),
-  **Xoay**, **Tỷ lệ** (Vừa khung / Lấp đầy / Kéo giãn), **Tập** (danh sách tập). Menu ⋮: **Tốc độ chơi video**, **Hẹn giờ tắt**,
+  **Xoay**, **Tỷ lệ** (Vừa màn hình / Đầy màn hình / Kéo giãn), **Tập** (danh sách tập). Menu ⋮: **Tốc độ chơi video**, **Hẹn giờ tắt**,
   **Tùy chỉnh các cử chỉ** (bật/tắt: vuốt ngang để tua, vuốt dọc chỉnh âm lượng & ánh sáng, nhấn giữ phát nhanh 2x), hình trong hình,
   đặt mốc mở đầu (quản trị). Chạm để ẩn / hiện điều khiển, chạm 2 lần nửa trái / phải để tua 10 giây. Máy tính: bấm để phát / dừng,
   bấm đúp toàn màn hình, phím tắt như cũ. Điều khiển được từ màn hình khoá / tai nghe; cỡ phụ đề trong Cài đặt phát.

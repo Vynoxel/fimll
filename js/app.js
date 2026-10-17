@@ -1141,7 +1141,7 @@
     // Xem tiếp: báo trình duyệt tải thẳng từ chỗ đang xem (#t=giây) thay vì tải từ đầu rồi mới tua
     const resumeAt = (() => { const e = getProgress()[m.id]; return e && e.time > 5 && (!e.duration || e.time < e.duration - 5) ? Math.floor(e.time) : 0; })();
     const startSrc = resumeAt ? `${m.video}#t=${resumeAt}` : m.video;
-    const FITS = [["contain", "Mặc định"], ["cover", "Đầy màn hình"], ["fill", "Kéo giãn"]];
+    const FITS = [["contain", "Vừa màn hình"], ["cover", "Đầy màn hình"], ["fill", "Kéo giãn"]];
     const titleText = show ? `${show.title} · Tập ${m.episode ?? "?"}` : m.title;
     const barBtn = (attr, ic, label, extra = "") => `<button class="vp-bar-btn" ${attr} ${extra}>${icon(ic)}<span>${label}</span></button>`;
 
