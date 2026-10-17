@@ -1307,3 +1307,26 @@ body.watching, body.watching .player-page { overscroll-behavior: none; }
   .vp-menu button, .vp-sheet button { padding: 11px 22px; }
 }
 .vp .skip-intro, .vp .unmute-btn, .vp .up-next { bottom: 130px; }
+
+/* ---------- Trình phát: giống mẫu (nền mờ đều, khoá nút tròn, nhãn tỷ lệ) ---------- */
+.vp-ui { background: rgba(0,0,0,.38); }
+.vp-title { font-size: 1.25rem; }
+.vp-title span { display: none; }
+.vp-center { gap: clamp(40px, 12vw, 130px); }
+.vp-center .vp-skip svg.i { font-size: 2.4rem; }
+.vp-center .vp-main svg.i { font-size: 3.6rem; }
+.vp-ic:hover, .vp-ic:active { background: none; }
+.vp-knob { width: 18px; height: 18px; background: #fff; border: 4px solid #fff; box-shadow: none; }
+.vp-track { height: 3px; }
+.vp-played { background: #fff; }
+.vp-toast { position: absolute; z-index: 7; top: 22%; left: 50%; transform: translateX(-50%); padding: 10px 20px; border-radius: 999px;
+  background: rgba(90,90,90,.85); color: #eee; font-size: .95rem; pointer-events: none; white-space: nowrap; }
+.vp-toast[hidden] { display: none; }
+.touch-lock { flex-direction: column; justify-content: flex-end; align-items: center; gap: 14px; padding-bottom: 26px; background: transparent; }
+.touch-lock .lock-msg { margin: 0; max-width: 340px; text-align: center; font-size: .95rem; color: #ddd; text-shadow: 0 1px 3px #000; opacity: 0; transition: opacity .3s; }
+.touch-lock .lock-btn { width: 56px; height: 56px; border-radius: 50%; border: 0; background: #fff; color: #111; display: grid; place-items: center;
+  opacity: 0; transition: opacity .3s; cursor: pointer; }
+.touch-lock .lock-btn svg.i { font-size: 1.6rem; }
+.touch-lock.show .lock-btn, .touch-lock.msg .lock-msg { opacity: 1; }
+.touch-lock.msg .lock-msg { opacity: 1; }
+.player-page.locked .skip-intro, .player-page.locked .up-next, .player-page.locked .unmute-btn { display: none; }

@@ -1141,7 +1141,7 @@
     // Xem tiếp: báo trình duyệt tải thẳng từ chỗ đang xem (#t=giây) thay vì tải từ đầu rồi mới tua
     const resumeAt = (() => { const e = getProgress()[m.id]; return e && e.time > 5 && (!e.duration || e.time < e.duration - 5) ? Math.floor(e.time) : 0; })();
     const startSrc = resumeAt ? `${m.video}#t=${resumeAt}` : m.video;
-    const FITS = [["contain", "Vừa khung"], ["cover", "Lấp đầy"], ["fill", "Kéo giãn"]];
+    const FITS = [["contain", "Mặc định"], ["cover", "Đầy màn hình"], ["fill", "Kéo giãn"]];
     const titleText = show ? `${show.title} · Tập ${m.episode ?? "?"}` : m.title;
     const barBtn = (attr, ic, label, extra = "") => `<button class="vp-bar-btn" ${attr} ${extra}>${icon(ic)}<span>${label}</span></button>`;
 
@@ -1155,15 +1155,13 @@
             <button class="vp-ic" data-back aria-label="Đóng">${icon("close")}</button>
             <div class="vp-title" title="${esc(titleText)}">${show
               ? `<b>${esc(show.title)}</b> · Tập ${m.episode ?? "?"}<span> — ${esc(m.title)}</span>` : `<b>${esc(m.title)}</b>`}</div>
-            ${nextEp ? `<a class="vp-pill" href="#/watch/${nextEp.id}" title="Tập tiếp (phím N)">Tập tiếp ${icon("right")}</a>` : ""}
+            ${pip ? `<button class="vp-ic" data-pip aria-label="Hình trong hình" title="Hình trong hình (phím P)">${icon("pip")}</button>` : ""}
             <button class="vp-ic" data-vp-menu aria-label="Tuỳ chọn">${icon("more")}</button>
           </div>
           <div class="vp-center">
-            ${prevEp ? `<a class="vp-ic vp-ep" href="#/watch/${prevEp.id}" aria-label="Tập trước" title="Tập trước (phím B)">${icon("prevEp")}</a>` : ""}
             <button class="vp-ic vp-skip" data-rew aria-label="Lùi 10 giây">${icon("rew")}</button>
             <button class="vp-ic vp-main" data-toggle aria-label="Phát / dừng">${icon("pause")}</button>
             <button class="vp-ic vp-skip" data-fwd aria-label="Tới 10 giây">${icon("fwd")}</button>
-            ${nextEp ? `<a class="vp-ic vp-ep" href="#/watch/${nextEp.id}" aria-label="Tập tiếp" title="Tập tiếp (phím N)">${icon("nextEp")}</a>` : ""}
           </div>
           <div class="vp-bottom">
             <div class="vp-seekrow">
@@ -1189,7 +1187,6 @@
           <button data-vp-speed>${icon("speed")}<span>Tốc độ chơi video (<b data-speed-label>1.0x</b>)</span></button>
           <button data-vp-sleep>${icon("timer")}<span>Hẹn giờ tắt<b data-sleep-label></b></span></button>
           <button data-vp-gestures>${icon("gesture")}<span>Tùy chỉnh các cử chỉ</span></button>
-          ${pip ? `<button data-pip>${icon("pip")}<span>Hình trong hình</span></button>` : ""}
           ${canIntro ? `<button data-mark-intro>${icon("skip")}<span>Đặt mốc hết phần mở đầu tại đây</span></button>` : ""}
         </div>
         <div class="vp-sheet" hidden role="menu"></div>
@@ -1209,7 +1206,11 @@
         <div class="resume-note" hidden></div>
         <div class="sleep-note" hidden></div>
         <div class="gesture-osd" hidden><span class="g-icon"></span><i class="g-bar"><i></i></i></div>
-        <div class="touch-lock" hidden><button class="btn btn-white" data-unlock>${icon("lock")} Chạm để mở khoá</button></div>
+        <div class="vp-toast" hidden></div>
+        <div class="touch-lock" hidden>
+          <p class="lock-msg">Đã khóa tương tác. Ấn lại vào biểu tượng nút khóa để mở khóa.</p>
+          <button class="lock-btn" data-unlock aria-label="Mở khoá">${icon("lock")}</button>
+        </div>
         ${show ? `<aside class="ep-drawer" hidden>
           <div class="ep-drawer-head"><b>${esc(show.title)}</b><span class="muted">${show.episodes.length} tập</span>
             <button class="circle-btn" data-ep-drawer aria-label="Đóng">${icon("close")}</button></div>
@@ -1398,6 +1399,14 @@
       try { await Cloud.setIntro(show.title, t); } catch (err) { toast(err.message, { error: true }); }
     });
 
+    // Nhãn nhỏ phía trên (Tỷ lệ: …)
+    const vpToast = $p(".vp-toast");
+    let vpToastT;
+    const toastVp = (text) => {
+      vpToast.textContent = text; vpToast.hidden = false;
+      clearTimeout(vpToastT); vpToastT = setTimeout(() => { vpToast.hidden = true; }, 1800);
+    };
+
     // ---------- Thanh dưới: Khoá, Xoay, Tỷ lệ, Tập, Toàn màn hình ----------
     let fit = store.get("fimll:fit", store.get("fimll:fill", false) ? "cover" : "contain");
     const applyFit = () => { video.style.objectFit = fit; };
@@ -1407,7 +1416,7 @@
       fit = FITS[(i + 1) % FITS.length][0];
       store.set("fimll:fit", fit);
       applyFit();
-      flash(FITS.find(([k]) => k === fit)[1]);
+      toastVp("Tỷ lệ: " + FITS.find(([k]) => k === fit)[1]);
     });
     $p("[data-rotate]")?.addEventListener("click", async () => {
       const land = (screen.orientation.type || "").startsWith("landscape");
@@ -1418,11 +1427,22 @@
     });
     const toggleFs = () => (document.fullscreenElement ? document.exitFullscreen() : page.requestFullscreen?.())?.catch?.(() => {});
     $p("[data-fs]")?.addEventListener("click", toggleFs);
+    // Khoá tương tác: ẩn mọi nút, chỉ còn nút khoá tròn (chạm màn hình để hiện lại nút)
     const lockBox = $p(".touch-lock");
-    $p("[data-lock]")?.addEventListener("click", () => { lockBox.hidden = false; page.classList.add("locked"); hideUi(); flash("🔒 Đã khoá cảm ứng"); });
+    let lockT;
+    const showLockHint = (msg) => {
+      lockBox.classList.add("show"); lockBox.classList.toggle("msg", !!msg);
+      clearTimeout(lockT); lockT = setTimeout(() => lockBox.classList.remove("show", "msg"), 3000);
+    };
+    $p("[data-lock]")?.addEventListener("click", () => {
+      lockBox.hidden = false; page.classList.add("locked"); closePanels(); page.classList.add("idle");
+      showLockHint(true);
+    });
     lockBox.addEventListener("click", (e) => {
-      if (e.target.closest("[data-unlock]")) { lockBox.hidden = true; page.classList.remove("locked"); showUi(); flash("🔓 Đã mở khoá"); return; }
-      lockBox.classList.add("hint"); setTimeout(() => lockBox.classList.remove("hint"), 1500);
+      if (e.target.closest("[data-unlock]") && lockBox.classList.contains("show")) {
+        lockBox.hidden = true; page.classList.remove("locked"); clearTimeout(lockT); showUi(); return;
+      }
+      showLockHint(false);
     });
     const drawer = $p(".ep-drawer");
     const toggleDrawer = () => {
