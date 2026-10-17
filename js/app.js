@@ -325,6 +325,8 @@
         <h1>Chưa có phim nào</h1>
         ${Explore.available() ? `<a class="btn btn-white" href="#/explore">${icon("search")} Tra cứu phim</a>` : ""}
         ${Cloud.canEdit() ? `<p class="muted">Tải phim đầu tiên lên để bắt đầu.</p><a class="btn btn-red" href="#/mine">${icon("upload")} Tải phim lên</a>`
+          : Cloud.unreachable() ? `<p class="muted">Không kết nối được máy chủ. Kiểm tra mạng rồi thử lại.</p>
+              <button class="btn btn-red" data-cloud-retry>Thử lại</button>`
           : !Cloud.online() ? `<p class="muted">Bản này chỉ có giao diện. Phim nằm ở bản chạy trên Cloudflare Workers.</p>`
           : Cloud.authed() ? `<p class="muted">Chủ trang chưa thêm phim nào. Quay lại sau nhé!</p>`
           : `<p class="muted">Đăng nhập để xem phim.</p><a class="btn btn-red" href="#/login">Đăng nhập</a>`}
@@ -1732,6 +1734,8 @@
   document.addEventListener("click", (e) => {
     const t = e.target;
     if (t === modal || t.closest("[data-close]")) { closeModal(); return; }
+    const retry = t.closest("[data-cloud-retry]");
+    if (retry) { retry.disabled = true; retry.textContent = "Đang kết nối…"; app.innerHTML = skeleton(8); Cloud.retry(); return; }
 
     // Bình luận & đánh giá
     const ck = t.closest("[data-ckind]");

@@ -126,9 +126,29 @@ window.Cloud = (() => {
     return storages;
   }
 
+  // Mạng yếu / máy chủ lỗi tạm thời: thử lại vài lần trước khi kết luận. 404 = trang tĩnh (GitHub Pages), không có máy chủ.
+  let unreachable = false;
+  async function fetchStatus() {
+    for (let i = 0; ; i++) {
+      try { return await api("/api/status"); } catch (e) {
+        if (e.status === 404 || i >= 3) { unreachable = e.status !== 404; return null; }
+        await new Promise((r) => setTimeout(r, 1000 * 2 ** i));
+      }
+    }
+  }
+  // Mất kết nối lúc mở trang → có mạng lại / quay lại trang thì tự kết nối lại
+  function reconnect() {
+    if (status || !unreachable || !ready) return;
+    ready = false;
+    init().then(() => { if (status) F().rerender(); });
+  }
+  addEventListener("online", reconnect);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) reconnect(); });
+
   function init() {
     readyPromise = (async () => {
-      try { status = await api("/api/status"); } catch { status = null; }
+      unreachable = false;
+      status = await fetchStatus();
       if (canSee()) await loadVideos();
       ready = true;
       updateChrome();
@@ -2095,6 +2115,8 @@ window.Cloud = (() => {
     isReady: () => ready,
     authed: () => !!status?.authed,
     online: () => !!status,
+    unreachable: () => !status && unreachable,
+    retry: () => { ready = false; return init().then(() => F().rerender()); },
     canEdit,
     user: () => status?.user || null,
     renderUsers,
