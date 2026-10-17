@@ -1632,6 +1632,7 @@ window.Cloud = (() => {
       btn.disabled = true;
       try {
         const r = await post("/api/login", { username: form.elements.username.value.trim(), password: form.elements.password.value });
+        localStorage.removeItem("fimll:activeProfile"); // vừa đăng nhập: luôn chọn (hoặc tạo) hồ sơ trước khi vào
         status.authed = true;
         status.user = r.user;
         await loadVideos();

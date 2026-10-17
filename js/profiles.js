@@ -108,19 +108,11 @@ window.Profiles = (() => {
       return;
     }
     try { list = await api("/api/profiles"); } catch { list = []; }
-    if (!list.length) {
-      // Lần đầu: tạo hồ sơ "Tôi" và chuyển dữ liệu đang có trên máy sang hồ sơ này.
-      const legacy = Object.fromEntries(KEYS.map((k) => [k, LS.get(`fimll:${k}`, null)]));
-      try {
-        const p = await send("/api/profiles", { name: "Tôi", color: COLORS[0] });
-        list = [p];
-        active = p;
-        for (const k of KEYS) if (legacy[k]) set(k, migrate(k, legacy[k]));
-      } catch { list = []; }
-    }
+    // Tài khoản chưa có hồ sơ → phải tạo hồ sơ mới vào được; đã có hồ sơ → phải chọn hồ sơ
+    // (sau khi đăng nhập luôn hỏi lại; tải lại trang thì giữ hồ sơ đang dùng).
     const saved = LS.get("fimll:activeProfile", null);
-    active = list.find((p) => p.id === saved) || (list.length === 1 ? list[0] : null);
-    needsChoice = !active && list.length > 1;
+    active = list.find((p) => p.id === saved) || null;
+    needsChoice = !active;
     if (active) LS.set("fimll:activeProfile", active.id);
     emit();
     await pull();
@@ -143,8 +135,16 @@ window.Profiles = (() => {
   }
 
   async function create(fields) {
+    const first = !list.length;
     const p = await send("/api/profiles", fields);
     list.push(p);
+    if (first) {
+      // Hồ sơ đầu tiên: vào luôn, và chuyển dữ liệu xem trên máy này (từ trước khi có hồ sơ) sang hồ sơ đó
+      const legacy = Object.fromEntries(KEYS.map((k) => [k, LS.get(`fimll:${k}`, null)]));
+      await choose(p.id);
+      for (const k of KEYS) if (legacy[k]) set(k, migrate(k, legacy[k]));
+      return p;
+    }
     emit();
     return p;
   }
@@ -157,7 +157,7 @@ window.Profiles = (() => {
     await api(`/api/profiles/${id}`, { method: "DELETE" });
     list = list.filter((p) => p.id !== id);
     for (const k of KEYS) { localStorage.removeItem(`fimll:p:${id}:${k}`); localStorage.removeItem(`fimll:p:${id}:${k}:t`); }
-    if (active?.id === id) { active = list.length === 1 ? list[0] : null; needsChoice = !active && list.length > 1; }
+    if (active?.id === id) { active = null; needsChoice = true; localStorage.removeItem("fimll:activeProfile"); }
     emit();
   }
 

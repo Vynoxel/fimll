@@ -1755,6 +1755,21 @@
   // ---------- Hồ sơ ----------
   function renderWho(manage = false) {
     const list = P.list();
+    if (!list.length) { // tài khoản mới: phải tạo hồ sơ đầu tiên mới vào được
+      app.innerHTML = `
+        <div class="who who-first">
+          <h1>Chào mừng đến Net &amp; Chill</h1>
+          <p class="muted">Tạo hồ sơ đầu tiên để bắt đầu xem. Mỗi hồ sơ có danh sách, lịch sử xem và gợi ý riêng.</p>
+          <div class="who-list">
+            <button class="who-item" data-profile-new aria-label="Tạo hồ sơ">
+              <span class="who-avatar add">${icon("plus")}</span><span class="who-name">Tạo hồ sơ</span>
+            </button>
+          </div>
+          <button class="btn who-manage" data-action="logout">Đăng xuất</button>
+        </div>`;
+      if (modal.hidden) profileForm(null);
+      return;
+    }
     app.innerHTML = `
       <div class="who${manage ? " manage" : ""}">
         <h1>${manage ? "Quản lý hồ sơ" : "Ai đang xem?"}</h1>
@@ -1780,7 +1795,7 @@
     const cur = p?.color || colors[P.list().length % colors.length];
     openModal(`
       <form class="form-pad" id="profile-form" ${p ? `data-id="${p.id}"` : ""}>
-        <h2>${p ? "Sửa hồ sơ" : "Thêm hồ sơ"}</h2>
+        <h2>${p ? "Sửa hồ sơ" : P.list().length ? "Thêm hồ sơ" : "Tạo hồ sơ đầu tiên"}</h2>
         <label class="field"><span>Tên</span><input name="name" required maxlength="30" value="${esc(p?.name || "")}" placeholder="Ví dụ: Bố, Mẹ, Bé Na" /></label>
         <div class="field"><span>Màu</span>
           <div class="swatches">${colors.map((c) => `

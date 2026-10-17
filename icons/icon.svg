@@ -1,6 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
   <rect width="512" height="512" rx="112" fill="#141414"/>
-  <circle cx="256" cy="256" r="168" fill="#e50914"/>
-  <text x="256" y="262" font-family="Arial Black, Helvetica, Arial, sans-serif" font-weight="900" font-size="230"
-    text-anchor="middle" dominant-baseline="central" fill="#ffffff" transform="rotate(-8 256 256)">&amp;</text>
+  <circle cx="256" cy="256" r="160" fill="none" stroke="#e50914" stroke-width="34"/>
+  <path d="M214 178c0-10 11-16 20-11l118 72c9 5 9 18 0 23l-118 72c-9 5-20-1-20-11z" fill="#e50914"/>
 </svg>

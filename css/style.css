@@ -56,6 +56,7 @@ svg.i { width: 1em; height: 1em; display: inline-block; vertical-align: -0.125em
   display: inline-flex; align-items: center; gap: .08em; white-space: nowrap;
   font-weight: 900; font-size: 1.6rem; letter-spacing: -.02em; color: #fff; line-height: 1;
 }
+.logo img { display: block; height: 26px; width: auto; }
 .logo .amp {
   display: inline-grid; place-items: center; width: 1.15em; height: 1.15em; margin: 0 .06em;
   border-radius: 50%; background: var(--accent); color: #fff; font-size: .72em; font-weight: 800;
@@ -397,6 +398,7 @@ h2.section { font-size: 1.3rem; margin: 0 0 14px; }
 @media (max-width: 799px) {
   .topbar { gap: 14px; }
   .logo { font-size: 1.25rem; }
+  .logo img { height: 20px; }
   .menu-toggle { display: inline-flex; align-items: center; gap: 4px; }
   .nav {
     display: none; position: absolute; top: 100%; left: var(--gutter); flex-direction: column; gap: 0;
