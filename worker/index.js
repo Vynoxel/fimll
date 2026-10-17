@@ -345,12 +345,13 @@ async function listComments(d, url, user) {
       myReaction: r.my_reaction || null, mine: !!user && r.user_id === user.id };
   });
 }
-// Cảm xúc cho bình luận (mỗi người một cảm xúc) và cho phim (mỗi người chọn được nhiều cảm xúc).
-const COMMENT_EMOJI = ["like", "love", "haha", "wow", "sad", "angry"];
-const TITLE_EMOJI = ["love", "haha", "scary", "sad", "wow", "boring"];
+// Cảm xúc kiểu mạng xã hội cho bình luận và cho phim: mỗi người một cảm xúc, bấm lại để bỏ.
+const COMMENT_EMOJI = ["like", "love", "care", "haha", "wow", "sad", "angry"];
+const TITLE_EMOJI = COMMENT_EMOJI;
 async function titleReactions(d, title, user) {
-  const rows = (await d.prepare("SELECT emoji, COUNT(*) AS n, MAX(user_id = ?) AS me FROM title_reactions WHERE title = ? GROUP BY emoji")
-    .bind(user?.id || "", title).all()).results;
+  const rows = (await d.prepare(`SELECT emoji, COUNT(*) AS n, MAX(user_id = ?) AS me FROM title_reactions
+      WHERE title = ? AND emoji IN (${TITLE_EMOJI.map(() => "?").join(", ")}) GROUP BY emoji`)
+    .bind(user?.id || "", title, ...TITLE_EMOJI).all()).results;
   return { counts: Object.fromEntries(rows.map((r) => [r.emoji, r.n])), mine: rows.filter((r) => r.me).map((r) => r.emoji) };
 }
 // Tổng hợp cho bảng xếp hạng: số bình luận, số đánh giá và điểm trung bình của từng phim.
@@ -526,9 +527,10 @@ async function handleApi(request, env, url) {
     const title = String(body.title || "").slice(0, 120);
     if (!title || !TITLE_EMOJI.includes(body.emoji)) throw new HttpError(400, "Cảm xúc không hợp lệ");
     const had = await d.prepare("SELECT 1 FROM title_reactions WHERE title = ? AND user_id = ? AND emoji = ?").bind(title, user.id, body.emoji).first();
-    await (had
-      ? d.prepare("DELETE FROM title_reactions WHERE title = ? AND user_id = ? AND emoji = ?").bind(title, user.id, body.emoji)
-      : d.prepare("INSERT INTO title_reactions (title, user_id, emoji, created) VALUES (?, ?, ?, ?)").bind(title, user.id, body.emoji, Date.now())).run();
+    await d.batch([
+      d.prepare("DELETE FROM title_reactions WHERE title = ? AND user_id = ?").bind(title, user.id),
+      ...(had ? [] : [d.prepare("INSERT INTO title_reactions (title, user_id, emoji, created) VALUES (?, ?, ?, ?)").bind(title, user.id, body.emoji, Date.now())]),
+    ]);
     return json(await titleReactions(d, title, user));
   }
   if (path === "/api/comments/summary" && method === "GET") return json(await commentSummary(d));
