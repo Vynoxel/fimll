@@ -126,9 +126,29 @@ window.Cloud = (() => {
     return storages;
   }
 
+  // Mạng yếu / máy chủ lỗi tạm thời: thử lại vài lần trước khi kết luận. 404 = trang tĩnh (GitHub Pages), không có máy chủ.
+  let unreachable = false;
+  async function fetchStatus() {
+    for (let i = 0; ; i++) {
+      try { return await api("/api/status"); } catch (e) {
+        if (e.status === 404 || i >= 3) { unreachable = e.status !== 404; return null; }
+        await new Promise((r) => setTimeout(r, 1000 * 2 ** i));
+      }
+    }
+  }
+  // Mất kết nối lúc mở trang → có mạng lại / quay lại trang thì tự kết nối lại
+  function reconnect() {
+    if (status || !unreachable || !ready) return;
+    ready = false;
+    init().then(() => { if (status) F().rerender(); });
+  }
+  addEventListener("online", reconnect);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) reconnect(); });
+
   function init() {
     readyPromise = (async () => {
-      try { status = await api("/api/status"); } catch { status = null; }
+      unreachable = false;
+      status = await fetchStatus();
       if (canSee()) await loadVideos();
       ready = true;
       updateChrome();
@@ -292,14 +312,37 @@ window.Cloud = (() => {
   let running = 0;
   let starting = false;
 
-  function enqueue(files) {
+  // series: tải thẳng vào bộ phim này (tập nối tiếp, theo thứ tự tên file); bỏ trống thì tự nhận theo tên file.
+  function enqueue(files, series = "") {
+    files = files.filter((f) => f.size);
+    if (series) files.sort((a, b) => natural(a.name, b.name));
     for (const file of files) {
-      if (!file.size) continue;
-      queue.push({ key: Math.random().toString(36).slice(2), file, pct: 0, state: "Đang chờ…" });
+      const job = { key: Math.random().toString(36).slice(2), file, pct: 0, state: "Đang chờ…" };
+      if (series) {
+        const p = parseName(file.name);
+        job.series = matchSeries(series) || series;
+        // Tên file có số tập của đúng bộ này thì dùng, không thì xếp nối tiếp
+        const own = p.series && loose(p.series) === loose(job.series) ? p.episode : null;
+        job.episode = own && !episodesOf(job.series).includes(own) ? own : nextEpisode(job.series);
+      }
+      queue.push(job);
     }
     paintUploads();
     pump();
   }
+
+  // Tên bộ đã có khớp với tên này (không phân biệt hoa thường, dấu, khoảng trắng): "Thanh tra mau muc" ↔ "Thanh Tra Mẫu Mực"
+  function matchSeries(name) {
+    if (!name) return null;
+    const k = loose(name);
+    return k ? videos.find((v) => v.series && loose(v.series) === k)?.series || null : null;
+  }
+  // Số tập đã dùng của một bộ: tập đã có + tập đang chờ / đang tải lên
+  const episodesOf = (series) => [
+    ...videos.filter((v) => v.series && loose(v.series) === loose(series)).map((v) => v.episode),
+    ...queue.filter((j) => j.series && loose(j.series) === loose(series)).map((j) => j.episode),
+  ].filter(Boolean);
+  const nextEpisode = (series) => Math.max(0, ...episodesOf(series)) + 1;
 
   async function pump() {
     if (starting) return;
@@ -354,7 +397,16 @@ window.Cloud = (() => {
         job.onStarted?.(); job.onStarted = null;
       }
       if (!job.start) {
-        const { series, episode } = parseName(file.name);
+        if (!job.series) {
+          const p = parseName(file.name);
+          // Gộp vào bộ đã có khi tên bộ đọc từ file khớp (kể cả khác dấu / hoa thường),
+          // hoặc khi phim không có số tập nhưng tên trùng một bộ đã có → thành tập tiếp theo.
+          const known = matchSeries(p.series) || (!p.series && matchSeries(p.title));
+          job.series = known || p.series;
+          job.episode = p.series && !(known && episodesOf(known).includes(p.episode)) ? p.episode
+            : known ? nextEpisode(known) : null;
+        }
+        const { series = null, episode = null } = job;
         job.start = await post("/api/upload/start", {
           title, series, episode, ext, type: file.type || "video/" + ext, size: file.size, duration, filename: file.name,
         }).finally(() => { job.onStarted?.(); job.onStarted = null; });
@@ -750,6 +802,7 @@ window.Cloud = (() => {
 
   // ----- Lọc / sắp xếp / chọn nhiều -----
   let mineFilter = "all";
+  let uploadTarget = ""; // tải phim lên vào bộ này ("" = tự nhận theo tên file)
   let mineSort = "new";
   let selecting = false;
   const selected = new Set(); // id thẻ: "u-…" (phim lẻ) hoặc "s-…" (bộ phim)
@@ -849,6 +902,11 @@ window.Cloud = (() => {
     return list;
   }
 
+  // Nút chọn video để tải thêm tập vào một bộ (đánh số nối tiếp)
+  const addEpisodesBtn = (name) => storages?.length === 0 ? "" : `
+    <label class="btn btn-gray btn-sm">${F().icon("upload")} Tải thêm tập
+      <input type="file" accept="video/*,.mkv,.mov" multiple hidden data-upload-to="${esc(name)}" /></label>`;
+
   function seriesForm(show) {
     F().openModal(`
       <form class="form-pad" id="series-form" data-ids="${show.episodes.map((e) => e.cloudId).join(",")}" data-from="${esc(show.title)}" data-intro="${show.introEnd || ""}">
@@ -869,6 +927,8 @@ window.Cloud = (() => {
         <div class="btns">
           <button class="btn btn-red btn-sm" type="submit">Lưu</button>
           <button class="btn btn-gray btn-sm" type="button" data-cloud="unmerge-show" data-ids="${show.episodes.map((e) => e.cloudId).join(",")}">Tách thành phim lẻ</button>
+          ${addEpisodesBtn(show.title)}
+          <button class="btn btn-gray btn-sm" type="button" data-cloud="delete-show" data-item="${show.id}">${F().icon("trash")} Xoá cả bộ</button>
           <button class="btn btn-gray btn-sm" type="button" data-close>Huỷ</button>
         </div>
       </form>`, { narrow: true });
@@ -922,6 +982,10 @@ window.Cloud = (() => {
       .filter((m) => mineFilter === "all" || (mineFilter === "series" ? m.show : !m.show))
       .sort(SORTS[mineSort].fn);
     const count = (f) => all.filter((m) => f === "all" || (f === "series" ? m.show : !m.show)).length;
+    const seriesNames = all.filter((m) => m.show).map((m) => m.title).sort(collator.compare);
+    if (!seriesNames.includes(uploadTarget)) uploadTarget = "";
+    // Phim lẻ trùng tên một bộ đã có (thường do tải từ điện thoại) → gợi ý gộp vào bộ
+    const strays = all.filter((m) => !m.show && matchSeries(m.title));
     app.innerHTML = `
       <div class="page${selecting ? " selecting" : ""}" data-page="mine">
         <div class="page-head">
@@ -930,7 +994,12 @@ window.Cloud = (() => {
             ${storages.length ? `
               <label class="btn btn-red btn-sm" id="upload-btn">${F().icon("upload")} Tải phim lên
                 <input type="file" id="file-input" accept="video/*,.mkv,.mov" multiple hidden />
-              </label>` : ""}
+              </label>
+              <label class="muted upload-to">vào
+                <select class="select" data-upload-target title="Tên file kiểu 1000187335.mp4 (điện thoại) không có tên bộ — chọn bộ ở đây để gộp">
+                  <option value="">Tự nhận theo tên file</option>
+                  ${seriesNames.map((n) => `<option value="${esc(n)}" ${n === uploadTarget ? "selected" : ""}>Bộ: ${esc(n)} (tập tiếp theo)</option>`).join("")}
+                </select></label>` : ""}
             <button class="btn btn-gray btn-sm" data-cloud="add-link">${F().icon("link")} Thêm bằng liên kết</button>
             ${bgSupported() && storages.length ? `<label class="switch-row bg-toggle" title="Trình duyệt tự tải tiếp kể cả khi tắt màn hình hoặc đóng trang">Tải dưới nền
               <input type="checkbox" data-bg-upload ${bgOn() ? "checked" : ""} /><span class="switch"></span></label>` : ""}
@@ -944,6 +1013,11 @@ window.Cloud = (() => {
             <a class="btn btn-white btn-sm" href="#/settings">Thêm nguồn lưu</a>
           </div>`}
         ${storages.length ? `<div class="usage-row">${storages.map(usageHtml).join("")}</div>` : ""}
+        ${strays.map((m) => `
+          <div class="callout">
+            <span>Phim lẻ “${esc(m.title)}” trùng tên bộ phim “${esc(matchSeries(m.title))}”.</span>
+            <button class="btn btn-white btn-sm" data-cloud="merge-into" data-id="${m.cloudId}" data-series="${esc(matchSeries(m.title))}">Gộp vào bộ (tập ${nextEpisode(matchSeries(m.title))})</button>
+          </div>`).join("")}
         <div id="pending-uploads">${pendingHtml()}</div>
         <div class="uploads" id="uploads">${uploadsHtml()}</div>
         ${all.length ? `
@@ -1445,6 +1519,7 @@ window.Cloud = (() => {
         <p class="form-error" id="edit-error"></p>
         <div class="btns">
           <button class="btn btn-red btn-sm" type="submit">Lưu</button>
+          <button class="btn btn-gray btn-sm" type="button" data-cloud="delete" data-id="${v.id}">${F().icon("trash")} ${v.series ? "Xoá tập" : "Xoá phim"}</button>
           <button class="btn btn-gray btn-sm" type="button" data-close>Huỷ</button>
         </div>
       </form>`, { narrow: true });
@@ -1466,6 +1541,16 @@ window.Cloud = (() => {
 
   async function afterChange(message) {
     await loadVideos();
+    emit();
+    if (message) F().toast(message);
+  }
+
+  // Sau khi xoá: quên Xem tiếp / Danh sách của các phim đã xoá; đang mở trang của phim (hoặc bộ) vừa mất thì về Phim của tôi.
+  async function afterDelete(ids, message) {
+    F().forget(ids.map((id) => "u-" + id));
+    const open = location.hash.match(/^#\/(?:title|watch)\/(.+)$/);
+    await loadVideos();
+    if (open && !F().byId(decodeURIComponent(open[1]))) location.replace("#/mine");
     emit();
     if (message) F().toast(message);
   }
@@ -1759,7 +1844,24 @@ window.Cloud = (() => {
         btn.disabled = true;
         const res = await bulk("delete", ids);
         selecting = false; selected.clear();
-        await afterChange(`Đã xoá ${res.count} phim`);
+        await afterDelete(res.ids || ids, `Đã xoá ${res.count} phim`);
+      } else if (action === "merge-into") {
+        const series = btn.dataset.series;
+        btn.disabled = true;
+        const ep = nextEpisode(series);
+        await bulk("merge", [id], { series, startEpisode: ep });
+        await afterChange(`Đã gộp vào “${series}” thành tập ${ep}`);
+      } else if (action === "delete-show") {
+        const show = library().find((m) => m.id === btn.dataset.item);
+        if (!show) return;
+        const ids = show.episodes.map((e) => e.cloudId);
+        if (!confirm(`Xoá cả bộ “${show.title}” (${ids.length} tập) khỏi Net & Chill và khỏi nguồn lưu?\n` +
+          "Thông tin bộ, ảnh bìa và bình luận cũng bị xoá. Không thể hoàn tác.")) return;
+        btn.disabled = true;
+        const res = await bulk("delete", ids);
+        F().closeModal();
+        await afterDelete(res.ids || ids, res.count < ids.length
+          ? `Đã xoá ${res.count}/${ids.length} tập của “${show.title}”` : `Đã xoá bộ “${show.title}”`);
       } else if (action === "add-storage") storageForm(btn.dataset.preset);
       else if (action === "edit") {
         const s = storages.find((x) => x.id === id);
@@ -1817,7 +1919,7 @@ window.Cloud = (() => {
         btn.disabled = true;
         await api(`/api/videos/${id}`, { method: "DELETE" });
         F().closeModal();
-        await afterChange("Đã xoá phim");
+        await afterDelete([id], "Đã xoá phim");
       }
     } catch (err) {
       F().toast(err.message, { error: true });
@@ -1857,10 +1959,18 @@ window.Cloud = (() => {
       }
       return;
     }
-    if (e.target.id === "file-input") {
-      enqueue([...e.target.files]);
+    if (e.target.id === "file-input" || e.target.dataset?.uploadTo) {
+      const into = e.target.dataset.uploadTo || uploadTarget;
+      const files = [...e.target.files];
+      enqueue(files, into);
       e.target.value = "";
+      if (e.target.dataset.uploadTo && files.length) {
+        F().closeModal();
+        F().toast(`Đang tải ${files.length} tập vào “${into}” — xem tiến độ ở Phim của tôi`);
+        if (!location.hash.startsWith("#/mine")) location.hash = "#/mine";
+      }
     }
+    if (e.target.matches?.("[data-upload-target]")) { uploadTarget = e.target.value; return; }
     const subId = e.target.dataset?.cloudSub;
     if (subId && e.target.files[0]) {
       try {
@@ -1896,7 +2006,7 @@ window.Cloud = (() => {
     e.preventDefault();
     clearOverlay();
     const files = [...e.dataTransfer.files].filter((f) => f.type.startsWith("video/") || /\.(mkv|mp4|mov|webm|m4v)$/i.test(f.name));
-    if (files.length) enqueue(files);
+    if (files.length) enqueue(files, location.hash.startsWith("#/mine") ? uploadTarget : "");
   });
 
   window.addEventListener("beforeunload", (e) => {
@@ -2005,12 +2115,14 @@ window.Cloud = (() => {
     isReady: () => ready,
     authed: () => !!status?.authed,
     online: () => !!status,
+    unreachable: () => !status && unreachable,
+    retry: () => { ready = false; return init().then(() => F().rerender()); },
     canEdit,
     user: () => status?.user || null,
     renderUsers,
     async setIntro(name, t) { await setIntro(name, t); await afterChange(t ? `Đã đặt mốc mở đầu ${fmtClock(t)}` : "Đã bỏ mốc mở đầu"); },
     whenReady: () => readyPromise,
-    renderMine, renderSettings, renderNew, manageHtml, logout,
+    renderMine, renderSettings, renderNew, manageHtml, addEpisodesBtn, logout,
     // Đổi ảnh một tập bằng ảnh chọn từ máy
     async setEpisodeThumb(cloudId, file) {
       await uploadCover(cloudId, file);

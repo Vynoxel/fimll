@@ -59,7 +59,7 @@ Trang xem phim HTML/CSS/JS thuần, không cần build, chạy trên Cloudflare 
   sắp xếp theo mới thêm, điểm cao, phù hợp với bạn, năm, tên A → Z.
 - **Bảng xếp hạng** (`#/ranking`): điểm IMDb / TMDB, người xem chấm cao, bàn luận nhiều, và dòng bình luận mới nhất trên toàn trang
   (bình luận có tiết lộ nội dung không hiện ở đây).
-- **Đổi ảnh tập phim**: trong tab Tập phim → "Đổi ảnh tập" (hoặc tắt Rút gọn), mỗi tập có nút chọn ảnh từ máy
+- **Đổi ảnh tập phim**: trong tab Tập phim tắt Rút gọn, mỗi tập có nút ⋮ → chọn ảnh từ máy
   và nút "Lấy ảnh từ phim" (tự chụp một khung hình); nút "Tạo ảnh cho N tập chưa có ảnh" làm hàng loạt.
 - **🔔 Thông báo tập mới** cho các bộ phim trong Danh sách hoặc đang xem; mở bộ phim là đánh dấu đã biết.
 - **Lịch sử xem** (`#/history`): Đang xem / Đã xem kèm thời gian, xoá từng phim hoặc toàn bộ.
@@ -148,6 +148,13 @@ Phim luôn đi qua Worker (có kiểm tra đăng nhập), nên bucket để ch�
 - **Gộp phim thành bộ**: bấm **Chọn nhiều** → chọn các phim/bộ → **Gộp thành bộ phim** → nhập tên bộ, chọn cách đánh
   số tập (theo số tập trong tên, theo ngày tải lên, hoặc giữ số cũ), xem trước rồi bấm Gộp.
   Chọn tên một bộ đã có để thêm phim vào bộ đó.
+- **Tải vào bộ phim có sẵn**: điện thoại hay đặt tên file kiểu `1000187335.mp4` (không có tên bộ) → chọn bộ ở ô
+  "vào …" cạnh nút Tải phim lên, hoặc bấm **"Tải thêm tập"** trên trang bộ phim / trong Sửa bộ phim: tập mới được đánh số nối tiếp.
+  Tên bộ đọc từ tên file khớp bộ đã có dù khác dấu / hoa thường ("thanh tra mau muc tap 5" → "Thanh Tra Mẫu Mực");
+  phim lẻ trùng tên một bộ thì Phim của tôi hiện nút **Gộp vào bộ**.
+- **Xoá phim**: bấm bút ✎ trên thẻ phim → "Xoá phim" / "Xoá cả bộ"; hoặc nút Xoá trên trang phim, "Xoá tập" ở từng tập, **"Xoá cả bộ"** trên trang bộ phim hoặc trong
+  Sửa bộ phim. Xoá là xoá cả file trên nguồn lưu, bình luận / lượt thích của phim; bộ không còn tập nào thì xoá luôn
+  mô tả, ảnh bìa, mốc mở đầu của bộ. Phim đã xoá tự rời khỏi Xem tiếp và Danh sách; đang mở trang phim đó thì về Phim của tôi.
 - **Xoá nhiều phim** cùng lúc, **lọc** Phim bộ / Phim lẻ, **sắp xếp** mới nhất / cũ nhất / A→Z.
 - Mục **Mới cập nhật** (thanh menu và hàng đầu trang chủ): phim và tập mới, nhóm theo Hôm nay / 7 ngày / 30 ngày;
   phim tải lên trong 3 ngày có nhãn **Mới** / **Tập mới**.

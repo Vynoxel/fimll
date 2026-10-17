@@ -129,6 +129,12 @@
     P.set("progress", all);
   };
 
+  // Phim đã bị xoá khỏi thư viện → bỏ khỏi Xem tiếp và Danh sách của hồ sơ đang dùng.
+  const forget = (ids) => {
+    clearProgress(ids);
+    if (getFavs().some((f) => ids.includes(f))) P.set("favs", getFavs().filter((f) => !ids.includes(f)));
+  };
+
   const progressPct = (id) => {
     const p = getProgress()[id];
     return p ? Math.min(100, (p.time / p.duration) * 100) : 0;
@@ -319,6 +325,8 @@
         <h1>Chưa có phim nào</h1>
         ${Explore.available() ? `<a class="btn btn-white" href="#/explore">${icon("search")} Tra cứu phim</a>` : ""}
         ${Cloud.canEdit() ? `<p class="muted">Tải phim đầu tiên lên để bắt đầu.</p><a class="btn btn-red" href="#/mine">${icon("upload")} Tải phim lên</a>`
+          : Cloud.unreachable() ? `<p class="muted">Không kết nối được máy chủ. Kiểm tra mạng rồi thử lại.</p>
+              <button class="btn btn-red" data-cloud-retry>Thử lại</button>`
           : !Cloud.online() ? `<p class="muted">Bản này chỉ có giao diện. Phim nằm ở bản chạy trên Cloudflare Workers.</p>`
           : Cloud.authed() ? `<p class="muted">Chủ trang chưa thêm phim nào. Quay lại sau nhé!</p>`
           : `<p class="muted">Đăng nhập để xem phim.</p><a class="btn btn-red" href="#/login">Đăng nhập</a>`}
@@ -698,17 +706,17 @@
     try { likes = await (await fetch("/api/likes", { credentials: "same-origin" })).json(); } catch {}
     document.querySelectorAll("[data-like-count]").forEach((b) => {
       const n = likes[b.dataset.likeCount] || 0;
-      b.textContent = n ? " · " + n : "";
+      b.textContent = "plain" in b.dataset ? n : n ? " · " + n : "";
     });
   }
 
-  function titleTabs(m, { eps, next, progress, watched, similar, epInfo }) {
+  // Đề xuất nằm riêng phía trên ("Có thể bạn cũng thích"); phim tải lên không có tab Hình ảnh.
+  function titleTabs(m, { eps, next, progress, watched, epInfo }) {
     const gallery = [...new Set([m.vposter, m.poster, ...eps.map((e) => e.poster)].filter(Boolean))];
     const tabs = [
       m.show && ["eps", "Tập phim"],
-      ["gallery", "Hình ảnh"],
+      !m.mine && ["gallery", "Hình ảnh"],
       ["cast", "Diễn viên"],
-      ["similar", "Đề xuất"],
     ].filter(Boolean);
     if (!tabs.some(([k]) => k === titleTab)) titleTab = tabs[0][0];
     const panel = {
@@ -728,7 +736,6 @@
             </button>`).join("")}</div>
            <p class="muted small">Bấm vào tên để tìm các phim khác có diễn viên này.</p>`
         : `<p class="empty">Chưa có thông tin diễn viên.${m.mine && Cloud.canEdit() ? " Thêm trong Sửa → Thông tin phim → Diễn viên." : ""}</p>`,
-      similar: () => similar.length ? `<div class="grid">${similar.map(card).join("")}</div>` : `<p class="empty">Chưa có phim đề xuất.</p>`,
     }[titleTab];
     return `
       <div class="tabs" role="tablist">
@@ -768,8 +775,6 @@
         ${Cloud.canEdit() && !P.isKids() && eps.some((e) => !e.poster) ? `
           <button class="sub-chip" data-bulk-thumbs="${m.id}">${icon("camera")} Tạo ảnh cho ${eps.filter((e) => !e.poster).length} tập chưa có ảnh</button>` : ""}
         ${Cloud.canEdit() && !P.isKids() && eps.length > 1 ? `<button class="sub-chip" data-cloud="check-order" data-item="${m.id}">${icon("list")} Kiểm tra thứ tự tập</button>` : ""}
-        ${Cloud.canEdit() && !P.isKids() && compact ? `
-          <button class="sub-chip" data-ep-compact-off title="Hiện tập dạng ảnh lớn — đổi ảnh trong nút ⋮ của từng tập">${icon("image")} Đổi ảnh tập</button>` : ""}
         ${pages > 1 ? Array.from({ length: pages }, (_, i) => `
           <button class="chip${i === epPage ? " active" : ""}" data-ep-page="${i}">Tập ${i * PAGE + 1}–${Math.min(eps.length, (i + 1) * PAGE)}</button>`).join("") : ""}
       </div>
@@ -992,6 +997,11 @@
     const similar = catalog()
       .filter((x) => x.id !== m.id && x.genres.some((g) => !NEUTRAL.includes(g) && m.genres.includes(g)) && ratingOf(x.id) !== 1)
       .sort((a, b) => (matchOf(b) ?? b.rating ?? 0) - (matchOf(a) ?? a.rating ?? 0)).slice(0, 12);
+    // Ít phim cùng thể loại → thêm các phim khác (cùng loại phim bộ / phim lẻ trước, mới nhất trước) cho đủ hàng
+    if (similar.length < 12) similar.push(...catalog()
+      .filter((x) => x.id !== m.id && !similar.includes(x) && ratingOf(x.id) !== 1)
+      .sort((a, b) => (!!b.show === !!m.show) - (!!a.show === !!m.show) || (b.created || 0) - (a.created || 0))
+      .slice(0, 12 - similar.length));
     const vposter = m.vposter || m.poster;
     const locked = m.locked || (m.show && eps[0]?.locked);
     const playLabel = locked ? "Đăng nhập để xem"
@@ -1008,33 +1018,40 @@
           <div class="title-info">
             <h1>${esc(m.title)}</h1>
             ${m.originalTitle ? `<p class="title-original">${esc(m.originalTitle)}</p>` : ""}
-            <div class="title-details">
+            <details class="title-details" open>
+              <summary>Thông tin phim ${icon("down")}</summary>
               <div class="badges">
+                ${scoresOf(m).map((sc) => sc.source === "Điểm"
+                  ? `<span class="badge-outline">★ ${sc.value.toFixed(1)}</span>`
+                  : `<span class="badge-imdb${sc.source === "TMDB" ? " tmdb" : ""}"><b>${sc.source}</b> ${sc.value.toFixed(1)}</span>`).join("")}
                 ${match ? `<span class="badge-match">${match}% phù hợp</span>` : ""}
                 ${m.age ? `<span class="badge-age">${esc(m.age)}</span>` : ""}
                 ${m.year ? `<span class="badge-outline">${m.year}</span>` : ""}
                 ${m.season ? `<span class="badge-outline">Phần ${m.season}</span>` : ""}
-                ${epInfo ? (status ? "" : `<span class="badge-outline">${epInfo}</span>`) : m.duration ? `<span class="badge-outline">${esc(m.duration)}</span>` : ""}
+                ${epInfo ? `<span class="badge-outline">${epInfo}</span>` : m.duration ? `<span class="badge-outline">${esc(m.duration)}</span>` : ""}
               </div>
               ${genres.length || m.countries?.length ? `<div class="genre-chips">${(m.countries || []).map((c) =>
                 `<button class="country" data-goto-filter="country" data-v="${esc(c)}">${esc(c)}</button>`).join("")}${genres.map((g) =>
                 `<button data-goto-filter="genre" data-v="${esc(g)}">${esc(g)}</button>`).join("")}</div>` : ""}
               ${status}
-            </div>
+            </details>
             <div class="btns title-actions">
               <a class="btn btn-white" href="${playHref(m)}">${icon(locked ? "lock" : "play")} ${playLabel}</a>
               ${m.meta?.trailer ? `<button class="btn btn-gray" data-trailer="${esc(m.meta.trailer)}">${icon("film")} Trailer</button>` : ""}
+              ${(m.show ? eps : [m]).some((x) => progress[x.id])
+                ? `<button class="btn btn-gray btn-sm" data-clear-progress="${m.id}">${icon("close")} Xoá khỏi Xem tiếp</button>` : ""}
             </div>
             <div class="action-bar">
               <button class="act${ratingOf(m.id) === 3 ? " on" : ""}" data-love="${m.id}" aria-pressed="${ratingOf(m.id) === 3}">
-                ${icon("heart")}<span>Yêu thích<b class="act-count" data-like-count="${m.id}">${likeCount(m) ? " · " + likeCount(m) : ""}</b></span></button>
+                ${icon("heart")}<span>Yêu thích</span></button>
               <button class="act${isFav(m.id) ? " on" : ""}" data-fav-act="${m.id}" aria-pressed="${isFav(m.id)}">
                 ${icon(isFav(m.id) ? "check" : "plus")}<span>${isFav(m.id) ? "Đã thêm" : "Thêm vào"}</span></button>
               <button class="act" data-share="${m.id}">${icon("send")}<span>Chia sẻ</span></button>
-              ${(m.show ? eps : [m]).some((x) => progress[x.id])
-                ? `<button class="act" data-clear-progress="${m.id}" title="Xoá khỏi hàng Xem tiếp">${icon("close")}<span>Bỏ xem tiếp</span></button>` : ""}
+              <button class="like-pill${ratingOf(m.id) >= 2 ? " on" : ""}" data-like="${m.id}" title="Số hồ sơ đã thích phim này — bấm để thích">
+                ${icon("star")}<b data-like-count="${m.id}" data-plain>${likeCount(m)}</b></button>
             </div>
             ${scoreMeter(m)}
+            <div class="rate-line"><span class="muted">Đánh giá của bạn:</span> ${rateGroup(m)}</div>
             <section class="title-section">
               ${m.description ? `<h2>Giới thiệu</h2>
               <p class="title-desc">${esc(m.description)}</p>` : ""}
@@ -1043,6 +1060,8 @@
               ${m.show && !P.isKids() && Cloud.canEdit() ? `
                 <div class="manage">
                   <button class="btn btn-gray btn-sm" data-cloud="edit-item" data-item="${m.id}">${icon("edit")} Sửa bộ phim</button>
+                  ${Cloud.addEpisodesBtn(m.title)}
+                  <button class="btn btn-gray btn-sm" data-cloud="delete-show" data-item="${m.id}">${icon("trash")} Xoá cả bộ</button>
                 </div>` : ""}
               ${m.mine && !P.isKids() && Cloud.canEdit() ? `
                 <div class="manage">
@@ -1053,8 +1072,13 @@
             </section>
           </div>
         </div>
+        ${similar.length ? `
+          <section class="title-similar">
+            <h2>Có thể bạn cũng thích</h2>
+            <div class="grid">${similar.map(card).join("")}</div>
+          </section>` : ""}
         <section class="title-tabs-wrap">
-          ${titleTabs(m, { eps, next, progress, watched, similar, epInfo })}
+          ${titleTabs(m, { eps, next, progress, watched, epInfo })}
         </section>
         ${Cloud.online() ? commentsShell(m) : ""}
       </article>`;
@@ -1710,6 +1734,8 @@
   document.addEventListener("click", (e) => {
     const t = e.target;
     if (t === modal || t.closest("[data-close]")) { closeModal(); return; }
+    const retry = t.closest("[data-cloud-retry]");
+    if (retry) { retry.disabled = true; retry.textContent = "Đang kết nối…"; app.innerHTML = skeleton(8); Cloud.retry(); return; }
 
     // Bình luận & đánh giá
     const ck = t.closest("[data-ckind]");
@@ -1842,7 +1868,6 @@
       })();
       return;
     }
-    if (t.closest("[data-ep-compact-off]")) { store.set("fimll:epCompact", false); rerender(); return; }
     const tab = t.closest("[data-tab]");
     if (tab) { titleTab = tab.dataset.tab; rerender(); return; }
     const pg = t.closest("[data-ep-page]");
@@ -2106,7 +2131,7 @@
     if (currentPage !== "watch" && modal.hidden) rerender();
   });
 
-  window.Fimll = { esc, icon, toast, card, openModal, closeModal, openInfo, rerender, byId, scoreColor, scoreWord, scoreCard, updateSliders };
+  window.Fimll = { esc, icon, toast, card, openModal, closeModal, openInfo, rerender, byId, forget, scoreColor, scoreWord, scoreCard, updateSliders };
   route();
 
   // Bản tĩnh (GitHub Pages) không có máy chủ → mời mở bản đầy đủ trên Cloudflare nếu đã cấu hình địa chỉ.
