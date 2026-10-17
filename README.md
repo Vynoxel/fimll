@@ -59,7 +59,7 @@ Trang xem phim HTML/CSS/JS thuần, không cần build, chạy trên Cloudflare 
   sắp xếp theo mới thêm, điểm cao, phù hợp với bạn, năm, tên A → Z.
 - **Bảng xếp hạng** (`#/ranking`): điểm IMDb / TMDB, người xem chấm cao, bàn luận nhiều, và dòng bình luận mới nhất trên toàn trang
   (bình luận có tiết lộ nội dung không hiện ở đây).
-- **Đổi ảnh tập phim**: trong tab Tập phim → "Đổi ảnh tập" (hoặc tắt Rút gọn), mỗi tập có nút chọn ảnh từ máy
+- **Đổi ảnh tập phim**: trong tab Tập phim tắt Rút gọn, mỗi tập có nút ⋮ → chọn ảnh từ máy
   và nút "Lấy ảnh từ phim" (tự chụp một khung hình); nút "Tạo ảnh cho N tập chưa có ảnh" làm hàng loạt.
 - **🔔 Thông báo tập mới** cho các bộ phim trong Danh sách hoặc đang xem; mở bộ phim là đánh dấu đã biết.
 - **Lịch sử xem** (`#/history`): Đang xem / Đã xem kèm thời gian, xoá từng phim hoặc toàn bộ.
