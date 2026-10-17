@@ -139,12 +139,12 @@
     ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const normalize = (s) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/đ/gi, "d").toLowerCase();
   const hueOf = (s) => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7);
-  // Hồ sơ trẻ em chỉ thấy phim hoạt hình / gia đình, không thấy phim tải lên.
-  const KIDS_GENRES = ["Hoạt hình", "Gia đình"];
-  const catalog = () => (P.isKids()
-    ? MOVIES.filter((m) => m.genres.some((g) => KIDS_GENRES.includes(g)))
-    : [...Cloud.movies(), ...MOVIES]);
-  const byId = (id) => catalog().find((m) => m.id === id) || (P.isKids() ? null : Cloud.episodes().find((m) => m.id === id));
+  // Hồ sơ trẻ em chỉ thấy phim độ tuổi P / K hoặc thể loại hoạt hình, gia đình, thiếu nhi.
+  const KIDS_GENRES = /hoạt hình|gia đình|thiếu nhi|trẻ em|animation|family|kids/i;
+  const kidsOk = (m) => ["P", "K"].includes(m.age) || m.genres.some((g) => KIDS_GENRES.test(g));
+  const catalog = () => (P.isKids() ? Cloud.movies().filter(kidsOk) : Cloud.movies());
+  const byId = (id) => catalog().find((m) => m.id === id) ||
+    Cloud.episodes().find((m) => m.id === id && (!P.isKids() || catalog().some((s) => s.id === m.showId)));
 
   // % phù hợp: dựa trên thể loại của các phim hồ sơ này đã đánh giá / đã xem.
   const NEUTRAL = ["Phim của tôi", "Phim lẻ", "Phim bộ", "Trailer"];
@@ -178,7 +178,7 @@
       : m.rating ? `<span class="score">★ ${m.rating.toFixed(1)}</span>` : ""}
     ${m.year ? `<span>${m.year}</span>` : ""}
     ${m.duration ? `<span>${esc(m.duration)}</span>` : ""}
-    <span class="tag">${m.mine ? "Của tôi" : m.classic ? "Kinh điển" : "HD"}</span>`;
+    ${m.countries?.[0] ? `<span class="tag">${esc(m.countries[0])}</span>` : ""}`;
   };
   const genresHtml = (m) => `<div class="genres">${m.genres.map((g) => `<span>${esc(g)}</span>`).join("")}</div>`;
 
@@ -288,8 +288,9 @@
       .sort((a, b) => b[1].updated - a[1].updated)
       .map(([id]) => byId(id)).filter(Boolean);
     const favs = getFavs().map(byId).filter(Boolean);
-    const public_ = all.filter((m) => !m.mine);
-    const top = [...public_].filter((m) => !disliked(m)).sort((a, b) => b.rating - a.rating).slice(0, 10);
+    const public_ = all;
+    const top = [...all].filter((m) => !disliked(m))
+      .sort((a, b) => (likes[b.id] || 0) - (likes[a.id] || 0) || (scoreOf(b)?.value || 0) - (scoreOf(a)?.value || 0)).slice(0, 10);
     const watched = getWatched();
     const fresh = (m) => !disliked(m) && !watched.includes(m.id) && !getProgress()[m.id] && !ratingOf(m.id);
     const forYou = Object.keys(aff).length
@@ -299,9 +300,30 @@
       .sort((a, b) => b[1].updated - a[1].updated).map(([id]) => byId(id)).find(Boolean);
     const because = liked ? public_.filter((m) => m.id !== liked.id && fresh(m) &&
       m.genres.some((g) => !NEUTRAL.includes(g) && liked.genres.includes(g))).slice(0, 12) : [];
-    const genre = (g) => all.filter((m) => m.genres.includes(g));
-    const genreRows = ["Hoạt hình", "Hài hước", "Kinh dị", "Khoa học viễn tưởng", "Phim noir", "Phim câm", "Thiên nhiên", "Ngắn"]
-      .map((g) => [g, genre(g)]).filter(([, list]) => list.length >= 3);
+    // Hàng theo quốc gia và thể loại (khi có từ 2 phim trở lên)
+    const groupBy = (keyOf) => {
+      const map = new Map();
+      for (const m of all) for (const k of keyOf(m)) { const key = genreKey(k); if (!map.has(key)) map.set(key, [k, []]); map.get(key)[1].push(m); }
+      return [...map.values()].filter(([, l]) => l.length >= 2).sort((a, b) => b[1].length - a[1].length);
+    };
+    const countryRows = groupBy((m) => m.countries || []).slice(0, 4);
+    const genreRows = groupBy((m) => m.genres.filter((g) => !NEUTRAL.includes(g))).slice(0, 6);
+    const series = all.filter((m) => m.show), movies = all.filter((m) => !m.show);
+    if (!all.length && !Cloud.isReady()) {
+      app.innerHTML = skeleton(8);
+      Cloud.whenReady().then(() => { if (currentPage === "home") rerender(); });
+      return;
+    }
+    if (!all.length) {
+      app.innerHTML = `<div class="page empty-home">
+        <h1>Chưa có phim nào</h1>
+        ${Cloud.canEdit() ? `<p class="muted">Tải phim đầu tiên lên để bắt đầu.</p><a class="btn btn-red" href="#/mine">${icon("upload")} Tải phim lên</a>`
+          : !Cloud.online() ? `<p class="muted">Bản này chỉ có giao diện. Phim nằm ở bản chạy trên Cloudflare Workers.</p>`
+          : Cloud.authed() ? `<p class="muted">Chủ trang chưa thêm phim nào. Quay lại sau nhé!</p>`
+          : `<p class="muted">Đăng nhập để xem phim.</p><a class="btn btn-red" href="#/login">Đăng nhập</a>`}
+      </div>`;
+      return;
+    }
 
     app.innerHTML = `
       ${hero ? `
@@ -328,8 +350,9 @@
           .sort((a, b) => scoreOf(b).value - scoreOf(a).value).slice(0, 20))}
         ${liked ? row(`Vì bạn đã thích ${liked.title}`, because) : ""}
         ${row("Danh sách của tôi", favs)}
-        ${row("Phim kinh điển miễn phí", all.filter((m) => m.classic))}
-        ${genreRows.map(([g, list]) => row(g, list)).join("")}
+        ${series.length && movies.length ? row("Phim bộ", series.slice(0, 20)) + row("Phim lẻ", movies.slice(0, 20)) : ""}
+        ${countryRows.map(([c, list]) => row(`Phim ${c}`, list.slice(0, 20))).join("")}
+        ${genreRows.map(([g, list]) => row(g, list.slice(0, 20))).join("")}
       </div>`;
     updateSliders();
     if (hero) startPreview(hero);
@@ -375,37 +398,35 @@
   }, { passive: true });
 
   // ---------- Trang lưới ----------
-  let classicGenre = "Tất cả";
-  function renderClassics() {
-    const classics = MOVIES.filter((m) => m.classic);
-    const genres = ["Tất cả", ...new Set(classics.flatMap((m) => m.genres))];
-    const list = classicGenre === "Tất cả" ? classics : classics.filter((m) => m.genres.includes(classicGenre));
-    app.innerHTML = `
-      <div class="page">
-        <div class="page-head"><h1>Phim kinh điển</h1></div>
-        <div class="chips">${genres.map((g) =>
-          `<button class="chip ${g === classicGenre ? "active" : ""}" data-genre="${esc(g)}">${esc(g)}</button>`).join("")}</div>
-        <div class="grid">${list.map(card).join("")}</div>
-      </div>`;
-  }
 
   // ---------- Duyệt phim: lọc theo thể loại, loại, năm; sắp xếp ----------
-  const browse = { genre: "Tất cả", type: "all", decade: "all", sort: "new" };
+  const browse = { genre: "Tất cả", country: "Tất cả", type: "all", decade: "all", sort: "new" };
   // Gộp thể loại trùng nhau: "Chính kịch" / "Chính Kịch" / "Phim Chính Kịch" (TMDB)
   const genreKey = (g) => g.toLocaleLowerCase("vi").replace(/^phim\s+(?=\S+\s)/, "");
-  function renderBrowse() {
-    const all = catalog();
-    const labels = new Map();
-    for (const g of all.flatMap((m) => m.genres.filter((x) => !NEUTRAL.includes(x)))) {
-      const k = genreKey(g), cur = labels.get(k);
-      if (!cur || (/^Phim /.test(cur) && !/^Phim /.test(g)) || (cur !== cur.toLowerCase() && g.slice(1) === g.slice(1).toLowerCase())) labels.set(k, g);
-    }
-    const genres = ["Tất cả", ...[...labels.values()].sort((a, b) => a.localeCompare(b, "vi"))];
+  let browseKind = null; // null = Duyệt phim, "series" = Phim bộ, "movie" = Phim lẻ
+  function renderBrowse(kind = browseKind) {
+    browseKind = kind;
+    const all = catalog().filter((m) => !kind || (kind === "series" ? m.show : !m.show));
+    // Gom nhãn trùng (hoa / thường, "Phim …") và đếm số phim mỗi nhãn
+    const labelsOf = (keyOf) => {
+      const labels = new Map();
+      for (const m of all) for (const g of keyOf(m)) {
+        const k = genreKey(g), cur = labels.get(k);
+        const label = !cur || (/^Phim /.test(cur[0]) && !/^Phim /.test(g)) || (cur[0] !== cur[0].toLowerCase() && g.slice(1) === g.slice(1).toLowerCase()) ? g : cur[0];
+        labels.set(k, [label, (cur?.[1] || 0) + 1]);
+      }
+      return [...labels.values()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], "vi"));
+    };
+    const genres = labelsOf((m) => m.genres.filter((x) => !NEUTRAL.includes(x)));
+    const countries = labelsOf((m) => m.countries || []);
     const decades = [...new Set(all.map((m) => m.year && Math.floor(m.year / 10) * 10).filter(Boolean))].sort((a, b) => b - a);
-    if (!genres.includes(browse.genre)) browse.genre = "Tất cả";
+    if (browse.genre !== "Tất cả" && !genres.some(([g]) => genreKey(g) === genreKey(browse.genre))) browse.genre = "Tất cả";
+    if (browse.country !== "Tất cả" && !countries.some(([c]) => genreKey(c) === genreKey(browse.country))) browse.country = "Tất cả";
+    const has = (list, v) => list.some((x) => genreKey(x) === genreKey(v));
     const list = all
-      .filter((m) => browse.genre === "Tất cả" || m.genres.some((g) => genreKey(g) === genreKey(browse.genre)))
-      .filter((m) => browse.type === "all" || (browse.type === "series" ? m.show : !m.show))
+      .filter((m) => browse.genre === "Tất cả" || has(m.genres, browse.genre))
+      .filter((m) => browse.country === "Tất cả" || has(m.countries || [], browse.country))
+      .filter((m) => kind || browse.type === "all" || (browse.type === "series" ? m.show : !m.show))
       .filter((m) => browse.decade === "all" || Math.floor((m.year || 0) / 10) * 10 === Number(browse.decade))
       .sort((a, b) => browse.sort === "score" ? (scoreOf(b)?.value || 0) - (scoreOf(a)?.value || 0)
         : browse.sort === "year" ? (b.year || 0) - (a.year || 0)
@@ -414,17 +435,20 @@
         : (b.created || 0) - (a.created || 0) || (b.year || 0) - (a.year || 0));
     const sel = (key, opts) => `<select data-browse="${key}" aria-label="${key}">${opts.map(([v, l]) =>
       `<option value="${v}"${String(browse[key]) === String(v) ? " selected" : ""}>${l}</option>`).join("")}</select>`;
+    const chips = (key, items) => `<div class="chips scroll-chips">${[["Tất cả", all.length], ...items].map(([g, n]) =>
+      `<button class="chip ${genreKey(g) === genreKey(browse[key]) ? "active" : ""}" data-bfilter="${key}" data-v="${esc(g)}">${esc(g)}<small>${n}</small></button>`).join("")}</div>`;
     app.innerHTML = `
       <div class="page">
-        <div class="page-head"><h1>Duyệt phim</h1></div>
+        <div class="page-head"><h1>${kind === "series" ? "Phim bộ" : kind === "movie" ? "Phim lẻ" : "Duyệt phim"}</h1></div>
+        ${countries.length ? `<div class="filter-label">Quốc gia</div>${chips("country", countries)}` : ""}
+        ${genres.length ? `<div class="filter-label">Thể loại</div>${chips("genre", genres)}` : ""}
         <div class="filters">
-          ${sel("type", [["all", "Tất cả loại"], ["movie", "Phim lẻ"], ["series", "Phim bộ"]])}
+          ${kind ? "" : sel("type", [["all", "Phim bộ & phim lẻ"], ["movie", "Phim lẻ"], ["series", "Phim bộ"]])}
           ${sel("decade", [["all", "Mọi năm"], ...decades.map((d) => [d, `Thập niên ${d}`])])}
           ${sel("sort", [["new", "Mới thêm"], ["score", "Điểm cao"], ["match", "Phù hợp với bạn"], ["year", "Năm mới nhất"], ["az", "Tên A → Z"]])}
           <span class="muted small">${list.length} phim</span>
+          ${browse.genre !== "Tất cả" || browse.country !== "Tất cả" || browse.decade !== "all" ? `<button class="btn btn-gray btn-sm" data-bclear>${icon("close")} Bỏ lọc</button>` : ""}
         </div>
-        <div class="chips">${genres.map((g) =>
-          `<button class="chip ${g === browse.genre ? "active" : ""}" data-bgenre="${esc(g)}">${esc(g)}</button>`).join("")}</div>
         ${list.length ? `<div class="grid">${list.map(card).join("")}</div>` : `<p class="empty">Không có phim nào khớp bộ lọc.</p>`}
       </div>`;
   }
@@ -503,7 +527,7 @@
   function renderSearch(q) {
     const nq = normalize(q.trim());
     const results = catalog().filter((m) =>
-      normalize([m.title, m.originalTitle || "", m.description, ...m.genres, ...(m.cast || [])].join(" ")).includes(nq));
+      normalize([m.title, m.originalTitle || "", m.description, ...m.genres, ...(m.countries || []), ...(m.cast || [])].join(" ")).includes(nq));
     app.innerHTML = `
       <div class="page">
         ${results.length
@@ -987,9 +1011,10 @@
                 ${m.year ? `<span class="badge-outline">${m.year}</span>` : ""}
                 ${m.season ? `<span class="badge-outline">Phần ${m.season}</span>` : ""}
                 ${epInfo ? (status ? "" : `<span class="badge-outline">${epInfo}</span>`) : m.duration ? `<span class="badge-outline">${esc(m.duration)}</span>` : ""}
-                ${m.classic ? `<span class="badge-outline">Kinh điển</span>` : ""}
               </div>
-              ${genres.length ? `<div class="genre-chips">${genres.map((g) => `<span>${esc(g)}</span>`).join("")}</div>` : ""}
+              ${genres.length || m.countries?.length ? `<div class="genre-chips">${(m.countries || []).map((c) =>
+                `<button class="country" data-goto-filter="country" data-v="${esc(c)}">${esc(c)}</button>`).join("")}${genres.map((g) =>
+                `<button data-goto-filter="genre" data-v="${esc(g)}">${esc(g)}</button>`).join("")}</div>` : ""}
               ${status}
             </div>
             <div class="btns title-actions">
@@ -1009,8 +1034,6 @@
             <section class="title-section">
               ${m.description ? `<h2>Giới thiệu</h2>
               <p class="title-desc">${esc(m.description)}</p>` : ""}
-              ${m.source ? `<p class="muted">Nguồn: <a href="${esc(m.source)}" target="_blank" rel="noopener"><u>Internet Archive ↗</u></a></p>` : ""}
-              ${m.credit ? `<p class="muted small">${esc(m.credit)}</p>` : ""}
               ${m.meta?.tmdbId ? `<p class="muted small">Thông tin phim từ <a href="https://www.themoviedb.org/${m.meta.tmdbType}/${m.meta.tmdbId}" target="_blank" rel="noopener"><u>TMDB ↗</u></a></p>` : ""}
               ${m.mine && !m.show && Cloud.canEdit() ? `<div class="title-manage">${Cloud.manageHtml(m)}</div>` : ""}
               ${m.show && !P.isKids() && Cloud.canEdit() ? `
@@ -1508,7 +1531,7 @@
     const items = [
       ["home", "#/", "home", "Trang chủ"],
       ["search", null, "search", "Tìm kiếm"],
-      newOk ? ["new", "#/new", "clock", "Mới"] : ["classics", "#/classics", "star", "Kinh điển"],
+      newOk ? ["new", "#/new", "clock", "Mới"] : ["series", "#/series", "film", "Phim bộ"],
       ["account", "#/account", "user", "Tài khoản"],
     ];
     $("#bottom-nav").innerHTML = items.map(([k, href, ic, label]) => {
@@ -1625,8 +1648,10 @@
       markShowSeen(byId(arg));
     }
     else if (page === "watch") renderWatch(arg);
-    else if (page === "classics") renderClassics();
-    else if (page === "browse") renderBrowse();
+    else if (page === "classics") location.replace("#/browse");
+    else if (page === "browse") renderBrowse(null);
+    else if (page === "series") renderBrowse("series");
+    else if (page === "movies") renderBrowse("movie");
     else if (page === "ranking") { if (Date.now() - rankData.at > 60_000) rankData.at = 0; renderRanking(); }
     else if (page === "list") renderList();
     else if (page === "search") {
@@ -1904,12 +1929,17 @@
       track.scrollBy({ left: Number(slide.dataset.slide) * (track.clientWidth - 40), behavior: "smooth" });
       return;
     }
-    const bg = t.closest("[data-bgenre]");
-    if (bg) { browse.genre = bg.dataset.bgenre; renderBrowse(); return; }
+    const bf = t.closest("[data-bfilter]");
+    if (bf) { browse[bf.dataset.bfilter] = bf.dataset.v; renderBrowse(); return; }
+    if (t.closest("[data-bclear]")) { Object.assign(browse, { genre: "Tất cả", country: "Tất cả", decade: "all" }); renderBrowse(); return; }
+    const gf = t.closest("[data-goto-filter]");
+    if (gf) {
+      Object.assign(browse, { genre: "Tất cả", country: "Tất cả", decade: "all", [gf.dataset.gotoFilter]: gf.dataset.v });
+      location.hash = "#/browse";
+      return;
+    }
     const rt = t.closest("[data-rank-tab]");
     if (rt) { rankTab = rt.dataset.rankTab; renderRanking(); return; }
-    const chip = t.closest("[data-genre]");
-    if (chip) { classicGenre = chip.dataset.genre; renderClassics(); return; }
 
     if (t.closest("[data-back]")) {
       if (navDepth > 0) history.back();
@@ -2081,7 +2111,7 @@
         !location.href.startsWith(full)) {
       const bar = document.createElement("div");
       bar.className = "full-site-bar";
-      bar.innerHTML = `Đây là bản xem phim kinh điển. Phim của bạn, hồ sơ và Mới cập nhật có ở
+      bar.innerHTML = `Bản này không có máy chủ nên không có phim. Xem phim tại
         <a href="${esc(full)}">bản đầy đủ ↗</a><button aria-label="Đóng">${icon("close")}</button>`;
       bar.querySelector("button").onclick = () => bar.remove();
       document.body.append(bar);

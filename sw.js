@@ -1,8 +1,8 @@
 // Service worker của Net & Chill: cho phép cài như ứng dụng và mở được giao diện khi mạng yếu.
 // Luôn lấy bản mới từ mạng trước (để cập nhật ngay sau mỗi lần triển khai), chỉ dùng bản lưu khi mất mạng.
 // Không bao giờ lưu /api/* và /media/* (dữ liệu riêng tư, phim, đăng nhập).
-const CACHE = "netchill-v3";
-const SHELL = ["./", "index.html", "css/style.css", "js/config.js", "js/data.js", "js/classics.js", "js/cloud.js", "js/profiles.js", "js/app.js",
+const CACHE = "netchill-v4";
+const SHELL = ["./", "index.html", "css/style.css", "js/config.js", "js/cloud.js", "js/profiles.js", "js/app.js",
   "manifest.webmanifest", "icons/icon-192.png"];
 
 self.addEventListener("install", (e) => {

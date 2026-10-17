@@ -1,12 +1,15 @@
 # Net & Chill — Trang web xem phim
 
-Trang xem phim HTML/CSS/JS thuần, không cần build. Chạy được trên GitHub Pages (phần phim có sẵn)
-hoặc Cloudflare Workers (thêm mục Phim của tôi để tải phim lên).
+Trang xem phim HTML/CSS/JS thuần, không cần build, chạy trên Cloudflare Workers. Chỉ có phim do chủ trang tải lên
+(không còn phim mẫu).
 
 ## Tính năng
 - Giao diện kiểu dịch vụ xem phim trực tuyến: ảnh lớn đầu trang, hàng phim trượt ngang, Top 10,
   khung xem trước khi rê chuột, cửa sổ thông tin kèm phim tương tự, trình phát toàn màn hình tự gợi ý phim tiếp theo
-- Lọc theo thể loại, tìm kiếm không dấu (phím tắt `/`)
+- Mục **Phim bộ** (`#/series`) và **Phim lẻ** (`#/movies`); **Duyệt phim** lọc theo **quốc gia**, **thể loại**, thập niên
+  (bấm quốc gia / thể loại trên trang phim để xem các phim cùng loại); trang chủ có hàng Phim bộ, Phim lẻ, theo quốc gia,
+  theo thể loại. Quốc gia tự lấy từ TMDB (bấm "↻ Cập nhật lại các phim đã liên kết" để điền cho phim cũ) hoặc gõ trong Thông tin phim.
+- Tìm kiếm không dấu theo tên, thể loại, quốc gia, diễn viên (phím tắt `/`)
 - Cửa sổ chi tiết phim, trang xem phim với trình phát video
 - **Xem tiếp**: tự lưu vị trí đang xem và phát lại từ đó
 - **Danh sách của tôi**: lưu phim muốn xem trong trình duyệt (localStorage)
@@ -76,7 +79,7 @@ hoặc Cloudflare Workers (thêm mục Phim của tôi để tải phim lên).
 - Giao diện tối, tương thích điện thoại
 
 ## GitHub Pages và bản đầy đủ
-GitHub Pages chỉ phát file tĩnh, không có máy chủ, nên chỉ có phần phim kinh điển. Phim của tôi, hồ sơ, đồng bộ,
+GitHub Pages chỉ phát file tĩnh, không có máy chủ, nên không có phim. Phim của tôi, hồ sơ, đồng bộ,
 Mới cập nhật cần bản chạy trên Cloudflare Workers (`https://fimll.<tên>.workers.dev`).
 Điền địa chỉ đó vào `fullSiteUrl` trong `js/config.js` để bản GitHub Pages hiện thanh dẫn sang bản đầy đủ.
 
@@ -86,18 +89,6 @@ python3 -m http.server 8000
 # mở http://localhost:8000
 ```
 Hoặc mở trực tiếp `index.html`. Có thể đăng lên GitHub Pages mà không cần cấu hình thêm.
-
-## Phim kinh điển miễn phí
-`js/classics.js` có 20 phim kinh điển phát trực tiếp từ Internet Archive (Nosferatu, Metropolis,
-The General, Sherlock Jr., His Girl Friday, Battleship Potemkin…). Chỉ chọn phim phát hành từ
-1950 trở về trước, đã hết thời hạn bảo hộ 75 năm theo luật Việt Nam và thuộc phạm vi công cộng ở Mỹ,
-cùng Sita Sings the Blues (tác giả phát hành tự do).
-
-Tìm thêm phim: lấy ID từ đường dẫn `archive.org/details/<ID>` rồi chạy
-```bash
-python3 tools/archive_fetch.py <ID> [<ID> ...]
-```
-Script in ra đường dẫn mp4 phù hợp nhất, thời lượng, năm và giấy phép để chép vào `js/classics.js`.
 
 ## Phim của tôi — tải phim lên, xem trên mọi máy
 Mục **Phim của tôi** cho phép tải video lên và xem lại trên điện thoại, TV, máy tính khác.
@@ -175,13 +166,8 @@ echo 'FIMLL_PASSWORD=matkhau' > .dev.vars
 npx wrangler dev        # mở http://localhost:8787 (D1 được giả lập cục bộ)
 ```
 
-## Thêm phim
-Sửa `js/data.js` hoặc `js/classics.js`, mỗi phim gồm: `id`, `title`, `year`, `duration`, `rating`, `genres`,
-`description`, `video` (URL file .mp4), `poster` (ảnh 16:9), `featured` (tùy chọn).
-
-## Bản quyền nội dung mẫu
-Các phim Big Buck Bunny, Elephants Dream, Sintel, Tears of Steel, Cycles Demo Reel
-thuộc Blender Foundation, phát hành theo giấy phép CC BY. Chỉ nên thêm video mà bạn có quyền phát.
+## Bản quyền
+Chỉ tải lên video mà bạn có quyền xem / chia sẻ.
 
 ## Ghi chú kỹ thuật
 Tên Worker trên Cloudflare (`fimll`), database D1 (`fimll`) và các khoá lưu trong trình duyệt giữ tên cũ

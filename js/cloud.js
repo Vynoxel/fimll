@@ -163,7 +163,7 @@ window.Cloud = (() => {
       year: v.meta?.year || new Date(v.created).getFullYear(), duration: fmtDur(v.duration),
       rating: v.meta?.imdbRating || v.meta?.rating || null, imdb: !!v.meta?.rating, meta: v.meta || {},
       originalTitle: v.meta?.originalTitle || "", age: v.meta?.age || null, vposter: v.vposter || null,
-      cast: v.meta?.cast || [],
+      cast: v.meta?.cast || [], countries: v.meta?.countries || [],
       genres: v.meta?.genres?.length ? [...v.meta.genres, "Phim của tôi"] : [v.series ? "Phim bộ" : "Phim lẻ", "Phim của tôi"],
       description: v.description || "",
       locked: !!v.locked,
@@ -218,6 +218,7 @@ window.Cloud = (() => {
       show.imdb = !!sm.rating;
       show.vposter = meta?.vposter || null;
       show.cast = sm.cast || [];
+      show.countries = sm.countries || [];
       if (sm.year) show.year = sm.year;
       if (sm.genres?.length) show.genres = [...sm.genres, "Phim bộ", "Phim của tôi"];
       show.description = meta?.description || "";
@@ -388,7 +389,7 @@ window.Cloud = (() => {
 
   function renderLogin(app, next = "", reason = "") {
     app.innerHTML = `
-      <div class="login-wrap" style="--login-bg:url('images/metropolis.jpg')">
+      <div class="login-wrap">
         <form class="login-box" id="login-form" data-next="${esc(next)}">
           <h1>Đăng nhập</h1>
           <p class="muted">${esc(reason || "Nhập mật khẩu để xem và tải lên phim của bạn trên mọi thiết bị.")}</p>
@@ -903,6 +904,8 @@ window.Cloud = (() => {
         </div>` : ""}
         <label class="field"><span>Diễn viên (cách nhau bằng dấu phẩy)</span>
           <input name="m_cast" maxlength="800" value="${esc((meta.cast || []).join(", "))}" placeholder="Tên diễn viên 1, Tên diễn viên 2" /></label>
+        <label class="field"><span>Quốc gia (cách nhau bằng dấu phẩy)</span>
+          <input name="m_countries" maxlength="160" value="${esc((meta.countries || []).join(", "))}" placeholder="Hàn Quốc, Mỹ" /></label>
         <label class="field"><span>Thể loại (cách nhau bằng dấu phẩy)</span>
           <input name="m_genres" maxlength="250" list="genre-hints" value="${esc((meta.genres || []).join(", "))}" placeholder="Hình sự, Hành động, Bí ẩn" />
           <datalist id="genre-hints">${GENRE_HINTS.map((g) => `<option value="${g}"></option>`).join("")}</datalist></label>
@@ -919,7 +922,7 @@ window.Cloud = (() => {
     </div>`;
   const readMeta = (f) => ({
     originalTitle: f.elements.m_originalTitle.value, year: f.elements.m_year.value, age: f.elements.m_age.value,
-    rating: f.elements.m_rating.value, imdbRating: f.elements.m_imdbRating.value, genres: f.elements.m_genres.value, cast: f.elements.m_cast.value,
+    rating: f.elements.m_rating.value, imdbRating: f.elements.m_imdbRating.value, genres: f.elements.m_genres.value, countries: f.elements.m_countries.value, cast: f.elements.m_cast.value,
     season: f.elements.m_season?.value, totalEpisodes: f.elements.m_totalEpisodes?.value, status: f.elements.m_status?.value,
   });
   const uploadVPoster = async (path, file) => api(path, { method: "PUT", body: await toCover(file, 900) });

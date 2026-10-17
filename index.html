@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#141414" />
   <link rel="icon" href="icons/icon.svg" type="image/svg+xml" />
   <title>Net &amp; Chill — Xem phim trực tuyến</title>
-  <meta name="description" content="Net &amp; Chill — xem phim kinh điển miễn phí và phim của riêng bạn trên mọi thiết bị." />
+  <meta name="description" content="Net &amp; Chill — xem phim của riêng bạn trên mọi thiết bị." />
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -20,9 +20,10 @@
     <button class="menu-toggle" id="menu-toggle" aria-expanded="false" aria-controls="nav">Menu ▾</button>
     <nav class="nav" id="nav">
       <a href="#/" data-nav="home">Trang chủ</a>
+      <a href="#/series" data-nav="series">Phim bộ</a>
+      <a href="#/movies" data-nav="movies">Phim lẻ</a>
       <a href="#/browse" data-nav="browse">Duyệt phim</a>
       <a href="#/ranking" data-nav="ranking">Xếp hạng</a>
-      <a href="#/classics" data-nav="classics">Phim kinh điển</a>
       <a href="#/new" data-nav="new" hidden>Mới cập nhật</a>
       <a href="#/mine" data-nav="mine" hidden>Phim của tôi</a>
       <a href="#/list" data-nav="list">Danh sách của tôi</a>
@@ -62,8 +63,6 @@
 
 
   <script src="js/config.js"></script>
-  <script src="js/data.js"></script>
-  <script src="js/classics.js"></script>
   <script src="js/cloud.js"></script>
   <script src="js/profiles.js"></script>
   <script src="js/app.js"></script>

@@ -606,7 +606,10 @@ body.choosing .nav, body.choosing .top-right, body.choosing .menu-toggle { visib
 .badge-outline { border: 1px solid rgba(255,255,255,.65); }
 .badge-match { color: var(--green); border: 1px solid rgba(70,211,105,.5); font-weight: 700; }
 .genre-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
-.genre-chips span { background: rgba(255,255,255,.08); padding: 6px 12px; border-radius: 6px; font-size: .9rem; color: var(--text-2); }
+.genre-chips span, .genre-chips button { background: rgba(255,255,255,.08); padding: 6px 12px; border-radius: 6px; font: inherit; font-size: .9rem;
+  color: var(--text-2); border: 0; cursor: pointer; transition: background .2s, color .2s; }
+.genre-chips button:hover { background: rgba(255,255,255,.18); color: #fff; }
+.genre-chips .country { background: rgba(245,197,24,.12); color: #f5c518; }
 .status-pill {
   display: inline-flex; align-items: center; gap: 8px; padding: 8px 16px; border-radius: 22px; font-size: .95rem; margin-bottom: 6px;
 }
@@ -1044,3 +1047,17 @@ button.c-heart:hover { color: #fff; background: rgba(255,255,255,.08); }
 .to-top:hover { background: #555; }
 .act-count { font-weight: 700; }
 @media (prefers-reduced-motion: reduce) { #app.enter > *, .lazy, .sk { animation: none !important; } }
+
+/* ---------- Duyệt phim / Phim bộ / Phim lẻ ---------- */
+.filter-label { font-size: .8rem; font-weight: 700; text-transform: uppercase; letter-spacing: .08em; color: var(--muted-2); margin: 4px 0 8px; }
+.scroll-chips { margin-bottom: 16px; }
+.chip { border-radius: 999px; transition: background .15s, color .15s; cursor: pointer; }
+.chip small { margin-left: 6px; opacity: .6; font-size: .75em; }
+@media (max-width: 799px) {
+  .scroll-chips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin: 0 calc(-1 * var(--gutter)) 14px; padding: 0 var(--gutter); }
+  .scroll-chips::-webkit-scrollbar { display: none; }
+  .scroll-chips .chip { flex: none; }
+}
+.empty-home { min-height: 60vh; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: 10px;
+  padding-top: calc(var(--header-h) + 40px); }
+.empty-home h1 { margin: 0; }

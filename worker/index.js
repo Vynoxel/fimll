@@ -215,6 +215,8 @@ function cleanMeta(m) {
     genres: (Array.isArray(m.genres) ? m.genres : String(m.genres || "").split(","))
       .map((g) => str(g, 30)).filter(Boolean).slice(0, 8),
     totalEpisodes: int(m.totalEpisodes, 1, 9999),
+    countries: (Array.isArray(m.countries) ? m.countries : String(m.countries || "").split(","))
+      .map((g) => str(g, 30)).filter(Boolean).slice(0, 5),
     status: m.status === "done" || m.status === "ongoing" ? m.status : null,
     rating: (() => { const r = Math.round(Number(m.rating) * 10) / 10; return r > 0 && r <= 10 ? r : null; })(),
     cast: (Array.isArray(m.cast) ? m.cast : String(m.cast || "").split(","))
@@ -242,7 +244,7 @@ const parseMeta = (t) => { try { return t ? JSON.parse(t) : null; } catch { retu
 function mergeMeta(oldRaw, body) {
   const old = parseMeta(oldRaw) || {};
   const m = { ...body };
-  for (const k of ["castInfo", "trailer", "tmdbId", "tmdbType", "imdbId", "imdbVotes", "tmdbVotes"]) if (!(k in m)) m[k] = old[k];
+  for (const k of ["countries", "castInfo", "trailer", "tmdbId", "tmdbType", "imdbId", "imdbVotes", "tmdbVotes"]) if (!(k in m)) m[k] = old[k];
   if (!("imdbRating" in m)) m.imdbRating = old.imdbRating;
   const rating = Math.round(Number(m.rating) * 10) / 10;
   if (old.ratingSource === "tmdb" && rating === old.rating) m.ratingSource = "tmdb";
@@ -267,7 +269,7 @@ async function applyLookup(d, t, body, o2 = null) {
   const newMeta = (old) => cleanMeta({
     ...(old || {}),
     ...(o.info ? {
-      originalTitle: info.originalTitle, year: info.year, age: info.age, genres: info.genres,
+      originalTitle: info.originalTitle, year: info.year, age: info.age, genres: info.genres, countries: info.countries,
       cast: info.castInfo.map((c) => c.name), castInfo: info.castInfo, trailer: info.trailer,
       rating: info.rating, ratingSource: info.rating ? "tmdb" : null, tmdbVotes: info.votes || null,
       ...(info.type === "tv" ? { season: info.season, totalEpisodes: info.totalEpisodes, status: info.status } : {}),

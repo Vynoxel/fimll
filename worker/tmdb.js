@@ -4,6 +4,23 @@
 const MOVIE_AGE = { G: "P", PG: "K", "PG-13": "T13", R: "T18", "NC-17": "T18", P: "P", K: "K", T13: "T13", T16: "T16", T18: "T18", C18: "T18", C16: "T16", C13: "T13" };
 const TV_AGE = { "TV-Y": "P", "TV-Y7": "P", "TV-G": "P", "TV-PG": "K", "TV-14": "T16", "TV-MA": "T18", ALL: "P", All: "P", "7": "K", "12": "T13", "13": "T13", "15": "T16", "16": "T16", "18": "T18", "19": "T18" };
 
+// Mã quốc gia → tên tiếng Việt (thiếu thì dùng Intl, cuối cùng là tên tiếng Anh của TMDB).
+const COUNTRY_VI = { KR: "Hàn Quốc", KP: "Triều Tiên", CN: "Trung Quốc", JP: "Nhật Bản", US: "Mỹ", GB: "Anh", VN: "Việt Nam",
+  TH: "Thái Lan", TW: "Đài Loan", HK: "Hồng Kông", IN: "Ấn Độ", FR: "Pháp", DE: "Đức", ES: "Tây Ban Nha", IT: "Ý", CA: "Canada",
+  AU: "Úc", RU: "Nga", PH: "Philippines", ID: "Indonesia", MY: "Malaysia", SG: "Singapore", MX: "Mexico", BR: "Brazil",
+  TR: "Thổ Nhĩ Kỳ", SE: "Thụy Điển", DK: "Đan Mạch", NO: "Na Uy", NL: "Hà Lan", BE: "Bỉ", IE: "Ireland", NZ: "New Zealand",
+  AR: "Argentina", PL: "Ba Lan", FI: "Phần Lan", AT: "Áo", CH: "Thụy Sĩ", PT: "Bồ Đào Nha", IR: "Iran", EG: "Ai Cập", ZA: "Nam Phi" };
+export function countryName(code, fallback) {
+  if (COUNTRY_VI[code]) return COUNTRY_VI[code];
+  try { const n = new Intl.DisplayNames(["vi"], { type: "region" }).of(code); if (n && n !== code) return n; } catch {}
+  return fallback || code;
+}
+const countriesOf = (d) => {
+  const prod = Object.fromEntries((d.production_countries || []).map((c) => [c.iso_3166_1, c.name]));
+  const codes = d.origin_country?.length ? d.origin_country : Object.keys(prod);
+  return [...new Set(codes.map((c) => countryName(c, prod[c])))].slice(0, 4);
+};
+
 export function tmdb(env, key) {
   const base = env.TMDB_API_BASE || "https://api.themoviedb.org/3";
   const img = env.TMDB_IMG_BASE || "https://image.tmdb.org/t/p";
@@ -82,7 +99,7 @@ export function tmdb(env, key) {
           type, id, title: d.title, originalTitle: d.original_title !== d.title ? d.original_title : null,
           year: yearOf(d.release_date), overview: overview || "",
           genres: (d.genres || []).map((g) => g.name), rating: d.vote_average ? Math.round(d.vote_average * 10) / 10 : null, votes: d.vote_count || null,
-          age: MOVIE_AGE[cert] || null,
+          age: MOVIE_AGE[cert] || null, countries: countriesOf(d),
           castInfo: await castList(d.credits?.cast, (c) => c.character),
           trailer: trailerOf(d.videos),
           imdbId: d.imdb_id || d.external_ids?.imdb_id || null,
@@ -103,7 +120,7 @@ export function tmdb(env, key) {
         type, id, season: sn, title: d.name, originalTitle: d.original_name !== d.name ? d.original_name : null,
         year: yearOf(s?.air_date || d.first_air_date), overview: s?.overview || overview || "",
         genres: (d.genres || []).map((g) => g.name), rating: d.vote_average ? Math.round(d.vote_average * 10) / 10 : null, votes: d.vote_count || null,
-        age: TV_AGE[cert] || null,
+        age: TV_AGE[cert] || null, countries: countriesOf(d),
         castInfo: await castList(d.aggregate_credits?.cast, (c) => c.roles?.[0]?.character),
         trailer: trailerOf(d.videos),
         imdbId: d.external_ids?.imdb_id || null,
