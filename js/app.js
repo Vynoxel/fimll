@@ -3414,7 +3414,7 @@
     if (currentPage !== "watch" && modal.hidden) rerender();
   });
 
-  window.Fimll = { esc, icon, toast, card, openModal, closeModal, openInfo, rerender, byId, forget, scoreColor, scoreWord, scoreCard, updateSliders };
+  window.Fimll = { esc, icon, toast, card, openModal, closeModal, openInfo, rerender, byId, forget, scoreColor, scoreWord, scoreCard, updateSliders, paintBell };
   route();
 
   // Bản tĩnh (GitHub Pages) không có máy chủ → mời mở bản đầy đủ trên Cloudflare nếu đã cấu hình địa chỉ.

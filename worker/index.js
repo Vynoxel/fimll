@@ -74,10 +74,25 @@ function sized(body, length) {
 async function alter(env, sql) {
   try { await env.DB.prepare(sql).run(); } catch (e) { if (!/duplicate column/i.test(String(e.message))) throw e; }
 }
-let schemaReady = false;
+let schemaReady = false, schemaRun = null;
+// Phiên bản cấu trúc cơ sở dữ liệu — TĂNG mỗi khi thêm bảng / cột bên dưới.
+// Máy chủ mới khởi động chỉ cần 1 câu lệnh đọc phiên bản (thay vì ~30 câu kiểm tra) nếu đã đúng phiên bản.
+const SCHEMA_V = "2026-10-17b";
 async function db(env) {
   if (!env.DB) throw new HttpError(503, "Chưa gắn cơ sở dữ liệu D1 (binding DB). Xem README.");
   if (!schemaReady) {
+    // Nhiều yêu cầu cùng lúc khi vừa khởi động: dùng chung một lần kiểm tra
+    schemaRun ||= migrate(env).then(() => { schemaReady = true; }).finally(() => { schemaRun = null; });
+    await schemaRun;
+  }
+  return env.DB;
+}
+async function migrate(env) {
+  try {
+    const v = await env.DB.prepare("SELECT value FROM settings WHERE key = 'schema_v'").first();
+    if (v?.value === SCHEMA_V) return;
+  } catch {} // chưa có bảng settings → tạo đủ bên dưới
+  {
     await env.DB.batch([
       env.DB.prepare(`CREATE TABLE IF NOT EXISTS storages (
         id TEXT PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL, config TEXT NOT NULL, created INTEGER NOT NULL)`),
@@ -168,7 +183,7 @@ async function db(env) {
         await setSetting(d, "legacy_imported", "1");
       }
     }
-    schemaReady = true;
+    await setSetting(env.DB, "schema_v", SCHEMA_V);
   }
   return env.DB;
 }
@@ -605,6 +620,25 @@ const videoRows = async (d) => (await d.prepare(`SELECT id, title, duration, siz
     thumb IS NOT NULL AS has_thumb, subtitle IS NOT NULL AS has_sub
     FROM videos WHERE status = 'ready' ORDER BY created DESC`).all()).results;
 
+// Danh sách phim cho người đã đăng nhập (đọc phim và tên nguồn lưu song song)
+async function videoList(d) {
+  const [rows, st] = await Promise.all([videoRows(d), d.prepare("SELECT id, name FROM storages").all()]);
+  const names = Object.fromEntries(st.results.map((s) => [s.id, s.name]));
+  // Bản chất lượng cao (4K) không hiện thành phim riêng mà gắn vào phim gốc; chỉ tài khoản ChillX phát được
+  const hq = new Map(rows.filter((v) => v.hq_of).map((v) => [v.hq_of, v]));
+  return rows.filter((v) => !v.hq_of || !rows.some((p) => p.id === v.hq_of)).map((v) => {
+    const out = publicVideo(v, names);
+    const h = hq.get(v.id);
+    if (h) out.hq = { id: h.id, title: h.title, size: h.size, storageName: h.storage === "link" ? "Liên kết" : names[h.storage] || "?",
+      video: `/media/${h.id}/video?v=${h.updated}` };
+    return out;
+  });
+}
+async function profileList(d, user) {
+  return (await d.prepare("SELECT id, name, color, kids, avatar FROM profiles WHERE COALESCE(owner, 'owner') = ? ORDER BY created")
+    .bind(user.id).all()).results.map((p) => ({ ...p, kids: !!p.kids, avatar: p.avatar || null }));
+}
+
 async function seriesList(d) {
   const rows = (await d.prepare(`SELECT name, description, updated, intro_end, meta,
       poster IS NOT NULL AS has_poster, poster_v IS NOT NULL AS has_vposter FROM series`).all()).results;
@@ -654,12 +688,19 @@ async function handleApi(request, env, url) {
     }
   }
 
+  // Mở trang: trạng thái + (boot=1) danh sách phim, bộ phim, hồ sơ trong MỘT lượt gọi, các câu đọc chạy song song
   if (path === "/api/status") {
-    return json({
-      enabled: true, configured: !!env.FIMLL_PASSWORD, db: !!env.DB, authed: await isAuthed(request, env),
-      publicCatalog: env.DB ? await publicCatalogOn(env) : false,
-      user: env.DB && env.FIMLL_PASSWORD ? publicUser(await auth.currentUser(request, env, await db(env))) : null,
-    });
+    const d = env.DB ? await db(env) : null;
+    const [user, publicCatalog] = await Promise.all([
+      d && env.FIMLL_PASSWORD ? auth.currentUser(request, env, d, { fresh: true }) : null,
+      d ? publicCatalogOn(env) : false,
+    ]);
+    const out = { enabled: true, configured: !!env.FIMLL_PASSWORD, db: !!env.DB, authed: !!user, publicCatalog, user: publicUser(user) };
+    if (user && url.searchParams.get("boot")) {
+      const [videos, series, profiles] = await Promise.all([videoList(d), seriesList(d), profileList(d, user)]);
+      out.boot = { videos, series, profiles };
+    }
+    return json(out);
   }
 
   // Danh sách phim công khai: ai cũng xem được tên, ảnh, mô tả, danh sách tập — KHÔNG có link phát phim.
@@ -697,14 +738,15 @@ async function handleApi(request, env, url) {
   }
   if (path === "/api/logout" && method === "POST") {
     const d = await db(env);
-    mediaAuth.clear(); mediaChillx.clear();
+    mediaAuth.clear(); mediaChillx.clear(); auth.clearSessionMemo();
     return withCookies(json({ ok: true }), await auth.logout(request, d, url));
   }
 
   const d = await db(env);
   // Ngân hàng báo tiền vào (SePay) → tự kích hoạt ChillX; xác thực bằng khoá webhook, không cần đăng nhập
   if (path === "/api/pay/sepay" && method === "POST") return json(await chillx.sepayWebhook(request, d, auth.timingSafeEqual).catch(asHttp));
-  const user = await auth.currentUser(request, env, d);
+  // Tài khoản / ví / ChillX: luôn đọc mới; còn lại dùng phiên nhớ vài giây cho nhanh
+  const user = await auth.currentUser(request, env, d, { fresh: path === "/api/me" || path.startsWith("/api/account/") || path.startsWith("/api/chillx") });
   if (path.startsWith("/api/explore/") && method === "GET") return handleExplore(env, d, url, path, user);
   if (!user) throw new HttpError(401, "Cần đăng nhập");
   // Tài khoản "chỉ xem": chỉ được đọc danh sách phim và quản lý hồ sơ / mật khẩu của chính mình.
@@ -817,14 +859,14 @@ async function handleApi(request, env, url) {
     return json({ chillxReq: req });
   }
   if (path === "/api/account/logout-all" && method === "POST") {
-    mediaAuth.clear(); mediaChillx.clear();
+    mediaAuth.clear(); mediaChillx.clear(); auth.clearSessionMemo();
     return withCookies(json({ ok: true }), await auth.logout(request, d, url, { all: true, user }));
   }
   if (path === "/api/users" && method === "GET") return json(await auth.listUsers(d));
   if (path === "/api/users" && method === "POST") return json(await auth.createUser(d, await readJson(request), newId).catch(asHttp));
   const um0 = path.match(/^\/api\/users\/([a-z0-9]{12})$/);
-  if (um0 && method === "PATCH") { await auth.updateUser(d, um0[1], await readJson(request)).catch(asHttp); mediaAuth.clear(); mediaChillx.clear(); return json({ ok: true }); }
-  if (um0 && method === "DELETE") { await auth.deleteUser(d, um0[1]); mediaAuth.clear(); mediaChillx.clear(); return json({ ok: true }); }
+  if (um0 && method === "PATCH") { await auth.updateUser(d, um0[1], await readJson(request)).catch(asHttp); mediaAuth.clear(); mediaChillx.clear(); auth.clearSessionMemo(); return json({ ok: true }); }
+  if (um0 && method === "DELETE") { await auth.deleteUser(d, um0[1]); mediaAuth.clear(); mediaChillx.clear(); auth.clearSessionMemo(); return json({ ok: true }); }
 
   // ----- Nguồn lưu -----
   if (path === "/api/storages" && method === "GET") {
@@ -898,8 +940,7 @@ async function handleApi(request, env, url) {
 
   // ----- Hồ sơ người xem -----
   if (path === "/api/profiles" && method === "GET") {
-    return json((await d.prepare("SELECT id, name, color, kids, avatar FROM profiles WHERE COALESCE(owner, 'owner') = ? ORDER BY created")
-      .bind(user.id).all()).results.map((p) => ({ ...p, kids: !!p.kids, avatar: p.avatar || null })));
+    return json(await profileList(d, user));
   }
   if (path === "/api/profiles" && method === "POST") {
     const body = await readJson(request);
@@ -989,19 +1030,7 @@ async function handleApi(request, env, url) {
   }
 
   // ----- Phim -----
-  if (path === "/api/videos" && method === "GET") {
-    const rows = await videoRows(d);
-    const names = Object.fromEntries((await d.prepare("SELECT id, name FROM storages").all()).results.map((s) => [s.id, s.name]));
-    // Bản chất lượng cao (4K) không hiện thành phim riêng mà gắn vào phim gốc; chỉ tài khoản ChillX phát được
-    const hq = new Map(rows.filter((v) => v.hq_of).map((v) => [v.hq_of, v]));
-    return json(rows.filter((v) => !v.hq_of || !rows.some((p) => p.id === v.hq_of)).map((v) => {
-      const out = publicVideo(v, names);
-      const h = hq.get(v.id);
-      if (h) out.hq = { id: h.id, title: h.title, size: h.size, storageName: h.storage === "link" ? "Liên kết" : names[h.storage] || "?",
-        video: `/media/${h.id}/video?v=${h.updated}` };
-      return out;
-    }));
-  }
+  if (path === "/api/videos" && method === "GET") return json(await videoList(d));
 
   if (path === "/api/videos/link" && method === "POST") {
     const body = await readJson(request);
@@ -1093,13 +1122,15 @@ async function handleApi(request, env, url) {
       if (!v.duration) out.problems.push("duration");
       try {
         let res;
-        if (v.storage === "link") res = await fetch(v.url, { headers: { range: "bytes=0-1" } });
+        // Giới hạn 10 giây mỗi file: nguồn lưu / liên kết không trả lời thì báo lỗi, không treo cả lượt dò
+        const limit = (p) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error("quá 10 giây không trả lời")), 10_000))]);
+        if (v.storage === "link") res = await limit(fetch(v.url, { headers: { range: "bytes=0-1" }, signal: AbortSignal.timeout(10_000) }));
         else {
           if (!stores.has(v.storage)) stores.set(v.storage, loadStorage(d, v.storage).catch(() => null));
           const st = await stores.get(v.storage);
           if (!st) { out.problems.push("nostorage"); return out; }
           if (!v.ref) { out.problems.push("missing"); return out; }
-          res = await providerFor(st.kind, env).serve(st.config, v.ref, probe);
+          res = await limit(providerFor(st.kind, env).serve(st.config, v.ref, probe));
         }
         res.body?.cancel().catch(() => {});
         if (res.status === 404 || res.status === 410) out.problems.push("missing");

@@ -128,9 +128,10 @@ window.Cloud = (() => {
 
   // Mạng yếu / máy chủ lỗi tạm thời: thử lại vài lần trước khi kết luận. 404 = trang tĩnh (GitHub Pages), không có máy chủ.
   let unreachable = false;
+  let bootProfiles = null;
   async function fetchStatus() {
     for (let i = 0; ; i++) {
-      try { return await api("/api/status"); } catch (e) {
+      try { return await api("/api/status?boot=1"); } catch (e) {
         if (e.status === 404 || i >= 3) { unreachable = e.status !== 404; return null; }
         await new Promise((r) => setTimeout(r, 1000 * 2 ** i));
       }
@@ -149,7 +150,14 @@ window.Cloud = (() => {
     readyPromise = (async () => {
       unreachable = false;
       status = await fetchStatus();
-      if (canSee()) await loadVideos();
+      // Máy chủ gửi kèm danh sách phim + hồ sơ ngay trong lượt gọi đầu → không phải chờ thêm các lượt gọi nối tiếp
+      const boot = status?.boot;
+      if (boot) {
+        videos = boot.videos;
+        seriesMeta = Object.fromEntries(boot.series.map((x) => [x.name.toLowerCase(), x]));
+        bootProfiles = boot.profiles;
+        delete status.boot;
+      } else if (canSee()) await loadVideos();
       ready = true;
       updateChrome();
       emit();
@@ -460,11 +468,12 @@ window.Cloud = (() => {
       const inflight = new Map(); // phần đang gửi → số byte đã gửi
       const report = () => {
         const done = doneBytes() + [...inflight.values()].reduce((a, x) => a + x, 0);
-        job.pct = (done / file.size) * 100;
+        // Không cho % đi lùi khi một phần gửi lỗi phải gửi lại (phần đó được tính lại từ đầu)
+        job.pct = Math.max(job.pct || 0, Math.min(100, (done / file.size) * 100));
         const speed = (done - base0) / Math.max(1, (Date.now() - t0) / 1000);
         const left = (file.size - done) / Math.max(1, speed);
         job.state = `→ ${job.target} · ${job.pct.toFixed(0)}% · ${(speed / 1e6).toFixed(1)} MB/s · còn ${fmtDur(left) || "vài giây"}` +
-          (inflight.size > 1 ? ` · ${inflight.size} luồng` : "");
+          (inflight.size > 1 ? ` · ${inflight.size} luồng` : "") + (job.retrying ? ` · đang gửi lại ${job.retrying} phần lỗi mạng` : "");
         paintUploads();
       };
       let next = 0, failed = null;
@@ -485,7 +494,9 @@ window.Cloud = (() => {
             if (e.cancelled || e.status === 400 || e.status === 404) throw e;
             if (attempt === 4) throw Object.assign(e, { resumable: true });
             job.state = `Lỗi mạng, thử lại (${attempt + 1}/5)…`; paintUploads();
+            job.retrying = (job.retrying || 0) + 1;
             await new Promise((r) => setTimeout(r, 2000 * (attempt + 1)));
+            job.retrying--;
           }
         }
       };
@@ -638,7 +649,7 @@ window.Cloud = (() => {
     job.bg = bg;
     const paint = () => {
       const done = base + (bg.uploaded || 0);
-      job.pct = Math.min(100, (done / job.file.size) * 100);
+      job.pct = Math.max(job.pct || 0, Math.min(100, (done / job.file.size) * 100)); // trình duyệt gửi lại phần lỗi: % không lùi
       if (!bg.result) job.state = bg.uploaded ? `Đang tải dưới nền → ${job.target || "R2"} · ${job.pct.toFixed(0)}% — có thể tắt màn hình hoặc rời trang`
         : "Đang chờ tải dưới nền (trình duyệt tải lần lượt từng phim)…";
       else if (bg.result === "success") job.state = "Đang hoàn tất…";
@@ -824,10 +835,12 @@ window.Cloud = (() => {
   // → nút Huỷ / Tải tiếp không bị thay mới giữa lúc đang bấm.
   let uploadsSig = "";
   function paintUploads() {
-    const box = document.getElementById("uploads");
-    if (!box) return;
     const sig = queue.map((j) => `${j.key}:${j.error ? 1 : 0}${j.resumable ? 1 : 0}${j.cancelled ? 1 : 0}${j.bg ? 1 : 0}`).join("|");
-    if (sig !== uploadsSig || box.children.length === 0 && queue.length) {
+    const changed = sig !== uploadsSig;
+    if (changed) queueMicrotask(() => F().paintBell?.()); // thêm / bớt phim đang tải → chuông tính lại (ở mọi trang)
+    const box = document.getElementById("uploads");
+    if (!box) { uploadsSig = sig; return; }
+    if (changed || box.children.length === 0 && queue.length) {
       uploadsSig = sig;
       box.innerHTML = uploadsHtml();
       return;
@@ -1178,7 +1191,7 @@ window.Cloud = (() => {
             <span>Chưa có nguồn lưu để tải phim lên. Thêm Cloudflare R2 (10 GB miễn phí).</span>
             <a class="btn btn-white btn-sm" href="#/settings">Thêm nguồn lưu</a>
           </div>`}
-        ${storages.length ? `<div class="usage-row">${storages.map(usageHtml).join("")}</div>` : ""}
+        ${storages.length ? `<div class="usage-row">${storages.map(usageHtml).join("")}</div>${r2CostHtml()}` : ""}
         ${strays.map((m) => `
           <div class="callout">
             <span>Phim lẻ “${esc(m.title)}” trùng tên bộ phim “${esc(matchSeries(m.title))}”.</span>
@@ -1408,6 +1421,21 @@ window.Cloud = (() => {
     F().toast(old ? `Đang tải lại “${old.series ? `${old.series} · Tập ${old.episode}` : old.title}”` : `Đang tải ${series} · Tập ${episode}`);
   }
 
+  // Chi phí R2 ước tính theo dung lượng đang dùng (giá Cloudflare: $0,015 / GB / tháng, 10 GB đầu miễn phí — tính chung
+  // mọi bucket R2 của tài khoản; ra mạng miễn phí; thao tác ghi / đọc có hạn mức miễn phí đủ dùng cho web gia đình)
+  function r2CostHtml({ detail = false } = {}) {
+    const r2 = (storages || []).filter((s) => ["r2b", "r2"].includes(presetOf(s)));
+    if (!r2.length) return "";
+    const gb = r2.reduce((n, s) => n + (s.usage?.used || 0), 0) / 1e9;
+    const usd = Math.max(0, gb - 10) * 0.015;
+    return `<div class="r2-cost">
+      ${F().icon("info")}<span><b>Chi phí R2 ước tính: ${usd ? `≈ $${usd < 0.01 ? "0,01" : usd.toFixed(2).replace(".", ",")} / tháng` : "Miễn phí"}</b>
+        <small>Đang dùng ${gb.toFixed(gb >= 10 ? 1 : 2).replace(".", ",")} GB · 10 GB đầu miễn phí, sau đó $0,015 / GB / tháng (100 GB ≈ $1,35) · xem phim không tốn phí băng thông</small>
+        ${detail ? `<small>Thao tác miễn phí mỗi tháng: 1 triệu lần ghi (mỗi 20 MB phim tải lên = 1 lần) và 10 triệu lần đọc (mỗi lần tua / tải đoạn phim = 1 lần).
+          Vượt mức: $4,5 / triệu lần ghi, $0,36 / triệu lần đọc.</small>` : ""}</span>
+    </div>`;
+  }
+
   function usageHtml(s) {
     const p = PRESETS[presetOf(s)];
     const u = s.usage || {};
@@ -1508,7 +1536,7 @@ window.Cloud = (() => {
           được tự chia vào bucket còn trống và tải song song. Khoá truy cập được giữ trên máy chủ của bạn
           và không bao giờ gửi lại trình duyệt.
         </p>
-        ${storages.length ? `<div class="storages">${storages.map(storageCard).join("")}</div>` : ""}
+        ${storages.length ? `<div class="storages">${storages.map(storageCard).join("")}</div>${r2CostHtml({ detail: true })}` : ""}
         <h2 class="section">Thêm nguồn lưu</h2>
         <div class="providers">
           ${ADDABLE.map((key) => [key, PRESETS[key]]).map(([key, p]) => `
@@ -2610,7 +2638,7 @@ window.Cloud = (() => {
   async function logout() {
     await post("/api/logout").catch(() => {});
     if (status) { status.authed = false; status.user = null; }
-    videos = []; storages = null;
+    videos = []; storages = null; bootProfiles = null;
     if (guestMode()) await loadVideos();
     updateChrome();
     emit();
@@ -2618,7 +2646,8 @@ window.Cloud = (() => {
   }
 
   init();
-  readyPromise.then(() => { if (status?.authed && canEdit()) { restoreBackground(); loadPending().then(emit); } });
+  // Nhận lại lượt tải dưới nền TRƯỚC khi đọc "phim tải dở" — không thì phim đang tải bị đếm nhầm là tải dở
+  readyPromise.then(async () => { if (status?.authed && canEdit()) { await restoreBackground(); await loadPending(); emit(); } });
   return {
     movies: () => (canSee() ? library() : []),
     episodes: () => (canSee() ? library().flatMap((m) => (m.show ? m.episodes : [])) : []),
@@ -2639,6 +2668,8 @@ window.Cloud = (() => {
     retry: () => { ready = false; return init().then(() => F().rerender()); },
     canEdit,
     user: () => status?.user || null,
+    // Hồ sơ gửi kèm lúc mở trang (dùng một lần)
+    takeProfiles: () => { const p = bootProfiles; bootProfiles = null; return p; },
     chillx: () => !!status?.authed && !!status?.user?.chillx,
     call: api, send: post,
     // Đọc lại thông tin tài khoản (sau khi thanh toán / nhập mã ChillX)
@@ -2660,7 +2691,8 @@ window.Cloud = (() => {
     busy: () => queue.some((j) => !j.error && !j.bg),
     // Việc cần làm của quản trị viên (cho chuông thông báo): phim tải dở, tập thiếu / lỗi đã biết
     alerts: () => (canEdit() ? {
-      pending: pending.filter((p) => !queue.some((j) => (j.resume?.uploadId || j.start?.uploadId) === p.uploadId)).length,
+      // Bỏ qua phim vừa bắt đầu tải (< 20 phút): có thể đang tải ở thiết bị khác
+      pending: pending.filter((p) => !queue.some((j) => (j.resume?.uploadId || j.start?.uploadId) === p.uploadId) && Date.now() - p.created > 20 * 60_000).length,
       bad: checkIssues().reduce((n, g) => n + g.items.filter((i) => i.sev === "bad").length, 0),
     } : { pending: 0, bad: 0 }),
     // Đổi ảnh một tập bằng ảnh chọn từ máy

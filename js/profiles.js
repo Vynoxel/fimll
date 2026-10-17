@@ -107,7 +107,7 @@ window.Profiles = (() => {
       emit();
       return;
     }
-    try { list = await api("/api/profiles"); } catch { list = []; }
+    try { list = window.Cloud?.takeProfiles?.() || await api("/api/profiles"); } catch { list = []; }
     // Tài khoản chưa có hồ sơ → phải tạo hồ sơ mới vào được; đã có hồ sơ → phải chọn hồ sơ
     // (sau khi đăng nhập luôn hỏi lại; tải lại trang thì giữ hồ sơ đang dùng).
     const saved = LS.get("fimll:activeProfile", null);

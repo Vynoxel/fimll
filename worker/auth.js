@@ -56,22 +56,32 @@ export const SCHEMA = [
 
 // Người dùng của request (lưu tạm theo request để không truy vấn lại).
 const cache = new WeakMap();
-export async function currentUser(request, env, d) {
+// Nhớ phiên đăng nhập vài giây trong máy chủ: các yêu cầu liền nhau (mở trang, lướt phim) không phải đọc lại cơ sở dữ liệu.
+// fresh = true: luôn đọc mới (thông tin tài khoản, ví, ChillX — vừa nạp / mua xong phải thấy ngay).
+const sessionMemo = new Map();
+const SESSION_MEMO_MS = 8000;
+export const clearSessionMemo = () => sessionMemo.clear();
+export async function currentUser(request, env, d, { fresh = false } = {}) {
   if (cache.has(request)) return cache.get(request);
   let user = null;
   // Cookie kiểu cũ (fimll_auth) không còn được chấp nhận: không hết hạn, không thu hồi được → đăng nhập lại để có phiên mới
   const token = getCookie(request, SESSION_COOKIE);
-  if (!user && token && d && /^[a-f0-9]{64}$/.test(token)) {
-    const s = await d.prepare("SELECT user_id, expires FROM sessions WHERE id = ?").bind(await sha256(token)).first();
-    if (s && s.expires > Date.now()) {
-      if (s.user_id === OWNER.id) user = env.FIMLL_PASSWORD ? OWNER : null;
-      else {
-        const u = await d.prepare("SELECT id, username, role, disabled, chillx, chillx_until, chillx_req, balance FROM users WHERE id = ?").bind(s.user_id).first();
-        if (u && !u.disabled) {
-          const role = u.role === "admin" ? "admin" : "viewer";
-          user = { id: u.id, username: u.username, role, ...chillxState(u, role), chillxReq: u.chillx_req || null, balance: u.balance || 0 };
+  if (token && d && /^[a-f0-9]{64}$/.test(token)) {
+    const hit = !fresh && sessionMemo.get(token);
+    if (hit && hit.exp > Date.now()) user = hit.user;
+    else {
+      // Một câu lệnh (phiên + tài khoản) thay vì hai lượt đọc nối tiếp
+      const s = await d.prepare(`SELECT s.user_id, s.expires, u.id, u.username, u.role, u.disabled, u.chillx, u.chillx_until, u.chillx_req, u.balance
+        FROM sessions s LEFT JOIN users u ON u.id = s.user_id WHERE s.id = ?`).bind(await sha256(token)).first();
+      if (s && s.expires > Date.now()) {
+        if (s.user_id === OWNER.id) user = env.FIMLL_PASSWORD ? OWNER : null;
+        else if (s.id && !s.disabled) {
+          const role = s.role === "admin" ? "admin" : "viewer";
+          user = { id: s.id, username: s.username, role, ...chillxState(s, role), chillxReq: s.chillx_req || null, balance: s.balance || 0 };
         }
       }
+      if (sessionMemo.size > 500) sessionMemo.clear();
+      sessionMemo.set(token, { user, exp: Date.now() + SESSION_MEMO_MS });
     }
   }
   cache.set(request, user);
