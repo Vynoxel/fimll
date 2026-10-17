@@ -116,6 +116,9 @@ async function db(env) {
     if (!cols.includes("description")) await alter(env, "ALTER TABLE videos ADD COLUMN description TEXT");
     const pcols = (await env.DB.prepare("PRAGMA table_info(profiles)").all()).results.map((c) => c.name);
     if (!pcols.includes("owner")) await alter(env, "ALTER TABLE profiles ADD COLUMN owner TEXT");
+    const ucols = (await env.DB.prepare("PRAGMA table_info(users)").all()).results.map((c) => c.name);
+    if (!ucols.includes("chillx")) await alter(env, "ALTER TABLE users ADD COLUMN chillx INTEGER NOT NULL DEFAULT 0");
+    if (!ucols.includes("chillx_req")) await alter(env, "ALTER TABLE users ADD COLUMN chillx_req INTEGER"); // lúc gửi yêu cầu nâng cấp
     if (!pcols.includes("avatar")) await alter(env, "ALTER TABLE profiles ADD COLUMN avatar INTEGER"); // mốc giờ ảnh đại diện
     const scols = (await env.DB.prepare("PRAGMA table_info(series)").all()).results.map((c) => c.name);
     if (!scols.includes("intro_end")) await alter(env, "ALTER TABLE series ADD COLUMN intro_end REAL");
@@ -453,7 +456,7 @@ async function handleExplore(env, d, url, path, user) {
 }
 
 // ---------- Tài khoản ----------
-const publicUser = (u) => (u ? { username: u.username, role: u.role, owner: !!u.owner } : null);
+const publicUser = (u) => (u ? { username: u.username, role: u.role, owner: !!u.owner, chillx: !!u.chillx, chillxReq: u.chillxReq || null } : null);
 const asHttp = (e) => { throw new HttpError(e.status || 500, e.message); };
 function withCookies(res, cookies) {
   for (const c of cookies) res.headers.append("set-cookie", c);
@@ -462,6 +465,7 @@ function withCookies(res, cookies) {
 
 // ---------- Hồ sơ ----------
 const MAX_PROFILES = 5;
+const MAX_PROFILES_CHILLX = 8;
 const COLORS = ["#e50914", "#2f80ed", "#27ae60", "#f2994a", "#9b51e0", "#eb5757", "#00b8d9", "#f2c94c"];
 const STATE_KEYS = ["progress", "favs", "watched", "ratings", "tmdb"];
 function profileFields(body) {
@@ -737,6 +741,13 @@ async function handleApi(request, env, url) {
     await auth.changeOwnPassword(d, user, await readJson(request)).catch(asHttp);
     return json({ ok: true });
   }
+  // Thành viên gửi / huỷ yêu cầu nâng cấp ChillX — quản trị viên duyệt trong Quản lý tài khoản
+  if (path === "/api/account/chillx" && (method === "POST" || method === "DELETE")) {
+    if (user.chillx) throw new HttpError(400, "Tài khoản đã có ChillX");
+    const req = method === "POST" ? Date.now() : null;
+    await d.prepare("UPDATE users SET chillx_req = ? WHERE id = ?").bind(req, user.id).run();
+    return json({ chillxReq: req });
+  }
   if (path === "/api/account/logout-all" && method === "POST") {
     mediaAuth.clear();
     return withCookies(json({ ok: true }), await auth.logout(request, d, url, { all: true, user }));
@@ -825,7 +836,8 @@ async function handleApi(request, env, url) {
   if (path === "/api/profiles" && method === "POST") {
     const body = await readJson(request);
     const count = (await d.prepare("SELECT COUNT(*) AS n FROM profiles WHERE COALESCE(owner, 'owner') = ?").bind(user.id).first()).n;
-    if (count >= MAX_PROFILES) throw new HttpError(400, `Tối đa ${MAX_PROFILES} hồ sơ`);
+    const max = user.chillx ? MAX_PROFILES_CHILLX : MAX_PROFILES;
+    if (count >= max) throw new HttpError(400, `Tối đa ${max} hồ sơ` + (user.chillx ? "" : " — nâng cấp ChillX để có 8 hồ sơ"));
     const p = profileFields(body);
     const id = newId();
     await d.prepare("INSERT INTO profiles (id, name, color, kids, created, owner) VALUES (?, ?, ?, ?, ?, ?)")

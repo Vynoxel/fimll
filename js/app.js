@@ -54,6 +54,7 @@
     chat: '<path d="M4 3h16a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H8l-5 4V5a2 2 0 0 1 1-2zm3 6v2h10V9zm0 4v2h7v-2z"/>',
     star: '<path d="M12 17.3 18.2 21l-1.6-7L22 9.2l-7.2-.6L12 2 9.2 8.6 2 9.2 7.5 14l-1.7 7z"/>',
     list: '<path d="M3 6h18v2H3zm0 5h12v2H3zm0 5h18v2H3z"/>',
+    spark: '<path d="M10 3l1.9 5.1L17 10l-5.1 1.9L10 17l-1.9-5.1L3 10l5.1-1.9zm8 10 .9 2.1L21 16l-2.1.9L18 19l-.9-2.1L15 16l2.1-.9zM18 2l.7 1.3L20 4l-1.3.7L18 6l-.7-1.3L16 4l1.3-.7z"/>',
     home: '<path d="M12 3 2 12h3v8h5v-6h4v6h5v-8h3z"/>',
     moon: '<path d="M12.3 2a10 10 0 1 0 9.7 12.6A8 8 0 0 1 12.3 2z"/>',
     volOff: '<path d="M3 9v6h4l5 5V4L7 9zm13.6 3 2.7-2.7-1.4-1.4-2.7 2.7-2.7-2.7-1.4 1.4 2.7 2.7-2.7 2.7 1.4 1.4 2.7-2.7 2.7 2.7 1.4-1.4z"/>',
@@ -1311,7 +1312,7 @@
     });
 
     // ---------- Âm lượng & tốc độ: nhớ giữa các lần xem ----------
-    const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
+    const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2, ...(Cloud.chillx() ? [2.5, 3] : [])]; // ChillX: tới 3x
     const speedLabel = $p("[data-speed-label]");
     const setSpeed = (r) => {
       video.playbackRate = r;
@@ -1785,7 +1786,7 @@
               <span class="who-name">${esc(p.name)}</span>
               ${p.kids ? `<span class="kids-pill">Trẻ em</span>` : ""}
             </button>`).join("")}
-          ${list.length < 5 ? `
+          ${list.length < (Cloud.chillx() ? 8 : 5) ? `
             <button class="who-item" data-profile-new aria-label="Thêm hồ sơ">
               <span class="who-avatar add">${icon("plus")}</span><span class="who-name">Thêm hồ sơ</span>
             </button>` : ""}
@@ -1830,6 +1831,7 @@
 
   // Ảnh đại diện + menu trên thanh đầu trang theo hồ sơ đang dùng
   function paintProfileChrome() {
+    applyAccent();
     const a = P.active();
     const avatar = $("#avatar");
     const pic = P.avatarUrl(a);
@@ -1970,11 +1972,11 @@
       <div class="page account">
         <section class="acc-card">
           <div class="acc-top">
-            ${a ? pfp(a, "acc-pic") : `<span class="acc-pic empty">${icon("user")}</span>`}
+            ${a ? pfp(a, "acc-pic" + (Cloud.chillx() ? " gold" : "")) : `<span class="acc-pic empty">${icon("user")}</span>`}
             <div class="acc-id">
               <b>${a ? esc(a.name) : authed ? "Đã đăng nhập" : "Khách"}</b>
-              <span>${authed ? (Cloud.canEdit() ? "Quản Trị Viên" : "Người xem") : "Đăng nhập để xem phim của bạn"}</span>
-              ${a?.kids ? `<span class="kids-pill">Trẻ em</span>` : ""}
+              <span>${authed ? (Cloud.canEdit() ? "Quản Trị Viên" : "Thành Viên") : "Đăng nhập để xem phim của bạn"}</span>
+              ${Cloud.chillx() || a?.kids ? `<div class="acc-tags">${Cloud.chillx() ? `<span class="chillx-pill">${icon("spark")}ChillX</span>` : ""}${a?.kids ? `<span class="kids-pill">Trẻ em</span>` : ""}</div>` : ""}
             </div>
           </div>
           ${authed || showLogin ? `<div class="acc-actions">
@@ -1984,6 +1986,8 @@
         </section>
         <nav class="acc-list">
           ${P.isKids() || !Cloud.movies().length ? "" : row("#/notices", "bell", "Thông báo", notices ? `<b class="acc-badge">${notices}</b>` : "")}
+          ${authed && !P.isKids() ? row("#/chillx", "spark", Cloud.chillx() ? "ChillX của bạn" : "Nâng cấp ChillX",
+            !Cloud.chillx() && Cloud.user()?.chillxReq ? `<b class="acc-badge gold">Chờ duyệt</b>` : "") : ""}
           ${P.online() && P.list().length > 1 ? btnRow('data-switch-profile=""', "user", "Đổi hồ sơ") : ""}
           ${row("#/history", "clock", "Đang xem")}
           ${row("#/list", "list", "Danh sách phim của tôi")}
@@ -2000,6 +2004,51 @@
           ${authed ? btnRow('data-cloud="change-password"', "lock", "Đổi mật khẩu") : ""}
           ${authed ? btnRow('data-cloud="logout-all"', "close", "Đăng xuất mọi thiết bị") : ""}
         </nav>
+      </div>`;
+  }
+
+  // ---------- ChillX: gói nâng cấp ----------
+  // Quản trị viên luôn có ChillX; thành viên gửi yêu cầu, quản trị viên bật trong Quản lý tài khoản.
+  const ACCENTS = [["#e50914", "Đỏ Net & Chill"], ["#f5b301", "Vàng ChillX"], ["#9b51e0", "Tím"], ["#2f80ed", "Xanh dương"], ["#00b894", "Xanh ngọc"], ["#ff4fa3", "Hồng"]];
+  const accentKey = () => `fimll:p:${P.active()?.id || "local"}:accent`;
+  function applyAccent() {
+    const c = Cloud.chillx() ? store.get(accentKey(), null) : null;
+    const ok = ACCENTS.some(([x]) => x === c) ? c : null;
+    const st = document.documentElement.style;
+    if (ok) { st.setProperty("--accent", ok); st.setProperty("--accent-hover", `color-mix(in srgb, ${ok} 85%, #fff)`); }
+    else { st.removeProperty("--accent"); st.removeProperty("--accent-hover"); }
+  }
+  const PERKS = [
+    ["spark", "Huy hiệu ChillX", "Huy hiệu và viền vàng quanh ảnh đại diện ở trang Tài khoản."],
+    ["image", "Màu giao diện riêng", "Đổi màu chủ đạo của web cho từng hồ sơ: vàng, tím, xanh, hồng…"],
+    ["user", "Tối đa 8 hồ sơ", "Thêm hồ sơ cho cả nhà — tài khoản thường tối đa 5 hồ sơ."],
+    ["speed", "Tốc độ phát tới 3x", "Thêm mức 2.5x và 3x trong trình phát để xem nhanh."],
+  ];
+  function renderChillx() {
+    if (!Cloud.authed()) { location.replace("#/login/" + encodeURIComponent("#/chillx")); return; }
+    const on = Cloud.chillx();
+    const req = Cloud.user()?.chillxReq;
+    const cur = store.get(accentKey(), ACCENTS[0][0]);
+    app.innerHTML = `
+      <div class="page account chillx-page">
+        <section class="cx-hero">
+          <div class="cx-logo">${icon("spark")}<span>Chill<b>X</b></span></div>
+          <p>${on ? (Cloud.canEdit() ? "Quản Trị Viên luôn có đầy đủ tính năng ChillX." : "Tài khoản của bạn đang dùng ChillX. Chúc xem phim vui vẻ!")
+            : "Mở khoá thêm tính năng cho tài khoản của bạn."}</p>
+          ${on ? `<span class="chillx-pill big">${icon("check")}Đang dùng ChillX</span>`
+            : req ? `<div class="cx-wait"><b>Đã gửi yêu cầu</b> — chờ Quản Trị Viên duyệt (${new Date(req).toLocaleDateString("vi-VN")}).</div>
+                     <button class="acc-pill" data-chillx-req="0">Huỷ yêu cầu</button>`
+            : `<button class="acc-pill gold" data-chillx-req="1">${icon("spark")} Nâng cấp ChillX</button>`}
+        </section>
+        <h2 class="section">Tính năng ChillX</h2>
+        <div class="acc-list cx-perks">
+          ${PERKS.map(([ic, t, d]) => `<div class="acc-item">${icon(ic)}<span><b>${t}</b><small>${d}</small></span>${on ? `<i class="cx-ok">${icon("check")}</i>` : `<i class="cx-lock">${icon("lock")}</i>`}</div>`).join("")}
+        </div>
+        ${on && P.active() ? `
+        <h2 class="section">Màu giao diện <small class="muted">· hồ sơ ${esc(P.active().name)}, trên thiết bị này</small></h2>
+        <div class="cx-colors">${ACCENTS.map(([c, n]) => `
+          <button class="cx-color${c === cur ? " on" : ""}" style="--c:${c}" data-accent="${c}" aria-pressed="${c === cur}"><i></i><span>${n}</span></button>`).join("")}
+        </div>` : ""}
       </div>`;
   }
 
@@ -2148,6 +2197,7 @@
     else if (page === "notices") renderNotices();
     else if (page === "liked") renderLiked();
     else if (page === "users") Cloud.renderUsers(app);
+    else if (page === "chillx") renderChillx();
     else if (page === "profiles") renderWho(true);
     else if (page === "title") {
       if (lastTitle !== arg) { titleTab = null; epPage = 0; lastTitle = arg; loadLikes(); }
@@ -2206,6 +2256,7 @@
 
   // Phim của tôi thay đổi → vẽ lại trang đang mở (giữ vị trí cuộn)
   document.addEventListener("cloud:change", () => {
+    applyAccent();
     paintBell();
     if (["home", "list", "mine", "new", "title", "history"].includes(currentPage) && modal.hidden) rerender();
   });
@@ -2465,6 +2516,16 @@
       return;
     }
     if (t.closest("[data-profile-new]")) { profileForm(null); return; }
+    const acc = t.closest("[data-accent]");
+    if (acc) { store.set(accentKey(), acc.dataset.accent); applyAccent(); renderChillx(); return; }
+    const cxr = t.closest("[data-chillx-req]");
+    if (cxr) {
+      cxr.disabled = true;
+      Cloud.chillxRequest(cxr.dataset.chillxReq === "1")
+        .then(() => { toast(cxr.dataset.chillxReq === "1" ? "Đã gửi yêu cầu nâng cấp ChillX tới Quản Trị Viên" : "Đã huỷ yêu cầu"); rerender(); })
+        .catch((err) => { toast(err.message, { error: true }); cxr.disabled = false; });
+      return;
+    }
     if (t.closest("[data-edit-profile]")) { if (P.active()) profileForm(P.active()); return; }
     const rmPic = t.closest("[data-avatar-remove]");
     if (rmPic) {

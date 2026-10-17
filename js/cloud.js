@@ -1891,6 +1891,10 @@ window.Cloud = (() => {
         await post(`/api/users/${id}`, { disabled: btn.dataset.on === "1" }, "PATCH");
         F().toast(btn.dataset.on === "1" ? "Đã khoá tài khoản" : "Đã mở khoá");
         F().rerender();
+      } else if (action === "user-chillx") {
+        await post(`/api/users/${id}`, { chillx: btn.dataset.on === "1" }, "PATCH");
+        F().toast(btn.dataset.on === "1" ? "Đã bật ChillX cho tài khoản" : "Đã tắt ChillX");
+        F().rerender();
       } else if (action === "user-kick") {
         await post(`/api/users/${id}`, { logoutAll: true }, "PATCH");
         F().toast("Đã đăng xuất tài khoản khỏi mọi máy");
@@ -2021,7 +2025,7 @@ window.Cloud = (() => {
     if (e.target.matches("[data-user-role]")) {
       try {
         await post(`/api/users/${e.target.dataset.userRole}`, { role: e.target.value }, "PATCH");
-        F().toast(e.target.value === "admin" ? "Đã chuyển thành Quản trị" : "Đã chuyển thành Chỉ xem");
+        F().toast(e.target.value === "admin" ? "Đã chuyển thành Quản Trị Viên" : "Đã chuyển thành Thành Viên");
         F().rerender();
       } catch (err) { F().toast(err.message, { error: true }); }
       return;
@@ -2122,27 +2126,30 @@ window.Cloud = (() => {
         <div class="page-head"><h1>Quản lý tài khoản</h1>
           <button class="btn btn-red btn-sm" data-cloud="user-add">${F().icon("plus")} Thêm tài khoản</button></div>
         <p class="muted" style="max-width:760px;margin-top:-8px">
-          <b>Chỉ xem</b>: xem phim, có hồ sơ / danh sách / lịch sử riêng, không tải lên hay sửa được gì.
-          <b>Quản trị</b>: toàn quyền như chủ trang. Chủ trang (<b>admin</b>) đổi mật khẩu trong Cloudflare (Secret FIMLL_PASSWORD).</p>
+          <b>Thành Viên</b>: xem phim, có hồ sơ / danh sách / lịch sử riêng, không tải lên hay sửa được gì.
+          <b>Quản Trị Viên</b>: toàn quyền như chủ trang (luôn có ChillX). <b>ChillX</b>: bật cho thành viên để mở thêm tính năng nâng cấp. Chủ trang (<b>admin</b>) đổi mật khẩu trong Cloudflare (Secret FIMLL_PASSWORD).</p>
         <div class="user-list">
           <div class="user-row owner">
             <span class="user-avatar" style="background:#e50914">A</span>
-            <div class="user-info"><b>admin</b> <span class="role-pill admin">Chủ trang</span><div class="muted small">Mật khẩu: Secret FIMLL_PASSWORD</div></div>
+            <div class="user-info"><b>admin</b> <span class="role-pill admin">Chủ trang</span> <span class="role-pill chillx">ChillX</span><div class="muted small">Mật khẩu: Secret FIMLL_PASSWORD</div></div>
           </div>
           ${users.map((u) => `
             <div class="user-row${u.disabled ? " disabled" : ""}">
               <span class="user-avatar" style="--hue:${[...u.username].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7)}">${esc(u.username[0].toUpperCase())}</span>
               <div class="user-info">
                 <b>${esc(u.username)}</b>
-                <span class="role-pill ${u.role}">${u.role === "admin" ? "Quản trị" : "Chỉ xem"}</span>
+                <span class="role-pill ${u.role}">${u.role === "admin" ? "Quản Trị Viên" : "Thành Viên"}</span>
+                ${u.role === "admin" || u.chillx ? `<span class="role-pill chillx">ChillX</span>` : ""}
+                ${u.role !== "admin" && !u.chillx && u.chillx_req ? `<span class="role-pill req">Muốn nâng cấp ChillX</span>` : ""}
                 ${u.disabled ? `<span class="role-pill locked">Đã khoá</span>` : ""}
                 <div class="muted small">Đăng nhập gần nhất: ${when(u.last_login)} · ${u.sessions} thiết bị đang đăng nhập</div>
               </div>
               <div class="user-actions">
                 <select class="select" data-user-role="${u.id}" aria-label="Quyền">
-                  <option value="viewer" ${u.role === "viewer" ? "selected" : ""}>Chỉ xem</option>
-                  <option value="admin" ${u.role === "admin" ? "selected" : ""}>Quản trị</option>
+                  <option value="viewer" ${u.role === "viewer" ? "selected" : ""}>Thành Viên</option>
+                  <option value="admin" ${u.role === "admin" ? "selected" : ""}>Quản Trị Viên</option>
                 </select>
+                ${u.role === "admin" ? "" : `<button class="btn ${u.chillx ? "btn-gray" : u.chillx_req ? "btn-gold" : "btn-gray"} btn-sm" data-cloud="user-chillx" data-id="${u.id}" data-on="${u.chillx ? 0 : 1}">${u.chillx ? "Tắt ChillX" : u.chillx_req ? "Duyệt ChillX" : "Bật ChillX"}</button>`}
                 <button class="btn btn-gray btn-sm" data-cloud="user-reset" data-id="${u.id}" data-name="${esc(u.username)}">Đặt lại mật khẩu</button>
                 <button class="btn btn-gray btn-sm" data-cloud="user-lock" data-id="${u.id}" data-on="${u.disabled ? 0 : 1}">${u.disabled ? "Mở khoá" : "Khoá"}</button>
                 ${u.sessions ? `<button class="btn btn-gray btn-sm" data-cloud="user-kick" data-id="${u.id}">Đăng xuất mọi máy</button>` : ""}
@@ -2164,8 +2171,8 @@ window.Cloud = (() => {
         <label class="field"><span>Mật khẩu</span><input name="password" type="text" required minlength="6" autocomplete="new-password" /></label>
         <label class="field"><span>Quyền</span>
           <select name="role" class="select" style="width:100%">
-            <option value="viewer">Chỉ xem — xem phim, không sửa được gì</option>
-            <option value="admin">Quản trị — toàn quyền</option>
+            <option value="viewer">Thành Viên — xem phim, không sửa được gì</option>
+            <option value="admin">Quản Trị Viên — toàn quyền</option>
           </select></label>
         <p class="form-error" id="user-error"></p>
         <div class="btns"><button class="btn btn-red btn-sm">Tạo tài khoản</button>
@@ -2218,6 +2225,12 @@ window.Cloud = (() => {
     retry: () => { ready = false; return init().then(() => F().rerender()); },
     canEdit,
     user: () => status?.user || null,
+    chillx: () => !!status?.authed && !!status?.user?.chillx,
+    // Thành viên gửi (on = true) hoặc huỷ yêu cầu nâng cấp ChillX
+    async chillxRequest(on) {
+      const r = await api("/api/account/chillx", { method: on ? "POST" : "DELETE" });
+      if (status?.user) status.user.chillxReq = r.chillxReq;
+    },
     renderUsers,
     async setIntro(name, t) { await setIntro(name, t); await afterChange(t ? `Đã đặt mốc mở đầu ${fmtClock(t)}` : "Đã bỏ mốc mở đầu"); },
     whenReady: () => readyPromise,
