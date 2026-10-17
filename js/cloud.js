@@ -396,7 +396,7 @@ window.Cloud = (() => {
       const { thumb, duration } = job.probe || (job.probe = await probe(file));
       if (job.cancelled) return remove();
       const ext = ((file.name.match(/\.([a-z0-9]{1,5})$/i) || [])[1] || "mp4").toLowerCase();
-      const title = job.resume?.title || fileTitle(file.name);
+      let title = job.resume?.title || fileTitle(file.name);
       if (job.resume) { // tải tiếp lượt tải dở: dùng lại phiên cũ, bỏ qua các phần đã xong
         job.start ||= { id: job.resume.id, uploadId: job.resume.uploadId, chunkSize: job.resume.chunkSize, storageName: job.resume.storageName };
         job.done ||= new Set(job.resume.done);
@@ -413,6 +413,8 @@ window.Cloud = (() => {
             : known ? nextEpisode(known) : null;
         }
         const { series = null, episode = null } = job;
+        // Tên file bị Android đổi thành số (1000187335.mp4) mà đã vào một bộ → đặt tên "Tập N" thay cho dãy số
+        if (numericName(file) && series && episode) title = `Tập ${episode}`;
         job.start = await post("/api/upload/start", {
           title, series, episode, ext, type: file.type || "video/" + ext, size: file.size, duration, filename: file.name,
         }).finally(() => { job.onStarted?.(); job.onStarted = null; });
@@ -1040,6 +1042,8 @@ window.Cloud = (() => {
     const count = (f) => all.filter((m) => f === "all" || (f === "series" ? m.show : !m.show)).length;
     // Phim lẻ trùng tên một bộ đã có (thường do tải từ điện thoại) → gợi ý gộp vào bộ
     const strays = all.filter((m) => !m.show && matchSeries(m.title));
+    // Tập trong bộ có tên là dãy số (Android đổi tên file) → gợi ý đổi thành "Tập N"
+    const numericEps = videos.filter((v) => v.series && v.episode && /^\d{6,}$/.test(v.title.trim()));
     app.innerHTML = `
       <div class="page${selecting ? " selecting" : ""}" data-page="mine">
         <div class="page-head">
@@ -1067,6 +1071,11 @@ window.Cloud = (() => {
             <span>Phim lẻ “${esc(m.title)}” trùng tên bộ phim “${esc(matchSeries(m.title))}”.</span>
             <button class="btn btn-white btn-sm" data-cloud="merge-into" data-id="${m.cloudId}" data-series="${esc(matchSeries(m.title))}">Gộp vào bộ (tập ${nextEpisode(matchSeries(m.title))})</button>
           </div>`).join("")}
+        ${numericEps.length ? `
+          <div class="callout">
+            <span>${numericEps.length} tập có tên là dãy số (vd “${esc(numericEps[0].title)}” — ${esc(numericEps[0].series)} tập ${numericEps[0].episode}).</span>
+            <button class="btn btn-white btn-sm" data-cloud="fix-numeric">Đổi thành “Tập N”</button>
+          </div>` : ""}
         <div id="pending-uploads">${pendingHtml()}</div>
         <div class="uploads" id="uploads">${uploadsHtml()}</div>
         ${all.length ? `
@@ -1909,6 +1918,13 @@ window.Cloud = (() => {
         const res = await bulk("delete", ids);
         selecting = false; selected.clear();
         await afterDelete(res.ids || ids, `Đã xoá ${res.count} phim`);
+      } else if (action === "fix-numeric") {
+        const list = videos.filter((v) => v.series && v.episode && /^\d{6,}$/.test(v.title.trim()));
+        btn.disabled = true;
+        for (const v of list) {
+          await post(`/api/videos/${v.id}`, { title: `Tập ${v.episode}`, series: v.series, episode: v.episode, description: v.description || "" }, "PATCH");
+        }
+        await afterChange(`Đã đổi tên ${list.length} tập`);
       } else if (action === "merge-into") {
         const series = btn.dataset.series;
         btn.disabled = true;
