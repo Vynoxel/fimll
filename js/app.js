@@ -314,6 +314,10 @@
       Cloud.whenReady().then(() => { if (currentPage === "home") rerender(); });
       return;
     }
+    if (!all.length && Explore.available()) { // chưa có phim riêng: trang chủ là các hàng Khám phá
+      app.innerHTML = `<div class="rows x-only">${continueList.length ? row("Xem tiếp", continueList) : ""}${Explore.homeRows()}</div>`;
+      return;
+    }
     if (!all.length) {
       app.innerHTML = `<div class="page empty-home">
         <h1>Chưa có phim nào</h1>
@@ -353,6 +357,7 @@
         ${series.length && movies.length ? row("Phim bộ", series.slice(0, 20)) + row("Phim lẻ", movies.slice(0, 20)) : ""}
         ${countryRows.map(([c, list]) => row(`Phim ${c}`, list.slice(0, 20))).join("")}
         ${genreRows.map(([g, list]) => row(g, list.slice(0, 20))).join("")}
+        ${Explore.homeRows()}
       </div>`;
     updateSliders();
     if (hero) startPreview(hero);
@@ -519,8 +524,9 @@
     app.innerHTML = `
       <div class="page">
         <div class="page-head"><h1>Danh sách của tôi</h1></div>
-        ${favs.length ? `<div class="grid">${favs.map(card).join("")}</div>`
-          : `<p class="empty">Bạn chưa thêm phim nào. Bấm ${icon("plus")} trên một bộ phim để lưu vào đây.</p>`}
+        ${favs.length ? `<h2 class="section">Trên Net &amp; Chill</h2><div class="grid">${favs.map(card).join("")}</div>`
+          : Explore.available() ? "" : `<p class="empty">Bạn chưa thêm phim nào. Bấm ${icon("plus")} trên một bộ phim để lưu vào đây.</p>`}
+        ${Explore.available() ? Explore.listSections() : ""}
       </div>`;
   }
 
@@ -532,8 +538,10 @@
       <div class="page">
         ${results.length
           ? `<p class="muted">Kết quả cho “${esc(q)}”</p><div class="grid">${results.map(card).join("")}</div>`
-          : `<p class="empty">Không tìm thấy phim nào cho “${esc(q)}”.<br/>Thử tên phim hoặc thể loại khác.</p>`}
+          : Explore.available() ? "" : `<p class="empty">Không tìm thấy phim nào cho “${esc(q)}”.<br/>Thử tên phim hoặc thể loại khác.</p>`}
+        ${Explore.available() ? `<h2 class="section">Trên TMDB <small class="muted">— bấm để xem thông tin, trailer, nơi xem</small></h2><div id="x-search-box"></div>` : ""}
       </div>`;
+    Explore.searchInto(document.getElementById("x-search-box"), q);
   }
 
   // ---------- Khung xem trước khi rê chuột ----------
@@ -1527,11 +1535,10 @@
 
   // ---------- Thanh điều hướng dưới (điện thoại) + trang Tài khoản ----------
   function paintBottomNav(page) {
-    const newOk = !document.querySelector('[data-nav="new"]')?.hidden;
     const items = [
       ["home", "#/", "home", "Trang chủ"],
+      Explore.available() ? ["explore", "#/explore", "film", "Khám phá"] : ["series", "#/series", "film", "Phim bộ"],
       ["search", null, "search", "Tìm kiếm"],
-      newOk ? ["new", "#/new", "clock", "Mới"] : ["series", "#/series", "film", "Phim bộ"],
       ["account", "#/account", "user", "Tài khoản"],
     ];
     $("#bottom-nav").innerHTML = items.map(([k, href, ic, label]) => {
@@ -1650,6 +1657,8 @@
     else if (page === "watch") renderWatch(arg);
     else if (page === "classics") location.replace("#/browse");
     else if (page === "browse") renderBrowse(null);
+    else if (page === "explore") Explore.renderExplore(app, arg);
+    else if (page === "t") Explore.renderTitle(app, arg);
     else if (page === "series") renderBrowse("series");
     else if (page === "movies") renderBrowse("movie");
     else if (page === "ranking") { if (Date.now() - rankData.at > 60_000) rankData.at = 0; renderRanking(); }
@@ -2101,7 +2110,7 @@
     if (currentPage !== "watch" && modal.hidden) rerender();
   });
 
-  window.Fimll = { esc, icon, toast, card, openModal, closeModal, openInfo, rerender, byId };
+  window.Fimll = { esc, icon, toast, card, openModal, closeModal, openInfo, rerender, byId, scoreColor, scoreWord, scoreCard, updateSliders };
   route();
 
   // Bản tĩnh (GitHub Pages) không có máy chủ → mời mở bản đầy đủ trên Cloudflare nếu đã cấu hình địa chỉ.

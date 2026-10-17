@@ -7,6 +7,7 @@ import { gdrive } from "./gdrive.js";
 import { r2binding, importLegacy, R2B_ID } from "./r2binding.js";
 import { tmdb } from "./tmdb.js";
 import { omdb } from "./omdb.js";
+import { explore } from "./explore.js";
 import * as auth from "./auth.js";
 
 const CHUNK = 50 * 1024 * 1024; // bội số của 256 KiB (Google Drive) và ≥ 5 MB (S3); < 100 MB/request của Workers
@@ -389,6 +390,50 @@ async function recentComments(d) {
     text: r.spoiler ? "" : r.text.slice(0, 280), spoiler: !!r.spoiler, created: r.created }));
 }
 
+// ---------- Khám phá (TMDB) ----------
+// Ai đã đăng nhập đều dùng được; khách dùng được khi danh sách phim đang công khai.
+// Kết quả được lưu đệm ở Cloudflare (danh sách 6 giờ, chi tiết 12 giờ) để nhanh và đỡ tốn lượt gọi TMDB.
+async function handleExplore(env, d, url, path, user) {
+  if (!user && !(await publicCatalogOn(env))) throw new HttpError(401, "Cần đăng nhập");
+  const key = await tmdbKey(env, d);
+  if (!key) throw new HttpError(503, "Chưa có khoá TMDB — chủ trang thêm trong Cài đặt → Tự tìm thông tin phim");
+  const cache = typeof caches !== "undefined" ? caches.default : null;
+  const cacheKey = new Request("https://explore.cache" + path + url.search);
+  const hit = cache && (await cache.match(cacheKey).catch(() => null));
+  if (hit) return hit;
+  const x = explore(env, key);
+  const p = Math.min(500, Math.max(1, Number(url.searchParams.get("page")) || 1));
+  const q = (k) => String(url.searchParams.get(k) || "").slice(0, 100);
+  let data, ttl = 6 * 3600;
+  try {
+    if (path === "/api/explore/list") data = await x.list(q("name"), p);
+    else if (path === "/api/explore/discover") {
+      data = await x.discover(q("type"), { genre: q("genre").replace(/[^0-9,|]/g, ""), country: q("country").replace(/[^A-Z]/g, "").slice(0, 2),
+        sort: q("sort"), year: Number(q("year")) || null, p });
+    } else if (path === "/api/explore/search") data = q("q").trim() ? await x.search(q("q").trim(), p) : { page: 1, pages: 1, results: [] };
+    else if (path === "/api/explore/genres") { data = await x.genres(); ttl = 7 * 86400; }
+    else {
+      const m = path.match(/^\/api\/explore\/title\/(movie|tv)\/(\d{1,9})$/);
+      if (!m) throw new HttpError(404, "Không tìm thấy");
+      data = await x.title(m[1], Number(m[2]));
+      const ok = await omdbKey(env, d);
+      if (ok && data.imdbId) {
+        const r = await omdb(env, ok).rating(data.imdbId).catch(() => null);
+        if (r) Object.assign(data, { imdbRating: r.rating, imdbVotes: r.votes });
+      }
+      ttl = 12 * 3600;
+    }
+  } catch (e) {
+    if (e instanceof HttpError) throw e;
+    throw new HttpError(e.status || 502, e.message);
+  }
+  const res = new Response(JSON.stringify(data), {
+    headers: { "content-type": "application/json; charset=utf-8", "cache-control": `public, max-age=${ttl}` },
+  });
+  if (cache) await cache.put(cacheKey, res.clone()).catch(() => {});
+  return res;
+}
+
 // ---------- Tài khoản ----------
 const publicUser = (u) => (u ? { username: u.username, role: u.role, owner: !!u.owner } : null);
 const asHttp = (e) => { throw new HttpError(e.status || 500, e.message); };
@@ -400,7 +445,7 @@ function withCookies(res, cookies) {
 // ---------- Hồ sơ ----------
 const MAX_PROFILES = 5;
 const COLORS = ["#e50914", "#2f80ed", "#27ae60", "#f2994a", "#9b51e0", "#eb5757", "#00b8d9", "#f2c94c"];
-const STATE_KEYS = ["progress", "favs", "watched", "ratings"];
+const STATE_KEYS = ["progress", "favs", "watched", "ratings", "tmdb"];
 function profileFields(body) {
   const name = String(body.name || "").trim().slice(0, 30);
   if (!name) throw new HttpError(400, "Hãy nhập tên hồ sơ");
@@ -413,7 +458,7 @@ function profileFields(body) {
 // - watched: hợp của hai danh sách
 // - favs: cả danh sách, bản nào cập nhật sau thì thắng
 function mergeState(key, oldVal, newVal, oldUpdated, newUpdated) {
-  if (key === "progress" || key === "ratings") {
+  if (key === "progress" || key === "ratings" || key === "tmdb") {
     const a = oldVal && typeof oldVal === "object" ? oldVal : {};
     const b = newVal && typeof newVal === "object" ? newVal : {};
     const out = { ...a };
@@ -531,6 +576,7 @@ async function handleApi(request, env, url) {
 
   const d = await db(env);
   const user = await auth.currentUser(request, env, d);
+  if (path.startsWith("/api/explore/") && method === "GET") return handleExplore(env, d, url, path, user);
   if (!user) throw new HttpError(401, "Cần đăng nhập");
   // Tài khoản "chỉ xem": chỉ được đọc danh sách phim và quản lý hồ sơ / mật khẩu của chính mình.
   const viewerOk = (method === "GET" && ["/api/videos", "/api/series", "/api/likes", "/api/settings", "/api/me"].includes(path)) ||

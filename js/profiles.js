@@ -6,7 +6,7 @@ window.Profiles = (() => {
     get(k, f) { try { return JSON.parse(localStorage.getItem(k)) ?? f; } catch { return f; } },
     set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
   };
-  const KEYS = ["progress", "favs", "watched", "ratings"];
+  const KEYS = ["progress", "favs", "watched", "ratings", "tmdb"];
   const COLORS = ["#e50914", "#2f80ed", "#27ae60", "#f2994a", "#9b51e0", "#eb5757", "#00b8d9", "#f2c94c"];
   let list = [];
   let active = null;
@@ -75,7 +75,7 @@ window.Profiles = (() => {
       const r = remote[k];
       const local = get(k, null);
       const localT = LS.get(stampKey(k), 0);
-      if (k === "progress" || k === "ratings") {
+      if (k === "progress" || k === "ratings" || k === "tmdb") {
         const merged = { ...(r?.value || {}) };
         for (const [id, e] of Object.entries(local || {})) {
           if (!merged[id] || (e.updated || 0) > (merged[id].updated || 0)) merged[id] = e;

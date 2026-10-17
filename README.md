@@ -9,6 +9,16 @@ Trang xem phim HTML/CSS/JS thuần, không cần build, chạy trên Cloudflare 
 - Mục **Phim bộ** (`#/series`) và **Phim lẻ** (`#/movies`); **Duyệt phim** lọc theo **quốc gia**, **thể loại**, thập niên
   (bấm quốc gia / thể loại trên trang phim để xem các phim cùng loại); trang chủ có hàng Phim bộ, Phim lẻ, theo quốc gia,
   theo thể loại. Quốc gia tự lấy từ TMDB (bấm "↻ Cập nhật lại các phim đã liên kết" để điền cho phim cũ) hoặc gõ trong Thông tin phim.
+- **Khám phá** (`#/explore`, cần khoá TMDB trong Cài đặt): tra cứu **mọi phim trên TMDB bằng tiếng Việt** — xu hướng tuần,
+  đang chiếu rạp, sắp chiếu, phim bộ Hàn / Trung / Thái, phim Việt Nam, anime, phổ biến, điểm cao; lọc theo phim bộ / lẻ,
+  quốc gia, thể loại, năm, sắp xếp; tìm kiếm (ô tìm kiếm chung cũng hiện kết quả TMDB). Trang chủ có thêm các hàng này
+  (khi chưa có phim riêng, trang chủ toàn bộ là Khám phá).
+  - Trang phim: thông tin, diễn viên, điểm IMDb + TMDB, **Trailer**, phim tương tự; nếu phim đã có trên Net & Chill thì có nút xem ngay.
+  - **Xem ở đâu (Việt Nam)**: dịch vụ đang có phim theo TMDB / JustWatch (gói thành viên, miễn phí, thuê, mua). Bấm là mở thẳng
+    trang tìm kiếm phim đó trên dịch vụ (Netflix, FPT Play, VieON, Prime Video, Disney+, Apple TV, Google Play, YouTube, iQIYI);
+    dịch vụ khác (Galaxy Play…) mở trang "Xem ở đâu" của TMDB có nút dẫn thẳng tới phim.
+  - **Muốn xem**, **Đã xem**, **Điểm của bạn** (1–10) — lưu theo hồ sơ, đồng bộ giữa các máy; xem trong Danh sách của tôi.
+  - Kết quả TMDB được lưu đệm 6–12 giờ trên Cloudflare nên nhanh và ít tốn lượt gọi.
 - Tìm kiếm không dấu theo tên, thể loại, quốc gia, diễn viên (phím tắt `/`)
 - Cửa sổ chi tiết phim, trang xem phim với trình phát video
 - **Xem tiếp**: tự lưu vị trí đang xem và phát lại từ đó
