@@ -1425,3 +1425,75 @@ body.watching, body.watching .player-page { overscroll-behavior: none; }
 .touch-lock.show .lock-btn, .touch-lock.msg .lock-msg { opacity: 1; }
 .touch-lock.msg .lock-msg { opacity: 1; }
 .player-page.locked .skip-intro, .player-page.locked .up-next, .player-page.locked .unmute-btn { display: none; }
+
+/* ---------- ChillX: mua gói, thanh toán, quản trị ---------- */
+.vp-q {
+  height: 30px; min-width: 42px; padding: 0 8px; border-radius: 7px; border: 1.5px solid rgba(255,255,255,.75); background: rgba(0,0,0,.25);
+  color: #fff; font-weight: 800; font-size: .8rem; letter-spacing: .04em; align-self: center;
+}
+.vp-q.on { border-color: #f5b301; color: #1a1300; background: linear-gradient(90deg, #f5b301, #ffd85a); }
+.cx-plans { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 12px; margin-bottom: 10px; }
+.cx-plan {
+  position: relative; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 22px 10px 16px;
+  border-radius: 18px; background: #17181c; border: 1.5px solid rgba(255,255,255,.1); color: var(--text-2);
+}
+.cx-plan:hover { border-color: #f5b301; }
+.cx-plan b { font-size: 1.05rem; }
+.cx-plan strong { font-size: 1.35rem; color: #fff; }
+.cx-plan small { color: var(--muted); font-size: .8rem; }
+.cx-plan.best { border-color: #f5b301; background: linear-gradient(180deg, rgba(245,179,1,.14), #17181c); }
+.cx-plan em {
+  position: absolute; top: -10px; font-style: normal; font-size: .7rem; font-weight: 800; padding: 2px 10px; border-radius: 10px;
+  background: linear-gradient(90deg, #f5b301, #ffd85a); color: #1a1300; white-space: nowrap;
+}
+.cx-pay { background: #17181c; border: 1.5px solid #f5b301; border-radius: 22px; padding: 20px; margin: 16px 0; }
+.cx-pay h2 { margin: 0 0 14px; font-size: 1.25rem; }
+.cx-pay-body { display: flex; gap: 20px; align-items: center; flex-wrap: wrap; }
+.cx-qr { width: 240px; height: auto; aspect-ratio: 1; border-radius: 14px; background: #fff; padding: 6px; flex: 0 0 auto; }
+.cx-pay dl { display: grid; grid-template-columns: auto 1fr; gap: 8px 14px; margin: 0; flex: 1; min-width: 220px; }
+.cx-pay dt { color: var(--muted); font-size: .88rem; align-self: center; }
+.cx-pay dd { margin: 0; font-weight: 700; word-break: break-all; }
+.cx-copy { background: rgba(255,255,255,.07); border: 1px solid rgba(255,255,255,.14); color: #fff; border-radius: 8px; padding: 4px 10px; font-weight: 700; display: inline-flex; gap: 6px; align-items: center; }
+.cx-copy svg.i { width: 15px; height: 15px; opacity: .7; }
+.cx-pay-note { color: var(--muted); font-size: .88rem; margin: 14px 0 6px; }
+.cx-pay-status { display: flex; align-items: center; gap: 8px; color: #ffd85a; font-weight: 600; margin: 8px 0 14px; }
+.cx-dot { width: 10px; height: 10px; border-radius: 50%; background: #f5b301; animation: pulse .9s infinite alternate; }
+.cx-redeem { display: flex; gap: 10px; flex-wrap: wrap; }
+.cx-redeem input {
+  flex: 1; min-width: 200px; padding: 12px 16px; border-radius: 14px; border: 1.5px solid rgba(255,255,255,.15); background: #17181c;
+  color: #fff; font-size: 1.05rem; letter-spacing: .08em; text-transform: uppercase;
+}
+.cx-wait { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; color: #ffd85a; margin: 14px 0; }
+.link-btn { background: none; border: 0; padding: 0; color: #ffd85a; text-decoration: underline; font: inherit; cursor: pointer; }
+.cx-st { font-style: normal; font-size: .78rem; font-weight: 800; padding: 3px 10px; border-radius: 10px; white-space: nowrap; flex: 0 0 auto; }
+.cx-st.paid { background: rgba(70,211,105,.16); color: var(--green); }
+.cx-st.pending { background: rgba(245,179,1,.16); color: #ffd85a; }
+.cx-st.cancelled { background: rgba(255,255,255,.08); color: var(--muted); }
+.cx-orders .acc-item span { display: flex; flex-direction: column; gap: 3px; }
+.cx-orders .acc-item small { color: var(--muted); font-size: .82rem; font-weight: 400; }
+.cx-admin { max-width: 980px; margin: 0 auto; }
+.cx-card { background: #17181c; border: 1px solid rgba(255,255,255,.09); border-radius: 18px; padding: 20px; margin-bottom: 18px; }
+.cx-card h2 { margin: 0 0 14px; font-size: 1.2rem; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.cx-pay-form { display: grid; grid-template-columns: 1fr 1fr; gap: 0 18px; }
+.cx-pay-form .field:nth-of-type(n+4), .cx-pay-form .form-error, .cx-pay-form .btns { grid-column: 1 / -1; }
+.cx-pay-form .select { width: 100%; }
+.cx-price-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+.cx-price-grid label { display: flex; flex-direction: column; gap: 4px; }
+.cx-code { font-family: ui-monospace, Menlo, Consolas, monospace; background: rgba(255,255,255,.07); padding: 1px 6px; border-radius: 5px; word-break: break-all; }
+.cx-table { display: flex; flex-direction: column; }
+.cx-row { display: grid; grid-template-columns: 1fr auto auto auto; gap: 14px; align-items: center; padding: 12px 0; border-top: 1px solid rgba(255,255,255,.07); }
+.cx-row > span { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; }
+.cx-row > span.btns { flex-direction: row; justify-content: flex-end; }
+.cx-row small { color: var(--muted); font-size: .8rem; }
+.cx-code-form { display: grid; grid-template-columns: auto 80px 1fr auto; gap: 10px; margin-bottom: 10px; }
+.cx-code-form input { padding: 8px 10px; border-radius: 6px; border: 1px solid rgba(255,255,255,.15); background: #232323; color: #fff; }
+.cx-codes-out { width: 100%; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 1rem; background: #232323; color: #fff; border: 0; border-radius: 8px; padding: 10px; margin-bottom: 12px; }
+@media (max-width: 700px) {
+  .cx-pay-form { grid-template-columns: 1fr; }
+  .cx-price-grid { grid-template-columns: repeat(2, 1fr); }
+  .cx-row { grid-template-columns: 1fr auto; }
+  .cx-row > span.btns { grid-column: 1 / -1; justify-content: flex-start; }
+  .cx-code-form { grid-template-columns: 1fr 80px; }
+  .cx-code-form input[name=note], .cx-code-form button { grid-column: 1 / -1; }
+  .cx-qr { width: 100%; max-width: 280px; margin: 0 auto; }
+}

@@ -1141,7 +1141,10 @@
     const canIntro = show && !P.isKids() && Cloud.canEdit();
     // Xem tiếp: báo trình duyệt tải thẳng từ chỗ đang xem (#t=giây) thay vì tải từ đầu rồi mới tua
     const resumeAt = (() => { const e = getProgress()[m.id]; return e && e.time > 5 && (!e.duration || e.time < e.duration - 5) ? Math.floor(e.time) : 0; })();
-    const startSrc = resumeAt ? `${m.video}#t=${resumeAt}` : m.video;
+    // Bản 4K (ChillX): nhớ lựa chọn trên thiết bị này
+    let hqOn = !!(m.hq && Cloud.chillx() && store.get("fimll:hq", false));
+    const baseSrc = hqOn ? m.hq.video : m.video;
+    const startSrc = resumeAt ? `${baseSrc}#t=${resumeAt}` : baseSrc;
     const FITS = [["contain", "Vừa màn hình"], ["cover", "Đầy màn hình"], ["fill", "Kéo giãn"]];
     const titleText = show ? `${show.title} · Tập ${m.episode ?? "?"}` : m.title;
     const barBtn = (attr, ic, label, extra = "") => `<button class="vp-bar-btn" ${attr} ${extra}>${icon(ic)}<span>${label}</span></button>`;
@@ -1156,6 +1159,7 @@
             <button class="vp-ic" data-back aria-label="Đóng">${icon("close")}</button>
             <div class="vp-title" title="${esc(titleText)}">${show
               ? `<b>${esc(show.title)}</b> · Tập ${m.episode ?? "?"}<span> — ${esc(m.title)}</span>` : `<b>${esc(m.title)}</b>`}</div>
+            ${m.hq ? `<button class="vp-q${hqOn ? " on" : ""}" data-hq aria-label="Chất lượng" title="Chất lượng">${hqOn ? "4K" : "HD"}</button>` : ""}
             ${pip ? `<button class="vp-ic" data-pip aria-label="Hình trong hình" title="Hình trong hình (phím P)">${icon("pip")}</button>` : ""}
             <button class="vp-ic" data-vp-menu aria-label="Tuỳ chọn">${icon("more")}</button>
           </div>
@@ -1349,6 +1353,26 @@
       (v) => { setSpeed(Number(v)); flash(`Tốc độ ${v}x`); });
     page.querySelectorAll("[data-vp-speed]").forEach((b) => b.addEventListener("click", (e) => { e.stopPropagation(); speedSheet(); }));
 
+    // Chất lượng: bản thường / bản 4K (chỉ ChillX) — giữ nguyên chỗ đang xem khi chuyển
+    const switchQuality = (hq, note) => {
+      const t = video.currentTime, wasPaused = video.paused && video.currentTime > 0;
+      hqOn = hq;
+      video.src = `${hq ? m.hq.video : m.video}#t=${Math.floor(t)}`;
+      if (!wasPaused) video.play().catch(() => {});
+      const q = $p("[data-hq]");
+      q.textContent = hq ? "4K" : "HD"; q.classList.toggle("on", hq);
+      flash(note || (hq ? "Chất lượng cao 4K" : "Chất lượng thường"));
+    };
+    $p("[data-hq]")?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      openSheet("Chất lượng", [["std", "HD · Thường"], ["hq", Cloud.chillx() ? "4K · Chất lượng cao" : "4K · Chất lượng cao 🔒 ChillX"]], hqOn ? "hq" : "std", (v) => {
+        if (v === "hq" && !Cloud.chillx()) { flash("Bản 4K dành cho tài khoản ChillX — nâng cấp trong Tài khoản"); return; }
+        if ((v === "hq") === hqOn) return;
+        store.set("fimll:hq", v === "hq");
+        switchQuality(v === "hq");
+      });
+    });
+
     // Hẹn giờ tắt: dừng phim sau N phút hoặc khi hết tập này
     let sleepMode = "0", sleepTimer, sleepTick;
     const sleepLabel = $p("[data-sleep-label]");
@@ -1527,6 +1551,8 @@
     });
     video.addEventListener("pause", () => saveProgress(m.id, video.currentTime, video.duration));
     video.addEventListener("error", () => {
+      // Bản 4K không phát được (hết hạn ChillX, trình duyệt không hỗ trợ định dạng…) → tự quay về bản thường
+      if (hqOn) { switchQuality(false, "Không phát được bản 4K — đã chuyển về bản thường"); return; }
       spin.hidden = true;
       const msg = $p(".player-msg");
       msg.hidden = false;
@@ -1987,7 +2013,9 @@
         <nav class="acc-list">
           ${P.isKids() || !Cloud.movies().length ? "" : row("#/notices", "bell", "Thông báo", notices ? `<b class="acc-badge">${notices}</b>` : "")}
           ${authed && !P.isKids() ? row("#/chillx", "spark", Cloud.chillx() ? "ChillX của bạn" : "Nâng cấp ChillX",
-            !Cloud.chillx() && Cloud.user()?.chillxReq ? `<b class="acc-badge gold">Chờ duyệt</b>` : "") : ""}
+            Cloud.chillx() && Cloud.user()?.chillxUntil && !Cloud.user()?.chillxLife && !Cloud.canEdit()
+              ? `<b class="acc-badge gold">Còn ${daysLeft(Cloud.user().chillxUntil)} ngày</b>`
+              : !Cloud.chillx() && Cloud.user()?.chillxReq ? `<b class="acc-badge gold">Chờ duyệt</b>` : "") : ""}
           ${P.online() && P.list().length > 1 ? btnRow('data-switch-profile=""', "user", "Đổi hồ sơ") : ""}
           ${row("#/history", "clock", "Đang xem")}
           ${row("#/list", "list", "Danh sách phim của tôi")}
@@ -2019,27 +2047,59 @@
     else { st.removeProperty("--accent"); st.removeProperty("--accent-hover"); }
   }
   const PERKS = [
-    ["spark", "Huy hiệu ChillX", "Huy hiệu và viền vàng quanh ảnh đại diện ở trang Tài khoản."],
-    ["image", "Màu giao diện riêng", "Đổi màu chủ đạo của web cho từng hồ sơ: vàng, tím, xanh, hồng…"],
-    ["user", "Tối đa 8 hồ sơ", "Thêm hồ sơ cho cả nhà — tài khoản thường tối đa 5 hồ sơ."],
+    ["film", "Chất lượng cao 4K", "Xem bản 4K / chất lượng cao của những phim có sẵn (nút chất lượng trong trình phát)."],
     ["speed", "Tốc độ phát tới 3x", "Thêm mức 2.5x và 3x trong trình phát để xem nhanh."],
+    ["user", "Tối đa 8 hồ sơ", "Thêm hồ sơ cho cả nhà — tài khoản thường tối đa 5 hồ sơ."],
+    ["image", "Màu giao diện riêng", "Đổi màu chủ đạo của web cho từng hồ sơ: vàng, tím, xanh, hồng…"],
+    ["spark", "Huy hiệu ChillX", "Huy hiệu và viền vàng quanh ảnh đại diện ở trang Tài khoản."],
   ];
-  function renderChillx() {
+  const vnd = (n) => Number(n).toLocaleString("vi-VN") + "đ";
+  const dateVi = (t) => new Date(t).toLocaleDateString("vi-VN");
+  const daysLeft = (t) => Math.max(0, Math.ceil((t - Date.now()) / 86_400_000));
+  const ORDER_ST = { pending: "Chờ thanh toán", paid: "Đã thanh toán", cancelled: "Đã huỷ" };
+  let cxInfo = null, cxPoll = null;
+  const stopCxPoll = () => { clearTimeout(cxPoll); cxPoll = null; };
+
+  async function renderChillx() {
     if (!Cloud.authed()) { location.replace("#/login/" + encodeURIComponent("#/chillx")); return; }
-    const on = Cloud.chillx();
-    const req = Cloud.user()?.chillxReq;
+    stopCxPoll();
+    if (!cxInfo) app.innerHTML = `<div class="page account"><p class="empty">Đang tải…</p></div>`;
+    try { cxInfo = await Cloud.call("/api/account/chillx"); }
+    catch (err) { app.innerHTML = `<div class="page account"><p class="empty">${esc(err.message)}</p></div>`; return; }
+    if (currentPage !== "chillx") return;
+    const i = cxInfo, on = i.chillx, admin = Cloud.canEdit();
+    const pending = i.orders.find((o) => o.status === "pending");
     const cur = store.get(accentKey(), ACCENTS[0][0]);
+    const per = (m) => (i.pay.prices[m] / m);
+    const best = i.pay ? Math.min(...Object.keys(i.pay.prices).map(per)) : 0;
     app.innerHTML = `
       <div class="page account chillx-page">
         <section class="cx-hero">
           <div class="cx-logo">${icon("spark")}<span>Chill<b>X</b></span></div>
-          <p>${on ? (Cloud.canEdit() ? "Quản Trị Viên luôn có đầy đủ tính năng ChillX." : "Tài khoản của bạn đang dùng ChillX. Chúc xem phim vui vẻ!")
-            : "Mở khoá thêm tính năng cho tài khoản của bạn."}</p>
-          ${on ? `<span class="chillx-pill big">${icon("check")}Đang dùng ChillX</span>`
-            : req ? `<div class="cx-wait"><b>Đã gửi yêu cầu</b> — chờ Quản Trị Viên duyệt (${new Date(req).toLocaleDateString("vi-VN")}).</div>
-                     <button class="acc-pill" data-chillx-req="0">Huỷ yêu cầu</button>`
-            : `<button class="acc-pill gold" data-chillx-req="1">${icon("spark")} Nâng cấp ChillX</button>`}
+          ${on ? `<span class="chillx-pill big">${icon("check")}${admin ? "Quản Trị Viên — luôn có ChillX" : i.chillxLife ? "ChillX vĩnh viễn" : "Đang dùng ChillX"}</span>
+              ${i.chillxUntil && !i.chillxLife && !admin ? `<p>Còn hạn đến <b>${dateVi(i.chillxUntil)}</b> · còn ${daysLeft(i.chillxUntil)} ngày</p>` : ""}`
+            : `<p>Mở khoá chất lượng 4K, tốc độ 3x, thêm hồ sơ và nhiều tính năng khác.</p>`}
         </section>
+        ${pending ? payBox(pending) : ""}
+        ${i.pay && !admin && !i.chillxLife && !pending ? `
+        <h2 class="section">${on ? "Gia hạn ChillX" : "Chọn gói ChillX"}</h2>
+        <div class="cx-plans">${Object.entries(i.pay.prices).map(([m, p]) => `
+          <button class="cx-plan${per(m) === best && Object.keys(i.pay.prices).length > 1 ? " best" : ""}" data-cx-buy="${m}">
+            ${per(m) === best && Object.keys(i.pay.prices).length > 1 ? `<em>Tiết kiệm nhất</em>` : ""}
+            <b>${m} tháng</b><strong>${vnd(p)}</strong><small>${vnd(Math.round(p / m))} / tháng</small></button>`).join("")}
+        </div>
+        <p class="muted small">Thanh toán bằng chuyển khoản ngân hàng (quét mã VietQR)${i.pay.auto ? " — tự kích hoạt sau vài giây khi tiền về." : " — Quản Trị Viên xác nhận rồi kích hoạt cho bạn."}
+          Gia hạn được cộng nối tiếp vào hạn hiện tại.</p>` : ""}
+        ${!admin && !i.chillxLife ? `
+        <h2 class="section">Nhập mã kích hoạt</h2>
+        <form class="cx-redeem" id="cx-redeem">
+          <input name="code" required maxlength="20" placeholder="CHX-XXXX-XXXX" autocapitalize="characters" autocomplete="off" spellcheck="false" />
+          <button class="acc-pill gold">Kích hoạt</button>
+        </form>
+        <p class="form-error" id="cx-redeem-error"></p>` : ""}
+        ${!i.pay && !on ? (i.chillxReq ? `<div class="cx-wait"><b>Đã gửi yêu cầu</b> — chờ Quản Trị Viên duyệt (${dateVi(i.chillxReq)}).
+            <button class="acc-pill" data-chillx-req="0">Huỷ yêu cầu</button></div>`
+          : `<p class="muted">Chưa bật thanh toán online. Bạn có thể <button class="link-btn" data-chillx-req="1">gửi yêu cầu nâng cấp</button> tới Quản Trị Viên.</p>`) : ""}
         <h2 class="section">Tính năng ChillX</h2>
         <div class="acc-list cx-perks">
           ${PERKS.map(([ic, t, d]) => `<div class="acc-item">${icon(ic)}<span><b>${t}</b><small>${d}</small></span>${on ? `<i class="cx-ok">${icon("check")}</i>` : `<i class="cx-lock">${icon("lock")}</i>`}</div>`).join("")}
@@ -2049,6 +2109,114 @@
         <div class="cx-colors">${ACCENTS.map(([c, n]) => `
           <button class="cx-color${c === cur ? " on" : ""}" style="--c:${c}" data-accent="${c}" aria-pressed="${c === cur}"><i></i><span>${n}</span></button>`).join("")}
         </div>` : ""}
+        ${i.orders.some((o) => o.status !== "pending") ? `
+        <h2 class="section">Lịch sử mua</h2>
+        <div class="acc-list cx-orders">${i.orders.filter((o) => o.status !== "pending").map((o) => `
+          <div class="acc-item"><span><b>ChillX ${o.months} tháng · ${vnd(o.amount)}</b><small>${dateVi(o.created)} · mã ${o.code}</small></span>
+            <em class="cx-st ${o.status}">${ORDER_ST[o.status] || o.status}</em></div>`).join("")}</div>` : ""}
+        ${admin ? `<p style="margin-top:20px"><a class="btn btn-gold btn-sm" href="#/chillx-admin">${icon("gear")} Cài đặt thanh toán, đơn hàng &amp; mã kích hoạt</a></p>` : ""}
+      </div>`;
+    if (pending) pollOrder(pending.id);
+  }
+
+  // Hộp thanh toán: mã VietQR + thông tin chuyển khoản; tự kiểm tra trạng thái đơn
+  function payBox(o) {
+    const copy = (v, label) => `<button class="cx-copy" data-copy="${esc(String(v))}" title="Sao chép">${esc(label ?? String(v))} ${icon("link")}</button>`;
+    return `
+      <section class="cx-pay" data-order="${o.id}">
+        <h2>Thanh toán ChillX ${o.months} tháng</h2>
+        <div class="cx-pay-body">
+          <img class="cx-qr" src="${esc(o.qr)}" alt="Mã VietQR chuyển khoản ${vnd(o.amount)}" width="280" height="280" />
+          <dl>
+            <dt>Ngân hàng</dt><dd>${esc(o.bank)}</dd>
+            <dt>Số tài khoản</dt><dd>${copy(o.account)}</dd>
+            <dt>Chủ tài khoản</dt><dd>${esc(o.name)}</dd>
+            <dt>Số tiền</dt><dd>${copy(o.amount, vnd(o.amount))}</dd>
+            <dt>Nội dung</dt><dd>${copy(o.content)}</dd>
+          </dl>
+        </div>
+        <p class="cx-pay-note">Quét mã bằng ứng dụng ngân hàng — số tiền và nội dung đã điền sẵn. <b>Giữ nguyên nội dung “${esc(o.content)}”</b> để hệ thống nhận ra đơn.</p>
+        <p class="cx-pay-status"><span class="cx-dot"></span>${o.auto ? "Đang chờ tiền về… trang sẽ tự cập nhật khi thanh toán xong." : "Đang chờ Quản Trị Viên xác nhận đã nhận tiền…"}</p>
+        <button class="acc-pill" data-cx-cancel="${o.id}">Huỷ đơn</button>
+      </section>`;
+  }
+  function pollOrder(id) {
+    stopCxPoll();
+    const tick = async () => {
+      if (currentPage !== "chillx" || document.hidden) { cxPoll = setTimeout(tick, 5000); return; }
+      try {
+        const o = await Cloud.call(`/api/account/chillx/order/${id}`);
+        if (o.status === "paid") {
+          await Cloud.refreshMe().catch(() => {});
+          toast(`🎉 Đã kích hoạt ChillX ${o.months} tháng. Cảm ơn bạn!`);
+          return renderChillx();
+        }
+        if (o.status !== "pending") return renderChillx();
+      } catch {}
+      cxPoll = setTimeout(tick, 4000);
+    };
+    cxPoll = setTimeout(tick, 4000);
+  }
+
+  // ----- Quản trị: thanh toán, đơn hàng, mã kích hoạt -----
+  async function renderChillxAdmin() {
+    if (!Cloud.canEdit()) { location.replace("#/chillx"); return; }
+    let a;
+    try { a = await Cloud.call("/api/chillx"); }
+    catch (err) { app.innerHTML = `<div class="page"><p class="empty">${esc(err.message)}</p></div>`; return; }
+    if (currentPage !== "chillx-admin") return;
+    const p = a.pay;
+    const pend = a.orders.filter((o) => o.status === "pending");
+    app.innerHTML = `
+      <div class="page cx-admin">
+        <div class="page-head"><h1>ChillX &amp; thanh toán</h1><a class="btn btn-gray btn-sm" href="#/users">Quản lý tài khoản</a></div>
+        <section class="cx-card">
+          <h2>Nhận tiền qua chuyển khoản (VietQR) ${p.enabled ? `<span class="role-pill chillx">Đang bật</span>` : `<span class="role-pill locked">Chưa bật</span>`}</h2>
+          <form id="cx-pay-form" class="cx-pay-form">
+            <label class="field"><span>Ngân hàng</span><select name="bank" class="select">
+              <option value="">— Chọn ngân hàng —</option>
+              ${a.banks.map(([b, n]) => `<option value="${b}"${b === p.bank ? " selected" : ""}>${esc(n)}</option>`).join("")}</select></label>
+            <label class="field"><span>Số tài khoản</span><input name="account" value="${esc(p.account)}" maxlength="30" inputmode="numeric" /></label>
+            <label class="field"><span>Tên chủ tài khoản</span><input name="name" value="${esc(p.name)}" maxlength="60" placeholder="NGUYEN VAN A" /></label>
+            <div class="field"><span>Giá gói (để trống = không bán gói đó)</span>
+              <div class="cx-price-grid">${a.plans.map((m) => `<label><small>${m} tháng</small>
+                <input name="price${m}" type="number" min="0" step="1000" value="${p.prices[m] || ""}" placeholder="0" /></label>`).join("")}</div></div>
+            <label class="field"><span>Tự kích hoạt khi tiền về — khoá API webhook SePay ${p.sepay ? `<span class="role-pill chillx">Đã có</span>` : ""}</span>
+              <input name="sepayKey" type="password" autocomplete="off" placeholder="${p.sepay ? "Để trống = giữ khoá cũ · gõ - để xoá" : "Không bắt buộc"}" />
+              <small>Đăng ký <a href="https://sepay.vn" target="_blank" rel="noopener"><u>SePay</u></a> (miễn phí), liên kết tài khoản ngân hàng ở trên →
+                Tích hợp WebHooks → URL <code class="cx-code">${esc(a.webhook)}</code>, kiểu chứng thực <b>API Key</b>, rồi dán khoá vào đây.
+                Không dùng SePay thì bạn xác nhận đơn bằng tay ở danh sách bên dưới.</small></label>
+            <p class="form-error" id="cx-pay-error"></p>
+            <div class="btns"><button class="btn btn-red btn-sm">Lưu cài đặt thanh toán</button></div>
+          </form>
+        </section>
+        <section class="cx-card">
+          <h2>Đơn hàng ${pend.length ? `<span class="acc-badge gold">${pend.length} chờ</span>` : ""}</h2>
+          ${a.orders.length ? `<div class="cx-table">${a.orders.map((o) => `
+            <div class="cx-row">
+              <span><b>${esc(o.username)}</b><small>${new Date(o.created).toLocaleString("vi-VN")} · ${o.code}${o.via ? ` · ${o.via === "sepay" ? "tự động" : "xác nhận tay"}` : ""}</small></span>
+              <span>${o.months} tháng<small>${vnd(o.amount)}</small></span>
+              <em class="cx-st ${o.status}">${ORDER_ST[o.status] || o.status}</em>
+              <span class="btns">${o.status !== "paid" ? `<button class="btn btn-gold btn-sm" data-cx-confirm="${o.id}">Đã nhận tiền</button>` : ""}
+                ${o.status === "pending" ? `<button class="btn btn-gray btn-sm" data-cx-admin-cancel="${o.id}">Huỷ</button>` : ""}</span>
+            </div>`).join("")}</div>` : `<p class="muted">Chưa có đơn nào.</p>`}
+        </section>
+        <section class="cx-card">
+          <h2>Mã kích hoạt</h2>
+          <form id="cx-code-form" class="cx-code-form">
+            <select name="months" class="select">${a.plans.map((m) => `<option value="${m}">${m} tháng</option>`).join("")}</select>
+            <input name="count" type="number" min="1" max="50" value="1" aria-label="Số mã" />
+            <input name="note" maxlength="60" placeholder="Ghi chú (vd: tặng bạn A)" />
+            <button class="btn btn-red btn-sm">Tạo mã</button>
+          </form>
+          ${a.codes.length ? `<div class="cx-table">${a.codes.map((c) => `
+            <div class="cx-row">
+              <span><b class="cx-code">${c.code}</b><small>${c.months} tháng${c.note ? ` · ${esc(c.note)}` : ""}</small></span>
+              <em class="cx-st ${c.usedBy ? "paid" : "pending"}">${c.usedBy ? `Đã dùng · ${esc(c.usedBy)}` : "Chưa dùng"}</em>
+              <span class="btns">${c.usedBy ? "" : `<button class="btn btn-gray btn-sm" data-copy="${c.code}">Sao chép</button>
+                <button class="btn btn-gray btn-sm" data-cx-del-code="${c.code}">Xoá</button>`}</span>
+            </div>`).join("")}</div>` : `<p class="muted">Chưa có mã nào. Mã dùng để tặng hoặc bán ChillX ngoài (tiền mặt, ví…): người nhận nhập ở trang ChillX.</p>`}
+        </section>
       </div>`;
   }
 
@@ -2198,6 +2366,7 @@
     else if (page === "liked") renderLiked();
     else if (page === "users") Cloud.renderUsers(app);
     else if (page === "chillx") renderChillx();
+    else if (page === "chillx-admin") renderChillxAdmin();
     else if (page === "profiles") renderWho(true);
     else if (page === "title") {
       if (lastTitle !== arg) { titleTab = null; epPage = 0; lastTitle = arg; loadLikes(); }
@@ -2516,6 +2685,23 @@
       return;
     }
     if (t.closest("[data-profile-new]")) { profileForm(null); return; }
+    // ----- ChillX: mua gói, sao chép, quản trị đơn / mã -----
+    const cxAct = async (fn, after) => { try { await fn(); } catch (err) { toast(err.message, { error: true }); } after(); };
+    const buy = t.closest("[data-cx-buy]");
+    if (buy) { buy.disabled = true; cxAct(() => Cloud.send("/api/account/chillx/order", { months: Number(buy.dataset.cxBuy) }), renderChillx); return; }
+    const cxc = t.closest("[data-cx-cancel]");
+    if (cxc) { cxAct(() => Cloud.call(`/api/account/chillx/order/${cxc.dataset.cxCancel}`, { method: "DELETE" }), renderChillx); return; }
+    const cp = t.closest("[data-copy]");
+    if (cp) { navigator.clipboard?.writeText(cp.dataset.copy).then(() => toast("Đã sao chép"), () => toast(cp.dataset.copy)); return; }
+    const conf = t.closest("[data-cx-confirm]");
+    if (conf) {
+      if (!confirm("Xác nhận đã nhận đủ tiền cho đơn này? ChillX sẽ được kích hoạt ngay.")) return;
+      cxAct(() => Cloud.send(`/api/chillx/orders/${conf.dataset.cxConfirm}/confirm`), renderChillxAdmin); return;
+    }
+    const acn = t.closest("[data-cx-admin-cancel]");
+    if (acn) { cxAct(() => Cloud.send(`/api/chillx/orders/${acn.dataset.cxAdminCancel}/cancel`), renderChillxAdmin); return; }
+    const dcode = t.closest("[data-cx-del-code]");
+    if (dcode) { cxAct(() => Cloud.call(`/api/chillx/codes/${dcode.dataset.cxDelCode}`, { method: "DELETE" }), renderChillxAdmin); return; }
     const acc = t.closest("[data-accent]");
     if (acc) { store.set(accentKey(), acc.dataset.accent); applyAccent(); renderChillx(); return; }
     const cxr = t.closest("[data-chillx-req]");
@@ -2659,6 +2845,44 @@
   });
 
   document.addEventListener("submit", async (e) => {
+    const cf = e.target;
+    if (cf.id === "cx-redeem") {
+      e.preventDefault();
+      const err = document.getElementById("cx-redeem-error");
+      err.textContent = "";
+      try {
+        const r = await Cloud.send("/api/account/chillx/redeem", { code: cf.elements.code.value });
+        await Cloud.refreshMe().catch(() => {});
+        toast(`🎉 Đã kích hoạt ChillX ${r.months} tháng`);
+        renderChillx();
+      } catch (e2) { err.textContent = e2.message; }
+      return;
+    }
+    if (cf.id === "cx-pay-form") {
+      e.preventDefault();
+      const el = cf.elements;
+      try {
+        await Cloud.send("/api/chillx/pay", {
+          bank: el.bank.value, account: el.account.value, name: el.name.value, sepayKey: el.sepayKey.value,
+          prices: Object.fromEntries([1, 3, 6, 12].map((m) => [m, Number(el["price" + m]?.value) || 0])),
+        }, "PUT");
+        toast("Đã lưu cài đặt thanh toán");
+        renderChillxAdmin();
+      } catch (e2) { document.getElementById("cx-pay-error").textContent = e2.message; }
+      return;
+    }
+    if (cf.id === "cx-code-form") {
+      e.preventDefault();
+      try {
+        const r = await Cloud.send("/api/chillx/codes", { months: Number(cf.elements.months.value), count: Number(cf.elements.count.value), note: cf.elements.note.value });
+        await renderChillxAdmin();
+        openModal(`<div class="form-pad"><h2>Đã tạo ${r.codes.length} mã</h2>
+          <textarea class="cx-codes-out" rows="${Math.min(10, r.codes.length + 1)}" readonly>${r.codes.join("\n")}</textarea>
+          <div class="btns"><button class="btn btn-red btn-sm" data-copy="${r.codes.join("\n")}">Sao chép tất cả</button>
+          <button class="btn btn-gray btn-sm" data-close>Đóng</button></div></div>`, { narrow: true });
+      } catch (e2) { toast(e2.message, { error: true }); }
+      return;
+    }
     if (e.target.id !== "profile-form") return;
     e.preventDefault();
     const f = e.target;

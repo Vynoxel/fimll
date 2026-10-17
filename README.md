@@ -129,6 +129,18 @@ Mỗi hồ sơ có thể tải ảnh làm ảnh đại diện (Tài khoản → 
 **Workers AI** (binding `AI` trong `wrangler.jsonc`, gói miễn phí là đủ): ảnh khoả thân, gợi dục, bạo lực, máu me, biểu tượng
 thù ghét, ma tuý… bị từ chối. Nếu Workers AI chưa bật hoặc đang lỗi, ảnh sẽ không được nhận (không cho qua khi chưa kiểm tra).
 
+### ChillX (gói nâng cấp) và thanh toán
+- **Quyền lợi**: xem bản 4K, tốc độ phát 2.5x / 3x, tối đa 8 hồ sơ, màu giao diện riêng, huy hiệu. Quản Trị Viên luôn có ChillX.
+- **Thời hạn**: ChillX tính theo tháng (1 / 3 / 6 / 12), gia hạn cộng nối tiếp. Quản trị viên cũng có thể tặng vĩnh viễn.
+- **Thanh toán**: Quản lý tài khoản → *ChillX & thanh toán* → nhập ngân hàng, số tài khoản, tên chủ tài khoản và giá. Thành viên chọn gói
+  sẽ thấy mã **VietQR** đã điền sẵn số tiền và nội dung `CHILLX <mã đơn>`.
+  - Tự kích hoạt: đăng ký [SePay](https://sepay.vn), liên kết tài khoản ngân hàng, tạo WebHook trỏ tới `https://<tên-miền>/api/pay/sepay`
+    (chứng thực API Key) rồi dán khoá vào trang cài đặt. Tiền về là ChillX được kích hoạt sau vài giây.
+  - Không dùng SePay: bấm **Đã nhận tiền** ở danh sách đơn để kích hoạt bằng tay.
+- **Mã kích hoạt**: tạo mã `CHX-XXXX-XXXX` (1–12 tháng) để tặng / bán ngoài; người nhận nhập ở trang ChillX, mỗi mã dùng một lần.
+- **Bản 4K**: tải bản chất lượng cao lên như phim thường, rồi ở phim gốc bấm **Gắn bản 4K**. Bản 4K ẩn khỏi danh sách; trong trình phát
+  có nút **HD / 4K**, chỉ tài khoản ChillX còn hạn mới phát được (máy chủ kiểm tra).
+
 ### Nguồn lưu phim: Cloudflare R2
 Phim tải lên được lưu trong **Cloudflare R2** (10 GB miễn phí, xem phim không tính phí băng thông).
 

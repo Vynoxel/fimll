@@ -223,6 +223,7 @@ window.Cloud = (() => {
       locked: !!v.locked,
       userDescription: v.description || "",
       video: v.video, poster: v.thumb, subtitle: v.subtitle, storageName: v.storageName, size: v.size,
+      hq: v.hq || null, // bản chất lượng cao (4K) — chỉ ChillX phát được
       created: v.created,
     };
   }
@@ -1601,8 +1602,11 @@ window.Cloud = (() => {
           <input type="file" accept=".srt,.vtt" hidden data-cloud-sub="${m.cloudId}" />
         </label>
         ${m.subtitle ? `<button class="btn btn-gray btn-sm" data-cloud="remove-sub" data-id="${m.cloudId}">Bỏ phụ đề</button>` : ""}
+        ${m.hq ? `<button class="btn btn-gray btn-sm" data-cloud="hq-unlink" data-id="${m.hq.id}" title="${esc(m.hq.title)} · ${fmtSize(m.hq.size || 0)}">Gỡ bản 4K</button>`
+          : `<button class="btn btn-gray btn-sm" data-cloud="hq-link" data-id="${m.cloudId}">Gắn bản 4K</button>`}
         <button class="btn btn-gray btn-sm" data-cloud="delete" data-id="${m.cloudId}">${F().icon("trash")} Xoá</button>
-      </div>`;
+      </div>
+      ${m.hq ? `<p class="muted small">Bản 4K (chỉ ChillX): ${esc(m.hq.title)} · ${fmtSize(m.hq.size || 0)} · ${esc(m.hq.storageName)}</p>` : ""}`;
   }
 
   async function afterChange(message) {
@@ -1740,6 +1744,15 @@ window.Cloud = (() => {
       return;
     }
 
+    if (form.id === "hq-form") {
+      e.preventDefault();
+      try {
+        await post(`/api/videos/${form.elements.hq.value}/hq`, { of: form.dataset.id }, "PUT");
+        F().closeModal();
+        await afterChange("Đã gắn bản 4K");
+      } catch (err) { document.getElementById("hq-error").textContent = err.message; }
+      return;
+    }
     if (form.id === "edit-form") {
       e.preventDefault();
       const id = form.dataset.id;
@@ -1891,10 +1904,6 @@ window.Cloud = (() => {
         await post(`/api/users/${id}`, { disabled: btn.dataset.on === "1" }, "PATCH");
         F().toast(btn.dataset.on === "1" ? "Đã khoá tài khoản" : "Đã mở khoá");
         F().rerender();
-      } else if (action === "user-chillx") {
-        await post(`/api/users/${id}`, { chillx: btn.dataset.on === "1" }, "PATCH");
-        F().toast(btn.dataset.on === "1" ? "Đã bật ChillX cho tài khoản" : "Đã tắt ChillX");
-        F().rerender();
       } else if (action === "user-kick") {
         await post(`/api/users/${id}`, { logoutAll: true }, "PATCH");
         F().toast("Đã đăng xuất tài khoản khỏi mọi máy");
@@ -2003,6 +2012,19 @@ window.Cloud = (() => {
           paintUploads();
           if (action === "dismiss" && job.resumable) loadPending(); // vẫn tải tiếp được sau
         }
+      } else if (action === "hq-link") {
+        hqDialog(id);
+      } else if (action === "hq-unlink") {
+        await post(`/api/videos/${id}/hq`, { of: null }, "PUT");
+        await afterChange("Đã gỡ bản 4K — file đó trở lại thành phim riêng");
+      } else if (action === "user-chillx-dlg") {
+        chillxDialog(btn.dataset);
+      } else if (action === "user-grant") {
+        const v = btn.dataset.v;
+        await post(`/api/users/${id}`, v === "off" ? { chillx: false } : v === "life" ? { chillx: "life" } : { chillxAdd: Number(v) }, "PATCH");
+        F().closeModal();
+        F().toast(v === "off" ? "Đã tắt ChillX" : v === "life" ? "Đã tặng ChillX vĩnh viễn" : `Đã gia hạn ChillX thêm ${v} tháng`);
+        F().rerender();
       } else if (action === "edit-video") {
         editForm(videos.find((x) => x.id === id));
       } else if (action === "remove-sub") {
@@ -2124,7 +2146,8 @@ window.Cloud = (() => {
     app.innerHTML = `
       <div class="page users">
         <div class="page-head"><h1>Quản lý tài khoản</h1>
-          <button class="btn btn-red btn-sm" data-cloud="user-add">${F().icon("plus")} Thêm tài khoản</button></div>
+          <div class="btns"><a class="btn btn-gold btn-sm" href="#/chillx-admin">${F().icon("spark")} ChillX &amp; thanh toán</a>
+          <button class="btn btn-red btn-sm" data-cloud="user-add">${F().icon("plus")} Thêm tài khoản</button></div></div>
         <p class="muted" style="max-width:760px;margin-top:-8px">
           <b>Thành Viên</b>: xem phim, có hồ sơ / danh sách / lịch sử riêng, không tải lên hay sửa được gì.
           <b>Quản Trị Viên</b>: toàn quyền như chủ trang (luôn có ChillX). <b>ChillX</b>: bật cho thành viên để mở thêm tính năng nâng cấp. Chủ trang (<b>admin</b>) đổi mật khẩu trong Cloudflare (Secret FIMLL_PASSWORD).</p>
@@ -2139,7 +2162,7 @@ window.Cloud = (() => {
               <div class="user-info">
                 <b>${esc(u.username)}</b>
                 <span class="role-pill ${u.role}">${u.role === "admin" ? "Quản Trị Viên" : "Thành Viên"}</span>
-                ${u.role === "admin" || u.chillx ? `<span class="role-pill chillx">ChillX</span>` : ""}
+                ${u.role === "admin" || u.chillx ? `<span class="role-pill chillx">ChillX${u.role === "admin" || u.chillx_life ? "" : ` đến ${new Date(u.chillx_until).toLocaleDateString("vi-VN")}`}</span>` : ""}
                 ${u.role !== "admin" && !u.chillx && u.chillx_req ? `<span class="role-pill req">Muốn nâng cấp ChillX</span>` : ""}
                 ${u.disabled ? `<span class="role-pill locked">Đã khoá</span>` : ""}
                 <div class="muted small">Đăng nhập gần nhất: ${when(u.last_login)} · ${u.sessions} thiết bị đang đăng nhập</div>
@@ -2149,7 +2172,8 @@ window.Cloud = (() => {
                   <option value="viewer" ${u.role === "viewer" ? "selected" : ""}>Thành Viên</option>
                   <option value="admin" ${u.role === "admin" ? "selected" : ""}>Quản Trị Viên</option>
                 </select>
-                ${u.role === "admin" ? "" : `<button class="btn ${u.chillx ? "btn-gray" : u.chillx_req ? "btn-gold" : "btn-gray"} btn-sm" data-cloud="user-chillx" data-id="${u.id}" data-on="${u.chillx ? 0 : 1}">${u.chillx ? "Tắt ChillX" : u.chillx_req ? "Duyệt ChillX" : "Bật ChillX"}</button>`}
+                ${u.role === "admin" ? "" : `<button class="btn ${!u.chillx && u.chillx_req ? "btn-gold" : "btn-gray"} btn-sm" data-cloud="user-chillx-dlg" data-id="${u.id}"
+                  data-name="${esc(u.username)}" data-life="${u.chillx_life ? 1 : 0}" data-until="${u.chillx_until || ""}">${!u.chillx && u.chillx_req ? "Duyệt ChillX" : "ChillX…"}</button>`}
                 <button class="btn btn-gray btn-sm" data-cloud="user-reset" data-id="${u.id}" data-name="${esc(u.username)}">Đặt lại mật khẩu</button>
                 <button class="btn btn-gray btn-sm" data-cloud="user-lock" data-id="${u.id}" data-on="${u.disabled ? 0 : 1}">${u.disabled ? "Mở khoá" : "Khoá"}</button>
                 ${u.sessions ? `<button class="btn btn-gray btn-sm" data-cloud="user-kick" data-id="${u.id}">Đăng xuất mọi máy</button>` : ""}
@@ -2159,6 +2183,38 @@ window.Cloud = (() => {
         </div>
         ${users.length ? "" : `<p class="empty">Chưa có tài khoản nào khác. Bấm “Thêm tài khoản” để tạo tài khoản chỉ xem cho người nhà.</p>`}
       </div>`;
+  }
+
+  // Tặng / gia hạn / tắt ChillX cho một thành viên
+  function chillxDialog({ id, name, life, until }) {
+    const now = life === "1" ? "ChillX vĩnh viễn" : until ? `ChillX còn hạn đến ${new Date(Number(until)).toLocaleDateString("vi-VN")}` : "Chưa có ChillX";
+    const b = (v, label, cls = "btn-gray") => `<button class="btn ${cls} btn-sm" type="button" data-cloud="user-grant" data-id="${id}" data-v="${v}">${label}</button>`;
+    F().openModal(`
+      <div class="form-pad">
+        <h2>ChillX · ${esc(name)}</h2>
+        <p class="muted">${now}. Gia hạn được cộng nối tiếp vào hạn hiện tại.</p>
+        <div class="btns">${b(1, "+1 tháng", "btn-gold")}${b(3, "+3 tháng", "btn-gold")}${b(6, "+6 tháng", "btn-gold")}${b(12, "+12 tháng", "btn-gold")}</div>
+        <div class="btns" style="margin-top:10px">${b("life", "Tặng vĩnh viễn")}${life === "1" || until ? b("off", "Tắt ChillX") : ""}
+          <button class="btn btn-gray btn-sm" type="button" data-close>Đóng</button></div>
+      </div>`, { narrow: true });
+  }
+
+  // Chọn một phim đã tải lên làm bản 4K của phim gốc
+  function hqDialog(parentId) {
+    const parent = videos.find((x) => x.id === parentId);
+    const list = videos.filter((x) => x.id !== parentId && !x.hq).sort((a, b) => b.created - a.created);
+    F().openModal(`
+      <form class="form-pad" id="hq-form" data-id="${parentId}">
+        <h2>Gắn bản 4K</h2>
+        <p class="muted">Tải bản chất lượng cao (4K) lên như một phim bình thường, rồi chọn nó ở đây. Bản 4K sẽ ẩn khỏi danh sách và
+          gắn vào “${esc(parent?.title || "")}” — chỉ tài khoản ChillX chuyển sang xem được.</p>
+        ${list.length ? `<label class="field"><span>Bản 4K</span><select name="hq" class="select" style="width:100%">
+          ${list.map((x) => `<option value="${x.id}">${esc(x.series ? `${x.series} · Tập ${x.episode ?? "?"} — ${x.title}` : x.title)} (${fmtSize(x.size || 0)})</option>`).join("")}
+          </select></label>` : `<p class="empty">Chưa có phim nào khác để chọn. Hãy tải bản 4K lên trước.</p>`}
+        <p class="form-error" id="hq-error"></p>
+        <div class="btns">${list.length ? `<button class="btn btn-red btn-sm">Gắn</button>` : ""}
+          <button type="button" class="btn btn-gray btn-sm" data-close>Huỷ</button></div>
+      </form>`, { narrow: true });
   }
 
   function userForm() {
@@ -2226,6 +2282,14 @@ window.Cloud = (() => {
     canEdit,
     user: () => status?.user || null,
     chillx: () => !!status?.authed && !!status?.user?.chillx,
+    call: api, send: post,
+    // Đọc lại thông tin tài khoản (sau khi thanh toán / nhập mã ChillX)
+    async refreshMe() {
+      const me = await api("/api/me");
+      if (status) status.user = me;
+      emit();
+      return me;
+    },
     // Thành viên gửi (on = true) hoặc huỷ yêu cầu nâng cấp ChillX
     async chillxRequest(on) {
       const r = await api("/api/account/chillx", { method: on ? "POST" : "DELETE" });
