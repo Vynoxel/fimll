@@ -516,11 +516,14 @@ h2.section { font-size: 1.3rem; margin: 0 0 14px; }
 .check { display: flex; gap: 8px; align-items: center; font-size: .88rem; color: var(--text-2); margin: -4px 0 14px; }
 .cap-wrap { position: relative; }
 .cap-menu { top: calc(100% + 8px); right: 0; min-width: 240px; }
-@media (max-width: 599px) {
+/* Điện thoại (dọc hoặc ngang): nút chỉ còn biểu tượng, tiêu đề một dòng */
+@media (max-width: 599px), (max-height: 500px) {
+  .player-top { padding: 10px 14px 30px; gap: 10px; }
+  .player-tools { gap: 6px; }
   .player-tools .btn { padding: .45em .7em; }
-  .player-tools [data-capture] { font-size: 0; gap: 0; }
-  .player-tools [data-capture] svg.i { font-size: 1.2rem; }
-  .player-title { font-size: .9rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .player-tools [data-capture], .player-tools [data-mark-intro] { font-size: 0; gap: 0; }
+  .player-tools [data-capture] svg.i, .player-tools [data-mark-intro] svg.i { font-size: 1.2rem; }
+  .player-title { flex: 1; font-size: .9rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }
 
 /* ---------- Hồ sơ người xem ---------- */
@@ -1172,3 +1175,28 @@ button.c-heart:hover { color: #fff; background: rgba(255,255,255,.08); }
 .pick-row input[name="newName"] { margin-top: 6px; width: 100%; padding: 8px 10px; border-radius: 6px; font: inherit;
   background: #1a1a1a; color: #fff; border: 1px solid rgba(255,255,255,.2); }
 .pick-files { margin: 0 0 10px; padding-left: 18px; overflow-wrap: anywhere; }
+
+/* ---------- Trình phát: danh sách tập, cỡ phụ đề ---------- */
+.ep-drawer {
+  position: absolute; top: 0; right: 0; bottom: 0; z-index: 6; width: min(360px, 88vw); display: flex; flex-direction: column;
+  background: rgba(16,16,16,.96); border-left: 1px solid rgba(255,255,255,.1); backdrop-filter: blur(10px); animation: drawer-in .2s ease;
+}
+.ep-drawer[hidden] { display: none; }
+@keyframes drawer-in { from { transform: translateX(30px); opacity: 0; } }
+.ep-drawer-head { display: flex; align-items: center; gap: 8px; padding: 14px 12px 10px 16px; border-bottom: 1px solid rgba(255,255,255,.08); }
+.ep-drawer-head b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ep-drawer-head .muted { font-size: .8rem; }
+.ep-drawer-list { overflow-y: auto; padding: 6px; flex: 1; }
+.ep-drawer-item { display: flex; gap: 10px; align-items: center; padding: 6px; border-radius: 8px; }
+.ep-drawer-item:hover { background: rgba(255,255,255,.08); }
+.ep-drawer-item.current { background: rgba(245,197,24,.14); outline: 1px solid rgba(245,197,24,.5); }
+.ep-drawer-item.seen .ep-drawer-info b::after { content: " ✓"; color: #46d369; }
+.ep-drawer-thumb { position: relative; width: 112px; aspect-ratio: 16 / 9; flex: none; border-radius: 4px; background: #222 center / cover; overflow: hidden; }
+.ep-drawer-thumb.noimg { background-image: linear-gradient(135deg, hsl(var(--hue) 50% 25%), hsl(calc(var(--hue) + 40) 55% 35%)); }
+.ep-drawer-thumb .card-progress { position: absolute; left: 0; right: 0; bottom: 0; }
+.ep-drawer-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; font-size: .9rem; }
+.ep-drawer-info small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.player-page.sub-s video::cue { font-size: 70%; }
+.player-page.sub-l video::cue { font-size: 130%; }
+.player-page.sub-xl video::cue { font-size: 165%; }
+.player-page video::cue { background: rgba(0,0,0,.6); }

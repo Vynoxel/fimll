@@ -21,6 +21,9 @@ Trang xem phim HTML/CSS/JS thuần, không cần build, chạy trên Cloudflare 
   - Kết quả TMDB được lưu đệm 6–12 giờ trên Cloudflare nên nhanh và ít tốn lượt gọi.
 - Tìm kiếm không dấu theo tên, thể loại, quốc gia, diễn viên (phím tắt `/`)
 - Cửa sổ chi tiết phim, trang xem phim với trình phát video
+- **Trình phát**: danh sách tập ngay khi đang xem (nút "Tập" / phím E), nút tập trước (phím B), **hình trong hình** (phím P),
+  điều khiển ở màn hình khoá / thông báo / tai nghe (phát, dừng, tua 10 giây, tập trước / tiếp, có tên tập và ảnh),
+  chỉnh **cỡ chữ phụ đề** trong Cài đặt phát; điện thoại chạm 2 lần nửa trái / phải để tua.
 - **Xem tiếp**: tự lưu vị trí đang xem và phát lại từ đó
 - **Danh sách của tôi**: lưu phim muốn xem trong trình duyệt (localStorage)
 - **Phim bộ**: tải lên "Ten phim tap 1.mp4", "Ten.Phim.S01E02.mkv"… sẽ tự gom thành một bộ có danh sách tập,

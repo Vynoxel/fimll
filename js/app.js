@@ -15,6 +15,7 @@
     check: '<path d="M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z"/>',
     info: '<path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 2a8 8 0 1 1 0 16 8 8 0 0 1 0-16zm-1 6h2v8h-2zm0-4h2v2h-2z"/>',
     down: '<path d="m12 15.6-7-7L6.4 7.2l5.6 5.6 5.6-5.6L19 8.6z"/>',
+    pip: '<path d="M3 5h18a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zm1 2v10h16V7zm8 5h7v4h-7z"/>',
     up: '<path d="m12 8.4 7 7-1.4 1.4-5.6-5.6-5.6 5.6L5 15.4z"/>',
     left: '<path d="M15.4 5.4 14 4l-8 8 8 8 1.4-1.4L8.8 12z"/>',
     right: '<path d="M8.6 5.4 10 4l8 8-8 8-1.4-1.4 6.6-6.6z"/>',
@@ -1101,9 +1102,12 @@
     if (m.locked) { location.replace(loginHref("#/watch/" + m.id)); return; }
     document.body.classList.add("watching");
     const show = m.showId ? byId(m.showId) : null;
-    const nextEp = show ? show.episodes[show.episodes.indexOf(show.episodes.find((e) => e.id === m.id)) + 1] : null;
+    const epIdx = show ? show.episodes.findIndex((e) => e.id === m.id) : -1;
+    const nextEp = show ? show.episodes[epIdx + 1] : null;
+    const prevEp = show && epIdx > 0 ? show.episodes[epIdx - 1] : null;
+    const pip = document.pictureInPictureEnabled;
     app.innerHTML = `
-      <div class="player-page" id="player">
+      <div class="player-page sub-${esc(getPrefs().subSize || "m")}" id="player">
         <video controls playsinline preload="auto" src="${esc(m.video)}" ${m.poster ? `poster="${esc(m.poster)}"` : ""}>
           ${m.subtitle ? `<track kind="subtitles" srclang="vi" label="Tiếng Việt" src="${esc(m.subtitle)}" ${getPrefs().subtitles !== false ? "default" : ""} />` : ""}
         </video>
@@ -1131,6 +1135,9 @@
               </div>
             </div>
             <button class="btn btn-gray btn-sm" data-speed title="Tốc độ phát (phím < >)">1x</button>
+            ${pip ? `<button class="btn btn-gray btn-sm" data-pip title="Hình trong hình — xem trong cửa sổ nhỏ khi làm việc khác (phím P)">${icon("pip")}</button>` : ""}
+            ${show ? `<button class="btn btn-gray btn-sm" data-ep-drawer title="Danh sách tập (phím E)">${icon("list")} Tập</button>` : ""}
+            ${prevEp ? `<a class="btn btn-gray btn-sm" href="#/watch/${prevEp.id}" title="Tập trước (phím B)">${icon("left")}</a>` : ""}
             ${nextEp ? `<a class="btn btn-gray btn-sm" href="#/watch/${nextEp.id}">Tập tiếp ${icon("right")}</a>` : ""}
           </div>
         </div>
@@ -1142,6 +1149,16 @@
         <button class="big-play" data-big-play aria-label="Phát" hidden>${icon("play")}</button>
         <div class="resume-note" hidden></div>
         <div class="sleep-note" hidden></div>
+        ${show ? `<aside class="ep-drawer" hidden>
+          <div class="ep-drawer-head"><b>${esc(show.title)}</b><span class="muted">${show.episodes.length} tập</span>
+            <button class="circle-btn" data-ep-drawer aria-label="Đóng">${icon("close")}</button></div>
+          <div class="ep-drawer-list">${show.episodes.map((e) => {
+            const pct = progressPct(e.id);
+            return `<a class="ep-drawer-item${e.id === m.id ? " current" : ""}${getWatched().includes(e.id) ? " seen" : ""}" href="#/watch/${e.id}">
+              <span ${bgAttr(e, "ep-drawer-thumb")}>${pct ? `<i class="card-progress"><i style="width:${pct}%"></i></i>` : ""}</span>
+              <span class="ep-drawer-info"><b>Tập ${e.episode ?? "?"}</b><small class="muted">${esc(e.title)}</small></span></a>`;
+          }).join("")}</div>
+        </aside>` : ""}
       </div>`;
 
     const page = $("#player");
@@ -1387,7 +1404,68 @@
       } else lastTap = now;
     });
 
+    // Danh sách tập ngay trong trình phát
+    const drawer = page.querySelector(".ep-drawer");
+    const toggleDrawer = () => {
+      if (!drawer) return;
+      drawer.hidden = !drawer.hidden;
+      if (!drawer.hidden) drawer.querySelector(".current")?.scrollIntoView({ block: "center" });
+    };
+    page.querySelectorAll("[data-ep-drawer]").forEach((b) => b.addEventListener("click", (e) => { e.stopPropagation(); toggleDrawer(); }));
+
+    // Hình trong hình
+    const togglePip = async () => {
+      try {
+        if (document.pictureInPictureElement) await document.exitPictureInPicture();
+        else await video.requestPictureInPicture();
+      } catch { toast("Không mở được hình trong hình", { error: true }); }
+    };
+    page.querySelector("[data-pip]")?.addEventListener("click", togglePip);
+
+    // Điều khiển ở màn hình khoá / thông báo / tai nghe (Media Session)
+    const ms = navigator.mediaSession;
+    if (ms && window.MediaMetadata) {
+      const abs = (u) => (u ? new URL(u, location.href).href : null);
+      const art = abs(m.poster || show?.vposter || show?.poster);
+      ms.metadata = new MediaMetadata({
+        title: show ? `Tập ${m.episode ?? "?"} — ${m.title}` : m.title,
+        artist: show ? show.title : "Net & Chill", album: "Net & Chill",
+        artwork: art ? [{ src: art, sizes: "512x512" }] : [],
+      });
+      const handlers = {
+        play: () => video.play(), pause: () => video.pause(),
+        seekbackward: () => seek(-10), seekforward: () => seek(10),
+        seekto: (d) => { video.currentTime = d.seekTime; },
+        previoustrack: prevEp ? () => { location.hash = "#/watch/" + prevEp.id; } : null,
+        nexttrack: nextEp ? () => { location.hash = "#/watch/" + nextEp.id; } : null,
+      };
+      for (const [k, f] of Object.entries(handlers)) { try { ms.setActionHandler(k, f); } catch {} }
+      let posT = 0;
+      video.addEventListener("timeupdate", () => {
+        if (Date.now() - posT < 5000 || !video.duration) return;
+        posT = Date.now();
+        try { ms.setPositionState({ duration: video.duration, playbackRate: video.playbackRate, position: Math.min(video.currentTime, video.duration) }); } catch {}
+      });
+    }
+    // Phím tắt thêm: P hình trong hình, E danh sách tập, B tập trước
+    const onKey2 = (e) => {
+      if (e.ctrlKey || e.metaKey || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName)) return;
+      const k = e.key.toLowerCase();
+      if (k === "p" && pip) togglePip();
+      else if (k === "e" && drawer) toggleDrawer();
+      else if (k === "b" && prevEp) location.hash = "#/watch/" + prevEp.id;
+      else return;
+      e.preventDefault();
+    };
+    window.addEventListener("keydown", onKey2, true);
+
     leaveWatch = () => {
+      window.removeEventListener("keydown", onKey2, true);
+      if (ms) {
+        ms.metadata = null;
+        for (const k of ["play", "pause", "seekbackward", "seekforward", "seekto", "previoustrack", "nexttrack"]) { try { ms.setActionHandler(k, null); } catch {} }
+      }
+      if (document.pictureInPictureElement) document.exitPictureInPicture().catch(() => {});
       clearTimeout(sleepTimer); clearInterval(sleepTick);
       if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
       try { screen.orientation?.unlock?.(); } catch {}
@@ -1618,9 +1696,13 @@
           ${row("autoNext", "Tự phát tập / phim tiếp theo", "Hết tập sẽ tự chuyển sang tập sau (5 giây) hoặc phim gợi ý (10 giây).")}
           ${row("previews", "Tự phát xem trước ở trang chủ", "Ảnh lớn đầu trang tự chạy một đoạn phim không tiếng sau vài giây (chỉ trên máy tính).")}
           ${row("mobileFullscreen", "Toàn màn hình khi xem trên điện thoại", "Vào xem là tự mở toàn màn hình và xoay ngang.")}
+          <label class="toggle-row"><span><b>Cỡ chữ phụ đề</b><br /><small class="muted">Áp dụng cho phụ đề tải kèm phim (.srt / .vtt).</small></span>
+            <select data-pref-select="subSize" class="select">${[["s", "Nhỏ"], ["m", "Vừa"], ["l", "Lớn"], ["xl", "Rất lớn"]].map(([v, l]) =>
+              `<option value="${v}"${(p.subSize || "m") === v ? " selected" : ""}>${l}</option>`).join("")}</select></label>
         </div>
         <p class="muted" style="margin-top:24px">Phím tắt khi xem: Space phát/dừng · ← → tua 10 giây · ↑ ↓ âm lượng · F toàn màn hình ·
-          M tắt tiếng · N tập tiếp · &lt; &gt; tốc độ.</p>
+          M tắt tiếng · N tập tiếp · B tập trước · E danh sách tập · P hình trong hình · &lt; &gt; tốc độ.
+          Điện thoại: chạm 2 lần vào nửa trái / phải để lùi / tới 10 giây.</p>
       </div>`;
   }
   document.addEventListener("change", (e) => {
@@ -1631,6 +1713,7 @@
     }
     if (e.target.matches("[data-ep-compact]")) { store.set("fimll:epCompact", e.target.checked); rerender(); return; }
     if (e.target.matches("[data-season]")) { location.hash = "#/title/" + encodeURIComponent(e.target.value); return; }
+    if (e.target.matches("[data-pref-select]")) { store.set("fimll:prefs", { ...getPrefs(), [e.target.dataset.prefSelect]: e.target.value }); toast("Đã lưu"); return; }
     if (!e.target.matches("[data-pref]")) return;
     store.set("fimll:prefs", { ...getPrefs(), [e.target.dataset.pref]: e.target.checked });
     toast("Đã lưu");
