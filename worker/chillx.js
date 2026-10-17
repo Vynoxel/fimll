@@ -13,6 +13,8 @@ export const SCHEMA = [
     id TEXT PRIMARY KEY, user_id TEXT NOT NULL, amount INTEGER NOT NULL, balance INTEGER NOT NULL, kind TEXT NOT NULL,
     note TEXT, created INTEGER NOT NULL)`,
   "CREATE INDEX IF NOT EXISTS wallet_tx_user ON wallet_tx (user_id, created)",
+  // Mã giao dịch ngân hàng đã xử lý (SePay gửi lại cùng giao dịch → bỏ qua, không cộng hai lần)
+  "CREATE TABLE IF NOT EXISTS pay_refs (ref TEXT PRIMARY KEY, created INTEGER NOT NULL)",
   `CREATE TABLE IF NOT EXISTS chillx_codes (
     code TEXT PRIMARY KEY, months INTEGER NOT NULL, note TEXT, created INTEGER NOT NULL, used_by TEXT, used_at INTEGER)`,
 ];
@@ -79,12 +81,12 @@ function orderOut(o, c) {
 }
 
 // Cộng thêm thời hạn (tính từ hạn hiện tại nếu còn, không thì từ bây giờ)
+// Một câu lệnh: hai lần gia hạn cùng lúc đều được cộng đủ (không ghi đè nhau)
 export async function extend(d, userId, months) {
-  const u = await d.prepare("SELECT chillx_until FROM users WHERE id = ?").bind(userId).first();
-  if (!u) throw err(404, "Không tìm thấy tài khoản");
-  const until = Math.max(Date.now(), u.chillx_until || 0) + months * MONTH;
-  await d.prepare("UPDATE users SET chillx_until = ?, chillx_req = NULL WHERE id = ?").bind(until, userId).run();
-  return until;
+  const r = await d.prepare(`UPDATE users SET chillx_until = MAX(?, COALESCE(chillx_until, 0)) + ?, chillx_req = NULL
+      WHERE id = ? RETURNING chillx_until`).bind(Date.now(), months * MONTH, userId).first();
+  if (!r) throw err(404, "Không tìm thấy tài khoản");
+  return r.chillx_until;
 }
 
 // Ví: cộng / trừ Coin trong một câu lệnh (không âm, không mất tiền khi hai yêu cầu chạy cùng lúc)
@@ -179,20 +181,19 @@ export async function handleAccount(request, d, path, method, user, readJson) {
     if (user.owner) throw err(400, "Chủ trang luôn có ChillX");
     const code = String((await readJson(request)).code || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
     const pretty = code.replace(/^CHX/, "").replace(/^(.{4})(.{4})$/, "CHX-$1-$2");
-    // Chặn dò mã: sai quá 10 lần trong 15 phút → tạm khoá
+    // Chặn dò mã: tính lượt TRƯỚC khi kiểm tra (một câu lệnh — gửi song song cũng không lách được); quá 10 lần / 15 phút → khoá
     const now = Date.now(), key = `redeem|${user.id}`;
-    const fails = await d.prepare("SELECT count, first FROM login_fail WHERE key = ?").bind(key).first();
-    if (fails && fails.first > now - 15 * 60_000 && fails.count >= 10) throw err(429, "Nhập sai quá nhiều lần. Thử lại sau 15 phút.");
+    const tries = await d.prepare(`INSERT INTO login_fail (key, count, first) VALUES (?, 1, ?) ON CONFLICT(key) DO UPDATE SET
+        count = CASE WHEN login_fail.first < ? THEN 1 ELSE login_fail.count + 1 END,
+        first = CASE WHEN login_fail.first < ? THEN excluded.first ELSE login_fail.first END
+      RETURNING count`).bind(key, now, now - 15 * 60_000, now - 15 * 60_000).first();
+    if ((tries?.count || 0) > 10) throw err(429, "Nhập sai quá nhiều lần. Thử lại sau 15 phút.");
     const row = await d.prepare("SELECT months, coins FROM chillx_codes WHERE code = ? AND used_by IS NULL").bind(pretty).first();
     if (row && !row.coins && (user.chillxLife || user.role === "admin")) throw err(400, "Bạn đã có ChillX vĩnh viễn — mã này để dành tặng người khác nhé");
     // Đánh dấu đã dùng trong một câu lệnh: hai máy nhập cùng mã một lúc chỉ một máy được
     const r = row && await d.prepare("UPDATE chillx_codes SET used_by = ?, used_at = ? WHERE code = ? AND used_by IS NULL RETURNING months, coins")
       .bind(user.id, now, pretty).first();
     if (!r) {
-      await d.prepare(`INSERT INTO login_fail (key, count, first) VALUES (?, 1, ?) ON CONFLICT(key) DO UPDATE SET
-          count = CASE WHEN login_fail.first < ? THEN 1 ELSE login_fail.count + 1 END,
-          first = CASE WHEN login_fail.first < ? THEN excluded.first ELSE login_fail.first END`)
-        .bind(key, now, now - 15 * 60_000, now - 15 * 60_000).run();
       await new Promise((res) => setTimeout(res, 500));
       throw err(400, "Mã không đúng hoặc đã được dùng");
     }
@@ -307,8 +308,18 @@ export async function sepayWebhook(request, d, timingSafeEqual) {
   const o = await d.prepare("SELECT * FROM chillx_orders WHERE code = ?").bind(m[1]).first();
   if (!o) return { success: true, note: "không tìm thấy đơn" };
   const got = Math.floor(Number(b.transferAmount) || 0);
+  const ref = b.id != null ? "sepay:" + String(b.id).slice(0, 60) : null;
+  if (!ref) throw err(400, "Thiếu mã giao dịch");
+  if (!(await d.prepare("INSERT OR IGNORE INTO pay_refs (ref, created) VALUES (?, ?)").bind(ref, Date.now()).run()).meta?.changes) {
+    return { success: true, note: "giao dịch đã xử lý" };
+  }
+  // Chuyển thêm lần nữa cho đơn nạp đã xong (cùng nội dung) → vẫn cộng Coin, không để mất tiền
+  if (o.kind === "topup" && o.status === "paid" && got >= 1000) {
+    await credit(d, o.user_id, got, "topup", `Nạp thêm ${got.toLocaleString("vi-VN")} Coin · chuyển khoản · ${o.code}`);
+    return { success: true, note: "đã cộng Coin" };
+  }
   // Nạp ví: cộng đúng số tiền đã chuyển (chuyển thiếu vẫn cộng phần đã nhận); mua gói kiểu cũ: phải đủ tiền
   if (o.kind === "topup" ? got < 1000 : got < o.amount) return { success: true, note: "thiếu tiền" };
-  const done = await markPaid(d, o, "sepay", b.id != null ? String(b.id).slice(0, 60) : null, o.kind === "topup" ? got : o.amount);
+  const done = await markPaid(d, o, "sepay", ref, o.kind === "topup" ? got : o.amount);
   return { success: true, note: done ? (o.kind === "topup" ? "đã cộng Coin" : "đã kích hoạt") : "đơn đã xử lý" };
 }

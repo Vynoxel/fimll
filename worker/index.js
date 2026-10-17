@@ -609,6 +609,16 @@ function publicVideo(v, storageNames) {
 async function handleApi(request, env, url) {
   const path = url.pathname;
   const method = request.method;
+  // Chống giả mạo yêu cầu từ trang web khác (CSRF): thao tác ghi phải đến từ chính trang này
+  if (method !== "GET" && method !== "HEAD" && path !== "/api/pay/sepay") {
+    const origin = request.headers.get("origin");
+    const site = request.headers.get("sec-fetch-site");
+    // (phần phim gửi bằng "tải dưới nền" do trình duyệt tự gửi nên chỉ kiểm tra Origin)
+    const bgPart = /^\/api\/upload\/[a-z0-9]+\/part$/.test(path);
+    if ((origin && origin !== url.origin) || (!bgPart && site && site !== "same-origin" && site !== "none")) {
+      throw new HttpError(403, "Yêu cầu không hợp lệ");
+    }
+  }
 
   if (path === "/api/status") {
     return json({
