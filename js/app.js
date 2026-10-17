@@ -779,125 +779,28 @@
       <div class="score-card community" id="community-score" hidden></div></div>`;
   }
 
-  // ---------- Cảm xúc kiểu mạng xã hội (biểu tượng tự vẽ) ----------
-  const FACE = '<defs><linearGradient id="nc-face" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#feea70"/><stop offset="1" stop-color="#f69b30"/></linearGradient></defs><circle cx="20" cy="20" r="20" fill="url(#nc-face)"/>';
-  const INK = 'stroke="#262c38" fill="none" stroke-linecap="round" stroke-linejoin="round"';
-  const REACT_SVG = {
-    like: '<defs><linearGradient id="nc-blue" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#18afff"/><stop offset="1" stop-color="#0062df"/></linearGradient></defs><circle cx="20" cy="20" r="20" fill="url(#nc-blue)"/><g class="rk"><path fill="#fff" d="M10.5 18.5h4v11.5h-4a1 1 0 0 1-1-1v-9.5a1 1 0 0 1 1-1zm6 0 4.3-7.4c.5-.9 1.6-1.2 2.4-.6.7.5 1 1.4.8 2.2L23 16.5h5.6a2 2 0 0 1 2 2.3l-1.4 9.2A2.4 2.4 0 0 1 26.8 30H16.5z"/></g>',
-    love: '<defs><linearGradient id="nc-red" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff6680"/><stop offset="1" stop-color="#e61739"/></linearGradient></defs><circle cx="20" cy="20" r="20" fill="url(#nc-red)"/><g class="rk"><path fill="#fff" d="M20 30.5s-9.5-5.7-9.5-12.1A5.2 5.2 0 0 1 20 15.6a5.2 5.2 0 0 1 9.5 2.8c0 6.4-9.5 12.1-9.5 12.1z"/></g>',
-    care: FACE + `<g class="rk"><path d="M11 15.5c1-1.8 3.5-1.8 4.5 0M24.5 15.5c1-1.8 3.5-1.8 4.5 0" ${INK} stroke-width="2.2"/><path d="M16 21c2.3 1.6 5.7 1.6 8 0" ${INK} stroke-width="2"/>
-      <path fill="#f55065" d="M20 37s-8.5-4.8-8.5-10a4.4 4.4 0 0 1 8.5-2.3 4.4 4.4 0 0 1 8.5 2.3c0 5.2-8.5 10-8.5 10z"/>
-      <ellipse cx="11.5" cy="29.5" rx="4" ry="2.8" fill="#fbcf4f" stroke="#e39b1c" stroke-width=".9" transform="rotate(-35 11.5 29.5)"/>
-      <ellipse cx="28.5" cy="29.5" rx="4" ry="2.8" fill="#fbcf4f" stroke="#e39b1c" stroke-width=".9" transform="rotate(35 28.5 29.5)"/></g>`,
-    haha: FACE + `<g class="rk"><path d="M9.5 12.5l5.5 3.2-5.5 3.2M30.5 12.5 25 15.7l5.5 3.2" ${INK} stroke-width="2.3"/><path d="M8.5 22h23c0 7-5.2 12-11.5 12S8.5 29 8.5 22z" fill="#262c38"/><path d="M13.5 30.6c1.6-2 4-3.1 6.5-3.1s4.9 1.1 6.5 3.1A9.6 9.6 0 0 1 20 33a9.6 9.6 0 0 1-6.5-2.4z" fill="#f55065"/></g>`,
-    wow: FACE + `<g class="rk"><path d="M9.5 11c1.6-2.1 4.2-2.7 6.4-1.6M30.5 11c-1.6-2.1-4.2-2.7-6.4-1.6" ${INK} stroke-width="2"/><ellipse cx="13.5" cy="17" rx="2.6" ry="3.4" fill="#262c38"/><ellipse cx="26.5" cy="17" rx="2.6" ry="3.4" fill="#262c38"/><ellipse class="rk-mouth" cx="20" cy="28.5" rx="5" ry="6.2" fill="#262c38"/></g>`,
-    sad: FACE + `<g class="rk"><path d="M9.5 14.5c2.2-.3 4.5-1.7 5.7-3.6M30.5 14.5c-2.2-.3-4.5-1.7-5.7-3.6" ${INK} stroke-width="2"/><ellipse cx="13.5" cy="19.5" rx="2.4" ry="2.9" fill="#262c38"/><ellipse cx="26.5" cy="19.5" rx="2.4" ry="2.9" fill="#262c38"/><path d="M14 30.5c1.5-2.3 3.6-3.4 6-3.4s4.5 1.1 6 3.4" ${INK} stroke-width="2.4"/><path class="rk-tear" d="M11.5 22.5s-2.6 3.7-2.6 5.4a2.6 2.6 0 0 0 5.2 0c0-1.7-2.6-5.4-2.6-5.4z" fill="#5ac8fa"/></g>`,
-    angry: `<defs><linearGradient id="nc-angry" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f04c26"/><stop offset=".55" stop-color="#f78e2b"/><stop offset="1" stop-color="#fcc537"/></linearGradient></defs><circle cx="20" cy="20" r="20" fill="url(#nc-angry)"/><g class="rk"><path d="M9 14.5l6.8 2.8M31 14.5l-6.8 2.8" ${INK} stroke-width="2.4"/><ellipse cx="14" cy="21" rx="2.3" ry="2.6" fill="#262c38"/><ellipse cx="26" cy="21" rx="2.3" ry="2.6" fill="#262c38"/><path d="M14.5 30c1.5-1.1 3.4-1.7 5.5-1.7s4 .6 5.5 1.7" ${INK} stroke-width="2.4"/></g>`,
-  };
-  const REACTS = [["like", "Thích", "#2078f4"], ["love", "Yêu thích", "#f33e58"], ["care", "Thương thương", "#f7b125"],
-    ["haha", "Haha", "#f7b125"], ["wow", "Wow", "#f7b125"], ["sad", "Buồn", "#f7b125"], ["angry", "Phẫn nộ", "#e9710f"]];
-  const reactOf = (k) => REACTS.find(([x]) => x === k) || REACTS[0];
-  const reactIcon = (k, cls = "") => `<svg class="ri ri-${k} ${cls}" viewBox="0 0 40 40" aria-hidden="true">${REACT_SVG[k]}</svg>`;
-  const THUMB_OUTLINE = '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" d="M7 10.5v9.5H4.5a1 1 0 0 1-1-1v-7.5a1 1 0 0 1 1-1zm0 0 3.6-6.3c.4-.7 1.3-.9 1.9-.4.6.4.8 1.1.6 1.8L12.4 9h5.2a1.8 1.8 0 0 1 1.8 2.1l-1.2 7.3a1.9 1.9 0 0 1-1.9 1.6H7"/></svg>';
   const QUICK_EMOJI = ["😍", "😂", "🤣", "😭", "😱", "🤯", "😡", "👍", "❤️", "🔥", "👏", "💯"];
 
-  // Nút cảm xúc: bấm = Thích (bấm lại để bỏ); rê chuột / giữ lâu = mở bảng 7 cảm xúc.
-  function fbButton(target, mine, { big = false } = {}) {
-    const [k, label, color] = mine ? reactOf(mine) : [];
-    if (!Cloud.authed()) {
-      return `<a class="fb-btn${big ? " big" : ""}" href="${loginHref(location.hash)}" title="Đăng nhập để bày tỏ cảm xúc">${THUMB_OUTLINE}<span>Thích</span></a>`;
-    }
-    return `<span class="fb-react" data-rt="${esc(target)}">
-      <button class="fb-btn${big ? " big" : ""}${mine ? " on" : ""}" data-fb-main style="${mine ? `--rc:${color}` : ""}" aria-label="${mine ? label : "Thích"}">
-        ${mine ? reactIcon(k, "pop-in") : THUMB_OUTLINE}<span>${mine ? label : "Thích"}</span></button>
-      <span class="fb-pop" role="menu" aria-label="Chọn cảm xúc">${REACTS.map(([rk, rl], i) =>
-        `<button role="menuitem" data-fb-pick="${rk}" aria-label="${rl}" style="--i:${i}" class="${mine === rk ? "cur" : ""}">${reactIcon(rk)}<em>${rl}</em></button>`).join("")}</span>
-    </span>`;
-  }
-  function fbSummary(counts, mine, { names = false } = {}) {
-    const total = REACTS.reduce((a, [k]) => a + (counts[k] || 0), 0);
-    if (!total) return "";
-    const top = REACTS.filter(([k]) => counts[k]).sort((a, b) => counts[b[0]] - counts[a[0]]).slice(0, 3);
-    const text = names && mine ? (total === 1 ? "Bạn" : `Bạn và ${total - 1} người khác`) : String(total);
-    return `<button class="fb-sum" data-fb-detail='${esc(JSON.stringify(counts))}' title="${top.map(([k, l]) => `${l}: ${counts[k]}`).join(" · ")}">
-      <span class="fb-icons">${top.map(([k]) => reactIcon(k)).join("")}</span><span>${text}</span></button>`;
-  }
-  let titleReact = { id: null, counts: {}, mine: [] };
-  function reactBar(m) {
-    const r = titleReact.id === m.id ? titleReact : { counts: {}, mine: [] };
-    const mine = r.mine?.[0] || null;
-    return `<div class="react-bar" id="react-bar" data-title="${esc(m.id)}">
-      <div class="fb-line">${fbSummary(r.counts, mine, { names: true }) || `<span class="muted small">Hãy là người đầu tiên bày tỏ cảm xúc về phim này</span>`}</div>
-      <div class="fb-actions">${fbButton("t:" + m.id, mine, { big: true })}
-        <button class="fb-btn big" data-goto-comments>${icon("chat")}<span>Bình luận</span></button></div>
-    </div>`;
-  }
-  async function loadTitleReact(m) {
-    try {
-      const res = await fetch(`${Cloud.authed() ? "/api/reactions" : "/api/public/reactions"}?title=${encodeURIComponent(m.id)}`, { credentials: "same-origin" });
-      if (!res.ok) return;
-      titleReact = { id: m.id, ...(await res.json()) };
-      const bar = document.getElementById("react-bar");
-      if (bar && bar.dataset.title === m.id) bar.outerHTML = reactBar(m);
-    } catch {}
-  }
+  // Thích bình luận (♥): bấm để thích, bấm lại để bỏ.
   function commentReactHtml(c) {
-    return `<span class="c-react">${fbButton("c:" + c.id, c.myReaction)}</span>${fbSummary(c.reactions || {}, c.myReaction).replace("fb-sum", "fb-sum c-react-sum")}`;
+    const on = !!c.myReaction;
+    return Cloud.authed()
+      ? `<button class="c-heart${on ? " on" : ""}" data-heart="${esc(c.id)}" aria-pressed="${on}" title="${on ? "Bỏ thích" : "Thích"}">${icon("heart")}<span>${c.likes || ""}</span></button>`
+      : `<span class="c-heart" title="Lượt thích">${icon("heart")}<span>${c.likes || ""}</span></span>`;
   }
-  async function sendReaction(target, key) {
-    const [kind, id] = [target.slice(0, 1), target.slice(2)];
+  async function toggleHeart(id) {
+    const c = commentsCache[document.getElementById("comments")?.dataset.title]?.list.find((x) => x.id === id);
+    if (!c) return;
     try {
-      if (kind === "c") {
-        const res = await fetch(`/api/comments/${id}/like`, { method: "POST", credentials: "same-origin",
-          headers: { "content-type": "application/json" }, body: JSON.stringify({ emoji: key }) });
-        if (!res.ok) throw new Error();
-        const r = await res.json();
-        const c = commentsCache[document.getElementById("comments")?.dataset.title]?.list.find((x) => x.id === id);
-        if (!c) return;
-        Object.assign(c, { myReaction: r.myReaction, reactions: r.reactions, likes: r.likes });
-        const tools = document.querySelector(`.c-item[data-cid="${CSS.escape(id)}"] > .c-body > .c-tools`);
-        if (tools) {
-          tools.querySelector(":scope > .c-react-sum")?.remove();
-          tools.querySelector(":scope > .c-react").outerHTML = commentReactHtml(c);
-        }
-      } else {
-        const res = await fetch("/api/reactions", { method: "POST", credentials: "same-origin",
-          headers: { "content-type": "application/json" }, body: JSON.stringify({ title: id, emoji: key }) });
-        if (!res.ok) throw new Error();
-        titleReact = { id, ...(await res.json()) };
-        const bar = document.getElementById("react-bar");
-        const m = byId(id);
-        if (bar && m && bar.dataset.title === id) bar.outerHTML = reactBar(m);
-      }
-    } catch { toast("Không gửi được cảm xúc, thử lại sau", { error: true }); }
+      const res = await fetch(`/api/comments/${id}/like`, { method: "POST", credentials: "same-origin",
+        headers: { "content-type": "application/json" }, body: JSON.stringify({ emoji: c.myReaction || "like" }) });
+      if (!res.ok) throw new Error();
+      const r = await res.json();
+      Object.assign(c, { myReaction: r.myReaction, reactions: r.reactions, likes: r.likes });
+      const btn = document.querySelector(`[data-heart="${CSS.escape(id)}"]`);
+      if (btn) btn.outerHTML = commentReactHtml(c);
+    } catch { toast("Không thích được, thử lại sau", { error: true }); }
   }
-  // Rê chuột (máy tính) hoặc giữ lâu (điện thoại) để mở bảng cảm xúc
-  let fbOpenT = null, fbCloseT = null, fbLongT = null, fbSuppress = false;
-  const fbClose = (except) => document.querySelectorAll(".fb-react.open").forEach((x) => { if (x !== except) x.classList.remove("open"); });
-  const fbOpen = (el) => { fbClose(el); el.classList.add("open"); };
-  document.addEventListener("mouseover", (e) => {
-    const el = e.target.closest?.(".fb-react");
-    if (!el || !canHover) return;
-    clearTimeout(fbCloseT);
-    if (!el.classList.contains("open")) { clearTimeout(fbOpenT); fbOpenT = setTimeout(() => fbOpen(el), 450); }
-  });
-  document.addEventListener("mouseout", (e) => {
-    const el = e.target.closest?.(".fb-react");
-    if (!el || el.contains(e.relatedTarget)) return;
-    clearTimeout(fbOpenT);
-    fbCloseT = setTimeout(() => el.classList.remove("open"), 500);
-  });
-  document.addEventListener("pointerdown", (e) => {
-    const btn = e.target.closest?.("[data-fb-main]");
-    if (!btn || e.pointerType === "mouse") return;
-    clearTimeout(fbLongT);
-    fbLongT = setTimeout(() => { fbSuppress = true; fbOpen(btn.closest(".fb-react")); navigator.vibrate?.(15); }, 420);
-  });
-  ["pointerup", "pointercancel", "pointermove"].forEach((ev) => document.addEventListener(ev, (e) => {
-    if (ev === "pointermove" && Math.abs(e.movementX) + Math.abs(e.movementY) < 6) return;
-    clearTimeout(fbLongT);
-  }));
-  document.addEventListener("contextmenu", (e) => { if (e.target.closest?.(".fb-react")) e.preventDefault(); });
 
   // ---------- Bình luận & đánh giá ----------
   const commentsCache = {};     // id phim → { list, at }
@@ -1083,7 +986,6 @@
                 ${icon("star")}<b data-like-count>${likeCount(m)}</b></button>
             </div>
             ${scoreMeter(m)}
-            ${Cloud.online() && (Cloud.authed() || Cloud.guest()) ? reactBar(m) : ""}
             <div class="rate-line"><span class="muted">Đánh giá của bạn:</span> ${rateGroup(m)}</div>
             <section class="title-section">
               <h2>Giới thiệu</h2>
@@ -1111,7 +1013,6 @@
         ${Cloud.online() ? commentsShell(m) : ""}
       </article>`;
     if (Cloud.online()) loadComments(m);
-    if (Cloud.online() && (Cloud.authed() || Cloud.guest())) loadTitleReact(m);
   }
 
   // ---------- Trình phát ----------
@@ -1751,39 +1652,8 @@
       document.querySelectorAll("[data-star]").forEach((b) => { const n = Number(b.dataset.star);
         b.classList.toggle("on", n <= commentStars); b.setAttribute("aria-checked", n === commentStars); });
       document.getElementById("star-label").textContent = `${commentStars}/10 · ${scoreWord(commentStars)}`; return; }
-    const fbMain = t.closest("[data-fb-main]");
-    if (fbMain) {
-      if (fbSuppress) { fbSuppress = false; return; }
-      const wrap = fbMain.closest(".fb-react");
-      const cur = wrap.querySelector(".fb-pop .cur")?.dataset.fbPick;
-      fbClose();
-      sendReaction(wrap.dataset.rt, cur || "like"); // đang có cảm xúc → bấm để bỏ; chưa có → Thích
-      return;
-    }
-    const fbPick = t.closest("[data-fb-pick]");
-    if (fbPick) {
-      const wrap = fbPick.closest(".fb-react");
-      fbPick.classList.add("chosen");
-      setTimeout(() => { fbClose(); sendReaction(wrap.dataset.rt, fbPick.dataset.fbPick); }, 180);
-      return;
-    }
-    if (!t.closest(".fb-react")) fbClose();
-    const fbDetail = t.closest("[data-fb-detail]");
-    if (fbDetail) {
-      const counts = JSON.parse(fbDetail.dataset.fbDetail);
-      const total = REACTS.reduce((n, [k]) => n + (counts[k] || 0), 0);
-      openModal(`<button class="modal-close" data-close aria-label="Đóng">${icon("close")}</button>
-        <div class="fb-detail"><h2>Cảm xúc · ${total}</h2>
-          ${REACTS.filter(([k]) => counts[k]).sort((x, y) => counts[y[0]] - counts[x[0]]).map(([k, l, c]) => `
-            <div class="fb-detail-row">${reactIcon(k)}<b style="color:${c}">${l}</b><span class="fb-detail-bar"><i style="width:${(counts[k] / total) * 100}%;background:${c}"></i></span><span>${counts[k]}</span></div>`).join("")}
-        </div>`);
-      return;
-    }
-    if (t.closest("[data-goto-comments]")) {
-      const box = document.getElementById("comments");
-      if (box) { box.scrollIntoView({ behavior: "smooth", block: "start" }); setTimeout(() => box.querySelector("textarea")?.focus({ preventScroll: true }), 500); }
-      return;
-    }
+    const heart = t.closest("[data-heart]");
+    if (heart) { toggleHeart(heart.dataset.heart); return; }
     const em = t.closest("[data-emoji]");
     if (em) {
       const ta = em.closest("form").querySelector("textarea");

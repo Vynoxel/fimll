@@ -38,10 +38,7 @@ hoặc Cloudflare Workers (thêm mục Phim của tôi để tải phim lên).
 - Hàng **"Điểm cao — đáng xem"** trên trang chủ.
 - **Trả lời & thích bình luận**: bấm "Trả lời" dưới một bình luận / đánh giá, bấm ♥ để thích; sắp xếp theo "Nhiều lượt thích".
   Xoá bình luận gốc thì xoá luôn các câu trả lời.
-- **Cảm xúc kiểu mạng xã hội** (biểu tượng tự vẽ, có chuyển động): Thích, Yêu thích, Thương thương, Haha, Wow, Buồn, Phẫn nộ.
-  Bấm nút "Thích" để thích (bấm lại để bỏ); **rê chuột** (máy tính) hoặc **giữ lâu** (điện thoại) để mở bảng 7 cảm xúc.
-  Dùng cho cả phim (thanh dưới thẻ điểm, kèm "Bạn và N người khác") và từng bình luận; bấm vào dãy biểu tượng để xem
-  thống kê từng cảm xúc. Ô viết bình luận có hàng emoji chèn nhanh.
+- **Thích bình luận** (♥, bấm lại để bỏ); ô viết bình luận có hàng emoji chèn nhanh.
 - **Hiện cả điểm IMDb và TMDB**: trang phim có thẻ điểm riêng cho từng nguồn (kèm số lượt chấm) và điểm Net&Chill.
 - **Duyệt phim** (`#/browse`): lọc theo thể loại (tự gộp thể loại trùng tên), phim lẻ / phim bộ, thập niên;
   sắp xếp theo mới thêm, điểm cao, phù hợp với bạn, năm, tên A → Z.
