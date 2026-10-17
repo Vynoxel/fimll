@@ -82,6 +82,8 @@ async function db(env) {
         id TEXT PRIMARY KEY, title TEXT NOT NULL, user_id TEXT NOT NULL, author TEXT NOT NULL,
         kind TEXT NOT NULL, stars INTEGER, text TEXT NOT NULL, spoiler INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL)`),
       env.DB.prepare("CREATE INDEX IF NOT EXISTS comments_title ON comments (title, created)"),
+      env.DB.prepare(`CREATE TABLE IF NOT EXISTS title_reactions (
+        title TEXT NOT NULL, user_id TEXT NOT NULL, emoji TEXT NOT NULL, created INTEGER NOT NULL, PRIMARY KEY (title, user_id, emoji))`),
       env.DB.prepare(`CREATE TABLE IF NOT EXISTS comment_likes (
         comment TEXT NOT NULL, user_id TEXT NOT NULL, PRIMARY KEY (comment, user_id))`),
       env.DB.prepare(`CREATE TABLE IF NOT EXISTS profiles (
@@ -105,6 +107,8 @@ async function db(env) {
     if (!cols.includes("poster_v")) await env.DB.prepare("ALTER TABLE videos ADD COLUMN poster_v BLOB").run();
     const ccols = (await env.DB.prepare("PRAGMA table_info(comments)").all()).results.map((c) => c.name);
     if (!ccols.includes("parent")) await env.DB.prepare("ALTER TABLE comments ADD COLUMN parent TEXT").run();
+    const lcols = (await env.DB.prepare("PRAGMA table_info(comment_likes)").all()).results.map((c) => c.name);
+    if (!lcols.includes("emoji")) await env.DB.prepare("ALTER TABLE comment_likes ADD COLUMN emoji TEXT").run();
 
     // Bucket R2 gắn thẳng vào Worker: tự thêm làm nguồn lưu (một lần) và nhập phim của bản cũ.
     if (env.MEDIA) {
@@ -224,6 +228,7 @@ function cleanMeta(m) {
     imdbId: /^tt\d{5,10}$/.test(String(m.imdbId || "")) ? String(m.imdbId) : null,
     imdbRating: (() => { const r = Math.round(Number(m.imdbRating) * 10) / 10; return r > 0 && r <= 10 ? r : null; })(),
     imdbVotes: int(m.imdbVotes, 0, 1e9),
+    tmdbVotes: int(m.tmdbVotes, 0, 1e9),
     tmdbId: int(m.tmdbId, 1, 1e9),
     tmdbType: m.tmdbType === "tv" || m.tmdbType === "movie" ? m.tmdbType : null,
   };
@@ -246,7 +251,7 @@ async function applyLookup(d, t, body, o2 = null) {
     ...(o.info ? {
       originalTitle: info.originalTitle, year: info.year, age: info.age, genres: info.genres,
       cast: info.castInfo.map((c) => c.name), castInfo: info.castInfo, trailer: info.trailer,
-      rating: info.rating, ratingSource: info.rating ? "tmdb" : null,
+      rating: info.rating, ratingSource: info.rating ? "tmdb" : null, tmdbVotes: info.votes || null,
       ...(info.type === "tv" ? { season: info.season, totalEpisodes: info.totalEpisodes, status: info.status } : {}),
     } : {}),
     tmdbId: info.id, tmdbType: info.type,
@@ -326,11 +331,27 @@ const omdbKey = async (env, d) => env.OMDB_KEY || (await getSetting(d, "omdb_key
 async function listComments(d, url, user) {
   const title = String(url.searchParams.get("title") || "").slice(0, 120);
   const rows = (await d.prepare(`SELECT c.id, c.user_id, c.author, c.kind, c.stars, c.text, c.spoiler, c.created, c.parent,
-      (SELECT COUNT(*) FROM comment_likes l WHERE l.comment = c.id) AS likes,
-      EXISTS (SELECT 1 FROM comment_likes l WHERE l.comment = c.id AND l.user_id = ?) AS liked
+      (SELECT COALESCE(l.emoji, 'like') FROM comment_likes l WHERE l.comment = c.id AND l.user_id = ?) AS my_reaction
       FROM comments c WHERE c.title = ? ORDER BY c.created DESC LIMIT 500`).bind(user?.id || "", title).all()).results;
-  return rows.map((r) => ({ id: r.id, author: r.author, kind: r.kind, stars: r.stars, text: r.text, parent: r.parent || null,
-    spoiler: !!r.spoiler, created: r.created, likes: r.likes, liked: !!r.liked, mine: !!user && r.user_id === user.id }));
+  const reacts = {};
+  for (const r of (await d.prepare(`SELECT l.comment, COALESCE(l.emoji, 'like') AS emoji, COUNT(*) AS n FROM comment_likes l
+      JOIN comments c ON c.id = l.comment WHERE c.title = ? GROUP BY l.comment, COALESCE(l.emoji, 'like')`).bind(title).all()).results) {
+    (reacts[r.comment] ||= {})[r.emoji] = r.n;
+  }
+  return rows.map((r) => {
+    const reactions = reacts[r.id] || {};
+    return { id: r.id, author: r.author, kind: r.kind, stars: r.stars, text: r.text, parent: r.parent || null,
+      spoiler: !!r.spoiler, created: r.created, reactions, likes: Object.values(reactions).reduce((a, n) => a + n, 0),
+      myReaction: r.my_reaction || null, mine: !!user && r.user_id === user.id };
+  });
+}
+// Cảm xúc cho bình luận (mỗi người một cảm xúc) và cho phim (mỗi người chọn được nhiều cảm xúc).
+const COMMENT_EMOJI = ["like", "love", "haha", "wow", "sad", "angry"];
+const TITLE_EMOJI = ["love", "haha", "scary", "sad", "wow", "boring"];
+async function titleReactions(d, title, user) {
+  const rows = (await d.prepare("SELECT emoji, COUNT(*) AS n, MAX(user_id = ?) AS me FROM title_reactions WHERE title = ? GROUP BY emoji")
+    .bind(user?.id || "", title).all()).results;
+  return { counts: Object.fromEntries(rows.map((r) => [r.emoji, r.n])), mine: rows.filter((r) => r.me).map((r) => r.emoji) };
 }
 // Tổng hợp cho bảng xếp hạng: số bình luận, số đánh giá và điểm trung bình của từng phim.
 async function commentSummary(d) {
@@ -466,6 +487,10 @@ async function handleApi(request, env, url) {
     if (!(await publicCatalogOn(env))) throw new HttpError(403, "Đăng nhập để xem bình luận");
     return json(await listComments(await db(env), url, null));
   }
+  if (path === "/api/public/reactions" && method === "GET") {
+    if (!(await publicCatalogOn(env))) throw new HttpError(403, "Đăng nhập để xem");
+    return json(await titleReactions(await db(env), String(url.searchParams.get("title") || "").slice(0, 120), null));
+  }
   if ((path === "/api/public/comments/summary" || path === "/api/public/comments/recent") && method === "GET") {
     if (!(await publicCatalogOn(env))) throw new HttpError(403, "Đăng nhập để xem bình luận");
     const d = await db(env);
@@ -488,10 +513,24 @@ async function handleApi(request, env, url) {
   if (!user) throw new HttpError(401, "Cần đăng nhập");
   // Tài khoản "chỉ xem": chỉ được đọc danh sách phim và quản lý hồ sơ / mật khẩu của chính mình.
   const viewerOk = (method === "GET" && ["/api/videos", "/api/series", "/api/likes", "/api/settings", "/api/me"].includes(path)) ||
-    path.startsWith("/api/profiles") || path.startsWith("/api/account/") || path.startsWith("/api/comments");
+    path.startsWith("/api/profiles") || path.startsWith("/api/account/") || path.startsWith("/api/comments") ||
+    path === "/api/reactions";
   if (user.role !== "admin" && !viewerOk) throw new HttpError(403, "Tài khoản của bạn chỉ có quyền xem, không sửa được.");
 
   // ----- Bình luận & đánh giá -----
+  if (path === "/api/reactions" && method === "GET") {
+    return json(await titleReactions(d, String(url.searchParams.get("title") || "").slice(0, 120), user));
+  }
+  if (path === "/api/reactions" && method === "POST") {
+    const body = await readJson(request);
+    const title = String(body.title || "").slice(0, 120);
+    if (!title || !TITLE_EMOJI.includes(body.emoji)) throw new HttpError(400, "Cảm xúc không hợp lệ");
+    const had = await d.prepare("SELECT 1 FROM title_reactions WHERE title = ? AND user_id = ? AND emoji = ?").bind(title, user.id, body.emoji).first();
+    await (had
+      ? d.prepare("DELETE FROM title_reactions WHERE title = ? AND user_id = ? AND emoji = ?").bind(title, user.id, body.emoji)
+      : d.prepare("INSERT INTO title_reactions (title, user_id, emoji, created) VALUES (?, ?, ?, ?)").bind(title, user.id, body.emoji, Date.now())).run();
+    return json(await titleReactions(d, title, user));
+  }
   if (path === "/api/comments/summary" && method === "GET") return json(await commentSummary(d));
   if (path === "/api/comments/recent" && method === "GET") return json(await recentComments(d));
   if (path === "/api/comments" && method === "GET") {
@@ -532,11 +571,20 @@ async function handleApi(request, env, url) {
   const cl = path.match(/^\/api\/comments\/([a-z0-9]{12})\/like$/);
   if (cl && method === "POST") {
     if (!(await d.prepare("SELECT 1 FROM comments WHERE id = ?").bind(cl[1]).first())) throw new HttpError(404, "Không tìm thấy bình luận");
-    const had = await d.prepare("SELECT 1 FROM comment_likes WHERE comment = ? AND user_id = ?").bind(cl[1], user.id).first();
-    await d.prepare(had ? "DELETE FROM comment_likes WHERE comment = ? AND user_id = ?" : "INSERT INTO comment_likes (comment, user_id) VALUES (?, ?)")
-      .bind(cl[1], user.id).run();
-    const n = (await d.prepare("SELECT COUNT(*) AS n FROM comment_likes WHERE comment = ?").bind(cl[1]).first()).n;
-    return json({ liked: !had, likes: n });
+    const body = await readJson(request).catch(() => ({}));
+    const emoji = COMMENT_EMOJI.includes(body.emoji) ? body.emoji : "like";
+    const had = await d.prepare("SELECT COALESCE(emoji, 'like') AS emoji FROM comment_likes WHERE comment = ? AND user_id = ?").bind(cl[1], user.id).first();
+    if (had && had.emoji === emoji) { // bấm lại cảm xúc đang chọn = bỏ
+      await d.prepare("DELETE FROM comment_likes WHERE comment = ? AND user_id = ?").bind(cl[1], user.id).run();
+    } else {
+      await d.prepare(`INSERT INTO comment_likes (comment, user_id, emoji) VALUES (?, ?, ?)
+          ON CONFLICT(comment, user_id) DO UPDATE SET emoji = excluded.emoji`).bind(cl[1], user.id, emoji).run();
+    }
+    const rows = (await d.prepare("SELECT COALESCE(emoji, 'like') AS emoji, COUNT(*) AS n FROM comment_likes WHERE comment = ? GROUP BY 1")
+      .bind(cl[1]).all()).results;
+    const reactions = Object.fromEntries(rows.map((r) => [r.emoji, r.n]));
+    return json({ myReaction: had && had.emoji === emoji ? null : emoji, reactions,
+      likes: Object.values(reactions).reduce((a, n) => a + n, 0) });
   }
   const cm = path.match(/^\/api\/comments\/([a-z0-9]{12})$/);
   if (cm && method === "DELETE") {

@@ -743,6 +743,15 @@
     if (meta.ratingSource === "tmdb") return { value: m.rating, source: "TMDB", url: meta.tmdbId ? `https://www.themoviedb.org/${meta.tmdbType}/${meta.tmdbId}` : null, imdbUrl };
     return { value: m.rating, source: m.imdb ? "IMDb" : "Điểm", url: imdbUrl };
   }
+  // Tất cả điểm có được: IMDb (OMDb), TMDB, hoặc điểm nhập tay / ước tính.
+  function scoresOf(m) {
+    const meta = m.meta || {}, out = [];
+    const imdbUrl = meta.imdbId ? `https://www.imdb.com/title/${meta.imdbId}/` : null;
+    if (meta.imdbRating) out.push({ value: meta.imdbRating, source: "IMDb", votes: meta.imdbVotes, url: imdbUrl });
+    if (m.rating && meta.ratingSource === "tmdb") out.push({ value: m.rating, source: "TMDB", votes: meta.tmdbVotes, url: meta.tmdbId ? `https://www.themoviedb.org/${meta.tmdbType}/${meta.tmdbId}` : null });
+    else if (m.rating && !meta.imdbRating) out.push({ value: m.rating, source: m.imdb ? "IMDb" : "Điểm", url: imdbUrl });
+    return out;
+  }
   const scoreColor = (v) => (v >= 8 ? "#46d369" : v >= 6.5 ? "#f5c518" : v >= 5 ? "#f39c12" : "#e50914");
   const scoreWord = (v) => (v >= 8.5 ? "Xuất sắc" : v >= 7.5 ? "Rất hay" : v >= 6.5 ? "Khá hay" : v >= 5 ? "Trung bình" : "Chưa hay");
   const fmtVotes = (n) => (n >= 1e6 ? (n / 1e6).toFixed(1).replace(".0", "") + " triệu" : n >= 1e3 ? Math.round(n / 1e3) + " nghìn" : String(n));
@@ -753,9 +762,7 @@
         <circle cx="32" cy="32" r="26" class="gauge-fill" stroke="${color}" stroke-dasharray="${(C * v / 10).toFixed(1)} ${C.toFixed(1)}" />
       </svg><span class="gauge-num">${label}</span>`;
   }
-  function scoreMeter(m) {
-    const s = scoreOf(m);
-    const main = s ? `
+  const scoreCard = (s) => `
       <${s.url ? `a href="${esc(s.url)}" target="_blank" rel="noopener"` : "div"} class="score-card" title="${s.source === "Điểm" ? "Điểm ước tính" : "Điểm trên " + s.source}">
         <div class="gauge-wrap">${gauge(s.value, scoreColor(s.value), s.value.toFixed(1))}</div>
         <div class="score-text">
@@ -764,9 +771,53 @@
           <small class="muted">${s.votes ? `${fmtVotes(s.votes)} lượt chấm` : "trên thang 10"}</small>
           <i class="score-bar"><i style="width:${s.value * 10}%;background:${scoreColor(s.value)}"></i></i>
         </div>
-      </${s.url ? "a" : "div"}>` : "";
-    return `<div class="score-meter">${main}
+      </${s.url ? "a" : "div"}>`;
+  function scoreMeter(m) {
+    return `<div class="score-meter">${scoresOf(m).map(scoreCard).join("")}
       <div class="score-card community" id="community-score" hidden></div></div>`;
+  }
+
+  // ---------- Cảm xúc ----------
+  const TITLE_EMO = [["love", "😍", "Mê quá"], ["haha", "😂", "Hài hước"], ["scary", "😱", "Hồi hộp"],
+    ["sad", "😭", "Cảm động"], ["wow", "🤯", "Bất ngờ"], ["boring", "😴", "Nhàm chán"]];
+  const COMMENT_EMO = [["like", "👍", "Thích"], ["love", "❤️", "Yêu thích"], ["haha", "😂", "Haha"],
+    ["wow", "😮", "Wow"], ["sad", "😢", "Buồn"], ["angry", "😡", "Phẫn nộ"]];
+  const emoOf = (list, k) => list.find(([x]) => x === k) || list[0];
+  const QUICK_EMOJI = ["😍", "😂", "🤣", "😭", "😱", "🤯", "😡", "👍", "❤️", "🔥", "👏", "💯"];
+  let titleReact = { id: null, counts: {}, mine: [] };
+  function reactBar(m) {
+    const r = titleReact.id === m.id ? titleReact : { counts: {}, mine: [] };
+    const total = Object.values(r.counts).reduce((a, n) => a + n, 0);
+    const top = TITLE_EMO.filter(([k]) => r.counts[k]).sort((a, b) => r.counts[b[0]] - r.counts[a[0]])[0];
+    return `<div class="react-bar" id="react-bar" data-title="${esc(m.id)}">
+      <div class="react-q">Bạn thấy phim này thế nào?${top ? ` <span class="muted small">· ${total} lượt · nhiều nhất: ${top[1]} ${top[2]}</span>` : ""}</div>
+      <div class="react-list">${TITLE_EMO.map(([k, e, label]) => {
+        const n = r.counts[k] || 0, on = r.mine.includes(k);
+        return `<button class="react-chip${on ? " on" : ""}" data-title-react="${k}" aria-pressed="${on}" ${Cloud.authed() ? "" : "disabled"}
+          title="${Cloud.authed() ? label : "Đăng nhập để bày tỏ cảm xúc"}"><span class="emo">${e}</span><span>${label}</span>${n ? `<b>${n}</b>` : ""}
+          ${total ? `<i style="width:${Math.round((n / total) * 100)}%"></i>` : ""}</button>`;
+      }).join("")}</div></div>`;
+  }
+  async function loadTitleReact(m) {
+    try {
+      const res = await fetch(`${Cloud.authed() ? "/api/reactions" : "/api/public/reactions"}?title=${encodeURIComponent(m.id)}`, { credentials: "same-origin" });
+      if (!res.ok) return;
+      titleReact = { id: m.id, ...(await res.json()) };
+      const bar = document.getElementById("react-bar");
+      if (bar && bar.dataset.title === m.id) bar.outerHTML = reactBar(m);
+    } catch {}
+  }
+  function commentReactHtml(c) {
+    const r = c.reactions || {};
+    const top = COMMENT_EMO.filter(([k]) => r[k]).sort((a, b) => r[b[0]] - r[a[0]]).slice(0, 3);
+    const mine = c.myReaction ? emoOf(COMMENT_EMO, c.myReaction) : null;
+    return `<span class="c-react">
+        <button class="c-like${mine ? " on" : ""}" ${Cloud.authed() ? `data-react-open="${esc(c.id)}"` : "disabled"}
+          title="${Cloud.authed() ? "Bày tỏ cảm xúc" : "Đăng nhập để bày tỏ cảm xúc"}">${mine ? `<span class="emo">${mine[1]}</span>${mine[2]}` : `${icon("heart")}Thích`}</button>
+        <span class="react-pop" hidden>${COMMENT_EMO.map(([k, e, label]) =>
+          `<button data-react="${k}" data-cid="${esc(c.id)}" title="${label}" aria-label="${label}" class="${c.myReaction === k ? "on" : ""}">${e}</button>`).join("")}</span>
+      </span>
+      ${c.likes ? `<span class="c-react-sum" title="${top.map(([k, , l]) => `${l}: ${r[k]}`).join(", ")}">${top.map(([, e]) => e).join("")} ${c.likes}</span>` : ""}`;
   }
 
   // ---------- Bình luận & đánh giá ----------
@@ -797,8 +848,7 @@
         ${c.kind === "review" ? `<div class="c-stars">${starsHtml(c.stars)}</div>` : ""}
         ${c.spoiler ? `<button class="c-spoiler" data-reveal>⚠ Có tiết lộ nội dung — bấm để xem</button><div class="c-hidden" hidden>${body}</div>` : body}
         <div class="c-tools">
-          <button class="c-like${c.liked ? " on" : ""}" ${authed ? `data-like-comment="${esc(c.id)}"` : "disabled"} aria-pressed="${c.liked}"
-            title="${authed ? "Thích bình luận" : "Đăng nhập để thích"}">${icon("heart")}<span>${c.likes || ""}</span></button>
+          ${commentReactHtml(c)}
           ${authed && !c.parent ? `<button class="c-reply-btn" data-reply="${esc(c.id)}">Trả lời</button>` : ""}
         </div>
         ${replies.length ? `<ul class="c-replies">${replies.map((r) => commentItem(r)).join("")}</ul>` : ""}
@@ -853,6 +903,7 @@
             </div>
             ${mineReview ? `<p class="muted small">Bạn đã chấm ${mineReview.stars}/10 — gửi lại sẽ thay đánh giá cũ.</p>` : ""}` : ""}
           <textarea name="text" rows="3" maxlength="2000" placeholder="${commentKind === "review" ? "Cảm nhận của bạn về phim (không bắt buộc)" : "Viết bình luận…"}"></textarea>
+          <div class="emoji-row">${QUICK_EMOJI.map((e) => `<button type="button" data-emoji="${e}" aria-label="Chèn ${e}">${e}</button>`).join("")}</div>
           <div class="c-actions">
             <label class="c-check"><input type="checkbox" name="spoiler" /> Có tiết lộ nội dung</label>
             <button class="btn btn-red btn-sm">Gửi</button>
@@ -897,7 +948,6 @@
     const eps = m.show ? m.episodes : [];
     const total = m.totalEpisodes || null;
     const match = matchOf(m);
-    const score = scoreOf(m);
     const genres = m.genres.filter((g) => !NEUTRAL.includes(g));
     const epInfo = m.show ? (total ? `Tập ${eps.length}/${total}` : `${eps.length} tập`) : null;
     const status = m.show && m.status
@@ -925,9 +975,9 @@
             <details class="title-details" open>
               <summary>Thông tin phim ${icon("down")}</summary>
               <div class="badges">
-                ${score ? (score.source === "Điểm"
-                  ? `<span class="badge-outline">★ ${score.value.toFixed(1)}</span>`
-                  : `<span class="badge-imdb${score.source === "TMDB" ? " tmdb" : ""}"><b>${score.source}</b> ${score.value.toFixed(1)}</span>`) : ""}
+                ${scoresOf(m).map((sc) => sc.source === "Điểm"
+                  ? `<span class="badge-outline">★ ${sc.value.toFixed(1)}</span>`
+                  : `<span class="badge-imdb${sc.source === "TMDB" ? " tmdb" : ""}"><b>${sc.source}</b> ${sc.value.toFixed(1)}</span>`).join("")}
                 ${match ? `<span class="badge-match">${match}% phù hợp</span>` : ""}
                 ${m.age ? `<span class="badge-age">${esc(m.age)}</span>` : ""}
                 ${m.year ? `<span class="badge-outline">${m.year}</span>` : ""}
@@ -954,6 +1004,7 @@
                 ${icon("star")}<b data-like-count>${likeCount(m)}</b></button>
             </div>
             ${scoreMeter(m)}
+            ${Cloud.online() && (Cloud.authed() || Cloud.guest()) ? reactBar(m) : ""}
             <div class="rate-line"><span class="muted">Đánh giá của bạn:</span> ${rateGroup(m)}</div>
             <section class="title-section">
               <h2>Giới thiệu</h2>
@@ -981,6 +1032,7 @@
         ${Cloud.online() ? commentsShell(m) : ""}
       </article>`;
     if (Cloud.online()) loadComments(m);
+    if (Cloud.online() && (Cloud.authed() || Cloud.guest())) loadTitleReact(m);
   }
 
   // ---------- Trình phát ----------
@@ -1620,16 +1672,48 @@
       document.querySelectorAll("[data-star]").forEach((b) => { const n = Number(b.dataset.star);
         b.classList.toggle("on", n <= commentStars); b.setAttribute("aria-checked", n === commentStars); });
       document.getElementById("star-label").textContent = `${commentStars}/10 · ${scoreWord(commentStars)}`; return; }
-    const lc = t.closest("[data-like-comment]");
-    if (lc) {
-      fetch(`/api/comments/${lc.dataset.likeComment}/like`, { method: "POST", credentials: "same-origin" })
+    const ro = t.closest("[data-react-open]");
+    if (ro) {
+      const pop = ro.nextElementSibling, open = pop.hidden;
+      document.querySelectorAll(".react-pop").forEach((x) => { x.hidden = true; });
+      pop.hidden = !open;
+      return;
+    }
+    const re = t.closest("[data-react]");
+    if (re) {
+      const cid = re.dataset.cid;
+      re.parentElement.hidden = true;
+      fetch(`/api/comments/${cid}/like`, { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ emoji: re.dataset.react }) })
         .then((r) => r.json()).then((r) => {
-          lc.classList.toggle("on", r.liked); lc.setAttribute("aria-pressed", r.liked);
-          lc.querySelector("span").textContent = r.likes || "";
           const id = document.getElementById("comments")?.dataset.title;
-          const c = commentsCache[id]?.list.find((x) => x.id === lc.dataset.likeComment);
-          if (c) { c.liked = r.liked; c.likes = r.likes; }
-        }).catch(() => toast("Không thích được, thử lại sau", { error: true }));
+          const c = commentsCache[id]?.list.find((x) => x.id === cid);
+          if (!c) return;
+          Object.assign(c, { myReaction: r.myReaction, reactions: r.reactions, likes: r.likes });
+          const tools = document.querySelector(`.c-item[data-cid="${CSS.escape(cid)}"] > .c-body > .c-tools`);
+          if (tools) tools.querySelectorAll(":scope > .c-react, :scope > .c-react-sum").forEach((x, i) => { if (i === 0) x.outerHTML = commentReactHtml(c); else x.remove(); });
+        }).catch(() => toast("Không gửi được cảm xúc, thử lại sau", { error: true }));
+      return;
+    }
+    if (!t.closest(".react-pop")) document.querySelectorAll(".react-pop:not([hidden])").forEach((x) => { x.hidden = true; });
+    const trc = t.closest("[data-title-react]");
+    if (trc) {
+      const m = byId(trc.closest("#react-bar").dataset.title);
+      trc.classList.toggle("on"); trc.querySelector(".emo").classList.add("pop");
+      fetch("/api/reactions", { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ title: m.id, emoji: trc.dataset.titleReact }) })
+        .then((r) => r.json()).then((r) => {
+          titleReact = { id: m.id, ...r };
+          setTimeout(() => { const bar = document.getElementById("react-bar"); if (bar && bar.dataset.title === m.id) bar.outerHTML = reactBar(m); }, 350);
+        }).catch(() => toast("Không gửi được cảm xúc", { error: true }));
+      return;
+    }
+    const em = t.closest("[data-emoji]");
+    if (em) {
+      const ta = em.closest("form").querySelector("textarea");
+      const a = ta.selectionStart ?? ta.value.length, b = ta.selectionEnd ?? a;
+      ta.value = ta.value.slice(0, a) + em.dataset.emoji + ta.value.slice(b);
+      ta.focus(); ta.selectionStart = ta.selectionEnd = a + em.dataset.emoji.length;
       return;
     }
     const rb = t.closest("[data-reply]");
@@ -1639,6 +1723,7 @@
       document.querySelectorAll(".c-reply-slot").forEach((x) => { x.innerHTML = ""; });
       slot.innerHTML = `<form class="c-form c-reply-form" data-parent="${esc(rb.dataset.reply)}">
           <textarea name="text" rows="2" maxlength="2000" placeholder="Trả lời ${esc(rb.closest(".c-body").querySelector("b").textContent)}…"></textarea>
+          <div class="emoji-row">${QUICK_EMOJI.map((e) => `<button type="button" data-emoji="${e}" aria-label="Chèn ${e}">${e}</button>`).join("")}</div>
           <div class="c-actions"><label class="c-check"><input type="checkbox" name="spoiler" /> Có tiết lộ nội dung</label>
             <span><button type="button" class="btn btn-gray btn-sm" data-reply="${esc(rb.dataset.reply)}">Huỷ</button>
             <button class="btn btn-red btn-sm">Gửi</button></span></div>

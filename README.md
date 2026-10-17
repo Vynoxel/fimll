@@ -38,6 +38,10 @@ hoặc Cloudflare Workers (thêm mục Phim của tôi để tải phim lên).
 - Hàng **"Điểm cao — đáng xem"** trên trang chủ.
 - **Trả lời & thích bình luận**: bấm "Trả lời" dưới một bình luận / đánh giá, bấm ♥ để thích; sắp xếp theo "Nhiều lượt thích".
   Xoá bình luận gốc thì xoá luôn các câu trả lời.
+- **Cảm xúc**: trên trang phim có thanh "Bạn thấy phim này thế nào?" (😍 Mê quá, 😂 Hài hước, 😱 Hồi hộp, 😭 Cảm động,
+  🤯 Bất ngờ, 😴 Nhàm chán — chọn được nhiều, hiện số lượt và cảm xúc nhiều nhất). Mỗi bình luận bày tỏ được một cảm xúc
+  (👍 ❤️ 😂 😮 😢 😡); ô viết bình luận có hàng emoji chèn nhanh.
+- **Hiện cả điểm IMDb và TMDB**: trang phim có thẻ điểm riêng cho từng nguồn (kèm số lượt chấm) và điểm Net&Chill.
 - **Duyệt phim** (`#/browse`): lọc theo thể loại (tự gộp thể loại trùng tên), phim lẻ / phim bộ, thập niên;
   sắp xếp theo mới thêm, điểm cao, phù hợp với bạn, năm, tên A → Z.
 - **Bảng xếp hạng** (`#/ranking`): điểm IMDb / TMDB, người xem chấm cao, bàn luận nhiều, và dòng bình luận mới nhất trên toàn trang

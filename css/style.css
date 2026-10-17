@@ -1005,3 +1005,50 @@ a.score-card:hover { background: rgba(255,255,255,.1); }
 .rank-score { font-weight: 800; font-size: 1.15rem; color: var(--c, #fff); }
 .rank-score.plain { color: #fff; }
 .feed .feed-title { color: #fff; font-weight: 600; text-decoration: underline; }
+
+/* ---------- Cảm xúc ---------- */
+.emo { font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif; display: inline-block; }
+.emo.pop { animation: emo-pop .35s ease; }
+@keyframes emo-pop { 50% { transform: scale(1.6) rotate(-8deg); } }
+.react-bar { margin: 14px 0 4px; }
+.react-q { font-weight: 700; margin-bottom: 8px; }
+.react-list { display: flex; flex-wrap: wrap; gap: 8px; }
+.react-chip {
+  position: relative; overflow: hidden; display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px;
+  border-radius: 999px; border: 1px solid rgba(255,255,255,.18); background: rgba(255,255,255,.05); color: #fff;
+  font: inherit; font-size: .88rem; cursor: pointer; transition: transform .15s, background .2s;
+}
+.react-chip > * { position: relative; z-index: 1; }
+.react-chip i { position: absolute; z-index: 0; left: 0; top: 0; bottom: 0; background: rgba(255,255,255,.08); }
+.react-chip .emo { font-size: 1.15rem; }
+.react-chip b { font-size: .8rem; color: var(--muted-2); }
+.react-chip:not(:disabled):hover { transform: translateY(-2px); background: rgba(255,255,255,.12); }
+.react-chip.on { border-color: #f5c518; background: rgba(245,197,24,.14); }
+.react-chip.on b { color: #f5c518; }
+.react-chip:disabled { cursor: default; }
+.c-react { position: relative; display: inline-flex; }
+.c-like .emo { font-size: 1rem; margin-right: 2px; }
+.c-like.on { color: #f5c518; }
+.react-pop {
+  position: absolute; bottom: calc(100% + 6px); left: -6px; z-index: 5; display: flex; gap: 2px; padding: 5px 8px;
+  background: #2a2a2a; border: 1px solid #444; border-radius: 999px; box-shadow: 0 6px 20px rgba(0,0,0,.6); animation: fade .15s;
+}
+.react-pop[hidden] { display: none; }
+.react-pop button { background: none; border: 0; font-size: 1.45rem; line-height: 1; padding: 3px; cursor: pointer; border-radius: 50%;
+  font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif; transition: transform .12s; }
+.react-pop button:hover { transform: scale(1.35) translateY(-3px); }
+.react-pop button.on { background: rgba(255,255,255,.15); }
+.c-react-sum { font-size: .82rem; color: var(--muted-2); }
+.emoji-row { display: flex; flex-wrap: wrap; gap: 2px; margin-top: 6px; }
+.emoji-row button { background: none; border: 0; font-size: 1.15rem; padding: 3px 4px; cursor: pointer; border-radius: 6px;
+  font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif; }
+.emoji-row button:hover { background: rgba(255,255,255,.1); }
+.score-card { flex: 1 1 200px; max-width: 280px; }
+@media (max-width: 799px) {
+  .score-meter { gap: 8px; }
+  .score-card { flex: 1 1 140px; min-width: 0; padding: 8px 10px 8px 8px; gap: 8px; }
+  .gauge-wrap { width: 48px; height: 48px; }
+  .gauge-num { font-size: .92rem; }
+  .score-text b { font-size: .9rem; }
+  .score-text small { font-size: .7rem; }
+}

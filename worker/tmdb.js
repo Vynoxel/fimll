@@ -81,7 +81,7 @@ export function tmdb(env, key) {
         return {
           type, id, title: d.title, originalTitle: d.original_title !== d.title ? d.original_title : null,
           year: yearOf(d.release_date), overview: overview || "",
-          genres: (d.genres || []).map((g) => g.name), rating: d.vote_average ? Math.round(d.vote_average * 10) / 10 : null,
+          genres: (d.genres || []).map((g) => g.name), rating: d.vote_average ? Math.round(d.vote_average * 10) / 10 : null, votes: d.vote_count || null,
           age: MOVIE_AGE[cert] || null,
           castInfo: await castList(d.credits?.cast, (c) => c.character),
           trailer: trailerOf(d.videos),
@@ -102,7 +102,7 @@ export function tmdb(env, key) {
       return {
         type, id, season: sn, title: d.name, originalTitle: d.original_name !== d.name ? d.original_name : null,
         year: yearOf(s?.air_date || d.first_air_date), overview: s?.overview || overview || "",
-        genres: (d.genres || []).map((g) => g.name), rating: d.vote_average ? Math.round(d.vote_average * 10) / 10 : null,
+        genres: (d.genres || []).map((g) => g.name), rating: d.vote_average ? Math.round(d.vote_average * 10) / 10 : null, votes: d.vote_count || null,
         age: TV_AGE[cert] || null,
         castInfo: await castList(d.aggregate_credits?.cast, (c) => c.roles?.[0]?.character),
         trailer: trailerOf(d.videos),
