@@ -1753,6 +1753,11 @@
   }
 
   // ---------- Hồ sơ ----------
+  // Ảnh đại diện: ảnh đã tải lên, hoặc chữ cái đầu trên nền màu của hồ sơ
+  const pfp = (p, cls, extra = "") => {
+    const u = P.avatarUrl(p);
+    return `<span class="${cls}${u ? " pic" : ""}" style="background-color:${p.color}${u ? `;background-image:url('${u}')` : ""}">${u ? "" : esc(p.name[0].toUpperCase())}${extra}</span>`;
+  };
   function renderWho(manage = false) {
     const list = P.list();
     if (!list.length) { // tài khoản mới: phải tạo hồ sơ đầu tiên mới vào được
@@ -1776,8 +1781,7 @@
         <div class="who-list">
           ${list.map((p) => `
             <button class="who-item" data-profile="${p.id}" aria-label="${manage ? "Sửa" : "Chọn"} hồ sơ ${esc(p.name)}">
-              <span class="who-avatar" style="background:${p.color}">${esc(p.name[0].toUpperCase())}
-                ${manage ? `<span class="who-edit">${icon("edit")}</span>` : ""}</span>
+              ${pfp(p, "who-avatar", manage ? `<span class="who-edit">${icon("edit")}</span>` : "")}
               <span class="who-name">${esc(p.name)}</span>
               ${p.kids ? `<span class="kids-pill">Trẻ em</span>` : ""}
             </button>`).join("")}
@@ -1796,6 +1800,19 @@
     openModal(`
       <form class="form-pad" id="profile-form" ${p ? `data-id="${p.id}"` : ""}>
         <h2>${p ? "Sửa hồ sơ" : P.list().length ? "Thêm hồ sơ" : "Tạo hồ sơ đầu tiên"}</h2>
+        ${P.online() ? `
+        <div class="pf-avatar">
+          ${p ? pfp(p, "pf-pic") : `<span class="pf-pic" style="background-color:${cur}">${icon("user")}</span>`}
+          <div class="pf-avatar-side">
+            <div class="btns">
+              <label class="btn btn-gray btn-sm">${icon("camera")} ${p?.avatar ? "Đổi ảnh" : "Tải ảnh lên"}
+                <input type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/*" data-avatar-file hidden /></label>
+              <button class="btn btn-gray btn-sm" type="button" data-avatar-remove ${p?.avatar ? "" : "hidden"}>Xoá ảnh</button>
+            </div>
+            <small class="muted">Ảnh được kiểm duyệt tự động — ảnh khoả thân, gợi dục, bạo lực, máu me, thù ghét, ma tuý… sẽ bị từ chối.</small>
+            <p class="pf-avatar-msg" aria-live="polite"></p>
+          </div>
+        </div>` : ""}
         <label class="field"><span>Tên</span><input name="name" required maxlength="30" value="${esc(p?.name || "")}" placeholder="Ví dụ: Bố, Mẹ, Bé Na" /></label>
         <div class="field"><span>Màu</span>
           <div class="swatches">${colors.map((c) => `
@@ -1815,12 +1832,15 @@
   function paintProfileChrome() {
     const a = P.active();
     const avatar = $("#avatar");
-    avatar.textContent = a ? a.name[0].toUpperCase() : "F";
-    avatar.style.background = a ? a.color : "";
+    const pic = P.avatarUrl(a);
+    avatar.textContent = pic ? "" : a ? a.name[0].toUpperCase() : "F";
+    avatar.style.backgroundColor = a ? a.color : "";
+    avatar.style.backgroundImage = pic ? `url('${pic}')` : a ? "none" : "";
+    avatar.classList.toggle("pic", !!pic);
     document.body.classList.toggle("kids", P.isKids());
     const others = P.list().filter((p) => p.id !== a?.id);
     $("#profile-menu").innerHTML = `
-      ${others.map((p) => `<button data-switch-profile="${p.id}"><span class="mini-avatar" style="background:${p.color}">${esc(p.name[0].toUpperCase())}</span>${esc(p.name)}</button>`).join("")}
+      ${others.map((p) => `<button data-switch-profile="${p.id}">${pfp(p, "mini-avatar")}${esc(p.name)}</button>`).join("")}
       ${P.online() ? `<a href="#/profiles">Quản lý hồ sơ</a>` : ""}
       ${P.online() ? `<button data-switch-profile="">Đổi hồ sơ…</button>` : ""}
       <hr />
@@ -1940,34 +1960,71 @@
   function renderAccount() {
     const a = P.active();
     const authed = Cloud.authed();
-    const link = (href, ic, label, extra = "") => `<a class="acc-item" href="${href}" ${extra}>${icon(ic)}<span>${label}</span>${icon("right")}</a>`;
+    const admin = authed && !P.isKids() && Cloud.canEdit();
+    const row = (href, ic, label, badge = "") =>
+      `<a class="acc-item" href="${href}">${icon(ic)}<span>${label}</span>${badge}${icon("right")}</a>`;
+    const btnRow = (attr, ic, label) => `<button class="acc-item" ${attr}>${icon(ic)}<span>${label}</span>${icon("right")}</button>`;
+    const notices = Cloud.movies().length && !P.isKids() ? newEpisodeNotices().reduce((n, [, k]) => n + k, 0) : 0;
+    const showLogin = !authed && Cloud.isReady() && document.getElementById("login-btn") && !document.getElementById("login-btn").hidden;
     app.innerHTML = `
       <div class="page account">
-        <div class="acc-head">
-          ${a ? `<span class="who-avatar sm" style="background:${a.color}">${esc(a.name[0].toUpperCase())}</span>
-                 <div><b>${esc(a.name)}</b><div class="muted">${a.kids ? "Hồ sơ trẻ em" : "Hồ sơ đang dùng"}
-                   · ${esc(Cloud.user()?.username || "")} (${Cloud.canEdit() ? "Quản trị" : "Chỉ xem"})</div></div>`
-              : `<span class="who-avatar sm add">${icon("user")}</span>
-                 <div><b>${authed ? "Đã đăng nhập" : "Khách"}</b><div class="muted">${authed ? "" : "Đăng nhập để xem phim của bạn"}</div></div>`}
-        </div>
-        ${!authed && Cloud.isReady() && document.getElementById("login-btn") && !document.getElementById("login-btn").hidden
-          ? `<a class="btn btn-red" href="#/login" style="width:100%;margin-bottom:18px">Đăng nhập</a>` : ""}
-        <div class="acc-list">
-          ${P.online() ? `<button class="acc-item" data-switch-profile="">${icon("user")}<span>Đổi hồ sơ</span>${icon("right")}</button>` : ""}
-          ${P.online() ? link("#/profiles", "edit", "Quản lý hồ sơ") : ""}
-          ${link("#/list", "plus", "Danh sách của tôi")}
-          ${link("#/browse", "search", "Duyệt phim")}
-          ${link("#/ranking", "star", "Bảng xếp hạng")}
-          ${link("#/history", "clock", "Lịch sử xem")}
-          <button class="acc-item" data-random>${icon("dice")}<span>Xem ngẫu nhiên</span>${icon("right")}</button>
-          ${authed && !P.isKids() && Cloud.canEdit() ? link("#/mine", "upload", "Phim của tôi") : ""}
-          ${authed && !P.isKids() && Cloud.canEdit() ? link("#/settings", "gear", "Cài đặt") : ""}
-          ${authed && !P.isKids() && Cloud.canEdit() ? link("#/users", "user", "Quản lý tài khoản") : ""}
-          ${authed ? `<button class="acc-item" data-cloud="change-password">${icon("lock")}<span>Đổi mật khẩu</span>${icon("right")}</button>` : ""}
-          ${authed ? `<button class="acc-item" data-cloud="logout-all">${icon("close")}<span>Đăng xuất mọi thiết bị</span>${icon("right")}</button>` : ""}
-          ${link("#/playback", "play", "Cài đặt phát")}
-          ${authed ? `<button class="acc-item" data-action="logout">${icon("back")}<span>Đăng xuất</span>${icon("right")}</button>` : ""}
-        </div>
+        <section class="acc-card">
+          <div class="acc-top">
+            ${a ? pfp(a, "acc-pic") : `<span class="acc-pic empty">${icon("user")}</span>`}
+            <div class="acc-id">
+              <b>${a ? esc(a.name) : authed ? "Đã đăng nhập" : "Khách"}</b>
+              <span>${authed ? `${esc(Cloud.user()?.username || "")} · ${Cloud.canEdit() ? "Quản trị" : "Chỉ xem"}` : "Đăng nhập để xem phim của bạn"}</span>
+              ${a?.kids ? `<span class="kids-pill">Trẻ em</span>` : ""}
+            </div>
+          </div>
+          ${authed || showLogin ? `<div class="acc-actions">
+            ${a ? `<button class="acc-pill accent" data-edit-profile>Hồ sơ</button>` : ""}
+            ${authed ? `<button class="acc-pill" data-action="logout">Đăng xuất</button>` : `<a class="acc-pill accent" href="#/login">Đăng nhập</a>`}
+          </div>` : ""}
+        </section>
+        <nav class="acc-list">
+          ${P.isKids() || !Cloud.movies().length ? "" : row("#/notices", "bell", "Thông báo", notices ? `<b class="acc-badge">${notices}</b>` : "")}
+          ${P.online() && P.list().length > 1 ? btnRow('data-switch-profile=""', "user", "Đổi hồ sơ") : ""}
+          ${row("#/history", "clock", "Đang xem")}
+          ${row("#/list", "list", "Danh sách phim của tôi")}
+          ${row("#/liked", "heart", "Yêu thích")}
+          ${Explore.available() && !P.isKids() ? row("#/explore/want", "film", "Muốn xem (tra cứu)") : ""}
+          ${btnRow("data-random", "dice", "Xem ngẫu nhiên")}
+        </nav>
+        <nav class="acc-list">
+          ${admin ? row("#/mine", "upload", "Phim của tôi") : ""}
+          ${admin ? row("#/settings", "gear", "Cài đặt") : ""}
+          ${admin ? row("#/users", "user", "Quản lý tài khoản") : ""}
+          ${P.online() ? row("#/profiles", "edit", "Quản lý hồ sơ") : ""}
+          ${row("#/playback", "play", "Cài đặt phát")}
+          ${authed ? btnRow('data-cloud="change-password"', "lock", "Đổi mật khẩu") : ""}
+          ${authed ? btnRow('data-cloud="logout-all"', "close", "Đăng xuất mọi thiết bị") : ""}
+        </nav>
+      </div>`;
+  }
+
+  // Thông báo tập mới (trang riêng, mở từ Tài khoản)
+  function renderNotices() {
+    const notices = Cloud.movies().length ? newEpisodeNotices() : [];
+    app.innerHTML = `
+      <div class="page account">
+        <div class="page-head"><h1>Thông báo</h1></div>
+        ${notices.length ? `<div class="acc-list notices">${notices.map(([m, k]) => `
+          <a href="#/title/${encodeURIComponent(m.id)}" class="bell-item">
+            <span ${bgAttr(m, "bell-thumb")}></span>
+            <span><b>${esc(m.title)}</b><br /><small class="muted">${k} tập mới · đã có ${m.episodes.length} tập</small></span></a>`).join("")}</div>`
+          : `<p class="empty">Chưa có tập mới.<br /><small class="muted">Thêm bộ phim vào Danh sách để được báo khi có tập mới.</small></p>`}
+      </div>`;
+  }
+
+  // Phim đã bấm Thích / Rất thích
+  function renderLiked() {
+    const liked = catalog().filter((m) => ratingOf(m.id) >= 2).sort((x, y) => ratingOf(y.id) - ratingOf(x.id));
+    app.innerHTML = `
+      <div class="page">
+        <div class="page-head"><h1>Yêu thích</h1></div>
+        ${liked.length ? `<div class="grid">${liked.map(card).join("")}</div>`
+          : `<p class="empty">Chưa có phim yêu thích. Bấm ${icon("thumbUp")} trên một bộ phim để thêm vào đây.</p>`}
       </div>`;
   }
 
@@ -1997,7 +2054,52 @@
           vuốt dọc bên phải chỉnh âm lượng, bên trái chỉnh độ sáng · nút 🔒 khoá cảm ứng.</p>
       </div>`;
   }
-  document.addEventListener("change", (e) => {
+  // Ảnh đại diện: cắt vuông 320px ngay trên máy (bỏ luôn thông tin vị trí trong ảnh), rồi gửi lên để kiểm duyệt
+  async function squareAvatar(file) {
+    if (file.size > 25 * 1024 * 1024) throw new Error("Ảnh quá lớn (tối đa 25 MB)");
+    let bmp;
+    try { bmp = await createImageBitmap(file); } catch { throw new Error("Không đọc được ảnh này, hãy chọn ảnh JPEG hoặc PNG"); }
+    const side = Math.min(bmp.width, bmp.height), size = Math.min(320, side);
+    const c = document.createElement("canvas");
+    c.width = c.height = size;
+    c.getContext("2d").drawImage(bmp, (bmp.width - side) / 2, (bmp.height - side) / 2, side, side, 0, 0, size, size);
+    bmp.close?.();
+    return new Promise((res, rej) => c.toBlob((b) => (b ? res(b) : rej(new Error("Không xử lý được ảnh"))), "image/jpeg", 0.86));
+  }
+  const pfMsg = (f, text, error = false) => {
+    const m = f.querySelector(".pf-avatar-msg");
+    if (m) { m.textContent = text; m.classList.toggle("error", error); }
+  };
+  function showPfPic(f, url) {
+    const pic = f.querySelector(".pf-pic");
+    pic.classList.add("pic"); pic.innerHTML = ""; pic.style.backgroundImage = `url('${url}')`;
+    f.querySelector("[data-avatar-remove]").hidden = false;
+  }
+  function resetPfPic(f) {
+    const p = P.list().find((x) => x.id === f.dataset.id);
+    const pic = f.querySelector(".pf-pic");
+    if (p?.avatar) { pic.style.backgroundImage = `url('${P.avatarUrl(p)}')`; return; }
+    pic.classList.remove("pic"); pic.style.backgroundImage = "";
+    pic.innerHTML = p ? esc(p.name[0].toUpperCase()) : icon("user");
+    f.querySelector("[data-avatar-remove]").hidden = true;
+  }
+  document.addEventListener("change", async (e) => {
+    if (e.target.matches("[data-avatar-file]")) {
+      const input = e.target, f = input.closest("form"), file = input.files[0];
+      input.value = "";
+      if (!file) return;
+      let blob;
+      try { blob = await squareAvatar(file); } catch (err) { pfMsg(f, err.message, true); return; }
+      const preview = URL.createObjectURL(blob);
+      showPfPic(f, preview);
+      if (!f.dataset.id) { f._avatar = blob; pfMsg(f, "Ảnh sẽ được kiểm duyệt khi lưu hồ sơ"); return; }
+      pfMsg(f, "Đang kiểm tra ảnh…");
+      f.classList.add("busy");
+      try { await P.setAvatar(f.dataset.id, blob); resetPfPic(f); pfMsg(f, "Đã cập nhật ảnh đại diện"); }
+      catch (err) { resetPfPic(f); pfMsg(f, err.message, true); }
+      finally { f.classList.remove("busy"); URL.revokeObjectURL(preview); }
+      return;
+    }
     if (e.target.matches("[data-ep-thumb]") && e.target.files[0]) {
       toast("Đang tải ảnh lên…");
       Cloud.setEpisodeThumb(e.target.dataset.epThumb, e.target.files[0]).catch((err) => toast(err.message, { error: true }));
@@ -2043,6 +2145,8 @@
     else if (page === "playback") renderPlayback();
     else if (page === "account") renderAccount();
     else if (page === "history") renderHistory();
+    else if (page === "notices") renderNotices();
+    else if (page === "liked") renderLiked();
     else if (page === "users") Cloud.renderUsers(app);
     else if (page === "profiles") renderWho(true);
     else if (page === "title") {
@@ -2361,6 +2465,16 @@
       return;
     }
     if (t.closest("[data-profile-new]")) { profileForm(null); return; }
+    if (t.closest("[data-edit-profile]")) { if (P.active()) profileForm(P.active()); return; }
+    const rmPic = t.closest("[data-avatar-remove]");
+    if (rmPic) {
+      const f = rmPic.closest("form");
+      if (!f.dataset.id) { f._avatar = null; resetPfPic(f); return; }
+      rmPic.disabled = true;
+      P.removeAvatar(f.dataset.id).then(() => { resetPfPic(f); pfMsg(f, "Đã xoá ảnh đại diện"); })
+        .catch((err) => pfMsg(f, err.message, true)).finally(() => { rmPic.disabled = false; });
+      return;
+    }
     const mg = t.closest("[data-who-manage]");
     if (mg) { mg.dataset.whoManage ? (location.hash = "#/profiles") : (P.needsChoice() ? renderWho() : (location.hash = "#/")); return; }
     const sw = t.closest("[data-switch-profile]");
@@ -2490,7 +2604,13 @@
     const fields = { name: f.elements.name.value.trim(), color: f.elements.color.value, kids: f.elements.kids.checked };
     try {
       if (f.dataset.id) await P.update(f.dataset.id, fields);
-      else await P.create(fields);
+      else {
+        const p = await P.create(fields);
+        if (f._avatar) {
+          toast("Đang kiểm tra ảnh đại diện…");
+          P.setAvatar(p.id, f._avatar).then(() => toast("Đã đặt ảnh đại diện")).catch((err) => toast(err.message, { error: true }));
+        }
+      }
       closeModal();
       rerender();
     } catch (err) { document.getElementById("profile-error").textContent = err.message; }

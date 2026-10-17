@@ -186,6 +186,7 @@ export async function deleteUser(d, id) {
   await d.batch([
     d.prepare("DELETE FROM sessions WHERE user_id = ?").bind(id),
     d.prepare("DELETE FROM profile_state WHERE profile IN (SELECT id FROM profiles WHERE owner = ?)").bind(id),
+    d.prepare("DELETE FROM profile_avatars WHERE profile IN (SELECT id FROM profiles WHERE owner = ?)").bind(id),
     d.prepare("DELETE FROM profiles WHERE owner = ?").bind(id),
     d.prepare("DELETE FROM users WHERE id = ?").bind(id),
   ]);

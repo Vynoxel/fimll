@@ -161,6 +161,21 @@ window.Profiles = (() => {
     emit();
   }
 
+  // Ảnh đại diện (máy chủ kiểm duyệt trước khi nhận)
+  const avatarUrl = (p) => (p?.avatar ? `/api/profiles/${p.id}/avatar?v=${p.avatar}` : null);
+  async function setAvatar(id, blob) {
+    const r = await api(`/api/profiles/${id}/avatar`, { method: "PUT", headers: { "content-type": blob.type || "image/jpeg" }, body: blob });
+    const p = list.find((x) => x.id === id);
+    if (p) p.avatar = r.avatar;
+    emit();
+  }
+  async function removeAvatar(id) {
+    await api(`/api/profiles/${id}/avatar`, { method: "DELETE" });
+    const p = list.find((x) => x.id === id);
+    if (p) p.avatar = null;
+    emit();
+  }
+
   function switchAway() {
     flush();
     active = null;
@@ -177,7 +192,7 @@ window.Profiles = (() => {
   });
 
   return {
-    get, set, load, choose, create, update, remove, switchAway, pull, COLORS,
+    get, set, load, choose, create, update, remove, switchAway, pull, COLORS, avatarUrl, setAvatar, removeAvatar,
     list: () => list,
     active: () => active,
     online: () => online,

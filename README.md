@@ -124,6 +124,11 @@ Có mật khẩu: chỉ người biết mật khẩu mới xem và tải phim đ
 5. Vào **Cài đặt nguồn lưu** (bấm ảnh đại diện góc phải), thêm Cloudflare R2.
    Trang có hướng dẫn từng bước và tự kiểm tra kết nối trước khi lưu.
 
+### Ảnh đại diện hồ sơ
+Mỗi hồ sơ có thể tải ảnh làm ảnh đại diện (Tài khoản → Hồ sơ). Ảnh được cắt vuông ngay trên máy rồi kiểm duyệt tự động bằng
+**Workers AI** (binding `AI` trong `wrangler.jsonc`, gói miễn phí là đủ): ảnh khoả thân, gợi dục, bạo lực, máu me, biểu tượng
+thù ghét, ma tuý… bị từ chối. Nếu Workers AI chưa bật hoặc đang lỗi, ảnh sẽ không được nhận (không cho qua khi chưa kiểm tra).
+
 ### Nguồn lưu phim: Cloudflare R2
 Phim tải lên được lưu trong **Cloudflare R2** (10 GB miễn phí, xem phim không tính phí băng thông).
 

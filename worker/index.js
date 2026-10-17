@@ -8,6 +8,7 @@ import { r2binding, importLegacy, R2B_ID } from "./r2binding.js";
 import { tmdb } from "./tmdb.js";
 import { omdb } from "./omdb.js";
 import { explore } from "./explore.js";
+import { moderateImage } from "./moderate.js";
 import * as auth from "./auth.js";
 
 // Mỗi phần 20 MiB: bội số của 256 KiB (Google Drive), ≥ 5 MB (S3), < 100 MB/request của Workers.
@@ -102,6 +103,8 @@ async function db(env) {
         comment TEXT NOT NULL, user_id TEXT NOT NULL, PRIMARY KEY (comment, user_id))`),
       env.DB.prepare(`CREATE TABLE IF NOT EXISTS profiles (
         id TEXT PRIMARY KEY, name TEXT NOT NULL, color TEXT NOT NULL, kids INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL)`),
+      env.DB.prepare(`CREATE TABLE IF NOT EXISTS profile_avatars (
+        profile TEXT PRIMARY KEY, data BLOB NOT NULL, updated INTEGER NOT NULL)`),
       env.DB.prepare(`CREATE TABLE IF NOT EXISTS profile_state (
         profile TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, updated INTEGER NOT NULL,
         PRIMARY KEY (profile, key))`),
@@ -113,6 +116,7 @@ async function db(env) {
     if (!cols.includes("description")) await alter(env, "ALTER TABLE videos ADD COLUMN description TEXT");
     const pcols = (await env.DB.prepare("PRAGMA table_info(profiles)").all()).results.map((c) => c.name);
     if (!pcols.includes("owner")) await alter(env, "ALTER TABLE profiles ADD COLUMN owner TEXT");
+    if (!pcols.includes("avatar")) await alter(env, "ALTER TABLE profiles ADD COLUMN avatar INTEGER"); // mốc giờ ảnh đại diện
     const scols = (await env.DB.prepare("PRAGMA table_info(series)").all()).results.map((c) => c.name);
     if (!scols.includes("intro_end")) await alter(env, "ALTER TABLE series ADD COLUMN intro_end REAL");
     if (!scols.includes("meta")) await alter(env, "ALTER TABLE series ADD COLUMN meta TEXT");
@@ -815,8 +819,8 @@ async function handleApi(request, env, url) {
 
   // ----- Hồ sơ người xem -----
   if (path === "/api/profiles" && method === "GET") {
-    return json((await d.prepare("SELECT id, name, color, kids FROM profiles WHERE COALESCE(owner, 'owner') = ? ORDER BY created")
-      .bind(user.id).all()).results.map((p) => ({ ...p, kids: !!p.kids })));
+    return json((await d.prepare("SELECT id, name, color, kids, avatar FROM profiles WHERE COALESCE(owner, 'owner') = ? ORDER BY created")
+      .bind(user.id).all()).results.map((p) => ({ ...p, kids: !!p.kids, avatar: p.avatar || null })));
   }
   if (path === "/api/profiles" && method === "POST") {
     const body = await readJson(request);
@@ -826,13 +830,44 @@ async function handleApi(request, env, url) {
     const id = newId();
     await d.prepare("INSERT INTO profiles (id, name, color, kids, created, owner) VALUES (?, ?, ?, ?, ?, ?)")
       .bind(id, p.name, p.color, p.kids, Date.now(), user.id).run();
-    return json({ id, ...p, kids: !!p.kids });
+    return json({ id, ...p, kids: !!p.kids, avatar: null });
   }
-  const pm = path.match(/^\/api\/profiles\/([a-z0-9]{12})(\/state)?$/);
+  const pm = path.match(/^\/api\/profiles\/([a-z0-9]{12})(?:(\/state)|(\/avatar))?$/);
   if (pm) {
-    const [, pid, state] = pm;
+    const [, pid, state, avatar] = pm;
     const prof = await d.prepare("SELECT id FROM profiles WHERE id = ? AND COALESCE(owner, 'owner') = ?").bind(pid, user.id).first();
     if (!prof) throw new HttpError(404, "Không tìm thấy hồ sơ");
+    // Ảnh đại diện: chỉ nhận ảnh đã qua kiểm duyệt (không vi phạm tiêu chuẩn cộng đồng)
+    if (avatar && method === "GET") {
+      const row = await d.prepare("SELECT data, updated FROM profile_avatars WHERE profile = ?").bind(pid).first();
+      if (!row) throw new HttpError(404, "Hồ sơ chưa có ảnh đại diện");
+      return new Response(new Uint8Array(row.data), { headers: {
+        "content-type": imageType(row.data), "x-content-type-options": "nosniff",
+        "cache-control": url.searchParams.has("v") ? "private, max-age=31536000, immutable" : "private, no-cache" } });
+    }
+    if (avatar && method === "PUT") {
+      const buf = await request.arrayBuffer();
+      const type = checkImage(buf);
+      if (buf.byteLength > 400_000) throw new HttpError(413, "Ảnh đại diện quá lớn (tối đa 400 KB)");
+      const verdict = await moderateImage(env, buf, type).catch(asHttp);
+      if (!verdict.ok) throw new HttpError(422, "Ảnh này vi phạm tiêu chuẩn cộng đồng nên không dùng được làm ảnh đại diện"
+        + (verdict.reason ? ` (${verdict.reason.replace(/[.\s]+$/, "")})` : "") + ". Hãy chọn ảnh khác.");
+      const now = Date.now();
+      await d.batch([
+        d.prepare("INSERT INTO profile_avatars (profile, data, updated) VALUES (?, ?, ?) ON CONFLICT (profile) DO UPDATE SET data = excluded.data, updated = excluded.updated")
+          .bind(pid, buf, now),
+        d.prepare("UPDATE profiles SET avatar = ? WHERE id = ?").bind(now, pid),
+      ]);
+      return json({ avatar: now });
+    }
+    if (avatar && method === "DELETE") {
+      await d.batch([
+        d.prepare("DELETE FROM profile_avatars WHERE profile = ?").bind(pid),
+        d.prepare("UPDATE profiles SET avatar = NULL WHERE id = ?").bind(pid),
+      ]);
+      return json({ avatar: null });
+    }
+    if (avatar) throw new HttpError(405, "Không hỗ trợ");
     if (!state && method === "PATCH") {
       const p = profileFields(await readJson(request));
       await d.prepare("UPDATE profiles SET name = ?, color = ?, kids = ? WHERE id = ?").bind(p.name, p.color, p.kids, pid).run();
@@ -841,6 +876,7 @@ async function handleApi(request, env, url) {
     if (!state && method === "DELETE") {
       await d.batch([
         d.prepare("DELETE FROM profiles WHERE id = ?").bind(pid),
+        d.prepare("DELETE FROM profile_avatars WHERE profile = ?").bind(pid),
         d.prepare("DELETE FROM profile_state WHERE profile = ?").bind(pid),
       ]);
       return json({ ok: true });

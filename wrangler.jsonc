@@ -17,7 +17,9 @@
   // (Bucket do bản đầu tiên tạo; Wrangler tự tạo nếu chưa có — cần bật R2 trong tài khoản.)
   "r2_buckets": [
     { "binding": "MEDIA", "bucket_name": "fimll-media" }
-  ]
+  ],
+  // Workers AI: kiểm duyệt ảnh đại diện hồ sơ (chặn ảnh vi phạm tiêu chuẩn cộng đồng). Gói miễn phí là đủ dùng.
+  "ai": { "binding": "AI" }
   // Mật khẩu: secret FIMLL_PASSWORD (Dashboard → Worker → Settings → Variables and Secrets).
   // Nguồn lưu phim (R2, Backblaze B2, Google Drive…) cài đặt ngay trong trang: Cài đặt → Nguồn lưu.
 }
