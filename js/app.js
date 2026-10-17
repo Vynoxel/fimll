@@ -2015,6 +2015,7 @@
         <nav class="acc-list">
           ${P.isKids() || !Cloud.movies().length ? "" : row("#/notices", "bell", "Thông báo", notices ? `<b class="acc-badge">${notices}</b>` : "")}
           ${authed && !P.isKids() && !Cloud.user()?.owner ? row("#/wallet", "wallet", "Nạp Coin", `<b class="acc-badge gold">${kfmt(Cloud.user()?.balance || 0)} C</b>`) : ""}
+          ${authed && !P.isKids() && !Cloud.user()?.owner ? row("#/redeem", "check", "Nhập mã kích hoạt") : ""}
           ${authed && !P.isKids() ? row("#/chillx", "spark", Cloud.chillx() ? "ChillX của bạn" : "Nâng cấp ChillX",
             Cloud.chillx() && Cloud.user()?.chillxUntil && !Cloud.user()?.chillxLife && !Cloud.canEdit()
               ? `<b class="acc-badge gold">Còn ${daysLeft(Cloud.user().chillxUntil)} ngày</b>`
@@ -2108,13 +2109,7 @@
             <button class="cx-choose" data-cx-choose="${p.months}">Chọn ${icon("up")}</button>
           </div>`).join("")}
         </div>` : ""}
-        ${canBuy ? `
-        <h2 class="section">Nhập mã kích hoạt</h2>
-        <form class="cx-redeem" id="cx-redeem">
-          <input name="code" required maxlength="20" placeholder="CHX-XXXX-XXXX" autocapitalize="characters" autocomplete="off" spellcheck="false" />
-          <button class="acc-pill gold">Kích hoạt</button>
-        </form>
-        <p class="form-error" id="cx-redeem-error"></p>` : ""}
+        ${i.wallet ? redeemBox() : ""}
         ${!on && !i.plans.length ? (i.chillxReq ? `<div class="cx-wait"><b>Đã gửi yêu cầu</b> — chờ Quản Trị Viên duyệt (${dateVi(i.chillxReq)}).
             <button class="acc-pill" data-chillx-req="0">Huỷ yêu cầu</button></div>`
           : `<p class="muted">Chưa mở bán gói. Bạn có thể <button class="link-btn" data-chillx-req="1">gửi yêu cầu nâng cấp</button> tới Quản Trị Viên.</p>`) : ""}
@@ -2129,6 +2124,32 @@
         </div>` : ""}
         ${admin ? `<p style="margin-top:20px"><a class="btn btn-gold btn-sm" href="#/chillx-admin">${icon("gear")} Cài đặt nạp Coin, giá gói, đơn hàng &amp; mã kích hoạt</a></p>` : ""}
       </div>`;
+  }
+
+  // Ô nhập mã kích hoạt (mã ChillX hoặc mã nạp Coin) — dùng ở trang ChillX, Nạp Coin và trang riêng #/redeem
+  const redeemBox = () => `
+    <section class="cx-redeem-box" id="redeem">
+      <h2 class="section">${icon("spark")} Nhập mã kích hoạt</h2>
+      <form class="cx-redeem" id="cx-redeem">
+        <input name="code" required maxlength="20" placeholder="CHX-XXXX-XXXX" autocapitalize="characters" autocomplete="off" spellcheck="false" />
+        <button class="acc-pill gold">Kích hoạt</button>
+      </form>
+      <p class="form-error" id="cx-redeem-error"></p>
+      <p class="muted small">Mã ChillX cộng thêm tháng sử dụng, mã Coin cộng Coin vào ví. Mỗi mã chỉ dùng được một lần.</p>
+    </section>`;
+  async function renderRedeem() {
+    if (!Cloud.authed()) { location.replace("#/login/" + encodeURIComponent("#/redeem")); return; }
+    if (Cloud.user()?.owner) { location.replace("#/chillx"); return; }
+    try { cxInfo = await Cloud.call("/api/account/chillx"); } catch {}
+    if (currentPage !== "redeem") return;
+    app.innerHTML = `
+      <div class="page account chillx-page">
+        <h1 class="cx-title">Mã kích hoạt</h1>
+        <p class="cx-sub">Nhận mã từ Quản Trị Viên (quà tặng, mua ngoài…) rồi nhập vào đây.</p>
+        ${cxInfo ? cxUserCard(cxInfo) : ""}
+        ${redeemBox()}
+      </div>`;
+    document.querySelector("#cx-redeem input")?.focus();
   }
 
   // Chọn gói → xác nhận (ngày bắt đầu / hết hạn) → trừ Coin; thiếu Coin → mời đi nạp
@@ -2206,6 +2227,7 @@
             <small>${esc(w.pay.bank)} · ${w.pay.auto ? "Coin được cộng tự động sau vài giây" : "Quản Trị Viên xác nhận rồi cộng Coin"}</small></span></div>
           <button class="cx-method-btn" data-cx-topup ${walletPack ? "" : "disabled"}>Chọn</button>
         </div>`}
+        ${redeemBox()}
         <section class="cx-what">
           ${icon("spark")}
           <div><b>Coin là gì?</b>
@@ -2305,14 +2327,17 @@
         <section class="cx-card">
           <h2>Mã kích hoạt</h2>
           <form id="cx-code-form" class="cx-code-form">
-            <select name="months" class="select">${a.plans.map((m) => `<option value="${m}">${m} tháng</option>`).join("")}</select>
+            <select name="kind" class="select" aria-label="Loại mã">
+              <optgroup label="Mã ChillX">${a.plans.map((m) => `<option value="m${m}">ChillX ${m} tháng</option>`).join("")}</optgroup>
+              <optgroup label="Mã nạp Coin">${a.pay.packs.map((n) => `<option value="c${n}">${kfmt(n)} Coin</option>`).join("")}</optgroup>
+            </select>
             <input name="count" type="number" min="1" max="50" value="1" aria-label="Số mã" />
             <input name="note" maxlength="60" placeholder="Ghi chú (vd: tặng bạn A)" />
             <button class="btn btn-red btn-sm">Tạo mã</button>
           </form>
           ${a.codes.length ? `<div class="cx-table">${a.codes.map((c) => `
             <div class="cx-row">
-              <span><b class="cx-code">${c.code}</b><small>${c.months} tháng${c.note ? ` · ${esc(c.note)}` : ""}</small></span>
+              <span><b class="cx-code">${c.code}</b><small>${c.coins ? `${c.coins.toLocaleString("vi-VN")} Coin` : `ChillX ${c.months} tháng`}${c.note ? ` · ${esc(c.note)}` : ""}</small></span>
               <em class="cx-st ${c.usedBy ? "paid" : "pending"}">${c.usedBy ? `Đã dùng · ${esc(c.usedBy)}` : "Chưa dùng"}</em>
               <span class="btns">${c.usedBy ? "" : `<button class="btn btn-gray btn-sm" data-copy="${c.code}">Sao chép</button>
                 <button class="btn btn-gray btn-sm" data-cx-del-code="${c.code}">Xoá</button>`}</span>
@@ -2469,6 +2494,7 @@
     else if (page === "chillx") renderChillx();
     else if (page === "chillx-admin") renderChillxAdmin();
     else if (page === "wallet") renderWallet(arg);
+    else if (page === "redeem") renderRedeem();
     else if (page === "profiles") renderWho(true);
     else if (page === "title") {
       if (lastTitle !== arg) { titleTab = null; epPage = 0; lastTitle = arg; loadLikes(); }
@@ -2973,8 +2999,8 @@
       try {
         const r = await Cloud.send("/api/account/chillx/redeem", { code: cf.elements.code.value });
         await Cloud.refreshMe().catch(() => {});
-        toast(`🎉 Đã kích hoạt ChillX ${r.months} tháng`);
-        renderChillx();
+        toast(r.coins ? `🎉 Đã cộng ${r.coins.toLocaleString("vi-VN")} Coin vào ví` : `🎉 Đã kích hoạt ChillX ${r.months} tháng — hết hạn ${dateVi(r.chillxUntil)}`);
+        rerender();
       } catch (e2) { err.textContent = e2.message; }
       return;
     }
@@ -2995,7 +3021,8 @@
     if (cf.id === "cx-code-form") {
       e.preventDefault();
       try {
-        const r = await Cloud.send("/api/chillx/codes", { months: Number(cf.elements.months.value), count: Number(cf.elements.count.value), note: cf.elements.note.value });
+        const k = cf.elements.kind.value;
+        const r = await Cloud.send("/api/chillx/codes", { [k[0] === "c" ? "coins" : "months"]: Number(k.slice(1)), count: Number(cf.elements.count.value), note: cf.elements.note.value });
         await renderChillxAdmin();
         openModal(`<div class="form-pad"><h2>Đã tạo ${r.codes.length} mã</h2>
           <textarea class="cx-codes-out" rows="${Math.min(10, r.codes.length + 1)}" readonly>${r.codes.join("\n")}</textarea>

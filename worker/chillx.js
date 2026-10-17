@@ -174,17 +174,30 @@ export async function handleAccount(request, d, path, method, user, readJson) {
       return { ok: true };
     }
   }
+  // Mã kích hoạt: mã ChillX (cộng tháng) hoặc mã Coin (cộng vào ví)
   if (path === "/api/account/chillx/redeem" && method === "POST") {
     if (user.owner) throw err(400, "Chủ trang luôn có ChillX");
     const code = String((await readJson(request)).code || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
     const pretty = code.replace(/^CHX/, "").replace(/^(.{4})(.{4})$/, "CHX-$1-$2");
+    // Chặn dò mã: sai quá 10 lần trong 15 phút → tạm khoá
+    const now = Date.now(), key = `redeem|${user.id}`;
+    const fails = await d.prepare("SELECT count, first FROM login_fail WHERE key = ?").bind(key).first();
+    if (fails && fails.first > now - 15 * 60_000 && fails.count >= 10) throw err(429, "Nhập sai quá nhiều lần. Thử lại sau 15 phút.");
+    const row = await d.prepare("SELECT months, coins FROM chillx_codes WHERE code = ? AND used_by IS NULL").bind(pretty).first();
+    if (row && !row.coins && (user.chillxLife || user.role === "admin")) throw err(400, "Bạn đã có ChillX vĩnh viễn — mã này để dành tặng người khác nhé");
     // Đánh dấu đã dùng trong một câu lệnh: hai máy nhập cùng mã một lúc chỉ một máy được
-    const r = await d.prepare("UPDATE chillx_codes SET used_by = ?, used_at = ? WHERE code = ? AND used_by IS NULL RETURNING months")
-      .bind(user.id, Date.now(), pretty).first();
+    const r = row && await d.prepare("UPDATE chillx_codes SET used_by = ?, used_at = ? WHERE code = ? AND used_by IS NULL RETURNING months, coins")
+      .bind(user.id, now, pretty).first();
     if (!r) {
+      await d.prepare(`INSERT INTO login_fail (key, count, first) VALUES (?, 1, ?) ON CONFLICT(key) DO UPDATE SET
+          count = CASE WHEN login_fail.first < ? THEN 1 ELSE login_fail.count + 1 END,
+          first = CASE WHEN login_fail.first < ? THEN excluded.first ELSE login_fail.first END`)
+        .bind(key, now, now - 15 * 60_000, now - 15 * 60_000).run();
       await new Promise((res) => setTimeout(res, 500));
       throw err(400, "Mã không đúng hoặc đã được dùng");
     }
+    await d.prepare("DELETE FROM login_fail WHERE key = ?").bind(key).run();
+    if (r.coins) return { coins: r.coins, balance: await credit(d, user.id, r.coins, "code", `Mã ${pretty}`) };
     const until = await extend(d, user.id, r.months);
     return { months: r.months, chillxUntil: until };
   }
@@ -204,7 +217,7 @@ export async function handleAdmin(request, d, url, path, method, readJson) {
       banks: BANKS, plans: PLAN_MONTHS,
       webhook: `${url.origin}/api/pay/sepay`,
       orders: orders.map((o) => ({ ...orderOut(o, null), username: o.username, ref: o.ref })),
-      codes: codes.map((x) => ({ code: x.code, months: x.months, note: x.note, created: x.created, usedBy: x.username || (x.used_by ? "(đã xoá)" : null), usedAt: x.used_at })),
+      codes: codes.map((x) => ({ code: x.code, months: x.months, coins: x.coins || null, note: x.note, created: x.created, usedBy: x.username || (x.used_by ? "(đã xoá)" : null), usedAt: x.used_at })),
     };
   }
   if (path === "/api/chillx/pay" && method === "PUT") {
@@ -246,13 +259,15 @@ export async function handleAdmin(request, d, url, path, method, readJson) {
   }
   if (path === "/api/chillx/codes" && method === "POST") {
     const b = await readJson(request);
-    const months = Number(b.months);
+    const coins = Math.round(Number(b.coins) || 0);
+    const months = coins ? 0 : Number(b.months);
     const count = Math.min(50, Math.max(1, Number(b.count) || 1));
-    if (!PLAN_MONTHS.includes(months)) throw err(400, "Thời hạn không hợp lệ");
+    if (coins && (coins < 1000 || coins > 10_000_000)) throw err(400, "Số Coin từ 1.000 đến 10.000.000");
+    if (!coins && !PLAN_MONTHS.includes(months)) throw err(400, "Thời hạn không hợp lệ");
     const note = String(b.note || "").trim().slice(0, 60) || null;
     const codes = Array.from({ length: count }, () => `CHX-${randomCode(4)}-${randomCode(4)}`);
     const now = Date.now();
-    await d.batch(codes.map((c) => d.prepare("INSERT OR IGNORE INTO chillx_codes (code, months, note, created) VALUES (?, ?, ?, ?)").bind(c, months, note, now)));
+    await d.batch(codes.map((c) => d.prepare("INSERT OR IGNORE INTO chillx_codes (code, months, coins, note, created) VALUES (?, ?, ?, ?, ?)").bind(c, months, coins || null, note, now)));
     return { codes };
   }
   const cm = path.match(/^\/api\/chillx\/codes\/(CHX-[A-Z0-9]{4}-[A-Z0-9]{4})$/);

@@ -138,7 +138,8 @@ thù ghét, ma tuý… bị từ chối. Nếu Workers AI chưa bật hoặc đa
   - Tự cộng Coin: đăng ký [SePay](https://sepay.vn), liên kết tài khoản ngân hàng, tạo WebHook trỏ tới `https://<tên-miền>/api/pay/sepay`
     (chứng thực API Key) rồi dán khoá vào trang cài đặt. Tiền về là Coin được cộng sau vài giây.
   - Không dùng SePay: bấm **Đã nhận tiền** ở danh sách đơn để cộng Coin bằng tay.
-- **Mã kích hoạt**: tạo mã `CHX-XXXX-XXXX` (1–12 tháng) để tặng / bán ngoài; người nhận nhập ở trang ChillX, mỗi mã dùng một lần.
+- **Mã kích hoạt**: tạo mã `CHX-XXXX-XXXX` loại *ChillX 1–12 tháng* hoặc *nạp Coin* để tặng / bán ngoài; người nhận nhập ở
+  Tài khoản → *Nhập mã kích hoạt* (hoặc trang ChillX / Nạp Coin). Mỗi mã dùng một lần; nhập sai 10 lần bị khoá 15 phút.
 - **Bản 4K**: tải bản chất lượng cao lên như phim thường, rồi ở phim gốc bấm **Gắn bản 4K**. Bản 4K ẩn khỏi danh sách; trong trình phát
   có nút **HD / 4K**, chỉ tài khoản ChillX còn hạn mới phát được (máy chủ kiểm tra).
 

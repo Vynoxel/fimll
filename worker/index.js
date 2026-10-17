@@ -123,6 +123,8 @@ async function db(env) {
     if (!ucols.includes("balance")) await alter(env, "ALTER TABLE users ADD COLUMN balance INTEGER NOT NULL DEFAULT 0"); // Coin trong ví
     const ocols = (await env.DB.prepare("PRAGMA table_info(chillx_orders)").all()).results.map((c) => c.name);
     if (!ocols.includes("kind")) await alter(env, "ALTER TABLE chillx_orders ADD COLUMN kind TEXT NOT NULL DEFAULT 'chillx'"); // topup = nạp Coin
+    const kcols = (await env.DB.prepare("PRAGMA table_info(chillx_codes)").all()).results.map((c) => c.name);
+    if (!kcols.includes("coins")) await alter(env, "ALTER TABLE chillx_codes ADD COLUMN coins INTEGER"); // mã nạp Coin
     if (!ocols.includes("credited")) await alter(env, "ALTER TABLE chillx_orders ADD COLUMN credited INTEGER");
     if (!ucols.includes("chillx_until")) await alter(env, "ALTER TABLE users ADD COLUMN chillx_until INTEGER"); // ChillX còn hạn đến
     if (!cols.includes("hq_of")) await alter(env, "ALTER TABLE videos ADD COLUMN hq_of TEXT"); // bản chất lượng cao (4K) của phim nào

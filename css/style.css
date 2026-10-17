@@ -1567,3 +1567,6 @@ body.watching, body.watching .player-page { overscroll-behavior: none; }
   .cx-code-form input[name=note], .cx-code-form button { grid-column: 1 / -1; }
   .cx-qr { width: 100%; max-width: 280px; margin: 0 auto; }
 }
+.cx-redeem-box h2.section { display: flex; align-items: center; gap: 8px; }
+.cx-redeem-box h2.section svg.i { color: #f5b301; }
+.cx-redeem-box .small { margin-top: 4px; }
