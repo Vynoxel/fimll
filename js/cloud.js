@@ -156,7 +156,6 @@ window.Cloud = (() => {
   }
 
   function toMovie(v) {
-    const date = new Date(v.created).toLocaleDateString("vi-VN");
     return {
       id: "u-" + v.id, cloudId: v.id, title: v.title, mine: true,
       series: v.series, episode: v.episode,
@@ -166,9 +165,7 @@ window.Cloud = (() => {
       originalTitle: v.meta?.originalTitle || "", age: v.meta?.age || null, vposter: v.vposter || null,
       cast: v.meta?.cast || [],
       genres: v.meta?.genres?.length ? [...v.meta.genres, "Phim của tôi"] : [v.series ? "Phim bộ" : "Phim lẻ", "Phim của tôi"],
-      description: v.description || (v.storageName
-        ? `Tải lên ngày ${date} · Lưu trên ${v.storageName}${v.size ? " · " + fmtSize(v.size) : ""}`
-        : `Tải lên ngày ${date}`),
+      description: v.description || "",
       locked: !!v.locked,
       userDescription: v.description || "",
       video: v.video, poster: v.thumb, subtitle: v.subtitle, storageName: v.storageName, size: v.size,
@@ -223,8 +220,7 @@ window.Cloud = (() => {
       show.cast = sm.cast || [];
       if (sm.year) show.year = sm.year;
       if (sm.genres?.length) show.genres = [...sm.genres, "Phim bộ", "Phim của tôi"];
-      show.description = meta?.description ||
-        `${show.episodes.length} tập · tập mới nhất tải lên ngày ${new Date(show.created).toLocaleDateString("vi-VN")}`;
+      show.description = meta?.description || "";
       if (show.created > RECENT) show.badge = show.episodes.length > 1 ? "Tập mới" : "Mới";
     }
     return items.sort((a, b) => b.created - a.created);

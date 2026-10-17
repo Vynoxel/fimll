@@ -38,6 +38,8 @@ hoặc Cloudflare Workers (thêm mục Phim của tôi để tải phim lên).
 - Hàng **"Điểm cao — đáng xem"** trên trang chủ.
 - **Trả lời & thích bình luận**: bấm "Trả lời" dưới một bình luận / đánh giá, bấm ♥ để thích; sắp xếp theo "Nhiều lượt thích".
   Xoá bình luận gốc thì xoá luôn các câu trả lời.
+- **Trải nghiệm**: bấm Quay lại sẽ về đúng chỗ đang cuộn; ảnh thẻ phim chỉ tải khi sắp hiện ra (nhẹ hơn trên điện thoại);
+  khung chờ thay cho chữ "Đang tải…"; chuyển trang mượt; nút lên đầu trang; thanh điều hướng dưới gọn kiểu ứng dụng.
 - **Thích bình luận** (♥, bấm lại để bỏ); ô viết bình luận có hàng emoji chèn nhanh.
 - **Hiện cả điểm IMDb và TMDB**: trang phim có thẻ điểm riêng cho từng nguồn (kèm số lượt chấm) và điểm Net&Chill.
 - **Duyệt phim** (`#/browse`): lọc theo thể loại (tự gộp thể loại trùng tên), phim lẻ / phim bộ, thập niên;

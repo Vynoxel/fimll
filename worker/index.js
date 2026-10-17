@@ -246,7 +246,8 @@ function mergeMeta(oldRaw, body) {
   if (!("imdbRating" in m)) m.imdbRating = old.imdbRating;
   const rating = Math.round(Number(m.rating) * 10) / 10;
   if (old.ratingSource === "tmdb" && rating === old.rating) m.ratingSource = "tmdb";
-  if (m.imdbRating !== old.imdbRating) m.imdbVotes = null; // điểm IMDb tự nhập: bỏ số lượt chấm cũ
+  const num = (v) => (v === "" || v == null ? null : Math.round(Number(v) * 10) / 10);
+  if (num(m.imdbRating) !== num(old.imdbRating)) m.imdbVotes = null; // điểm IMDb tự nhập: bỏ số lượt chấm cũ
   // Đổi danh sách diễn viên bằng tay → bỏ ảnh của những người không còn trong danh sách
   if (Array.isArray(m.castInfo) && m.cast != null) {
     const names = new Set(String(Array.isArray(m.cast) ? m.cast.join(",") : m.cast).split(",").map((x) => x.trim()).filter(Boolean));

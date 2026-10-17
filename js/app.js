@@ -15,6 +15,7 @@
     check: '<path d="M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z"/>',
     info: '<path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 2a8 8 0 1 1 0 16 8 8 0 0 1 0-16zm-1 6h2v8h-2zm0-4h2v2h-2z"/>',
     down: '<path d="m12 15.6-7-7L6.4 7.2l5.6 5.6 5.6-5.6L19 8.6z"/>',
+    up: '<path d="m12 8.4 7 7-1.4 1.4-5.6-5.6-5.6 5.6L5 15.4z"/>',
     left: '<path d="M15.4 5.4 14 4l-8 8 8 8 1.4-1.4L8.8 12z"/>',
     right: '<path d="M8.6 5.4 10 4l8 8-8 8-1.4-1.4 6.6-6.6z"/>',
     search: '<path d="M10 2a8 8 0 0 1 6.3 12.9l5.4 5.4-1.4 1.4-5.4-5.4A8 8 0 1 1 10 2zm0 2a6 6 0 1 0 0 12 6 6 0 0 0 0-12z"/>',
@@ -165,8 +166,8 @@
     return Math.round(Math.max(55, Math.min(99, 74 + score * 7 + ((m.rating || 7) - 7) * 4 + (r ? 6 : 0))));
   }
 
-  const bgAttr = (m, cls = "thumb") => m.poster
-    ? `class="${cls}" style="background-image:url('${esc(m.poster)}')"`
+  const bgAttr = (m, cls = "thumb", lazy = false) => m.poster
+    ? (lazy ? `class="${cls} lazy" data-bg="${esc(m.poster)}"` : `class="${cls}" style="background-image:url('${esc(m.poster)}')"`)
     : `class="${cls} noimg" data-hue style="--hue:${hueOf(m.title)}"`;
 
   const metaInline = (m) => {
@@ -194,6 +195,10 @@
       title="${on ? "Bỏ khỏi danh sách" : "Thêm vào Danh sách của tôi"}">${icon(on ? "check" : "plus")}</button>`;
   };
 
+  // Khung chờ (thay cho chữ "Đang tải…")
+  const skeleton = (n = 12) => `<div class="page"><div class="sk sk-title"></div>
+    <div class="grid">${'<div class="sk sk-card"></div>'.repeat(n)}</div></div>`;
+
   function toast(message, { error = false } = {}) {
     const t = $("#toast");
     t.textContent = message;
@@ -208,7 +213,7 @@
     const p = progressPct(m.id);
     return `
       <button class="card" data-card="${m.id}" aria-label="${esc(m.title)}">
-        <div ${bgAttr(m)}>
+        <div ${bgAttr(m, "thumb", true)}>
           ${m.badge ? `<span class="card-new">${esc(m.badge)}</span>` : ""}
           ${m.show ? `<span class="card-badge">${m.episodes.length} tập</span>` : ""}
           <div class="card-label"${p ? ' style="padding-bottom:14px"' : ""}>${esc(m.label || m.title)}</div>
@@ -219,7 +224,7 @@
   const top10Card = (m, i) => `
     <button class="card top10" data-card="${m.id}" aria-label="Top ${i + 1}: ${esc(m.title)}">
       <span class="rank" aria-hidden="true">${i + 1}</span>
-      <span ${bgAttr(m, "poster")}></span>
+      <span ${bgAttr(m, "poster", true)}></span>
     </button>`;
 
   function row(title, items, { top10 = false } = {}) {
@@ -245,6 +250,28 @@
   document.addEventListener("scroll", (e) => {
     if (e.target.classList?.contains("slider-track")) updateSlider(e.target);
   }, true);
+
+  // Ảnh thẻ phim chỉ tải khi sắp hiện ra (trang nhẹ và nhanh hơn trên điện thoại)
+  const lazyIO = "IntersectionObserver" in window ? new IntersectionObserver((entries) => {
+    for (const e of entries) {
+      if (!e.isIntersecting) continue;
+      const el = e.target;
+      lazyIO.unobserve(el);
+      const img = new Image();
+      img.onload = img.onerror = () => { el.style.backgroundImage = `url('${el.dataset.bg}')`; el.classList.add("loaded"); };
+      img.src = el.dataset.bg;
+    }
+  }, { rootMargin: "300px 600px" }) : null;
+  function lazyScan() {
+    document.querySelectorAll(".lazy[data-bg]:not([data-lz])").forEach((el) => {
+      el.dataset.lz = "1";
+      if (lazyIO) lazyIO.observe(el);
+      else { el.style.backgroundImage = `url('${el.dataset.bg}')`; el.classList.add("loaded"); }
+    });
+  }
+  let lazyQueued = false;
+  new MutationObserver(() => { if (!lazyQueued) { lazyQueued = true; requestAnimationFrame(() => { lazyQueued = false; lazyScan(); }); } })
+    .observe(document.getElementById("app"), { childList: true, subtree: true });
 
   // ---------- Trang chủ ----------
   let heroId = null;
@@ -282,7 +309,7 @@
           <div class="billboard-info">
             <h1 class="billboard-title">${esc(hero.title)}</h1>
             <div class="meta billboard-meta">${metaInline(hero)}</div>
-            <p class="billboard-desc">${esc(hero.description)}</p>
+            ${hero.description ? `<p class="billboard-desc">${esc(hero.description)}</p>` : ""}
             <div class="btns">
               <a class="btn btn-white" href="${playHref(hero)}">${icon("play")} Phát</a>
               <button class="btn btn-gray" data-info="${hero.id}">${icon("info")} Thông tin khác</button>
@@ -295,7 +322,7 @@
       <div class="rows">
         ${row("Xem tiếp", continueList)}
         ${P.isKids() ? "" : row("Mới cập nhật", Cloud.movies().slice(0, 20))}
-        ${row("Top 10 phim trên Net & Chill hôm nay", top, { top10: true })}
+        ${row("Top 10 hôm nay", top, { top10: true })}
         ${row("Gợi ý cho bạn", forYou)}
         ${row("Điểm cao — đáng xem", all.filter((x) => (scoreOf(x)?.value || 0) >= 7.5 && !x.showId)
           .sort((a, b) => scoreOf(b).value - scoreOf(a).value).slice(0, 20))}
@@ -426,7 +453,7 @@
   }
   function renderRanking() {
     const online = Cloud.online() && (Cloud.authed() || Cloud.guest());
-    if (online && !rankData.at) { app.innerHTML = `<div class="page"><p class="empty">Đang tải…</p></div>`; loadRankData().then(() => currentPage === "ranking" && renderRanking()); return; }
+    if (online && !rankData.at) { app.innerHTML = skeleton(); loadRankData().then(() => currentPage === "ranking" && renderRanking()); return; }
     const sum = rankData.summary || {};
     const all = catalog();
     const tabs = [["score", "Điểm IMDb / TMDB"], ...(online ? [["community", "Người xem chấm cao"], ["talked", "Bàn luận nhiều"], ["recent", "Bình luận mới"]] : [])];
@@ -642,8 +669,9 @@
   async function loadLikes() {
     if (!Cloud.authed()) { likes = {}; return; }
     try { likes = await (await fetch("/api/likes", { credentials: "same-origin" })).json(); } catch {}
-    document.querySelectorAll("[data-like]").forEach((b) => {
-      b.querySelector("[data-like-count]").textContent = likes[b.dataset.like] || 0;
+    document.querySelectorAll("[data-like-count]").forEach((b) => {
+      const n = likes[b.dataset.likeCount] || 0;
+      b.textContent = n ? " · " + n : "";
     });
   }
 
@@ -708,9 +736,8 @@
           <input type="checkbox" data-ep-compact ${compact ? "checked" : ""} /><span class="switch"></span></label>
       </div>
       <div class="ep-chips">
-        <button class="sub-chip${subOn && withSub ? " on" : ""}" data-sub-toggle ${withSub ? "" : "disabled"}
-          title="${withSub ? "Bật / tắt phụ đề mặc định khi xem" : "Chưa có tập nào có phụ đề"}">
-          ${icon("cc")} ${withSub ? `Phụ đề ${subOn ? "bật" : "tắt"} (${withSub}/${eps.length} tập)` : "Chưa có phụ đề"}</button>
+        ${withSub ? `<button class="sub-chip${subOn ? " on" : ""}" data-sub-toggle title="Bật / tắt phụ đề mặc định khi xem">
+          ${icon("cc")} Phụ đề ${subOn ? "bật" : "tắt"} (${withSub}/${eps.length} tập)</button>` : ""}
         ${Cloud.canEdit() && !P.isKids() && eps.some((e) => !e.poster) ? `
           <button class="sub-chip" data-bulk-thumbs="${m.id}">${icon("camera")} Tạo ảnh cho ${eps.filter((e) => !e.poster).length} tập chưa có ảnh</button>` : ""}
         ${Cloud.canEdit() && !P.isKids() && compact ? `
@@ -876,7 +903,6 @@
     const form = !Cloud.authed()
       ? `<p class="c-login"><a class="btn btn-red btn-sm" href="${loginHref(location.hash)}">Đăng nhập</a> để viết ${commentKind === "review" ? "đánh giá" : "bình luận"}.</p>`
       : `<form class="c-form" id="comment-form">
-          <div class="c-as muted small">Đăng với tên <b>${esc(profileName)}</b></div>
           ${commentKind === "review" ? `
             <div class="star-pick" role="radiogroup" aria-label="Chấm điểm">
               ${Array.from({ length: 10 }, (_, i) => `<button type="button" role="radio" data-star="${i + 1}" aria-checked="${commentStars === i + 1}"
@@ -919,7 +945,7 @@
   function renderTitle(id) {
     const m = byId(id);
     if (!m) {
-      if (/^[us]-/.test(id) && !Cloud.isReady()) { Cloud.whenReady().then(route); app.innerHTML = `<div class="page"><p class="empty">Đang tải…</p></div>`; return; }
+      if (/^[us]-/.test(id) && !Cloud.isReady()) { Cloud.whenReady().then(route); app.innerHTML = skeleton(); return; }
       app.innerHTML = `<div class="page"><p class="empty">Không tìm thấy phim. <a href="#/"><u>Về trang chủ</u></a></p></div>`;
       return;
     }
@@ -954,42 +980,35 @@
           <div class="title-info">
             <h1>${esc(m.title)}</h1>
             ${m.originalTitle ? `<p class="title-original">${esc(m.originalTitle)}</p>` : ""}
-            <details class="title-details" open>
-              <summary>Thông tin phim ${icon("down")}</summary>
+            <div class="title-details">
               <div class="badges">
-                ${scoresOf(m).map((sc) => sc.source === "Điểm"
-                  ? `<span class="badge-outline">★ ${sc.value.toFixed(1)}</span>`
-                  : `<span class="badge-imdb${sc.source === "TMDB" ? " tmdb" : ""}"><b>${sc.source}</b> ${sc.value.toFixed(1)}</span>`).join("")}
                 ${match ? `<span class="badge-match">${match}% phù hợp</span>` : ""}
                 ${m.age ? `<span class="badge-age">${esc(m.age)}</span>` : ""}
                 ${m.year ? `<span class="badge-outline">${m.year}</span>` : ""}
                 ${m.season ? `<span class="badge-outline">Phần ${m.season}</span>` : ""}
-                ${epInfo ? `<span class="badge-outline">${epInfo}</span>` : m.duration ? `<span class="badge-outline">${esc(m.duration)}</span>` : ""}
+                ${epInfo ? (status ? "" : `<span class="badge-outline">${epInfo}</span>`) : m.duration ? `<span class="badge-outline">${esc(m.duration)}</span>` : ""}
                 ${m.classic ? `<span class="badge-outline">Kinh điển</span>` : ""}
               </div>
               ${genres.length ? `<div class="genre-chips">${genres.map((g) => `<span>${esc(g)}</span>`).join("")}</div>` : ""}
               ${status}
-            </details>
+            </div>
             <div class="btns title-actions">
               <a class="btn btn-white" href="${playHref(m)}">${icon(locked ? "lock" : "play")} ${playLabel}</a>
               ${m.meta?.trailer ? `<button class="btn btn-gray" data-trailer="${esc(m.meta.trailer)}">${icon("film")} Trailer</button>` : ""}
-              ${(m.show ? eps : [m]).some((x) => progress[x.id])
-                ? `<button class="btn btn-gray btn-sm" data-clear-progress="${m.id}">${icon("close")} Xoá khỏi Xem tiếp</button>` : ""}
             </div>
             <div class="action-bar">
               <button class="act${ratingOf(m.id) === 3 ? " on" : ""}" data-love="${m.id}" aria-pressed="${ratingOf(m.id) === 3}">
-                ${icon("heart")}<span>Yêu thích</span></button>
+                ${icon("heart")}<span>Yêu thích<b class="act-count" data-like-count="${m.id}">${likeCount(m) ? " · " + likeCount(m) : ""}</b></span></button>
               <button class="act${isFav(m.id) ? " on" : ""}" data-fav-act="${m.id}" aria-pressed="${isFav(m.id)}">
                 ${icon(isFav(m.id) ? "check" : "plus")}<span>${isFav(m.id) ? "Đã thêm" : "Thêm vào"}</span></button>
               <button class="act" data-share="${m.id}">${icon("send")}<span>Chia sẻ</span></button>
-              <button class="like-pill${ratingOf(m.id) >= 2 ? " on" : ""}" data-like="${m.id}" title="Số hồ sơ đã thích phim này — bấm để thích">
-                ${icon("star")}<b data-like-count>${likeCount(m)}</b></button>
+              ${(m.show ? eps : [m]).some((x) => progress[x.id])
+                ? `<button class="act" data-clear-progress="${m.id}" title="Xoá khỏi hàng Xem tiếp">${icon("close")}<span>Bỏ xem tiếp</span></button>` : ""}
             </div>
             ${scoreMeter(m)}
-            <div class="rate-line"><span class="muted">Đánh giá của bạn:</span> ${rateGroup(m)}</div>
             <section class="title-section">
-              <h2>Giới thiệu</h2>
-              <p class="title-desc">${esc(m.description)}</p>
+              ${m.description ? `<h2>Giới thiệu</h2>
+              <p class="title-desc">${esc(m.description)}</p>` : ""}
               ${m.source ? `<p class="muted">Nguồn: <a href="${esc(m.source)}" target="_blank" rel="noopener"><u>Internet Archive ↗</u></a></p>` : ""}
               ${m.credit ? `<p class="muted small">${esc(m.credit)}</p>` : ""}
               ${m.meta?.tmdbId ? `<p class="muted small">Thông tin phim từ <a href="https://www.themoviedb.org/${m.meta.tmdbType}/${m.meta.tmdbId}" target="_blank" rel="noopener"><u>TMDB ↗</u></a></p>` : ""}
@@ -1021,7 +1040,7 @@
     const m = byId(id);
     if (!m) {
       if (id.startsWith("u-") && !Cloud.isReady()) {
-        app.innerHTML = `<div class="page"><p class="empty">Đang tải…</p></div>`;
+        app.innerHTML = skeleton();
         Cloud.whenReady().then(route);
         return;
       }
@@ -1489,7 +1508,7 @@
     const items = [
       ["home", "#/", "home", "Trang chủ"],
       ["search", null, "search", "Tìm kiếm"],
-      newOk ? ["new", "#/new", "clock", "Mới cập nhật"] : ["classics", "#/classics", "star", "Kinh điển"],
+      newOk ? ["new", "#/new", "clock", "Mới"] : ["classics", "#/classics", "star", "Kinh điển"],
       ["account", "#/account", "user", "Tài khoản"],
     ];
     $("#bottom-nav").innerHTML = items.map(([k, href, ic, label]) => {
@@ -1625,11 +1644,31 @@
     scrollTo(0, y);
   }
 
+  // Nhớ vị trí cuộn của từng trang trong lịch sử: bấm Quay lại sẽ về đúng chỗ đang xem.
+  let saveT = null;
+  addEventListener("scroll", () => {
+    clearTimeout(saveT);
+    saveT = setTimeout(() => { try { history.replaceState({ ...(history.state || {}), y: scrollY }, ""); } catch {} }, 150);
+  }, { passive: true });
   window.addEventListener("hashchange", () => {
+    clearTimeout(saveT);
     navDepth++;
     route();
-    if (!location.hash.startsWith("#/watch")) scrollTo(0, 0);
+    const y = history.state?.y;
+    if (location.hash.startsWith("#/watch")) return;
+    if (y) requestAnimationFrame(() => scrollTo(0, y)); // quay lại trang cũ
+    else {
+      scrollTo(0, 0);
+      app.classList.remove("enter"); void app.offsetWidth; app.classList.add("enter");
+    }
   });
+  // Nút lên đầu trang
+  const topBtn = document.createElement("button");
+  topBtn.className = "to-top"; topBtn.hidden = true; topBtn.setAttribute("aria-label", "Lên đầu trang");
+  topBtn.innerHTML = icon("up");
+  topBtn.addEventListener("click", () => scrollTo({ top: 0, behavior: "smooth" }));
+  document.body.append(topBtn);
+  addEventListener("scroll", () => { topBtn.hidden = scrollY < 1400 || document.body.classList.contains("watching"); }, { passive: true });
 
   // Phim của tôi thay đổi → vẽ lại trang đang mở (giữ vị trí cuộn)
   document.addEventListener("cloud:change", () => {
@@ -1844,7 +1883,7 @@
     if (clr) {
       const m = byId(clr.dataset.clearProgress);
       clearProgress((m?.show ? m.episodes : [m]).filter(Boolean).map((x) => x.id));
-      clr.remove();
+      rerender();
       toast("Đã xoá khỏi Xem tiếp");
       return;
     }
