@@ -162,7 +162,7 @@ window.Cloud = (() => {
       series: v.series, episode: v.episode,
       label: v.series ? `${v.series} · Tập ${v.episode ?? "?"}` : v.title,
       year: v.meta?.year || new Date(v.created).getFullYear(), duration: fmtDur(v.duration),
-      rating: v.meta?.rating || null, imdb: !!v.meta?.rating, meta: v.meta || {},
+      rating: v.meta?.imdbRating || v.meta?.rating || null, imdb: !!v.meta?.rating, meta: v.meta || {},
       originalTitle: v.meta?.originalTitle || "", age: v.meta?.age || null, vposter: v.vposter || null,
       cast: v.meta?.cast || [],
       genres: v.meta?.genres?.length ? [...v.meta.genres, "Phim của tôi"] : [v.series ? "Phim bộ" : "Phim lẻ", "Phim của tôi"],
@@ -217,7 +217,7 @@ window.Cloud = (() => {
       show.season = sm.season || null;
       show.totalEpisodes = sm.totalEpisodes || null;
       show.status = sm.status || null;
-      show.rating = sm.rating || null;
+      show.rating = sm.imdbRating || sm.rating || null;
       show.imdb = !!sm.rating;
       show.vposter = meta?.vposter || null;
       show.cast = sm.cast || [];
@@ -873,6 +873,9 @@ window.Cloud = (() => {
   const GENRE_HINTS = ["Hành động", "Hình sự", "Chính kịch", "Hài hước", "Tình cảm", "Kinh dị", "Bí ẩn", "Phiêu lưu",
     "Khoa học viễn tưởng", "Giả tưởng", "Hoạt hình", "Gia đình", "Tâm lý", "Cổ trang", "Tài liệu", "Âm nhạc"];
   function metaFields(meta = {}, { series = false } = {}) {
+    meta = meta || {};
+    const tmdbLinked = meta.ratingSource === "tmdb" || !!meta.tmdbId;
+    const legacyImdb = !tmdbLinked && meta.imdbRating == null && meta.rating != null; // bản cũ: ô "Điểm IMDb" lưu vào rating
     return `
       <details class="meta-fields"${Object.values(meta || {}).some((x) => x != null) ? " open" : ""}>
         <summary>Thông tin phim (tên gốc, năm, độ tuổi, thể loại${series ? ", số tập" : ""}…)</summary>
@@ -887,7 +890,10 @@ window.Cloud = (() => {
             <select name="m_age" class="select" style="width:100%">
               ${["", "P", "K", "T13", "T16", "T18"].map((a) => `<option value="${a}" ${a === (meta.age || "") ? "selected" : ""}>${a || "—"}</option>`).join("")}
             </select></label>
-          <label class="field"><span>Điểm IMDb</span><input name="m_rating" type="number" min="0" max="10" step="0.1" value="${meta.rating ?? ""}" /></label>
+        </div>
+        <div class="field-row">
+          <label class="field"><span>Điểm IMDb</span><input name="m_imdbRating" type="number" min="0" max="10" step="0.1" value="${meta.imdbRating ?? (legacyImdb ? meta.rating : "")}" placeholder="vd 8.1" /></label>
+          <label class="field"><span>${tmdbLinked ? "Điểm TMDB" : "Điểm khác (★)"}</span><input name="m_rating" type="number" min="0" max="10" step="0.1" value="${legacyImdb ? "" : meta.rating ?? ""}" /></label>
         </div>
         ${series ? `
         <div class="field-row">
@@ -917,7 +923,7 @@ window.Cloud = (() => {
     </div>`;
   const readMeta = (f) => ({
     originalTitle: f.elements.m_originalTitle.value, year: f.elements.m_year.value, age: f.elements.m_age.value,
-    rating: f.elements.m_rating.value, genres: f.elements.m_genres.value, cast: f.elements.m_cast.value,
+    rating: f.elements.m_rating.value, imdbRating: f.elements.m_imdbRating.value, genres: f.elements.m_genres.value, cast: f.elements.m_cast.value,
     season: f.elements.m_season?.value, totalEpisodes: f.elements.m_totalEpisodes?.value, status: f.elements.m_status?.value,
   });
   const uploadVPoster = async (path, file) => api(path, { method: "PUT", body: await toCover(file, 900) });

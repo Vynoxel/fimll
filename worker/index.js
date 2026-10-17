@@ -237,6 +237,23 @@ function cleanMeta(m) {
   return Object.values(out).some((v) => v != null) ? out : null;
 }
 const parseMeta = (t) => { try { return t ? JSON.parse(t) : null; } catch { return null; } };
+// Lưu form "Thông tin phim": giữ lại những gì form không có (liên kết TMDB/IMDb, ảnh diễn viên, trailer…).
+// Điểm vẫn giữ nguồn TMDB nếu người dùng không sửa con số.
+function mergeMeta(oldRaw, body) {
+  const old = parseMeta(oldRaw) || {};
+  const m = { ...body };
+  for (const k of ["castInfo", "trailer", "tmdbId", "tmdbType", "imdbId", "imdbVotes", "tmdbVotes"]) if (!(k in m)) m[k] = old[k];
+  if (!("imdbRating" in m)) m.imdbRating = old.imdbRating;
+  const rating = Math.round(Number(m.rating) * 10) / 10;
+  if (old.ratingSource === "tmdb" && rating === old.rating) m.ratingSource = "tmdb";
+  if (m.imdbRating !== old.imdbRating) m.imdbVotes = null; // điểm IMDb tự nhập: bỏ số lượt chấm cũ
+  // Đổi danh sách diễn viên bằng tay → bỏ ảnh của những người không còn trong danh sách
+  if (Array.isArray(m.castInfo) && m.cast != null) {
+    const names = new Set(String(Array.isArray(m.cast) ? m.cast.join(",") : m.cast).split(",").map((x) => x.trim()).filter(Boolean));
+    m.castInfo = m.castInfo.filter((c) => names.has(c.name));
+  }
+  return cleanMeta(m);
+}
 
 // Ghi thông tin tìm được từ TMDB vào một phim lẻ hoặc một bộ phim (và các tập của bộ).
 async function applyLookup(d, t, body, o2 = null) {
@@ -942,7 +959,8 @@ async function handleApi(request, env, url) {
     const name = String(body.name || "").trim().slice(0, MAX_TITLE);
     if (!name) throw new HttpError(400, "Thiếu tên bộ phim");
     const description = String(body.description ?? "").trim().slice(0, 2000) || null;
-    const meta = cleanMeta(body.meta);
+    const old = await d.prepare("SELECT meta FROM series WHERE name = ?").bind(name).first();
+    const meta = body.meta ? mergeMeta(old?.meta, body.meta) : null;
     await d.prepare(`INSERT INTO series (name, description, meta, updated) VALUES (?, ?, ?, ?)
         ON CONFLICT(name) DO UPDATE SET description = excluded.description,
           meta = CASE WHEN ? THEN excluded.meta ELSE series.meta END, updated = excluded.updated`)
@@ -996,7 +1014,8 @@ async function handleApi(request, env, url) {
       await touch("UPDATE videos SET title = ?, series = ?, episode = ?, description = ?, updated = ? WHERE id = ?",
         title, series, episode, description);
       if ("meta" in body) {
-        const meta = cleanMeta(body.meta);
+        const old = await d.prepare("SELECT meta FROM videos WHERE id = ?").bind(id).first();
+        const meta = body.meta ? mergeMeta(old?.meta, body.meta) : null;
         await touch("UPDATE videos SET meta = ?, updated = ? WHERE id = ?", meta ? JSON.stringify(meta) : null);
       }
       return json({ ok: true });

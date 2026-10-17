@@ -740,7 +740,7 @@
     if (meta.imdbRating) return { value: meta.imdbRating, source: "IMDb", votes: meta.imdbVotes, url: meta.imdbId ? `https://www.imdb.com/title/${meta.imdbId}/` : null };
     if (!m.rating) return null;
     const imdbUrl = meta.imdbId ? `https://www.imdb.com/title/${meta.imdbId}/` : null;
-    if (meta.ratingSource === "tmdb") return { value: m.rating, source: "TMDB", url: meta.tmdbId ? `https://www.themoviedb.org/${meta.tmdbType}/${meta.tmdbId}` : null, imdbUrl };
+    if (meta.ratingSource === "tmdb" || meta.tmdbId) return { value: m.rating, source: "TMDB", url: meta.tmdbId ? `https://www.themoviedb.org/${meta.tmdbType}/${meta.tmdbId}` : null, imdbUrl };
     return { value: m.rating, source: m.imdb ? "IMDb" : "Điểm", url: imdbUrl };
   }
   // Tất cả điểm có được: IMDb (OMDb), TMDB, hoặc điểm nhập tay / ước tính.
@@ -748,8 +748,10 @@
     const meta = m.meta || {}, out = [];
     const imdbUrl = meta.imdbId ? `https://www.imdb.com/title/${meta.imdbId}/` : null;
     if (meta.imdbRating) out.push({ value: meta.imdbRating, source: "IMDb", votes: meta.imdbVotes, url: imdbUrl });
-    if (m.rating && meta.ratingSource === "tmdb") out.push({ value: m.rating, source: "TMDB", votes: meta.tmdbVotes, url: meta.tmdbId ? `https://www.themoviedb.org/${meta.tmdbType}/${meta.tmdbId}` : null });
-    else if (m.rating && !meta.imdbRating) out.push({ value: m.rating, source: m.imdb ? "IMDb" : "Điểm", url: imdbUrl });
+    // Điểm đi kèm liên kết TMDB là điểm TMDB (kể cả dữ liệu cũ chưa ghi nguồn)
+    const rating = m.meta ? m.meta.rating : m.rating; // phim tải lên: m.rating có thể đã là điểm IMDb
+    if (rating && (meta.ratingSource === "tmdb" || meta.tmdbId)) out.push({ value: rating, source: "TMDB", votes: meta.tmdbVotes, url: meta.tmdbId ? `https://www.themoviedb.org/${meta.tmdbType}/${meta.tmdbId}` : null });
+    else if (rating) out.push({ value: rating, source: m.imdb && !meta.imdbRating ? "IMDb" : "Điểm", url: imdbUrl });
     return out;
   }
   const scoreColor = (v) => (v >= 8 ? "#46d369" : v >= 6.5 ? "#f5c518" : v >= 5 ? "#f39c12" : "#e50914");
