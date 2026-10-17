@@ -704,7 +704,7 @@
     try { likes = await (await fetch("/api/likes", { credentials: "same-origin" })).json(); } catch {}
     document.querySelectorAll("[data-like-count]").forEach((b) => {
       const n = likes[b.dataset.likeCount] || 0;
-      b.textContent = n ? " · " + n : "";
+      b.textContent = "plain" in b.dataset ? n : n ? " · " + n : "";
     });
   }
 
@@ -1018,33 +1018,40 @@
           <div class="title-info">
             <h1>${esc(m.title)}</h1>
             ${m.originalTitle ? `<p class="title-original">${esc(m.originalTitle)}</p>` : ""}
-            <div class="title-details">
+            <details class="title-details" open>
+              <summary>Thông tin phim ${icon("down")}</summary>
               <div class="badges">
+                ${scoresOf(m).map((sc) => sc.source === "Điểm"
+                  ? `<span class="badge-outline">★ ${sc.value.toFixed(1)}</span>`
+                  : `<span class="badge-imdb${sc.source === "TMDB" ? " tmdb" : ""}"><b>${sc.source}</b> ${sc.value.toFixed(1)}</span>`).join("")}
                 ${match ? `<span class="badge-match">${match}% phù hợp</span>` : ""}
                 ${m.age ? `<span class="badge-age">${esc(m.age)}</span>` : ""}
                 ${m.year ? `<span class="badge-outline">${m.year}</span>` : ""}
                 ${m.season ? `<span class="badge-outline">Phần ${m.season}</span>` : ""}
-                ${epInfo ? (status ? "" : `<span class="badge-outline">${epInfo}</span>`) : m.duration ? `<span class="badge-outline">${esc(m.duration)}</span>` : ""}
+                ${epInfo ? `<span class="badge-outline">${epInfo}</span>` : m.duration ? `<span class="badge-outline">${esc(m.duration)}</span>` : ""}
               </div>
               ${genres.length || m.countries?.length ? `<div class="genre-chips">${(m.countries || []).map((c) =>
                 `<button class="country" data-goto-filter="country" data-v="${esc(c)}">${esc(c)}</button>`).join("")}${genres.map((g) =>
                 `<button data-goto-filter="genre" data-v="${esc(g)}">${esc(g)}</button>`).join("")}</div>` : ""}
               ${status}
-            </div>
+            </details>
             <div class="btns title-actions">
               <a class="btn btn-white" href="${playHref(m)}">${icon(locked ? "lock" : "play")} ${playLabel}</a>
               ${m.meta?.trailer ? `<button class="btn btn-gray" data-trailer="${esc(m.meta.trailer)}">${icon("film")} Trailer</button>` : ""}
+              ${(m.show ? eps : [m]).some((x) => progress[x.id])
+                ? `<button class="btn btn-gray btn-sm" data-clear-progress="${m.id}">${icon("close")} Xoá khỏi Xem tiếp</button>` : ""}
             </div>
             <div class="action-bar">
               <button class="act${ratingOf(m.id) === 3 ? " on" : ""}" data-love="${m.id}" aria-pressed="${ratingOf(m.id) === 3}">
-                ${icon("heart")}<span>Yêu thích<b class="act-count" data-like-count="${m.id}">${likeCount(m) ? " · " + likeCount(m) : ""}</b></span></button>
+                ${icon("heart")}<span>Yêu thích</span></button>
               <button class="act${isFav(m.id) ? " on" : ""}" data-fav-act="${m.id}" aria-pressed="${isFav(m.id)}">
                 ${icon(isFav(m.id) ? "check" : "plus")}<span>${isFav(m.id) ? "Đã thêm" : "Thêm vào"}</span></button>
               <button class="act" data-share="${m.id}">${icon("send")}<span>Chia sẻ</span></button>
-              ${(m.show ? eps : [m]).some((x) => progress[x.id])
-                ? `<button class="act" data-clear-progress="${m.id}" title="Xoá khỏi hàng Xem tiếp">${icon("close")}<span>Bỏ xem tiếp</span></button>` : ""}
+              <button class="like-pill${ratingOf(m.id) >= 2 ? " on" : ""}" data-like="${m.id}" title="Số hồ sơ đã thích phim này — bấm để thích">
+                ${icon("star")}<b data-like-count="${m.id}" data-plain>${likeCount(m)}</b></button>
             </div>
             ${scoreMeter(m)}
+            <div class="rate-line"><span class="muted">Đánh giá của bạn:</span> ${rateGroup(m)}</div>
             <section class="title-section">
               ${m.description ? `<h2>Giới thiệu</h2>
               <p class="title-desc">${esc(m.description)}</p>` : ""}

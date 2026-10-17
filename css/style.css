@@ -590,7 +590,7 @@ body.choosing .nav, body.choosing .top-right, body.choosing .menu-toggle { visib
 .title-poster.noimg { background-image: linear-gradient(160deg, hsl(var(--hue) 55% 25%), hsl(calc(var(--hue) + 50) 60% 40%)); }
 .title-info h1 { font-size: clamp(1.9rem, 4vw, 3.2rem); line-height: 1.1; margin: 0; font-weight: 900; }
 .title-original { color: var(--muted); font-size: clamp(1rem, 1.6vw, 1.3rem); margin: 8px 0 0; }
-.title-details { margin: 14px 0 6px; }
+.title-details { margin: 20px 0 6px; }
 .title-details > summary {
   list-style: none; cursor: pointer; display: inline-flex; align-items: center; gap: 8px; font-weight: 700; font-size: 1.1rem;
   margin-bottom: 14px; user-select: none;
@@ -644,7 +644,7 @@ body.choosing .nav, body.choosing .top-right, body.choosing .menu-toggle { visib
 
 @media (max-width: 799px) {
   .title-main { grid-template-columns: 1fr; gap: 22px; padding-top: calc(var(--header-h) + 28px); text-align: center; }
-  .title-poster-wrap { position: static; width: min(42%, 180px); margin: 0 auto; }
+  .title-poster-wrap { position: static; width: min(62%, 260px); margin: 0 auto; }
   .title-details > summary { margin-left: auto; margin-right: auto; }
   .badges, .genre-chips, .title-actions { justify-content: flex-start; text-align: left; }
   .title-details, .title-section, .title-actions { text-align: left; }
@@ -689,6 +689,14 @@ body.choosing .nav, body.choosing .top-right, body.choosing .menu-toggle { visib
 .act:hover svg.i { transform: scale(1.12); }
 .act.on svg.i { color: var(--accent); }
 .act.on span { color: #fff; }
+.like-pill {
+  display: inline-flex; align-items: center; gap: 10px; border: 0; border-radius: 30px; padding: 10px 22px;
+  background: #3f51b5; color: #fff; font-size: 1.15rem; font-weight: 800; transition: background-color .15s;
+}
+.like-pill svg.i { font-size: 1.35rem; }
+.like-pill:hover { background: #4c5fd0; }
+.like-pill.on { background: var(--accent); }
+.rate-line { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: .9rem; margin-bottom: 4px; }
 .title-tabs-wrap { position: relative; z-index: 1; max-width: 1200px; margin: 36px auto 0; padding: 0 var(--gutter); }
 .tabs { display: flex; gap: clamp(18px, 5vw, 44px); border-bottom: 1px solid #2c2c2c; overflow-x: auto; scrollbar-width: none; }
 .tabs::-webkit-scrollbar { display: none; }
