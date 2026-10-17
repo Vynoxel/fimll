@@ -137,6 +137,9 @@ thù ghét, ma tuý… bị từ chối. Nếu Workers AI chưa bật hoặc đa
   Quản lý tài khoản → *ChillX & thanh toán*; quản trị viên cũng cộng / trừ Coin cho từng tài khoản.
   - Tự cộng Coin: đăng ký [SePay](https://sepay.vn), liên kết tài khoản ngân hàng, tạo WebHook trỏ tới `https://<tên-miền>/api/pay/sepay`
     (chứng thực API Key) rồi dán khoá vào trang cài đặt. Tiền về là Coin được cộng sau vài giây.
+    Khoá cố định (khuyên dùng): Cloudflare Dashboard → Workers & Pages → fimll → Settings → Variables and Secrets →
+    **Add** → loại **Secret**, tên `SEPAY_KEY`, giá trị = khoá API đã nhập bên SePay → Deploy. Khoá này được ưu tiên hơn
+    khoá nhập trong trang cài đặt và không nằm trong mã nguồn.
   - Không dùng SePay: bấm **Đã nhận tiền** ở danh sách đơn để cộng Coin bằng tay.
 - **Mã kích hoạt**: tạo mã `CHX-XXXX-XXXX` loại *ChillX 1–12 tháng* hoặc *nạp Coin* để tặng / bán ngoài; người nhận nhập ở
   Tài khoản → *Nhập mã kích hoạt* (hoặc trang ChillX / Nạp Coin). Mỗi mã dùng một lần; nhập sai 10 lần bị khoá 15 phút.

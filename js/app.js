@@ -220,13 +220,32 @@
   const skeleton = (n = 12) => `<div class="page"><div class="sk sk-title"></div>
     <div class="grid">${'<div class="sk sk-card"></div>'.repeat(n)}</div></div>`;
 
-  function toast(message, { error = false } = {}) {
-    const t = $("#toast");
-    t.textContent = message;
-    t.classList.toggle("error", error);
-    t.hidden = false;
-    clearTimeout(toast.timer);
-    toast.timer = setTimeout(() => { t.hidden = true; }, 3500);
+  // Thông báo: thẻ nổi phía trên, biểu tượng theo loại (lỗi / thành công / quà / thông tin), chạm để tắt, tối đa 3 cái
+  function toast(message, { error = false, type } = {}) {
+    const box = $("#toast");
+    const msg = String(message);
+    const kind = type || (error ? "error" : /^🎉/u.test(msg) ? "party" : /^🎲/u.test(msg) ? "dice"
+      : /^(Đã|Đang|Lưu)/.test(msg) ? "ok" : "info");
+    const ic = { error: "info", party: "spark", dice: "dice", ok: "check", info: "info" }[kind];
+    const el = document.createElement("div");
+    el.className = `toast-item ${kind}`;
+    el.setAttribute("role", kind === "error" ? "alert" : "status");
+    el.innerHTML = `<span class="toast-ic">${icon(ic)}</span><span class="toast-msg"></span><button class="toast-x" aria-label="Đóng">${icon("close")}</button><i class="toast-bar"></i>`;
+    el.querySelector(".toast-msg").textContent = msg.replace(/^(🎉|🎲|✅)\s*/u, "");
+    const ms = kind === "error" ? 5500 : kind === "party" ? 5000 : 3200;
+    el.style.setProperty("--ms", ms + "ms");
+    let timer;
+    const close = () => {
+      clearTimeout(timer);
+      if (el.classList.contains("out")) return;
+      el.classList.add("out");
+      setTimeout(() => { el.remove(); if (!box.children.length) box.hidden = true; }, 220);
+    };
+    el.addEventListener("click", close);
+    box.hidden = false;
+    box.append(el);
+    while (box.children.length > 3) box.firstElementChild.remove();
+    timer = setTimeout(close, ms);
   }
 
   // ---------- Thẻ phim & hàng phim ----------
@@ -1987,7 +2006,13 @@
     }).join("");
   }
 
+  // Chạm vào mục ChillX / Nạp Coin / Mã kích hoạt: tải dữ liệu ngay từ lúc chạm (trước khi trang mở)
+  document.addEventListener("pointerdown", (e) => {
+    if (e.target.closest?.('a[href="#/chillx"], a[href^="#/wallet"], a[href="#/redeem"], .cx-nap')) prefetchCx();
+  }, { passive: true });
+
   function renderAccount() {
+    prefetchCx();
     const a = P.active();
     const authed = Cloud.authed();
     const admin = authed && !P.isKids() && Cloud.canEdit();
@@ -2084,13 +2109,49 @@
       </section>`;
   }
 
-  async function renderChillx() {
-    if (!Cloud.authed()) { location.replace("#/login/" + encodeURIComponent("#/chillx")); return; }
+  // Dữ liệu ChillX / ví: nhớ trên máy (theo tài khoản) để bấm vào là hiện ngay, rồi cập nhật ngầm từ máy chủ
+  const cxKey = (k) => `fimll:cx:${Cloud.user()?.username || "?"}:${k}`;
+  const cxMem = {}, cxLoading = {};
+  const cxCached = (k) => (cxMem[cxKey(k)] ??= store.get(cxKey(k), null));
+  function cxFetch(k) {
+    const key = cxKey(k);
+    return (cxLoading[key] ||= Cloud.call(k === "info" ? "/api/account/chillx" : "/api/account/wallet")
+      .then((v) => { cxMem[key] = v; store.set(key, v); return v; })
+      .finally(() => { cxLoading[key] = null; }));
+  }
+  // Tải trước khi mở trang Tài khoản / chạm vào mục ChillX, Nạp Coin
+  function prefetchCx() {
+    if (!Cloud.authed() || P.isKids()) return;
+    cxFetch("info").catch(() => {});
+    if (!Cloud.user()?.owner) cxFetch("wallet").catch(() => {});
+  }
+  // Trạng thái mới nhất của tài khoản (sau khi nạp / mua) đè lên dữ liệu đã nhớ
+  const withMe = (i) => {
+    const u = Cloud.user();
+    return i && u ? { ...i, chillx: u.chillx, chillxLife: u.chillxLife, chillxUntil: u.chillxUntil, balance: u.balance ?? i.balance } : i;
+  };
+  const typing = () => { const a = document.activeElement; return !!(a && app.contains(a) && a.matches("input, textarea") && a.value); };
+  const cxSkeleton = () => `<div class="page account chillx-page"><div class="cx-skel"></div><div class="cx-skel tall"></div><div class="cx-skel tall"></div></div>`;
+  // Vẽ ngay bằng dữ liệu đã nhớ, tải bản mới ngầm và chỉ vẽ lại khi có thay đổi
+  async function cxShow(page, keys, paint) {
     stopCxPoll();
-    if (!cxInfo) app.innerHTML = `<div class="page account"><p class="empty">Đang tải…</p></div>`;
-    try { cxInfo = await Cloud.call("/api/account/chillx"); }
-    catch (err) { app.innerHTML = `<div class="page account"><p class="empty">${esc(err.message)}</p></div>`; return; }
-    if (currentPage !== "chillx") return;
+    const pick = () => { if (keys.includes("info")) cxInfo = withMe(cxCached("info")); if (keys.includes("wallet")) walletInfo = cxCached("wallet"); };
+    pick();
+    const ready = keys.every((k) => cxCached(k));
+    let shown = null;
+    if (ready) { paint(); shown = JSON.stringify([cxInfo, walletInfo]); } else app.innerHTML = cxSkeleton();
+    try { await Promise.all(keys.map(cxFetch)); }
+    catch (err) { if (!ready && currentPage === page) app.innerHTML = `<div class="page account"><p class="empty">${esc(err.message)}</p></div>`; return; }
+    if (currentPage !== page) return;
+    pick();
+    if (JSON.stringify([cxInfo, walletInfo]) !== shown && !(shown && typing())) paint();
+  }
+
+  function renderChillx() {
+    if (!Cloud.authed()) { location.replace("#/login/" + encodeURIComponent("#/chillx")); return; }
+    cxShow("chillx", ["info"], paintChillx);
+  }
+  function paintChillx() {
     const i = cxInfo, on = i.chillx, admin = Cloud.canEdit();
     const cur = store.get(accentKey(), ACCENTS[0][0]);
     const canBuy = !admin && !i.chillxLife && i.wallet;
@@ -2137,11 +2198,14 @@
       <p class="form-error" id="cx-redeem-error"></p>
       <p class="muted small">Mã ChillX cộng thêm tháng sử dụng, mã Coin cộng Coin vào ví. Mỗi mã chỉ dùng được một lần.</p>
     </section>`;
-  async function renderRedeem() {
+  function renderRedeem() {
     if (!Cloud.authed()) { location.replace("#/login/" + encodeURIComponent("#/redeem")); return; }
     if (Cloud.user()?.owner) { location.replace("#/chillx"); return; }
-    try { cxInfo = await Cloud.call("/api/account/chillx"); } catch {}
-    if (currentPage !== "redeem") return;
+    cxInfo = withMe(cxCached("info"));
+    paintRedeem();
+    cxFetch("info").then(() => { if (currentPage === "redeem" && !typing()) { cxInfo = withMe(cxCached("info")); paintRedeem(); } }).catch(() => {});
+  }
+  function paintRedeem() {
     app.innerHTML = `
       <div class="page account chillx-page">
         <h1 class="cx-title">Mã kích hoạt</h1>
@@ -2153,10 +2217,16 @@
   }
 
   // Chọn gói → xác nhận (ngày bắt đầu / hết hạn) → trừ Coin; thiếu Coin → mời đi nạp
-  function cxChoose(months) {
-    const p = cxInfo?.plans.find((x) => x.months === months);
+  async function cxChoose(months) {
+    let p = cxInfo?.plans.find((x) => x.months === months);
     if (!p) return;
-    if ((cxInfo.balance || 0) < p.price) return cxNoCoin(p.price - (cxInfo.balance || 0));
+    // Số dư trên máy có thể cũ (vừa nạp xong): thấy thiếu thì hỏi lại máy chủ trước khi báo "Coin không đủ"
+    if ((cxInfo.balance || 0) < p.price) {
+      try { await Promise.all([cxFetch("info"), Cloud.refreshMe()]); } catch {}
+      cxInfo = withMe(cxCached("info"));
+      p = cxInfo?.plans.find((x) => x.months === months) || p;
+      if ((cxInfo.balance || 0) < p.price) return cxNoCoin(p.price - (cxInfo.balance || 0));
+    }
     const start = Math.max(Date.now(), cxInfo.chillxUntil || 0);
     openModal(`
       <div class="form-pad cx-confirm">
@@ -2182,14 +2252,13 @@
   // ----- Nạp Coin -----
   let walletInfo = null, walletPack = null;
   const ORDER_KIND = (o) => (o.kind === "topup" ? `Nạp ${kfmt(o.amount)} Coin` : `ChillX ${o.months} tháng`);
-  async function renderWallet(sub) {
+  function renderWallet(sub) {
     if (!Cloud.authed()) { location.replace("#/login/" + encodeURIComponent("#/wallet")); return; }
-    stopCxPoll();
-    if (!walletInfo) app.innerHTML = `<div class="page account"><p class="empty">Đang tải…</p></div>`;
-    try { [walletInfo, cxInfo] = await Promise.all([Cloud.call("/api/account/wallet"), Cloud.call("/api/account/chillx")]); }
-    catch (err) { app.innerHTML = `<div class="page account"><p class="empty">${esc(err.message)}</p></div>`; return; }
-    if (currentPage !== "wallet") return;
-    const w = walletInfo;
+    if (Cloud.user()?.owner) { location.replace("#/chillx"); return; }
+    cxShow("wallet", ["wallet", "info"], () => paintWallet(sub));
+  }
+  function paintWallet(sub) {
+    const w = { ...walletInfo, balance: Cloud.user()?.balance ?? walletInfo.balance };
     if (sub === "history") {
       app.innerHTML = `
         <div class="page account chillx-page">
@@ -2282,6 +2351,7 @@
   // ----- Quản trị: thanh toán, đơn hàng, mã kích hoạt -----
   async function renderChillxAdmin() {
     if (!Cloud.canEdit()) { location.replace("#/chillx"); return; }
+    if (!document.getElementById("cx-pay-form")) app.innerHTML = cxSkeleton();
     let a;
     try { a = await Cloud.call("/api/chillx"); }
     catch (err) { app.innerHTML = `<div class="page"><p class="empty">${esc(err.message)}</p></div>`; return; }
@@ -2304,8 +2374,8 @@
             <div class="field"><span>Giá gói ChillX bằng Coin (để trống = không bán gói đó)</span>
               <div class="cx-price-grid">${a.plans.map((m) => `<label><small>${m} tháng</small>
                 <input name="price${m}" type="number" min="0" step="1000" value="${p.prices[m] || ""}" placeholder="0" /></label>`).join("")}</div></div>
-            <label class="field"><span>Tự kích hoạt khi tiền về — khoá API webhook SePay ${p.sepay ? `<span class="role-pill chillx">Đã có</span>` : ""}</span>
-              <input name="sepayKey" type="password" autocomplete="off" placeholder="${p.sepay ? "Để trống = giữ khoá cũ · gõ - để xoá" : "Không bắt buộc"}" />
+            <label class="field"><span>Tự kích hoạt khi tiền về — khoá API webhook SePay ${p.sepaySecret ? `<span class="role-pill chillx">Cố định (Secret SEPAY_KEY)</span>` : p.sepay ? `<span class="role-pill chillx">Đã có</span>` : ""}</span>
+              <input name="sepayKey" type="password" autocomplete="off" placeholder="${p.sepaySecret ? "Đang dùng khoá cố định trên Cloudflare — không cần nhập" : p.sepay ? "Để trống = giữ khoá cũ · gõ - để xoá" : "Không bắt buộc"}" />
               <small>Đăng ký <a href="https://sepay.vn" target="_blank" rel="noopener"><u>SePay</u></a> (miễn phí), liên kết tài khoản ngân hàng ở trên →
                 Tích hợp WebHooks → URL <code class="cx-code">${esc(a.webhook)}</code>, kiểu chứng thực <b>API Key</b>, rồi dán khoá vào đây.
                 Không dùng SePay thì bạn xác nhận đơn bằng tay ở danh sách bên dưới.</small></label>
@@ -2814,7 +2884,9 @@
     }
     if (t.closest("[data-profile-new]")) { profileForm(null); return; }
     // ----- ChillX: mua gói, sao chép, quản trị đơn / mã -----
-    const cxAct = async (fn, after) => { try { await fn(); } catch (err) { toast(err.message, { error: true }); } after(); };
+    // Sau thao tác (nạp, huỷ đơn…): lấy dữ liệu mới trước rồi mới vẽ, tránh hiện bản cũ
+    const cxRefresh = () => Promise.all([cxFetch("info"), Cloud.user()?.owner ? null : cxFetch("wallet")]).catch(() => {});
+    const cxAct = async (fn, after) => { try { await fn(); } catch (err) { toast(err.message, { error: true }); } await cxRefresh(); after(); };
     const cxRe = () => (currentPage === "wallet" ? renderWallet() : renderChillx());
     const choose = t.closest("[data-cx-choose]");
     if (choose) { cxChoose(Number(choose.dataset.cxChoose)); return; }
@@ -2999,6 +3071,7 @@
       try {
         const r = await Cloud.send("/api/account/chillx/redeem", { code: cf.elements.code.value });
         await Cloud.refreshMe().catch(() => {});
+        await Promise.all([cxFetch("info"), Cloud.user()?.owner ? null : cxFetch("wallet")]).catch(() => {});
         toast(r.coins ? `🎉 Đã cộng ${r.coins.toLocaleString("vi-VN")} Coin vào ví` : `🎉 Đã kích hoạt ChillX ${r.months} tháng — hết hạn ${dateVi(r.chillxUntil)}`);
         rerender();
       } catch (e2) { err.textContent = e2.message; }

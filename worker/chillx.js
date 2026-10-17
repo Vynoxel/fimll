@@ -45,6 +45,10 @@ export function chillxState(row, role) {
 }
 
 // Cấu hình thanh toán (lưu trong bảng settings, khoá chillx_pay)
+// Khoá webhook SePay cố định: Secret SEPAY_KEY trên Cloudflare (ưu tiên hơn khoá nhập trong trang cài đặt)
+let envKey = "";
+export function useEnv(env) { envKey = String(env?.SEPAY_KEY || "").trim(); }
+
 export async function payConfig(d) {
   const row = await d.prepare("SELECT value FROM settings WHERE key = 'chillx_pay'").first();
   let c = {};
@@ -55,7 +59,8 @@ export async function payConfig(d) {
     if (p > 0) prices[m] = Math.round(p);
   }
   const packs = (Array.isArray(c.packs) && c.packs.length ? c.packs : DEFAULT_PACKS).map(Number).filter((x) => x >= 1000).sort((a, b) => a - b);
-  return { bank: c.bank || "", account: c.account || "", name: c.name || "", prices, packs, sepayKey: c.sepayKey || "" };
+  return { bank: c.bank || "", account: c.account || "", name: c.name || "", prices, packs,
+    sepayKey: envKey || c.sepayKey || "", dbKey: c.sepayKey || "", sepaySecret: !!envKey };
 }
 const payEnabled = (c) => !!(c.bank && c.account && c.name && c.packs.length);
 // Gói ChillX bán bằng Coin; "giá gốc" = mua lẻ từng tháng (để hiện mức tiết kiệm của gói dài)
@@ -214,7 +219,7 @@ export async function handleAdmin(request, d, url, path, method, readJson) {
     const codes = (await d.prepare(`SELECT c.*, u.username FROM chillx_codes c LEFT JOIN users u ON u.id = c.used_by
       ORDER BY c.created DESC LIMIT 100`).all()).results;
     return {
-      pay: { bank: c.bank, account: c.account, name: c.name, prices: c.prices, packs: c.packs, sepay: !!c.sepayKey, enabled: payEnabled(c) },
+      pay: { bank: c.bank, account: c.account, name: c.name, prices: c.prices, packs: c.packs, sepay: !!c.sepayKey, sepaySecret: c.sepaySecret, enabled: payEnabled(c) },
       banks: BANKS, plans: PLAN_MONTHS,
       webhook: `${url.origin}/api/pay/sepay`,
       orders: orders.map((o) => ({ ...orderOut(o, null), username: o.username, ref: o.ref })),
@@ -243,7 +248,7 @@ export async function handleAdmin(request, d, url, path, method, readJson) {
       .filter((x) => x >= 1000 && x <= 50_000_000).sort((x, y) => x - y).slice(0, 8);
     if (!packs.length) throw err(400, "Cần ít nhất một gói nạp (tối thiểu 1.000đ)");
     // Khoá SePay: để trống = giữ nguyên; "-" = xoá
-    let sepayKey = old.sepayKey;
+    let sepayKey = old.dbKey; // không chép Secret SEPAY_KEY vào cơ sở dữ liệu
     if (typeof b.sepayKey === "string" && b.sepayKey.trim()) sepayKey = b.sepayKey.trim() === "-" ? "" : b.sepayKey.trim().slice(0, 200);
     const value = JSON.stringify({ bank, account, name, prices, packs, sepayKey });
     await d.prepare("INSERT INTO settings (key, value) VALUES ('chillx_pay', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(value).run();

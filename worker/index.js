@@ -609,6 +609,7 @@ function publicVideo(v, storageNames) {
 async function handleApi(request, env, url) {
   const path = url.pathname;
   const method = request.method;
+  chillx.useEnv(env);
   // Chống giả mạo yêu cầu từ trang web khác (CSRF): thao tác ghi phải đến từ chính trang này
   if (method !== "GET" && method !== "HEAD" && path !== "/api/pay/sepay") {
     const origin = request.headers.get("origin");
