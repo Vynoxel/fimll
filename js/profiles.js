@@ -45,21 +45,25 @@ window.Profiles = (() => {
   }
   async function flush({ keepalive = false } = {}) {
     if (!online || !active) return;
+    // Ghi nhớ hồ sơ lúc bắt đầu gửi: đổi hồ sơ giữa chừng vẫn gửi đúng dữ liệu của hồ sơ cũ
     const profile = active;
+    const key = (k) => `fimll:p:${profile.id}:${k}`;
     for (const k of [...pending]) {
       pending.delete(k);
+      const sentStamp = LS.get(key(k) + ":t", Date.now());
       try {
         const res = await fetch(`/api/profiles/${profile.id}/state`, {
           method: "PUT", credentials: "same-origin", keepalive,
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ key: k, value: get(k, null), updated: LS.get(stampKey(k), Date.now()) }),
+          body: JSON.stringify({ key: k, value: LS.get(key(k), null), updated: sentStamp }),
         });
         if (!res.ok) throw new Error();
-        if (!keepalive && profile === active) {
+        // Nhận bản đã gộp với thiết bị khác — trừ khi trong lúc gửi người xem vừa đổi tiếp (khi đó lần gửi sau sẽ gộp)
+        if (!keepalive && LS.get(key(k) + ":t", 0) === sentStamp) {
           const merged = await res.json();
-          LS.set(lsKey(k), merged.value); // nhận bản đã gộp với thiết bị khác
+          LS.set(key(k), merged.value);
         }
-      } catch { pending.add(k); }
+      } catch { if (profile === active) pending.add(k); }
     }
   }
 

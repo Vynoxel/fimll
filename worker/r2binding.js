@@ -45,7 +45,13 @@ export function r2binding(env) {
 
     async serve(c, ref, request) {
       const range = request.headers.get("range");
-      const obj = await bucket().get(ref, range ? { range: request.headers } : {});
+      let obj;
+      try { obj = await bucket().get(ref, range ? { range: request.headers } : {}); } catch (e) {
+        // Đoạn yêu cầu nằm ngoài file (tua tới cuối…): trả 416 để trình phát tự xin lại đoạn hợp lệ
+        if (!range) throw e;
+        const head = await bucket().head(ref);
+        return new Response(null, { status: 416, headers: { "content-range": `bytes */${head?.size ?? "*"}` } });
+      }
       if (!obj) return new Response(null, { status: 404 });
       const headers = new Headers();
       obj.writeHttpMetadata(headers);
@@ -101,7 +107,7 @@ export async function importLegacy(env, d) {
     const thumb = g.thumb && g.thumb.size < 500_000 ? await (await env.MEDIA.get(g.thumb.key))?.arrayBuffer() : null;
     const subtitle = g.sub ? await (await env.MEDIA.get(g.sub.key))?.text() : null;
     const created = new Date(g.video.uploaded).getTime() || Date.now();
-    await d.prepare(`INSERT INTO videos (id, title, duration, size, type, storage, ref, status, thumb, subtitle, created, updated)
+    await d.prepare(`INSERT OR IGNORE INTO videos (id, title, duration, size, type, storage, ref, status, thumb, subtitle, created, updated)
         VALUES (?, ?, ?, ?, ?, ?, ?, 'ready', ?, ?, ?, ?)`)
       .bind(g.id, title.slice(0, 200), Number(meta.duration) || null, g.video.size,
         g.video.httpMetadata?.contentType || "video/mp4", R2B_ID, g.video.key, thumb ?? null, subtitle ?? null, created, created)

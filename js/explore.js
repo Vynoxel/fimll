@@ -66,7 +66,7 @@ window.Explore = (() => {
   async function fillRows(box, names) {
     box.innerHTML = names.map(([, label]) => skeletonRow(label)).join("");
     const results = await Promise.all(names.map(([name]) => api(`/api/explore/list?name=${name}`).catch(() => null)));
-    if (!box.isConnected) return;
+    if (!box.isConnected || (box.id === "x-rows" && found.key)) return; // đã chuyển sang kết quả lọc
     const err = results.every((r) => !r);
     box.innerHTML = err ? "" : results.map((r, i) => (r ? xrow(r.label, r.results.slice(0, 20), `#/explore/list/${names[i][0]}`) : "")).join("");
     F().updateSliders();

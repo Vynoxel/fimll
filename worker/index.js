@@ -47,7 +47,10 @@ const newId = () =>
   [...crypto.getRandomValues(new Uint8Array(12))].map((b) => "abcdefghijklmnopqrstuvwxyz0123456789"[b % 36]).join("");
 
 async function readJson(request) {
-  try { return await request.json(); } catch { throw new HttpError(400, "Dữ liệu gửi lên không hợp lệ"); }
+  let body;
+  try { body = await request.json(); } catch { throw new HttpError(400, "Dữ liệu gửi lên không hợp lệ"); }
+  if (!body || typeof body !== "object" || Array.isArray(body)) throw new HttpError(400, "Dữ liệu gửi lên không hợp lệ");
+  return body;
 }
 
 // Chuyển phụ đề .srt sang .vtt (trình duyệt chỉ đọc WebVTT).
@@ -65,6 +68,10 @@ function sized(body, length) {
 }
 
 // ---------- Cơ sở dữ liệu ----------
+// Thêm cột khi nâng cấp; hai bản Worker khởi động cùng lúc có thể cùng thêm một cột → bỏ qua lỗi "đã có cột".
+async function alter(env, sql) {
+  try { await env.DB.prepare(sql).run(); } catch (e) { if (!/duplicate column/i.test(String(e.message))) throw e; }
+}
 let schemaReady = false;
 async function db(env) {
   if (!env.DB) throw new HttpError(503, "Chưa gắn cơ sở dữ liệu D1 (binding DB). Xem README.");
@@ -101,22 +108,22 @@ async function db(env) {
     ]);
     // Nâng cấp cơ sở dữ liệu cũ: thêm cột phim bộ / số tập nếu chưa có.
     const cols = (await env.DB.prepare("PRAGMA table_info(videos)").all()).results.map((c) => c.name);
-    if (!cols.includes("series")) await env.DB.prepare("ALTER TABLE videos ADD COLUMN series TEXT").run();
-    if (!cols.includes("episode")) await env.DB.prepare("ALTER TABLE videos ADD COLUMN episode INTEGER").run();
-    if (!cols.includes("description")) await env.DB.prepare("ALTER TABLE videos ADD COLUMN description TEXT").run();
+    if (!cols.includes("series")) await alter(env, "ALTER TABLE videos ADD COLUMN series TEXT");
+    if (!cols.includes("episode")) await alter(env, "ALTER TABLE videos ADD COLUMN episode INTEGER");
+    if (!cols.includes("description")) await alter(env, "ALTER TABLE videos ADD COLUMN description TEXT");
     const pcols = (await env.DB.prepare("PRAGMA table_info(profiles)").all()).results.map((c) => c.name);
-    if (!pcols.includes("owner")) await env.DB.prepare("ALTER TABLE profiles ADD COLUMN owner TEXT").run();
+    if (!pcols.includes("owner")) await alter(env, "ALTER TABLE profiles ADD COLUMN owner TEXT");
     const scols = (await env.DB.prepare("PRAGMA table_info(series)").all()).results.map((c) => c.name);
-    if (!scols.includes("intro_end")) await env.DB.prepare("ALTER TABLE series ADD COLUMN intro_end REAL").run();
-    if (!scols.includes("meta")) await env.DB.prepare("ALTER TABLE series ADD COLUMN meta TEXT").run();
-    if (!scols.includes("poster_v")) await env.DB.prepare("ALTER TABLE series ADD COLUMN poster_v BLOB").run();
-    if (!cols.includes("meta")) await env.DB.prepare("ALTER TABLE videos ADD COLUMN meta TEXT").run();
-    if (!cols.includes("poster_v")) await env.DB.prepare("ALTER TABLE videos ADD COLUMN poster_v BLOB").run();
-    if (!cols.includes("source")) await env.DB.prepare("ALTER TABLE videos ADD COLUMN source TEXT").run(); // tên file gốc
+    if (!scols.includes("intro_end")) await alter(env, "ALTER TABLE series ADD COLUMN intro_end REAL");
+    if (!scols.includes("meta")) await alter(env, "ALTER TABLE series ADD COLUMN meta TEXT");
+    if (!scols.includes("poster_v")) await alter(env, "ALTER TABLE series ADD COLUMN poster_v BLOB");
+    if (!cols.includes("meta")) await alter(env, "ALTER TABLE videos ADD COLUMN meta TEXT");
+    if (!cols.includes("poster_v")) await alter(env, "ALTER TABLE videos ADD COLUMN poster_v BLOB");
+    if (!cols.includes("source")) await alter(env, "ALTER TABLE videos ADD COLUMN source TEXT"); // tên file gốc
     const ccols = (await env.DB.prepare("PRAGMA table_info(comments)").all()).results.map((c) => c.name);
-    if (!ccols.includes("parent")) await env.DB.prepare("ALTER TABLE comments ADD COLUMN parent TEXT").run();
+    if (!ccols.includes("parent")) await alter(env, "ALTER TABLE comments ADD COLUMN parent TEXT");
     const lcols = (await env.DB.prepare("PRAGMA table_info(comment_likes)").all()).results.map((c) => c.name);
-    if (!lcols.includes("emoji")) await env.DB.prepare("ALTER TABLE comment_likes ADD COLUMN emoji TEXT").run();
+    if (!lcols.includes("emoji")) await alter(env, "ALTER TABLE comment_likes ADD COLUMN emoji TEXT");
 
     // Bucket R2 gắn thẳng vào Worker: tự thêm làm nguồn lưu (một lần) và nhập phim của bản cũ.
     if (env.MEDIA) {
@@ -624,6 +631,7 @@ async function handleApi(request, env, url) {
   }
   if (path === "/api/logout" && method === "POST") {
     const d = await db(env);
+    mediaAuth.clear();
     return withCookies(json({ ok: true }), await auth.logout(request, d, url));
   }
 
@@ -664,7 +672,7 @@ async function handleApi(request, env, url) {
     let parent = null;
     if (body.parent) { // trả lời: luôn là bình luận, gắn vào bình luận gốc cùng phim
       const pc = await d.prepare("SELECT id, title, parent FROM comments WHERE id = ?").bind(String(body.parent)).first();
-      if (!pc || pc.title !== String(body.title || "")) throw new HttpError(404, "Bình luận gốc đã bị xoá");
+      if (!pc || pc.title !== title) throw new HttpError(404, "Bình luận gốc đã bị xoá");
       parent = pc.parent || pc.id;
     }
     const kind = body.kind === "review" && !parent ? "review" : "comment";
@@ -726,13 +734,14 @@ async function handleApi(request, env, url) {
     return json({ ok: true });
   }
   if (path === "/api/account/logout-all" && method === "POST") {
+    mediaAuth.clear();
     return withCookies(json({ ok: true }), await auth.logout(request, d, url, { all: true, user }));
   }
   if (path === "/api/users" && method === "GET") return json(await auth.listUsers(d));
   if (path === "/api/users" && method === "POST") return json(await auth.createUser(d, await readJson(request), newId).catch(asHttp));
   const um0 = path.match(/^\/api\/users\/([a-z0-9]{12})$/);
-  if (um0 && method === "PATCH") { await auth.updateUser(d, um0[1], await readJson(request)).catch(asHttp); return json({ ok: true }); }
-  if (um0 && method === "DELETE") { await auth.deleteUser(d, um0[1]); return json({ ok: true }); }
+  if (um0 && method === "PATCH") { await auth.updateUser(d, um0[1], await readJson(request)).catch(asHttp); mediaAuth.clear(); return json({ ok: true }); }
+  if (um0 && method === "DELETE") { await auth.deleteUser(d, um0[1]); mediaAuth.clear(); return json({ ok: true }); }
 
   // ----- Nguồn lưu -----
   if (path === "/api/storages" && method === "GET") {
@@ -845,15 +854,21 @@ async function handleApi(request, env, url) {
       const key = String(body.key || "");
       if (!STATE_KEYS.includes(key)) throw new HttpError(400, "Khoá dữ liệu không hợp lệ");
       const updated = Math.min(Date.now(), Number(body.updated) || Date.now());
-      const old = await d.prepare("SELECT value, updated FROM profile_state WHERE profile = ? AND key = ?").bind(pid, key).first();
-      const merged = mergeState(key, old ? JSON.parse(old.value) : null, body.value, old?.updated || 0, updated);
-      const text = JSON.stringify(merged);
-      if (text.length > 400_000) throw new HttpError(413, "Dữ liệu hồ sơ quá lớn");
-      const stamp = Math.max(updated, old?.updated || 0);
-      await d.prepare(`INSERT INTO profile_state (profile, key, value, updated) VALUES (?, ?, ?, ?)
-          ON CONFLICT(profile, key) DO UPDATE SET value = excluded.value, updated = excluded.updated`)
-        .bind(pid, key, text, stamp).run();
-      return json({ value: merged, updated: stamp });
+      // Hai máy cùng lưu một lúc: chỉ ghi khi dữ liệu chưa bị máy khác đổi kể từ lúc đọc, nếu đã đổi thì gộp lại từ đầu
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const old = await d.prepare("SELECT value, updated FROM profile_state WHERE profile = ? AND key = ?").bind(pid, key).first();
+        const merged = mergeState(key, old ? JSON.parse(old.value) : null, body.value, old?.updated || 0, updated);
+        const text = JSON.stringify(merged);
+        if (text.length > 400_000) throw new HttpError(413, "Dữ liệu hồ sơ quá lớn");
+        const stamp = Math.max(updated, old?.updated || 0);
+        const r = old
+          ? await d.prepare("UPDATE profile_state SET value = ?, updated = ? WHERE profile = ? AND key = ? AND value = ?")
+            .bind(text, stamp, pid, key, old.value).run()
+          : await d.prepare("INSERT OR IGNORE INTO profile_state (profile, key, value, updated) VALUES (?, ?, ?, ?)")
+            .bind(pid, key, text, stamp).run();
+        if (r.meta?.changes !== 0) return json({ value: merged, updated: stamp });
+      }
+      throw new HttpError(409, "Dữ liệu đang được lưu từ máy khác, thử lại");
     }
   }
 
@@ -889,6 +904,14 @@ async function handleApi(request, env, url) {
 
     // Dọn các lượt tải bị bỏ dở quá 3 ngày (đóng trình duyệt giữa chừng mà không tải tiếp).
     const stale = Date.now() - 3 * 86_400_000;
+    // Huỷ phiên tải dở trên nguồn lưu trước khi xoá dòng (không để lại phần rác chiếm dung lượng)
+    for (const up of (await d.prepare("SELECT state FROM uploads WHERE created < ? LIMIT 20").bind(stale).all()).results) {
+      try {
+        const st = JSON.parse(up.state);
+        const sto = await loadStorage(d, st.storage);
+        await providerFor(sto.kind, env).abort(sto.config, st);
+      } catch {}
+    }
     await d.batch([
       d.prepare("DELETE FROM videos WHERE status = 'uploading' AND created < ?").bind(stale),
       d.prepare("DELETE FROM uploads WHERE created < ?").bind(stale),
@@ -912,7 +935,9 @@ async function handleApi(request, env, url) {
     }
     const storage = await loadStorage(d, storageId);
     const provider = providerFor(storage.kind, env);
-    const type = String(body.type || "video/" + ext).slice(0, 100);
+    // Chỉ nhận kiểu video / âm thanh (tránh phát file dưới dạng trang web trên tên miền này)
+    const rawType = String(body.type || "").toLowerCase();
+    const type = /^(video|audio)\/[\w.+-]{1,60}$/.test(rawType) ? rawType : "video/" + ext;
     const title = String(body.title || "").trim().slice(0, MAX_TITLE) || "Không tên";
     const id = newId(), uploadId = newId(), now = Date.now();
     const key = provider.keyFor(storage.config, id, ext);
@@ -1025,6 +1050,8 @@ async function handleApi(request, env, url) {
         const from = String(body.from || "").trim();
         if (from && from !== series) {
           await d.prepare("UPDATE OR IGNORE series SET name = ?, updated = ? WHERE name = ?").bind(series, now, from).run();
+          // Tên mới đã có sẵn một bộ: giữ bộ đó, bỏ dòng cũ để không còn bộ "mồ côi"
+          await d.prepare("DELETE FROM series WHERE name = ? AND NOT EXISTS (SELECT 1 FROM videos WHERE series = ?)").bind(from, from).run();
         }
       } else {
         const start = Math.max(1, Math.min(9999, Number(body.startEpisode) || 1));
@@ -1204,9 +1231,10 @@ const memo = (ttl, max = 500) => {
   return {
     get(k) { const e = m.get(k); if (e && e.exp > Date.now()) return e.v; m.delete(k); return undefined; },
     set(k, v) { if (m.size >= max) m.clear(); m.set(k, { v, exp: Date.now() + ttl }); return v; },
+    clear() { m.clear(); },
   };
 };
-const mediaAuth = memo(60_000), mediaVideo = memo(120_000), mediaStorage = memo(300_000, 50);
+const mediaAuth = memo(15_000), mediaVideo = memo(120_000), mediaStorage = memo(300_000, 50);
 
 async function handleMedia(request, env, url) {
   const isImage = /^\/media\/(series-poster|series-vposter|[a-z0-9]{12}\/(thumb|vposter)\.jpg)$/.test(url.pathname);
@@ -1259,15 +1287,19 @@ async function streamVideo(request, env, d, id) {
 
   const storage = mediaStorage.get(v.storage) || mediaStorage.set(v.storage, await loadStorage(d, v.storage));
   const upstream = await providerFor(storage.kind, env).serve(storage.config, v.ref, request);
+  if (upstream.status === 416) {
+    return new Response(null, { status: 416, headers: { "content-range": upstream.headers.get("content-range") || "bytes */*" } });
+  }
   if (!upstream.ok) throw new HttpError(upstream.status === 404 ? 404 : 502, `Nguồn lưu trả về lỗi ${upstream.status}`);
   const headers = new Headers();
   for (const h of ["content-length", "content-range", "etag", "last-modified"]) {
     const val = upstream.headers.get(h);
     if (val) headers.set(h, val);
   }
-  headers.set("content-type", v.type || upstream.headers.get("content-type") || "video/mp4");
+  headers.set("content-type", /^(video|audio)\//.test(v.type || "") ? v.type : "video/mp4");
   headers.set("accept-ranges", "bytes");
   headers.set("cache-control", "private, max-age=3600");
+  headers.set("x-content-type-options", "nosniff");
   return new Response(request.method === "HEAD" ? null : upstream.body, { status: upstream.status, headers });
 }
 

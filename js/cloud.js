@@ -388,7 +388,7 @@ window.Cloud = (() => {
 
   async function runJob(job) {
     const { file } = job;
-    const remove = () => { queue.splice(queue.indexOf(job), 1); paintUploads(); keepAwake(); };
+    const remove = () => { const i = queue.indexOf(job); if (i >= 0) queue.splice(i, 1); paintUploads(); keepAwake(); };
     keepAwake();
     try {
       job.error = false;
@@ -1616,7 +1616,9 @@ window.Cloud = (() => {
     F().forget(ids.map((id) => "u-" + id));
     const open = location.hash.match(/^#\/(?:title|watch)\/(.+)$/);
     await loadVideos();
-    if (open && !F().byId(decodeURIComponent(open[1]))) location.replace("#/mine");
+    let openId = open?.[1];
+    try { openId = openId && decodeURIComponent(openId); } catch {}
+    if (open && !F().byId(openId)) location.replace("#/mine");
     emit();
     if (message) F().toast(message);
   }
@@ -2201,9 +2203,10 @@ window.Cloud = (() => {
     guest: guestMode,
     async renderLoginPage(app, next) {
       if (!ready) await readyPromise;
-      if (status?.authed) { location.replace(next || "#/"); return; }
+      if (status?.authed) { location.replace(next && next.startsWith("#/") ? next : "#/"); return; }
       if (!status) return messagePage(app, "Đăng nhập", "Tính năng này cần chạy Net & Chill trên Cloudflare Workers.");
-      const m = next && F().byId(decodeURIComponent((next.match(/^#\/(?:watch|title)\/(.+)$/) || [])[1] || ""));
+      let m = null;
+      try { m = next && F().byId(decodeURIComponent((next.match(/^#\/(?:watch|title)\/(.+)$/) || [])[1] || "")); } catch {}
       renderLogin(app, next, m ? `Đăng nhập để xem “${m.label || m.title}”.` : "");
     },
     parseName,

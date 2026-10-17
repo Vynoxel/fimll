@@ -1559,14 +1559,17 @@
       };
       paint();
       box.hidden = false;
+      box.onclick = (e) => {
+        if (e.target.closest("[data-cancel-next]")) { clearInterval(countdown); box.hidden = true; }
+      };
+      // Xem lại / tua lùi sau khi hết phim: huỷ đếm ngược chuyển tập
+      video.addEventListener("play", () => { clearInterval(countdown); box.hidden = true; }, { once: true });
       if (!prefs.autoNext) return;
+      clearInterval(countdown);
       countdown = setInterval(() => {
         left--;
         if (left <= 0) { clearInterval(countdown); location.hash = "#/watch/" + next.id; } else paint();
       }, 1000);
-      box.addEventListener("click", (e) => {
-        if (e.target.closest("[data-cancel-next]")) { clearInterval(countdown); box.hidden = true; }
-      });
     });
 
     // ---------- Chạm / chuột trên vùng phim ----------
@@ -1903,9 +1906,11 @@
 
   // ---------- Thanh điều hướng dưới (điện thoại) + trang Tài khoản ----------
   function paintBottomNav(page) {
+    const xl = document.querySelector('[data-nav="explore"]');
+    if (xl) xl.hidden = P.isKids();
     const items = [
       ["home", "#/", "home", "Trang chủ"],
-      Explore.available() ? ["explore", "#/explore", "film", "Tra cứu"] : ["series", "#/series", "film", "Phim bộ"],
+      Explore.available() && !P.isKids() ? ["explore", "#/explore", "film", "Tra cứu"] : ["series", "#/series", "film", "Phim bộ"],
       ["search", null, "search", "Tìm kiếm"],
       ["account", "#/account", "user", "Tài khoản"],
     ];
@@ -2004,7 +2009,8 @@
 
     const hash = location.hash.replace(/^#\/?/, "");
     const [page, ...rest] = hash.split("/");
-    const arg = decodeURIComponent(rest.join("/"));
+    let arg = rest.join("/");
+    try { arg = decodeURIComponent(arg); } catch {} // địa chỉ gõ tay sai mã hoá (vd "50%") vẫn mở được
     currentPage = page || "home";
     document.querySelectorAll("[data-nav]").forEach((a) => a.classList.toggle("active", a.dataset.nav === currentPage));
     topbar.classList.toggle("solid", scrollY > 10);
@@ -2017,7 +2023,7 @@
     paintBottomNav(page || "home");
     paintBell();
     if (P.needsChoice() && page !== "profiles") { currentPage = "who"; renderWho(); return; }
-    if (P.isKids() && ["mine", "settings", "new"].includes(page)) { location.replace("#/"); return; }
+    if (P.isKids() && ["mine", "settings", "new", "users", "explore", "t"].includes(page)) { location.replace("#/"); return; }
     if (page === "login") Cloud.renderLoginPage(app, arg);
     else if (page === "playback") renderPlayback();
     else if (page === "account") renderAccount();

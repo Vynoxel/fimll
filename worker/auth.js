@@ -56,8 +56,7 @@ const cache = new WeakMap();
 export async function currentUser(request, env, d) {
   if (cache.has(request)) return cache.get(request);
   let user = null;
-  const legacy = getCookie(request, LEGACY_COOKIE);
-  if (legacy && env.FIMLL_PASSWORD && timingSafeEqual(legacy, await sha256("fimll-v1:" + env.FIMLL_PASSWORD))) user = OWNER;
+  // Cookie kiểu cũ (fimll_auth) không còn được chấp nhận: không hết hạn, không thu hồi được → đăng nhập lại để có phiên mới
   const token = getCookie(request, SESSION_COOKIE);
   if (!user && token && d && /^[a-f0-9]{64}$/.test(token)) {
     const s = await d.prepare("SELECT user_id, expires FROM sessions WHERE id = ?").bind(await sha256(token)).first();
@@ -97,8 +96,13 @@ export async function login(request, env, d, url, body) {
   const ip = request.headers.get("cf-connecting-ip") || "local";
   const key = `${username}|${ip}`;
   const now = Date.now();
-  const fail = await d.prepare("SELECT count, first FROM login_fail WHERE key = ?").bind(key).first();
-  if (fail && fail.count >= 8 && now - fail.first < 15 * 60_000) {
+  // Tính lượt thử TRƯỚC khi kiểm tra mật khẩu (một câu lệnh, không thể lách bằng gửi song song); đăng nhập đúng thì xoá
+  const tries = await d.prepare(`INSERT INTO login_fail (key, count, first) VALUES (?, 1, ?)
+      ON CONFLICT(key) DO UPDATE SET
+        count = CASE WHEN login_fail.first < ? THEN 1 ELSE login_fail.count + 1 END,
+        first = CASE WHEN login_fail.first < ? THEN excluded.first ELSE login_fail.first END
+      RETURNING count`).bind(key, now, now - 15 * 60_000, now - 15 * 60_000).first();
+  if ((tries?.count || 0) > 8) {
     throw Object.assign(new Error("Đăng nhập sai quá nhiều lần. Thử lại sau 15 phút."), { status: 429 });
   }
   let user = null;
@@ -113,10 +117,6 @@ export async function login(request, env, d, url, body) {
     }
   }
   if (!user) {
-    const fresh = !fail || now - fail.first >= 15 * 60_000;
-    await d.prepare(`INSERT INTO login_fail (key, count, first) VALUES (?, 1, ?)
-        ON CONFLICT(key) DO UPDATE SET count = ${fresh ? 1 : "count + 1"}, first = ${fresh ? "excluded.first" : "first"}`)
-      .bind(key, now).run();
     await new Promise((r) => setTimeout(r, 400));
     throw Object.assign(new Error("Sai tên đăng nhập hoặc mật khẩu"), { status: 401 });
   }
