@@ -129,6 +129,12 @@ Mỗi hồ sơ có thể tải ảnh làm ảnh đại diện (Tài khoản → 
 **Workers AI** (binding `AI` trong `wrangler.jsonc`, gói miễn phí là đủ): ảnh khoả thân, gợi dục, bạo lực, máu me, biểu tượng
 thù ghét, ma tuý… bị từ chối. Nếu Workers AI chưa bật hoặc đang lỗi, ảnh sẽ không được nhận (không cho qua khi chưa kiểm tra).
 
+### Dò tập lỗi
+Phim của tôi → **Dò tập lỗi**: tìm tập bị thiếu / trùng số tập, file bị mất hoặc hỏng trên nguồn lưu, và (tuỳ chọn) phát thử
+từng tập trên trình duyệt. Mỗi lỗi có nút bổ sung ngay: *Tải tập N* (đúng số tập còn thiếu) hoặc *Tải lại file* (xong tự xoá bản hỏng).
+Phim tải dở: chọn lại file (hoặc *Tải tiếp tất cả* nhiều file một lần) — web tự khớp theo tên và dung lượng; chọn nhầm vào
+"Tải phim lên" cũng tự tải tiếp chứ không tải lại từ đầu.
+
 ### ChillX (gói nâng cấp) và thanh toán
 - **Quyền lợi**: xem bản 4K, tốc độ phát 2.5x / 3x, tối đa 8 hồ sơ, màu giao diện riêng, huy hiệu. Quản Trị Viên luôn có ChillX.
 - **Thời hạn**: ChillX tính theo tháng (1 / 3 / 6 / 12), gia hạn cộng nối tiếp. Quản trị viên cũng có thể tặng vĩnh viễn.
@@ -141,8 +147,8 @@ thù ghét, ma tuý… bị từ chối. Nếu Workers AI chưa bật hoặc đa
     **Add** → loại **Secret**, tên `SEPAY_KEY`, giá trị = khoá API đã nhập bên SePay → Deploy. Khoá này được ưu tiên hơn
     khoá nhập trong trang cài đặt và không nằm trong mã nguồn.
   - Không dùng SePay: bấm **Đã nhận tiền** ở danh sách đơn để cộng Coin bằng tay.
-- **Mã kích hoạt**: tạo mã `CHX-XXXX-XXXX` loại *ChillX 1–12 tháng* hoặc *nạp Coin* để tặng / bán ngoài; người nhận nhập ở
-  Tài khoản → *Nhập mã kích hoạt* (hoặc trang ChillX / Nạp Coin). Mỗi mã dùng một lần; nhập sai 10 lần bị khoá 15 phút.
+- **Giftcode**: quản trị viên tạo giftcode `CHX-XXXX-XXXX` loại *ChillX 1–12 tháng* hoặc *Coin* (Quản lý tài khoản → Giftcode)
+  để tặng / bán ngoài; người nhận đổi ở Tài khoản → *Giftcode*. Mỗi giftcode dùng một lần; nhập sai 10 lần bị khoá 15 phút.
 - **Bản 4K**: tải bản chất lượng cao lên như phim thường, rồi ở phim gốc bấm **Gắn bản 4K**. Bản 4K ẩn khỏi danh sách; trong trình phát
   có nút **HD / 4K**, chỉ tài khoản ChillX còn hạn mới phát được (máy chủ kiểm tra).
 

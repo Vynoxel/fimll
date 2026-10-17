@@ -56,6 +56,7 @@
     list: '<path d="M3 6h18v2H3zm0 5h12v2H3zm0 5h18v2H3z"/>',
     wallet: '<path d="M4 5h14a2 2 0 0 1 2 2v1h-6a4 4 0 0 0 0 8h6v1a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zm10 5h8v4h-8a2 2 0 0 1 0-4zm0 1.2a.8.8 0 1 0 0 1.6.8.8 0 0 0 0-1.6z"/>',
     bank: '<path d="M12 2 2 7v2h20V7zM4 11v7h3v-7zm6.5 0v7h3v-7zM17 11v7h3v-7zM2 20v2h20v-2z"/>',
+    gift: '<path d="M20 7h-2.2A3 3 0 0 0 12 3.8 3 3 0 0 0 6.2 7H4a2 2 0 0 0-2 2v2a1 1 0 0 0 1 1h8V7h2v5h8a1 1 0 0 0 1-1V9a2 2 0 0 0-2-2zM9 7a1 1 0 1 1 1-1v1zm6 0h-1V6a1 1 0 1 1 1 1zM4 13v6a2 2 0 0 0 2 2h5v-8zm9 8h5a2 2 0 0 0 2-2v-6h-7z"/>',
     spark: '<path d="M10 3l1.9 5.1L17 10l-5.1 1.9L10 17l-1.9-5.1L3 10l5.1-1.9zm8 10 .9 2.1L21 16l-2.1.9L18 19l-.9-2.1L15 16l2.1-.9zM18 2l.7 1.3L20 4l-1.3.7L18 6l-.7-1.3L16 4l1.3-.7z"/>',
     home: '<path d="M12 3 2 12h3v8h5v-6h4v6h5v-8h3z"/>',
     moon: '<path d="M12.3 2a10 10 0 1 0 9.7 12.6A8 8 0 0 1 12.3 2z"/>',
@@ -1972,21 +1973,69 @@
     const seen = store.get(seenKey(), {});
     if (seen[m.id] !== m.episodes.length) { seen[m.id] = m.episodes.length; store.set(seenKey(), seen); }
   }
+  // ---------- Trung tâm thông báo ----------
+  // Gộp: tập mới của phim đang theo dõi, giao dịch ví, đơn nạp đang chờ, ChillX sắp hết hạn, việc của quản trị viên.
+  const readKey = () => `fimll:p:${P.active()?.id || "local"}:noticeRead`;
+  function noticeItems() {
+    const items = [];
+    if (P.isKids()) return items;
+    for (const [m, k] of Cloud.movies().length ? newEpisodeNotices() : []) {
+      items.push({ id: `ep:${m.id}`, kind: "ep", t: Math.max(0, ...m.episodes.map((e) => e.created || 0)), always: true,
+        title: m.title, sub: `${k} tập mới · đã có ${m.episodes.length} tập`, href: `#/title/${encodeURIComponent(m.id)}`, m });
+    }
+    const u = Cloud.authed() ? Cloud.user() : null;
+    if (u && u.chillxUntil && !u.chillxLife && u.role !== "admin") {
+      const d = daysLeft(u.chillxUntil);
+      if (d <= 3) items.push({ id: `cx:${u.chillxUntil}`, kind: "warn", t: u.chillxUntil - 3 * 86_400_000, always: true,
+        title: "ChillX sắp hết hạn", sub: `Còn ${d} ngày (hết hạn ${dateVi(u.chillxUntil)}) — gia hạn để giữ 4K, tốc độ 3x…`, href: "#/chillx" });
+    }
+    const w = u && !u.owner ? cxCached("wallet") : null;
+    if (w) {
+      for (const o of w.orders.filter((o) => o.status === "pending" && o.qr)) items.push({ id: `ord:${o.id}`, kind: "wait", t: o.created, always: true,
+        title: `Đơn nạp ${kfmt(o.amount)} Coin đang chờ thanh toán`, sub: `Nội dung chuyển khoản ${o.content} — mở để xem mã QR`, href: "#/wallet" });
+      for (const x of w.tx.slice(0, 12)) items.push({ id: `tx:${x.created}`, kind: x.amount > 0 ? "coin" : "buy", t: x.created,
+        title: `${x.amount > 0 ? "+" : "−"}${Math.abs(x.amount).toLocaleString("vi-VN")} Coin`, sub: x.note || "", href: "#/wallet/history" });
+    }
+    const a = Cloud.alerts?.() || {};
+    if (a.pending) items.push({ id: "adm:pending", kind: "upload", t: Date.now(), always: true,
+      title: `${a.pending} phim đang tải dở`, sub: "Chọn lại file để tải nốt phần còn lại", href: "#/mine" });
+    if (a.bad) items.push({ id: "adm:bad", kind: "bad", t: Date.now(), always: true,
+      title: `${a.bad} tập thiếu / lỗi cần bổ sung`, sub: "Mở Dò tập lỗi để tải bổ sung", href: "#/check" });
+    return items.sort((x, y) => (y.always - x.always) || y.t - x.t);
+  }
+  const NOTICE_ICON = { ep: "film", warn: "spark", wait: "clock", coin: "wallet", buy: "spark", upload: "upload", bad: "info" };
+  function noticeHtml(n, read) {
+    const unread = n.always || n.t > read;
+    return `<a href="${n.href}" class="nt-item k-${n.kind}${unread ? " unread" : ""}">
+      ${n.m ? `<span ${bgAttr(n.m, "nt-thumb")}></span>` : `<span class="nt-ic">${icon(NOTICE_ICON[n.kind] || "bell")}</span>`}
+      <span class="nt-body"><b>${esc(n.title)}</b><small>${esc(n.sub)}</small>${n.always && n.kind !== "ep" ? "" : `<em>${ago(n.t)}</em>`}</span>
+      ${unread ? `<i class="nt-dot"></i>` : ""}</a>`;
+  }
   function paintBell() {
     const bell = $("#bell");
     if (!bell) return;
-    const notices = Cloud.movies().length ? newEpisodeNotices() : [];
-    bell.hidden = !Cloud.movies().length || P.isKids();
-    const total = notices.reduce((n, [, k]) => n + k, 0);
-    bell.querySelector(".bell-count").textContent = total || "";
-    bell.querySelector(".bell-count").hidden = !total;
-    $("#bell-menu").innerHTML = notices.length
-      ? notices.map(([m, k]) => `
-          <a href="#/title/${encodeURIComponent(m.id)}" class="bell-item">
-            <span ${bgAttr(m, "bell-thumb")}></span>
-            <span><b>${esc(m.title)}</b><br /><small class="muted">${k} tập mới · đã có ${m.episodes.length} tập</small></span></a>`).join("")
-      : `<div class="bell-empty">Chưa có tập mới.<br /><small class="muted">Thêm bộ phim vào Danh sách để được báo khi có tập mới.</small></div>`;
+    const items = noticeItems();
+    const read = store.get(readKey(), 0);
+    const unread = items.filter((n) => n.always || n.t > read).length;
+    bell.hidden = P.isKids() || (!Cloud.authed() && !Cloud.movies().length);
+    bell.querySelector(".bell-count").textContent = unread > 9 ? "9+" : unread || "";
+    bell.querySelector(".bell-count").hidden = !unread;
+    bell.setAttribute("aria-label", unread ? `Thông báo (${unread} chưa đọc)` : "Thông báo");
+    $("#bell-menu").innerHTML = `
+      <div class="nt-head"><b>Thông báo</b>${items.some((n) => !n.always && n.t > read) ? `<button class="nt-read" data-nt-read>Đánh dấu đã đọc</button>` : ""}</div>
+      ${items.length ? `<div class="nt-list">${items.slice(0, 8).map((n) => noticeHtml(n, read)).join("")}</div>`
+        : `<div class="nt-empty">${icon("bell")}<b>Chưa có thông báo</b><small>Thêm bộ phim vào Danh sách để được báo khi có tập mới.</small></div>`}
+      <a class="nt-all" href="#/notices">Xem tất cả thông báo</a>`;
   }
+  const markNoticesRead = () => { store.set(readKey(), Date.now()); paintBell(); };
+  // Giao dịch ví mới (nạp Coin qua chuyển khoản…) → cập nhật chuông; kiểm tra lại khi quay lại trang
+  let noticeAt = 0;
+  function refreshNotices(force = false) {
+    if (!Cloud.authed() || Cloud.user()?.owner || P.isKids() || (!force && Date.now() - noticeAt < 120_000)) return;
+    noticeAt = Date.now();
+    cxFetch("wallet").then(paintBell).catch(() => {});
+  }
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") refreshNotices(); });
 
   // ---------- Thanh điều hướng dưới (điện thoại) + trang Tài khoản ----------
   function paintBottomNav(page) {
@@ -2006,9 +2055,9 @@
     }).join("");
   }
 
-  // Chạm vào mục ChillX / Nạp Coin / Mã kích hoạt: tải dữ liệu ngay từ lúc chạm (trước khi trang mở)
+  // Chạm vào mục ChillX / Nạp Coin / Giftcode: tải dữ liệu ngay từ lúc chạm (trước khi trang mở)
   document.addEventListener("pointerdown", (e) => {
-    if (e.target.closest?.('a[href="#/chillx"], a[href^="#/wallet"], a[href="#/redeem"], .cx-nap')) prefetchCx();
+    if (e.target.closest?.('a[href="#/chillx"], a[href^="#/wallet"], a[href="#/giftcode"], .cx-nap')) prefetchCx();
   }, { passive: true });
 
   function renderAccount() {
@@ -2019,7 +2068,7 @@
     const row = (href, ic, label, badge = "") =>
       `<a class="acc-item" href="${href}">${icon(ic)}<span>${label}</span>${badge}${icon("right")}</a>`;
     const btnRow = (attr, ic, label) => `<button class="acc-item" ${attr}>${icon(ic)}<span>${label}</span>${icon("right")}</button>`;
-    const notices = Cloud.movies().length && !P.isKids() ? newEpisodeNotices().reduce((n, [, k]) => n + k, 0) : 0;
+    const notices = (() => { const read = store.get(readKey(), 0); return noticeItems().filter((n) => n.always || n.t > read).length; })();
     const showLogin = !authed && Cloud.isReady() && document.getElementById("login-btn") && !document.getElementById("login-btn").hidden;
     app.innerHTML = `
       <div class="page account">
@@ -2038,9 +2087,9 @@
           </div>` : ""}
         </section>
         <nav class="acc-list">
-          ${P.isKids() || !Cloud.movies().length ? "" : row("#/notices", "bell", "Thông báo", notices ? `<b class="acc-badge">${notices}</b>` : "")}
+          ${P.isKids() ? "" : row("#/notices", "bell", "Thông báo", notices ? `<b class="acc-badge">${notices}</b>` : "")}
           ${authed && !P.isKids() && !Cloud.user()?.owner ? row("#/wallet", "wallet", "Nạp Coin", `<b class="acc-badge gold">${kfmt(Cloud.user()?.balance || 0)} C</b>`) : ""}
-          ${authed && !P.isKids() && !Cloud.user()?.owner ? row("#/redeem", "check", "Nhập mã kích hoạt") : ""}
+          ${authed && !P.isKids() && !Cloud.user()?.owner ? row("#/giftcode", "gift", "Giftcode") : ""}
           ${authed && !P.isKids() ? row("#/chillx", "spark", Cloud.chillx() ? "ChillX của bạn" : "Nâng cấp ChillX",
             Cloud.chillx() && Cloud.user()?.chillxUntil && !Cloud.user()?.chillxLife && !Cloud.canEdit()
               ? `<b class="acc-badge gold">Còn ${daysLeft(Cloud.user().chillxUntil)} ngày</b>`
@@ -2055,6 +2104,7 @@
         <nav class="acc-list">
           ${admin ? row("#/mine", "upload", "Phim của tôi") : ""}
           ${admin ? row("#/settings", "gear", "Cài đặt") : ""}
+          ${admin ? row("#/giftcode-admin", "gift", "Quản lý Giftcode") : ""}
           ${admin ? row("#/users", "user", "Quản lý tài khoản") : ""}
           ${P.online() ? row("#/profiles", "edit", "Quản lý hồ sơ") : ""}
           ${row("#/playback", "play", "Cài đặt phát")}
@@ -2116,7 +2166,7 @@
   function cxFetch(k) {
     const key = cxKey(k);
     return (cxLoading[key] ||= Cloud.call(k === "info" ? "/api/account/chillx" : "/api/account/wallet")
-      .then((v) => { cxMem[key] = v; store.set(key, v); return v; })
+      .then((v) => { cxMem[key] = v; store.set(key, v); if (k === "wallet") queueMicrotask(paintBell); return v; })
       .finally(() => { cxLoading[key] = null; }));
   }
   // Tải trước khi mở trang Tài khoản / chạm vào mục ChillX, Nạp Coin
@@ -2170,7 +2220,7 @@
             <button class="cx-choose" data-cx-choose="${p.months}">Chọn ${icon("up")}</button>
           </div>`).join("")}
         </div>` : ""}
-        ${i.wallet ? redeemBox() : ""}
+        ${i.wallet ? `<a class="cx-gift-link" href="#/giftcode">${icon("gift")} Có giftcode? Đổi quà tại đây ${icon("right")}</a>` : ""}
         ${!on && !i.plans.length ? (i.chillxReq ? `<div class="cx-wait"><b>Đã gửi yêu cầu</b> — chờ Quản Trị Viên duyệt (${dateVi(i.chillxReq)}).
             <button class="acc-pill" data-chillx-req="0">Huỷ yêu cầu</button></div>`
           : `<p class="muted">Chưa mở bán gói. Bạn có thể <button class="link-btn" data-chillx-req="1">gửi yêu cầu nâng cấp</button> tới Quản Trị Viên.</p>`) : ""}
@@ -2183,33 +2233,38 @@
         <div class="cx-colors">${ACCENTS.map(([c, n]) => `
           <button class="cx-color${c === cur ? " on" : ""}" style="--c:${c}" data-accent="${c}" aria-pressed="${c === cur}"><i></i><span>${n}</span></button>`).join("")}
         </div>` : ""}
-        ${admin ? `<p style="margin-top:20px"><a class="btn btn-gold btn-sm" href="#/chillx-admin">${icon("gear")} Cài đặt nạp Coin, giá gói, đơn hàng &amp; mã kích hoạt</a></p>` : ""}
+        ${admin ? `<p style="margin-top:20px"><a class="btn btn-gold btn-sm" href="#/chillx-admin">${icon("gear")} Cài đặt nạp Coin, giá gói, đơn hàng &amp; giftcode</a></p>` : ""}
       </div>`;
   }
 
-  // Ô nhập mã kích hoạt (mã ChillX hoặc mã nạp Coin) — dùng ở trang ChillX, Nạp Coin và trang riêng #/redeem
+  // Ô nhập giftcode (ChillX hoặc Coin) — mục riêng #/giftcode
   const redeemBox = () => `
-    <section class="cx-redeem-box" id="redeem">
-      <h2 class="section">${icon("spark")} Nhập mã kích hoạt</h2>
+    <section class="cx-gift">
+      <span class="cx-gift-ic">${icon("gift")}</span>
+      <p class="cx-gift-label">Nhập giftcode của bạn</p>
       <form class="cx-redeem" id="cx-redeem">
-        <input name="code" required maxlength="20" placeholder="CHX-XXXX-XXXX" autocapitalize="characters" autocomplete="off" spellcheck="false" />
-        <button class="acc-pill gold">Kích hoạt</button>
+        <input name="code" required maxlength="20" placeholder="CHX-XXXX-XXXX" autocapitalize="characters" autocomplete="off" spellcheck="false" aria-label="Giftcode" />
+        <button class="acc-pill gold">Đổi quà</button>
       </form>
       <p class="form-error" id="cx-redeem-error"></p>
-      <p class="muted small">Mã ChillX cộng thêm tháng sử dụng, mã Coin cộng Coin vào ví. Mỗi mã chỉ dùng được một lần.</p>
+      <ul class="cx-gift-how">
+        <li>${icon("spark")}<span><b>Giftcode ChillX</b> — cộng thêm tháng sử dụng ChillX, nối tiếp hạn đang có.</span></li>
+        <li>${icon("wallet")}<span><b>Giftcode Coin</b> — cộng Coin vào ví để mua / gia hạn gói.</span></li>
+        <li>${icon("lock")}<span>Mỗi giftcode dùng được một lần. Nhập sai 10 lần sẽ tạm khoá 15 phút.</span></li>
+      </ul>
     </section>`;
   function renderRedeem() {
-    if (!Cloud.authed()) { location.replace("#/login/" + encodeURIComponent("#/redeem")); return; }
+    if (!Cloud.authed()) { location.replace("#/login/" + encodeURIComponent("#/giftcode")); return; }
     if (Cloud.user()?.owner) { location.replace("#/chillx"); return; }
     cxInfo = withMe(cxCached("info"));
     paintRedeem();
-    cxFetch("info").then(() => { if (currentPage === "redeem" && !typing()) { cxInfo = withMe(cxCached("info")); paintRedeem(); } }).catch(() => {});
+    cxFetch("info").then(() => { if (currentPage === "giftcode" && !typing()) { cxInfo = withMe(cxCached("info")); paintRedeem(); } }).catch(() => {});
   }
   function paintRedeem() {
     app.innerHTML = `
       <div class="page account chillx-page">
-        <h1 class="cx-title">Mã kích hoạt</h1>
-        <p class="cx-sub">Nhận mã từ Quản Trị Viên (quà tặng, mua ngoài…) rồi nhập vào đây.</p>
+        <h1 class="cx-title">Gift<b>code</b></h1>
+        <p class="cx-sub">Nhận giftcode từ Quản Trị Viên (quà tặng, sự kiện, mua ngoài…) rồi nhập vào đây để đổi quà.</p>
         ${cxInfo ? cxUserCard(cxInfo) : ""}
         ${redeemBox()}
       </div>`;
@@ -2296,7 +2351,7 @@
             <small>${esc(w.pay.bank)} · ${w.pay.auto ? "Coin được cộng tự động sau vài giây" : "Quản Trị Viên xác nhận rồi cộng Coin"}</small></span></div>
           <button class="cx-method-btn" data-cx-topup ${walletPack ? "" : "disabled"}>Chọn</button>
         </div>`}
-        ${redeemBox()}
+        <a class="cx-gift-link" href="#/giftcode">${icon("gift")} Có giftcode? Đổi quà tại đây ${icon("right")}</a>
         <section class="cx-what">
           ${icon("spark")}
           <div><b>Coin là gì?</b>
@@ -2349,18 +2404,24 @@
   }
 
   // ----- Quản trị: thanh toán, đơn hàng, mã kích hoạt -----
+  // Trang quản trị: "chillx-admin" = thanh toán + đơn hàng; "giftcode-admin" = Giftcode
   async function renderChillxAdmin() {
     if (!Cloud.canEdit()) { location.replace("#/chillx"); return; }
-    if (!document.getElementById("cx-pay-form")) app.innerHTML = cxSkeleton();
+    const page = currentPage, gift = page === "giftcode-admin";
+    if (!document.querySelector(".cx-admin")) app.innerHTML = cxSkeleton();
     let a;
     try { a = await Cloud.call("/api/chillx"); }
     catch (err) { app.innerHTML = `<div class="page"><p class="empty">${esc(err.message)}</p></div>`; return; }
-    if (currentPage !== "chillx-admin") return;
+    if (currentPage !== page) return;
     const p = a.pay;
     const pend = a.orders.filter((o) => o.status === "pending");
+    const tabs = `<div class="chips cx-tabs"><a class="chip${gift ? "" : " active"}" href="#/chillx-admin">${icon("wallet")} Thanh toán &amp; đơn hàng${pend.length ? ` (${pend.length})` : ""}</a>
+      <a class="chip${gift ? " active" : ""}" href="#/giftcode-admin">${icon("gift")} Giftcode</a></div>`;
+    if (gift) return giftAdmin(a, tabs);
     app.innerHTML = `
       <div class="page cx-admin">
         <div class="page-head"><h1>ChillX &amp; thanh toán</h1><a class="btn btn-gray btn-sm" href="#/users">Quản lý tài khoản</a></div>
+        ${tabs}
         <section class="cx-card">
           <h2>Nạp Coin qua chuyển khoản (VietQR) ${p.enabled ? `<span class="role-pill chillx">Đang bật</span>` : `<span class="role-pill locked">Chưa bật</span>`}</h2>
           <form id="cx-pay-form" class="cx-pay-form">
@@ -2394,16 +2455,28 @@
                 ${o.status === "pending" ? `<button class="btn btn-gray btn-sm" data-cx-admin-cancel="${o.id}">Huỷ</button>` : ""}</span>
             </div>`).join("")}</div>` : `<p class="muted">Chưa có đơn nào.</p>`}
         </section>
+        </section>
+      </div>`;
+  }
+
+  function giftAdmin(a, tabs) {
+    const used = a.codes.filter((c) => c.usedBy).length;
+    app.innerHTML = `
+      <div class="page cx-admin">
+        <div class="page-head"><h1>Giftcode</h1><a class="btn btn-gray btn-sm" href="#/users">Quản lý tài khoản</a></div>
+        ${tabs}
+        <p class="muted">Giftcode ChillX cộng thêm tháng sử dụng, giftcode Coin cộng Coin vào ví. Mỗi giftcode dùng được một lần.
+          Đã tạo ${a.codes.length} · đã dùng ${used} · còn ${a.codes.length - used}.</p>
         <section class="cx-card">
-          <h2>Mã kích hoạt</h2>
+          <h2>Tạo giftcode</h2>
           <form id="cx-code-form" class="cx-code-form">
-            <select name="kind" class="select" aria-label="Loại mã">
-              <optgroup label="Mã ChillX">${a.plans.map((m) => `<option value="m${m}">ChillX ${m} tháng</option>`).join("")}</optgroup>
-              <optgroup label="Mã nạp Coin">${a.pay.packs.map((n) => `<option value="c${n}">${kfmt(n)} Coin</option>`).join("")}</optgroup>
+            <select name="kind" class="select" aria-label="Loại giftcode">
+              <optgroup label="Giftcode ChillX">${a.plans.map((m) => `<option value="m${m}">ChillX ${m} tháng</option>`).join("")}</optgroup>
+              <optgroup label="Giftcode Coin">${a.pay.packs.map((n) => `<option value="c${n}">${kfmt(n)} Coin</option>`).join("")}</optgroup>
             </select>
-            <input name="count" type="number" min="1" max="50" value="1" aria-label="Số mã" />
+            <input name="count" type="number" min="1" max="50" value="1" aria-label="Số lượng" />
             <input name="note" maxlength="60" placeholder="Ghi chú (vd: tặng bạn A)" />
-            <button class="btn btn-red btn-sm">Tạo mã</button>
+            <button class="btn btn-red btn-sm">Tạo giftcode</button>
           </form>
           ${a.codes.length ? `<div class="cx-table">${a.codes.map((c) => `
             <div class="cx-row">
@@ -2411,22 +2484,24 @@
               <em class="cx-st ${c.usedBy ? "paid" : "pending"}">${c.usedBy ? `Đã dùng · ${esc(c.usedBy)}` : "Chưa dùng"}</em>
               <span class="btns">${c.usedBy ? "" : `<button class="btn btn-gray btn-sm" data-copy="${c.code}">Sao chép</button>
                 <button class="btn btn-gray btn-sm" data-cx-del-code="${c.code}">Xoá</button>`}</span>
-            </div>`).join("")}</div>` : `<p class="muted">Chưa có mã nào. Mã dùng để tặng hoặc bán ChillX ngoài (tiền mặt, ví…): người nhận nhập ở trang ChillX.</p>`}
+            </div>`).join("")}</div>` : `<p class="muted">Chưa có giftcode nào. Giftcode dùng để tặng hoặc bán ngoài (tiền mặt, ví…): người nhận nhập ở Tài khoản → Giftcode.</p>`}
         </section>
       </div>`;
   }
 
   // Thông báo tập mới (trang riêng, mở từ Tài khoản)
   function renderNotices() {
-    const notices = Cloud.movies().length ? newEpisodeNotices() : [];
+    refreshNotices(true);
+    const items = noticeItems();
+    const read = store.get(readKey(), 0);
+    const fresh = items.filter((n) => n.always || n.t > read), old = items.filter((n) => !(n.always || n.t > read));
     app.innerHTML = `
-      <div class="page account">
-        <div class="page-head"><h1>Thông báo</h1></div>
-        ${notices.length ? `<div class="acc-list notices">${notices.map(([m, k]) => `
-          <a href="#/title/${encodeURIComponent(m.id)}" class="bell-item">
-            <span ${bgAttr(m, "bell-thumb")}></span>
-            <span><b>${esc(m.title)}</b><br /><small class="muted">${k} tập mới · đã có ${m.episodes.length} tập</small></span></a>`).join("")}</div>`
-          : `<p class="empty">Chưa có tập mới.<br /><small class="muted">Thêm bộ phim vào Danh sách để được báo khi có tập mới.</small></p>`}
+      <div class="page account nt-page">
+        <div class="page-head"><h1>Thông báo</h1>${fresh.some((n) => !n.always) ? `<button class="btn btn-gray btn-sm" data-nt-read>${icon("check")} Đánh dấu đã đọc</button>` : ""}</div>
+        ${items.length ? `
+          ${fresh.length ? `<h2 class="section">Mới</h2><div class="nt-list card">${fresh.map((n) => noticeHtml(n, read)).join("")}</div>` : ""}
+          ${old.length ? `<h2 class="section">Trước đó</h2><div class="nt-list card">${old.map((n) => noticeHtml(n, read)).join("")}</div>` : ""}`
+          : `<div class="nt-empty big">${icon("bell")}<b>Chưa có thông báo</b><small>Thêm bộ phim vào Danh sách để được báo khi có tập mới. Nạp Coin, mua gói hay giftcode cũng sẽ hiện ở đây.</small></div>`}
       </div>`;
   }
 
@@ -2553,7 +2628,7 @@
     paintBottomNav(page || "home");
     paintBell();
     if (P.needsChoice() && page !== "profiles") { currentPage = "who"; renderWho(); return; }
-    if (P.isKids() && ["mine", "settings", "new", "users", "explore", "t"].includes(page)) { location.replace("#/"); return; }
+    if (P.isKids() && ["mine", "settings", "new", "users", "explore", "t", "check", "chillx-admin", "giftcode-admin"].includes(page)) { location.replace("#/"); return; }
     if (page === "login") Cloud.renderLoginPage(app, arg);
     else if (page === "playback") renderPlayback();
     else if (page === "account") renderAccount();
@@ -2564,7 +2639,9 @@
     else if (page === "chillx") renderChillx();
     else if (page === "chillx-admin") renderChillxAdmin();
     else if (page === "wallet") renderWallet(arg);
-    else if (page === "redeem") renderRedeem();
+    else if (page === "giftcode") renderRedeem();
+    else if (page === "redeem") location.replace("#/giftcode");
+    else if (page === "giftcode-admin") renderChillxAdmin();
     else if (page === "profiles") renderWho(true);
     else if (page === "title") {
       if (lastTitle !== arg) { titleTab = null; epPage = 0; lastTitle = arg; loadLikes(); }
@@ -2584,6 +2661,7 @@
       if (!searchInput.value) { searchInput.value = arg; searchBox.classList.add("open"); }
       renderSearch(arg);
     } else if (page === "mine") Cloud.renderMine(app);
+    else if (page === "check") Cloud.renderCheck(app);
     else if (page === "new") Cloud.renderNew(app);
     else if (page === "settings") Cloud.renderSettings(app);
     else renderHome();
@@ -2722,9 +2800,14 @@
     }
     if (t.closest("#bell")) {
       const menu = $("#bell-menu");
+      if (menu.hidden) { refreshNotices(); paintBell(); }
       menu.hidden = !menu.hidden;
+      // Mở chuông = đã xem: lần sau mới tính là chưa đọc (chấm xanh vẫn hiện trong lần mở này)
+      if (!menu.hidden) { clearTimeout(markNoticesRead.t); markNoticesRead.t = setTimeout(() => store.set(readKey(), Date.now()), 1500); }
+      else paintBell();
       return;
     }
+    if (t.closest("[data-nt-read]")) { markNoticesRead(); if (currentPage === "notices") renderNotices(); return; }
     if (!t.closest("#bell-menu")) $("#bell-menu").hidden = true;
     const hr = t.closest("[data-hist-remove]");
     if (hr) {
@@ -3125,7 +3208,7 @@
   // Đăng nhập / đăng xuất → tải hồ sơ; đổi hồ sơ → vẽ lại trang
   let lastAuthed = null;
   document.addEventListener("cloud:change", () => {
-    if (Cloud.authed() !== lastAuthed) { lastAuthed = Cloud.authed(); P.load(lastAuthed); }
+    if (Cloud.authed() !== lastAuthed) { lastAuthed = Cloud.authed(); P.load(lastAuthed); if (lastAuthed) refreshNotices(true); }
   });
   document.addEventListener("profiles:change", () => {
     paintProfileChrome();
@@ -3152,5 +3235,14 @@
 
   if ("serviceWorker" in navigator && /^https?:$/.test(location.protocol)) {
     addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(() => {}));
+    // Có bản mới (đã triển khai lại): tự tải lại trang khi không bận, còn đang xem phim / tải lên thì chỉ báo
+    const hadController = !!navigator.serviceWorker.controller;
+    let swReloaded = false;
+    navigator.serviceWorker.addEventListener("controllerchange", () => {
+      if (!hadController || swReloaded) return;
+      const busy = document.body.classList.contains("watching") || Cloud.busy?.() || !modal.hidden;
+      if (!busy) { swReloaded = true; location.reload(); }
+      else toast("Đã có bản Net & Chill mới — tải lại trang sau khi xong để cập nhật");
+    });
   }
 })();

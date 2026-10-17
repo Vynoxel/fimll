@@ -1,12 +1,16 @@
-// Service worker của Net & Chill: cho phép cài như ứng dụng và mở được giao diện khi mạng yếu.
-// Luôn lấy bản mới từ mạng trước (để cập nhật ngay sau mỗi lần triển khai), chỉ dùng bản lưu khi mất mạng.
+// Service worker của Net & Chill: cho phép cài như ứng dụng và mở giao diện tức thì.
+// Khung giao diện (SHELL) lấy ngay từ bản lưu trên máy — mỗi lần triển khai đổi CACHE nên trình duyệt cài bản mới,
+// trang tự tải lại để dùng bản mới. File khác: lấy từ mạng trước, mất mạng thì dùng bản lưu.
 // Không bao giờ lưu /api/* và /media/* (dữ liệu riêng tư, phim, đăng nhập).
-const CACHE = "netchill-v29";
+const CACHE = "netchill-v30";
 const SHELL = ["./", "index.html", "css/style.css", "js/config.js", "js/cloud.js", "js/profiles.js", "js/explore.js", "js/app.js",
   "manifest.webmanifest", "icons/icon-192.png", "icons/logo-header.png"];
 
+const SHELL_PATHS = new Set(SHELL.map((u) => new URL(u, self.registration.scope).pathname));
+
 self.addEventListener("install", (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  // cache: "reload" — luôn lấy bản mới nhất từ máy chủ, không lấy bản cũ trong bộ nhớ đệm HTTP của trình duyệt
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: "reload" })))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener("activate", (e) => {
@@ -20,6 +24,12 @@ self.addEventListener("fetch", (e) => {
   if (e.request.method !== "GET" || url.origin !== location.origin) return;
   if (url.pathname.startsWith("/api/") || url.pathname.startsWith("/media/")) return;
   if (e.request.headers.has("range")) return;
+  const shell = SHELL_PATHS.has(url.pathname) && !url.search;
+  if (shell) {
+    e.respondWith(caches.open(CACHE).then(async (c) => (await c.match(e.request, { ignoreSearch: true }))
+      || fetch(e.request).then((res) => { if (res.ok && res.type === "basic") c.put(e.request, res.clone()); return res; })));
+    return;
+  }
   e.respondWith(
     fetch(e.request)
       .then((res) => {

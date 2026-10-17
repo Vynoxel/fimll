@@ -194,13 +194,13 @@ export async function handleAccount(request, d, path, method, user, readJson) {
       RETURNING count`).bind(key, now, now - 15 * 60_000, now - 15 * 60_000).first();
     if ((tries?.count || 0) > 10) throw err(429, "Nhập sai quá nhiều lần. Thử lại sau 15 phút.");
     const row = await d.prepare("SELECT months, coins FROM chillx_codes WHERE code = ? AND used_by IS NULL").bind(pretty).first();
-    if (row && !row.coins && (user.chillxLife || user.role === "admin")) throw err(400, "Bạn đã có ChillX vĩnh viễn — mã này để dành tặng người khác nhé");
+    if (row && !row.coins && (user.chillxLife || user.role === "admin")) throw err(400, "Bạn đã có ChillX vĩnh viễn — giftcode này để dành tặng người khác nhé");
     // Đánh dấu đã dùng trong một câu lệnh: hai máy nhập cùng mã một lúc chỉ một máy được
     const r = row && await d.prepare("UPDATE chillx_codes SET used_by = ?, used_at = ? WHERE code = ? AND used_by IS NULL RETURNING months, coins")
       .bind(user.id, now, pretty).first();
     if (!r) {
       await new Promise((res) => setTimeout(res, 500));
-      throw err(400, "Mã không đúng hoặc đã được dùng");
+      throw err(400, "Giftcode không đúng hoặc đã được dùng");
     }
     await d.prepare("DELETE FROM login_fail WHERE key = ?").bind(key).run();
     if (r.coins) return { coins: r.coins, balance: await credit(d, user.id, r.coins, "code", `Mã ${pretty}`) };

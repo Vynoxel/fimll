@@ -82,7 +82,7 @@ window.Cloud = (() => {
     const h = Math.floor(s / 3600), m = Math.round((s % 3600) / 60);
     return h ? `${h} giờ ${m} phút` : `${m} phút`;
   };
-  const emit = () => document.dispatchEvent(new CustomEvent("cloud:change"));
+  const emit = () => { document.dispatchEvent(new CustomEvent("cloud:change")); paintCheck(); };
 
   async function api(path, opts = {}) {
     const res = await fetch(path, { credentials: "same-origin", ...opts });
@@ -397,7 +397,7 @@ window.Cloud = (() => {
       const { thumb, duration } = job.probe || (job.probe = await probe(file));
       if (job.cancelled) return remove();
       const ext = ((file.name.match(/\.([a-z0-9]{1,5})$/i) || [])[1] || "mp4").toLowerCase();
-      let title = job.resume?.title || fileTitle(file.name);
+      let title = job.resume?.title || job.title || fileTitle(file.name);
       if (job.resume) { // tải tiếp lượt tải dở: dùng lại phiên cũ, bỏ qua các phần đã xong
         job.start ||= { id: job.resume.id, uploadId: job.resume.uploadId, chunkSize: job.resume.chunkSize, storageName: job.resume.storageName };
         job.done ||= new Set(job.resume.done);
@@ -501,6 +501,11 @@ window.Cloud = (() => {
         return remove();
       }
       if (thumb) await api(`/api/videos/${job.start.id}/thumb`, { method: "PUT", body: thumb }).catch(() => {});
+      if (job.replaceId) { // tải lại file hỏng: bản mới đã lên → xoá bản hỏng, chuyển tiến độ xem sang bản mới
+        await api(`/api/videos/${job.replaceId}`, { method: "DELETE" }).catch(() => {});
+        delete check.results[job.replaceId]; delete check.play[job.replaceId];
+        F().forget?.(["u-" + job.replaceId]);
+      }
       await autoLookupFor(job.start.id).catch(() => {});
       remove();
       pending = pending.filter((p) => p.uploadId !== uploadId);
@@ -719,27 +724,47 @@ window.Cloud = (() => {
     try { pending = await api("/api/uploads"); } catch { pending = []; }
     paintPending();
   }
+  const ago = (t) => { const m = Math.round((Date.now() - t) / 60000); return m < 1 ? "vừa xong" : m < 60 ? `${m} phút trước` : m < 1440 ? `${Math.round(m / 60)} giờ trước` : `${Math.round(m / 1440)} ngày trước`; };
   function pendingHtml() {
-    const mine = new Set(queue.map((j) => j.start?.uploadId).filter(Boolean));
+    const mine = new Set(queue.map((j) => j.start?.uploadId || j.resume?.uploadId).filter(Boolean));
     const list = pending.filter((p) => !mine.has(p.uploadId));
     if (!list.length) return "";
-    return `<div class="pending-box">
-      <b>Phim tải dở</b> <span class="muted small">— chọn lại đúng file trên máy để tải nốt phần còn lại</span>
+    const left = list.reduce((n, p) => n + Math.max(0, p.size - p.done.length * p.chunkSize), 0);
+    return `<section class="pending-box">
+      <div class="pending-head">
+        <div><b>${F().icon("clock")} ${list.length} phim tải dở</b>
+          <small class="muted">Còn khoảng ${fmtSize(left)} · phần đã tải được giữ lại, chọn lại đúng file trên máy để tải nốt</small></div>
+        <span class="pending-btns">
+          ${list.length > 1 ? `<label class="btn btn-red btn-sm">${F().icon("upload")} Tải tiếp tất cả
+            <input type="file" accept="${VIDEO_ACCEPT}" multiple hidden data-resume-all /></label>` : ""}
+          ${list.length > 1 ? `<button class="btn btn-gray btn-sm" data-cloud="pending-abort-all">Huỷ tất cả</button>` : ""}
+        </span>
+      </div>
       ${list.map((p) => {
         const pct = Math.round((p.done.length / Math.max(1, p.total)) * 100);
+        const rest = Math.max(0, p.size - p.done.length * p.chunkSize);
         return `<div class="upload-item pending">
-          <div class="upload-name">${esc(p.series ? `${p.series} · Tập ${p.episode ?? "?"}` : p.title)}
-            <span class="muted">· ${fmtSize(p.size)} · ${new Date(p.created).toLocaleString("vi-VN")}</span></div>
+          <div class="upload-name"><b>${esc(p.series ? `${p.series} · Tập ${p.episode ?? "?"}` : p.title)}</b>
+            ${p.source ? `<small class="muted">File gốc: ${esc(p.source)}</small>` : ""}</div>
           <span class="pending-btns">
             <label class="btn btn-red btn-sm">${F().icon("upload")} Tải tiếp
               <input type="file" accept="${VIDEO_ACCEPT}" hidden data-resume="${p.uploadId}" /></label>
             <button class="btn btn-gray btn-sm" data-cloud="pending-abort" data-upload="${p.uploadId}">Huỷ</button>
           </span>
           <div class="upload-bar"><i style="width:${pct}%"></i></div>
-          <div class="upload-state">Đã tải ${pct}% (${p.done.length}/${p.total} phần) lên ${esc(p.storageName)}</div>
+          <div class="upload-state">${pct}% · còn ${fmtSize(rest) || "ít"} / ${fmtSize(p.size)} · ${esc(p.storageName)} · bắt đầu ${ago(p.created)}</div>
         </div>`;
       }).join("")}
-    </div>`;
+    </section>`;
+  }
+  // Khớp file trên máy với phim tải dở: cùng dung lượng (ưu tiên trùng cả tên file gốc)
+  function matchPending(file, used = new Set()) {
+    const free = pending.filter((p) => !used.has(p.uploadId) && p.size === file.size &&
+      !queue.some((j) => (j.resume?.uploadId || j.start?.uploadId) === p.uploadId));
+    return free.find((p) => p.source === file.name) || (free.length === 1 || !free.some((p) => p.source) ? free[0] : null) || null;
+  }
+  function resumeWith(p, file) {
+    queue.push({ key: Math.random().toString(36).slice(2), file, pct: (p.done.length / p.total) * 100, state: "Đang chờ tải tiếp…", resume: p });
   }
   function paintPending() {
     const box = document.getElementById("pending-uploads");
@@ -749,6 +774,16 @@ window.Cloud = (() => {
     if (e.target.matches?.("[data-bg-upload]")) {
       try { localStorage.setItem("fimll:bgUpload", e.target.checked ? "1" : "0"); } catch {}
       F().toast(e.target.checked ? "Đã bật tải dưới nền" : "Đã tắt tải dưới nền — giữ trang mở khi tải");
+      return;
+    }
+    if (e.target.matches?.("[data-resume-all]") && e.target.files?.length) {
+      const used = new Set();
+      let ok = 0;
+      for (const f of e.target.files) { const p = matchPending(f, used); if (p) { used.add(p.uploadId); resumeWith(p, f); ok++; } }
+      const miss = e.target.files.length - ok;
+      e.target.value = "";
+      paintUploads(); paintPending(); pump();
+      F().toast(ok ? `Đang tải tiếp ${ok} phim${miss ? ` · ${miss} file không khớp phim tải dở nào` : ""}` : "Không file nào khớp phim tải dở (cần đúng file gốc, đúng dung lượng)", { error: !ok });
       return;
     }
     const input = e.target.closest?.("[data-resume]");
@@ -966,6 +1001,17 @@ window.Cloud = (() => {
   function uploadDialog(files) {
     files = onlyVideos(files);
     if (!files.length) return;
+    // File đang tải dở (cùng tên gốc + dung lượng) → tải tiếp phần còn lại thay vì tải lại từ đầu
+    const used = new Set();
+    const again = files.map((f) => [f, pending.find((p) => !used.has(p.uploadId) && p.source === f.name && p.size === f.size &&
+      !queue.some((j) => (j.resume?.uploadId || j.start?.uploadId) === p.uploadId) && used.add(p.uploadId))]).filter(([, p]) => p);
+    if (again.length) {
+      for (const [f, p] of again) resumeWith(p, f);
+      paintUploads(); paintPending(); pump();
+      F().toast(`${again.length} phim đang tải dở — tải tiếp phần còn lại, không tải lại từ đầu`);
+      files = files.filter((f) => !again.some(([g]) => g === f));
+      if (!files.length) return;
+    }
     const shows = library().filter((m) => m.show).sort((a, b) => b.created - a.created);
     const parsed = files.map((f) => parseName(f.name));
     const known = parsed.filter((p) => p.series).length;
@@ -1084,6 +1130,8 @@ window.Cloud = (() => {
     const strays = all.filter((m) => !m.show && matchSeries(m.title));
     // Tập trong bộ có tên là dãy số (Android đổi tên file) → gợi ý đổi thành "Tập N"
     const numericEps = videos.filter((v) => v.series && v.episode && /^\d{6,}$/.test(v.title.trim()));
+    // Lỗi đã biết (thiếu / trùng tập, file hỏng ở lần dò trước) → số trên nút "Dò tập lỗi"
+    const gapCount = checkIssues().reduce((n, g) => n + g.items.filter((i) => i.sev === "bad").length, 0);
     app.innerHTML = `
       <div class="page${selecting ? " selecting" : ""}" data-page="mine">
         <div class="page-head">
@@ -1097,6 +1145,7 @@ window.Cloud = (() => {
             ${bgSupported() && storages.length ? `<label class="switch-row bg-toggle" title="Trình duyệt tự tải tiếp kể cả khi tắt màn hình hoặc đóng trang">Tải dưới nền
               <input type="checkbox" data-bg-upload ${bgOn() ? "checked" : ""} /><span class="switch"></span></label>` : ""}
             ${all.length ? `<button class="btn btn-gray btn-sm" data-cloud="select-mode">${F().icon("check")} ${selecting ? "Xong" : "Chọn nhiều"}</button>` : ""}
+            ${all.length ? `<a class="btn btn-gray btn-sm" href="#/check">${F().icon("search")} Dò tập lỗi${gapCount ? ` <b class="ck-count">${gapCount}</b>` : ""}</a>` : ""}
             <a class="btn btn-gray btn-sm" href="#/settings">${F().icon("gear")} Nguồn lưu</a>
           </div>
         </div>
@@ -1136,6 +1185,203 @@ window.Cloud = (() => {
           : `<p class="empty">${all.length ? "Không có phim nào trong mục này." : `Chưa có phim nào.${storages.length ? " Kéo thả video vào trang này hoặc bấm “Tải phim lên”." : ""}`}</p>`}
         ${selecting ? selectBarHtml() : ""}
       </div>`;
+  }
+
+  // ---------- Dò tập lỗi ----------
+  // Thiếu / trùng số tập (tính ngay trên máy), file mất / hỏng trên nguồn lưu (máy chủ đọc thử từng file),
+  // và tuỳ chọn phát thử trên trình duyệt này. Mỗi lỗi có nút bổ sung: tải tập còn thiếu, tải lại file hỏng.
+  let check = { running: false, done: 0, total: 0, results: {}, play: {}, deep: false, at: 0 };
+  const PROBLEM = {
+    missing: ["bad", "Mất file trên nguồn lưu (đã bị xoá hoặc tải lên không trọn)"],
+    nostorage: ["bad", "Nguồn lưu chứa phim này đã bị gỡ khỏi Cài đặt"],
+    size: ["bad", "File trên nguồn lưu bị thiếu dữ liệu (dung lượng không khớp)"],
+    notvideo: ["bad", "Liên kết không còn trỏ tới file video"],
+    gone: ["bad", "Phim không còn trên máy chủ"],
+    play: ["bad", "Trình duyệt này không phát được (định dạng / mã hoá không hỗ trợ — nên dùng MP4 H.264)"],
+    slow: ["warn", "Mở phim quá lâu (hơn 20 giây) — file có thể hỏng hoặc nguồn lưu đang chậm"],
+    duration: ["warn", "Chưa đọc được thời lượng"],
+  };
+  const problemOf = (p) => PROBLEM[p] || (p.startsWith("storage:") ? ["bad", `Nguồn lưu báo lỗi khi đọc file (${p.slice(8)})`] : ["warn", p]);
+
+  function checkIssues() {
+    const groups = [];
+    for (const m of library()) {
+      const eps = m.show ? m.episodes : [m];
+      const items = [];
+      if (m.show) {
+        const nums = eps.map((e) => e.episode).filter((n) => Number.isInteger(n) && n > 0);
+        const have = new Set(nums);
+        const max = Math.max(0, ...nums);
+        const uploading = new Set([
+          ...pending.filter((p) => p.series && loose(p.series) === loose(m.title)).map((p) => p.episode),
+          ...queue.filter((j) => j.series && loose(j.series) === loose(m.title) && !j.error).map((j) => j.episode),
+        ]);
+        for (let n = 1; n <= max; n++) if (!have.has(n)) items.push({ kind: "gap", sev: uploading.has(n) ? "info" : "bad", n, busy: uploading.has(n) });
+        const count = {};
+        for (const n of nums) count[n] = (count[n] || 0) + 1;
+        for (const [n, c] of Object.entries(count)) if (c > 1) items.push({ kind: "dup", sev: "warn", n: Number(n), c });
+        for (const e of eps.filter((e) => !Number.isInteger(e.episode))) items.push({ kind: "nonum", sev: "warn", ep: e });
+      }
+      for (const e of eps) {
+        const probs = [...(check.results[e.cloudId] || []), ...(check.play[e.cloudId] ? [check.play[e.cloudId]] : [])];
+        for (const p of probs) {
+          if (p === "duration") continue; // thiếu thời lượng không làm hỏng phim — không báo
+          const [sev, label] = problemOf(p);
+          items.push({ kind: "file", sev, ep: e, p, label });
+        }
+      }
+      if (items.length) {
+        items.sort((a, b) => ({ bad: 0, warn: 1, info: 2 }[a.sev] - { bad: 0, warn: 1, info: 2 }[b.sev]) || (a.n ?? a.ep?.episode ?? 0) - (b.n ?? b.ep?.episode ?? 0));
+        groups.push({ m, items });
+      }
+    }
+    return groups;
+  }
+  const epName = (e) => (e.series ? `Tập ${e.episode ?? "?"}` : "Phim") + (e.title && !/^Tập \d+$/.test(e.title) ? ` — ${e.title}` : "");
+
+  function issueRow(m, it) {
+    const fileBtn = (attrs, label) => `<label class="btn btn-red btn-sm">${F().icon("upload")} ${label}
+      <input type="file" accept="${VIDEO_ACCEPT}" hidden ${attrs} /></label>`;
+    let text, acts = "";
+    if (it.kind === "gap") {
+      text = it.busy ? `Thiếu tập ${it.n} — đang tải lên / tải dở` : `Thiếu tập ${it.n}`;
+      if (!it.busy && storages?.length) acts = fileBtn(`data-fix-gap="${esc(m.title)}" data-ep="${it.n}"`, `Tải tập ${it.n}`);
+    } else if (it.kind === "dup") {
+      text = `Có ${it.c} file cùng là tập ${it.n} (tải trùng)`;
+      acts = `<a class="btn btn-gray btn-sm" href="#/title/${encodeURIComponent(m.id)}">Kiểm tra thứ tự tập</a>`;
+    } else if (it.kind === "nonum") {
+      text = `“${esc(it.ep.title)}” chưa có số tập`;
+      acts = `<button class="btn btn-gray btn-sm" data-cloud="edit-video" data-id="${it.ep.cloudId}">Đặt số tập</button>`;
+    } else {
+      text = `${esc(epName(it.ep))}: ${esc(it.label)}`;
+      if (it.sev === "bad" && storages?.length) acts += fileBtn(`data-fix-replace="${it.ep.cloudId}"`, "Tải lại file");
+      if (it.p !== "duration") acts += `<button class="btn btn-gray btn-sm" data-cloud="check-one" data-id="${it.ep.cloudId}">Kiểm tra lại</button>`;
+      if (it.sev === "bad") acts += `<button class="btn btn-gray btn-sm" data-cloud="delete" data-id="${it.ep.cloudId}">${F().icon("trash")} Xoá</button>`;
+    }
+    return `<div class="ck-item ${it.sev}"><i class="ck-dot"></i><span class="ck-text">${text}</span><span class="ck-acts">${acts}</span></div>`;
+  }
+
+  function checkBodyHtml() {
+    const groups = checkIssues();
+    const all = library();
+    const epCount = all.reduce((n, m) => n + (m.show ? m.episodes.length : 1), 0);
+    const bad = groups.reduce((n, g) => n + g.items.filter((i) => i.sev === "bad").length, 0);
+    const warn = groups.reduce((n, g) => n + g.items.filter((i) => i.sev === "warn").length, 0);
+    const scanned = Object.keys(check.results).length;
+    const pct = check.total ? Math.round((check.done / check.total) * 100) : 0;
+    return `
+      ${check.running ? `<div class="ck-progress"><div class="upload-bar"><i style="width:${pct}%"></i></div>
+        <span>Đang dò ${check.done}/${check.total}${check.deep ? " (gồm phát thử)" : ""}…</span>
+        <button class="btn btn-gray btn-sm" data-cloud="check-stop">Dừng</button></div>` : ""}
+      <div class="ck-summary">
+        <div><b>${epCount}</b><small>tập / phim</small></div>
+        <div class="${bad ? "bad" : "ok"}"><b>${bad}</b><small>lỗi cần sửa</small></div>
+        <div class="${warn ? "warn" : "ok"}"><b>${warn}</b><small>cảnh báo</small></div>
+        <div><b>${scanned ? (check.at ? new Date(check.at).toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" }) : "…") : "—"}</b><small>${scanned ? "lần dò gần nhất" : "chưa dò file"}</small></div>
+      </div>
+      ${!scanned && !check.running ? `<p class="muted small">Thiếu / trùng tập được tính ngay. Bấm “Bắt đầu dò” để kiểm tra thêm file trên nguồn lưu.</p>` : ""}
+      ${groups.length ? groups.map(({ m, items }) => `
+        <section class="ck-group">
+          <div class="ck-head">
+            <span ${m.poster ? `style="background-image:url('${esc(m.poster)}')"` : ""} class="ck-thumb"></span>
+            <div><a href="#/title/${encodeURIComponent(m.id)}"><b>${esc(m.title)}</b></a>
+              <small class="muted">${m.show ? `Bộ phim · ${m.episodes.length} tập` : "Phim lẻ"}</small></div>
+          </div>
+          ${items.map((it) => issueRow(m, it)).join("")}
+        </section>`).join("")
+        : !check.running && scanned ? `<div class="ck-ok">${F().icon("check")} Không phát hiện tập nào bị lỗi.</div>` : ""}`;
+  }
+
+  async function renderCheck(app) {
+    if (await gate(app)) return;
+    if (!storages) await loadStorages();
+    loadPending();
+    app.innerHTML = `
+      <div class="page ck-page" data-page="check">
+        <div class="page-head"><h1>Dò tập lỗi</h1><a class="btn btn-gray btn-sm" href="#/mine">${F().icon("back")} Phim của tôi</a></div>
+        <p class="muted" style="margin-top:-6px">Tìm tập bị thiếu, trùng số tập, file mất / hỏng trên nguồn lưu, và (tuỳ chọn) phát thử từng tập trên trình duyệt này.
+          Mỗi lỗi có nút để bổ sung ngay.</p>
+        <div class="ck-bar">
+          <button class="btn btn-red btn-sm" data-cloud="check-run" ${check.running ? "disabled" : ""}>${F().icon("search")} ${Object.keys(check.results).length ? "Dò lại" : "Bắt đầu dò"}</button>
+          <label class="check"><input type="checkbox" data-check-deep ${check.deep ? "checked" : ""} /> Phát thử từng tập (chậm hơn, tốn ít dữ liệu)</label>
+        </div>
+        <div id="check-body">${checkBodyHtml()}</div>
+        <div id="pending-uploads">${pendingHtml()}</div>
+        <div class="uploads" id="uploads">${uploadsHtml()}</div>
+      </div>`;
+  }
+  function paintCheck() {
+    const box = document.getElementById("check-body");
+    if (box) box.innerHTML = checkBodyHtml();
+    const run = document.querySelector('[data-cloud="check-run"]');
+    if (run) run.disabled = check.running;
+  }
+
+  // Phát thử: chỉ đọc phần đầu (metadata) của phim, không tải cả phim
+  function playProbe(src) {
+    return new Promise((resolve) => {
+      const v = document.createElement("video");
+      v.muted = true; v.preload = "metadata"; v.playsInline = true;
+      const done = (r) => { clearTimeout(t); v.removeAttribute("src"); v.load(); resolve(r); };
+      const t = setTimeout(() => done("slow"), 20000);
+      v.onloadedmetadata = () => done(v.videoWidth || v.duration ? null : "play");
+      v.onerror = () => done(v.error?.code === 4 || v.error?.code === 3 ? "play" : "slow");
+      v.src = src;
+    });
+  }
+  async function runCheck(ids = null) {
+    if (check.running) return;
+    const deep = !!document.querySelector("[data-check-deep]")?.checked;
+    const list = ids || videos.map((v) => v.id);
+    check = { ...check, running: true, deep, done: 0, total: list.length * (deep ? 2 : 1) };
+    if (!ids) { check.results = {}; check.play = {}; }
+    paintCheck();
+    try {
+      for (let i = 0; i < list.length && check.running; i += 12) {
+        const part = list.slice(i, i + 12);
+        for (const r of await post("/api/videos/check", { ids: part })) check.results[r.id] = r.problems;
+        check.done += part.length;
+        paintCheck();
+      }
+      if (deep) {
+        const todo = list.filter((id) => !(check.results[id] || []).some((p) => problemOf(p)[0] === "bad"));
+        check.done += list.length - todo.length;
+        let next = 0;
+        await Promise.all([0, 1].map(async () => {
+          while (next < todo.length && check.running) {
+            const id = todo[next++];
+            const v = videos.find((x) => x.id === id);
+            if (v?.video) {
+              const r = await playProbe(v.video);
+              if (r) check.play[id] = r; else delete check.play[id];
+              if (!r) check.results[id] = (check.results[id] || []).filter((p) => p !== "duration");
+            }
+            check.done++;
+            paintCheck();
+          }
+        }));
+      }
+    } catch (err) { F().toast(err.message, { error: true }); }
+    const stopped = !check.running;
+    check.running = false; check.at = Date.now();
+    paintCheck();
+    if (!ids && !stopped) {
+      const n = checkIssues().reduce((a, g) => a + g.items.filter((i) => i.sev === "bad").length, 0);
+      F().toast(n ? `Dò xong: ${n} lỗi cần sửa` : "Dò xong: không phát hiện tập lỗi", { error: false, type: n ? "error" : "ok" });
+    }
+  }
+
+  // Bổ sung: tải tập còn thiếu (đúng số tập) hoặc tải lại file hỏng (xong thì xoá bản hỏng)
+  function enqueueFix(file, { series, episode, replace }) {
+    const old = replace ? videos.find((v) => v.id === replace) : null;
+    queue.push({
+      key: Math.random().toString(36).slice(2), file, pct: 0, state: "Đang chờ…",
+      series: old ? old.series || null : series, episode: old ? old.episode ?? null : episode,
+      single: old ? !old.series : false, title: old?.title || null, replaceId: old?.id || null,
+    });
+    paintUploads();
+    pump();
+    F().toast(old ? `Đang tải lại “${old.series ? `${old.series} · Tập ${old.episode}` : old.title}”` : `Đang tải ${series} · Tập ${episode}`);
   }
 
   function usageHtml(s) {
@@ -2029,6 +2275,16 @@ window.Cloud = (() => {
       } else if (action === "retry") {
         const job = queue.find((j) => j.key === btn.dataset.job);
         if (job) retryJob(job);
+      } else if (action === "pending-abort-all") {
+        const mine = new Set(queue.map((j) => j.start?.uploadId || j.resume?.uploadId).filter(Boolean));
+        const list = pending.filter((p) => !mine.has(p.uploadId));
+        if (!confirm(`Huỷ ${list.length} phim tải dở? Phần đã tải sẽ bị xoá.`)) return;
+        await Promise.all(list.map((p) => post(`/api/upload/${p.uploadId}/abort`).catch(() => {})));
+        pending = pending.filter((p) => mine.has(p.uploadId));
+        paintPending();
+        await loadStorages();
+        F().toast(`Đã huỷ ${list.length} phim tải dở`);
+        F().rerender();
       } else if (action === "pending-abort") {
         if (!confirm("Huỷ phim đang tải dở? Phần đã tải sẽ bị xoá.")) return;
         await post(`/api/upload/${btn.dataset.upload}/abort`).catch(() => {});
@@ -2059,6 +2315,13 @@ window.Cloud = (() => {
           pending = pending.filter((p) => p.uploadId !== job.start.uploadId);
         }
         loadStorages().catch(() => {});
+      } else if (action === "check-run") {
+        runCheck();
+      } else if (action === "check-stop") {
+        check.running = false;
+      } else if (action === "check-one") {
+        btn.disabled = true;
+        await runCheck([id]);
       } else if (action === "hq-link") {
         hqDialog(id);
       } else if (action === "hq-unlink") {
@@ -2123,6 +2386,17 @@ window.Cloud = (() => {
       }
       return;
     }
+    if (e.target.dataset?.fixGap && e.target.files?.[0]) {
+      enqueueFix(e.target.files[0], { series: e.target.dataset.fixGap, episode: Number(e.target.dataset.ep) });
+      e.target.value = "";
+      return;
+    }
+    if (e.target.dataset?.fixReplace && e.target.files?.[0]) {
+      enqueueFix(e.target.files[0], { replace: e.target.dataset.fixReplace });
+      e.target.value = "";
+      return;
+    }
+    if (e.target.matches?.("[data-check-deep]")) { check.deep = e.target.checked; return; }
     if (e.target.id === "file-input") {
       uploadDialog([...e.target.files]);
       e.target.value = "";
@@ -2194,6 +2468,7 @@ window.Cloud = (() => {
       <div class="page users">
         <div class="page-head"><h1>Quản lý tài khoản</h1>
           <div class="btns"><a class="btn btn-gold btn-sm" href="#/chillx-admin">${F().icon("spark")} ChillX &amp; thanh toán</a>
+          <a class="btn btn-gray btn-sm" href="#/giftcode-admin">${F().icon("gift")} Giftcode</a>
           <button class="btn btn-red btn-sm" data-cloud="user-add">${F().icon("plus")} Thêm tài khoản</button></div></div>
         <p class="muted" style="max-width:760px;margin-top:-8px">
           <b>Thành Viên</b>: xem phim, có hồ sơ / danh sách / lịch sử riêng, không tải lên hay sửa được gì.
@@ -2315,7 +2590,7 @@ window.Cloud = (() => {
   }
 
   init();
-  readyPromise.then(() => { if (status?.authed && canEdit()) restoreBackground(); });
+  readyPromise.then(() => { if (status?.authed && canEdit()) { restoreBackground(); loadPending().then(emit); } });
   return {
     movies: () => (canSee() ? library() : []),
     episodes: () => (canSee() ? library().flatMap((m) => (m.show ? m.episodes : [])) : []),
@@ -2353,7 +2628,13 @@ window.Cloud = (() => {
     renderUsers,
     async setIntro(name, t) { await setIntro(name, t); await afterChange(t ? `Đã đặt mốc mở đầu ${fmtClock(t)}` : "Đã bỏ mốc mở đầu"); },
     whenReady: () => readyPromise,
-    renderMine, renderSettings, renderNew, manageHtml, addEpisodesBtn, logout,
+    renderMine, renderSettings, renderNew, manageHtml, addEpisodesBtn, logout, renderCheck,
+    busy: () => queue.some((j) => !j.error && !j.bg),
+    // Việc cần làm của quản trị viên (cho chuông thông báo): phim tải dở, tập thiếu / lỗi đã biết
+    alerts: () => (canEdit() ? {
+      pending: pending.filter((p) => !queue.some((j) => (j.resume?.uploadId || j.start?.uploadId) === p.uploadId)).length,
+      bad: checkIssues().reduce((n, g) => n + g.items.filter((i) => i.sev === "bad").length, 0),
+    } : { pending: 0, bad: 0 }),
     // Đổi ảnh một tập bằng ảnh chọn từ máy
     async setEpisodeThumb(cloudId, file) {
       await uploadCover(cloudId, file);

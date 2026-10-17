@@ -1046,8 +1046,45 @@ async function handleApi(request, env, url) {
   }
 
   // Các lượt tải đang dở (để tải tiếp sau khi mất mạng / tắt màn hình / tải lại trang)
+  // Dò tập lỗi: đọc thử 2 byte đầu của từng file trên nguồn lưu (mỗi lần tối đa 12 phim, trang gửi lần lượt từng nhóm)
+  if (path === "/api/videos/check" && method === "POST") {
+    const ids = (await readJson(request)).ids;
+    if (!Array.isArray(ids) || !ids.length || ids.length > 12 || !ids.every((x) => ID_RE.test(String(x)))) throw new HttpError(400, "Danh sách phim không hợp lệ");
+    const rows = (await d.prepare(`SELECT id, storage, ref, url, size, duration, status FROM videos WHERE id IN (${ids.map(() => "?").join(",")})`)
+      .bind(...ids).all()).results;
+    const stores = new Map();
+    const probe = new Request("https://check.local/", { headers: { range: "bytes=0-1" } });
+    const results = await Promise.all(rows.map(async (v) => {
+      const out = { id: v.id, problems: [] };
+      if (v.status !== "ready") out.problems.push("uploading");
+      if (!v.duration) out.problems.push("duration");
+      try {
+        let res;
+        if (v.storage === "link") res = await fetch(v.url, { headers: { range: "bytes=0-1" } });
+        else {
+          if (!stores.has(v.storage)) stores.set(v.storage, loadStorage(d, v.storage).catch(() => null));
+          const st = await stores.get(v.storage);
+          if (!st) { out.problems.push("nostorage"); return out; }
+          if (!v.ref) { out.problems.push("missing"); return out; }
+          res = await providerFor(st.kind, env).serve(st.config, v.ref, probe);
+        }
+        res.body?.cancel().catch(() => {});
+        if (res.status === 404 || res.status === 410) out.problems.push("missing");
+        else if (!res.ok) out.problems.push("storage:" + res.status);
+        else {
+          const total = Number((res.headers.get("content-range") || "").split("/")[1]) || (res.status === 200 ? Number(res.headers.get("content-length")) : 0);
+          if (v.storage !== "link" && v.size && total && total !== v.size) out.problems.push("size");
+          const type = res.headers.get("content-type") || "";
+          if (v.storage === "link" && /text\/html/i.test(type)) out.problems.push("notvideo");
+        }
+      } catch (e) { out.problems.push("storage:" + String(e?.message || e).slice(0, 80)); }
+      return out;
+    }));
+    for (const id of ids) if (!rows.some((r) => r.id === id)) results.push({ id, problems: ["gone"] });
+    return json(results);
+  }
   if (path === "/api/uploads" && method === "GET") {
-    const rows = (await d.prepare(`SELECT u.id AS uploadId, u.state, u.created, v.id, v.title, v.series, v.episode, v.size, v.storage
+    const rows = (await d.prepare(`SELECT u.id AS uploadId, u.state, u.created, v.id, v.title, v.series, v.episode, v.size, v.storage, v.source
         FROM uploads u JOIN videos v ON v.id = u.video WHERE v.status = 'uploading' ORDER BY u.created DESC`).all()).results;
     const names = Object.fromEntries((await d.prepare("SELECT id, name FROM storages").all()).results.map((x) => [x.id, x.name]));
     const partsOf = {};
@@ -1055,7 +1092,7 @@ async function handleApi(request, env, url) {
     return json(rows.map((r) => {
       const st = JSON.parse(r.state);
       const done = [...new Set([...(st.done || []), ...(st.parts || []).map((x) => x.n), ...(partsOf[r.uploadId] || [])])].sort((a, b) => a - b);
-      return { uploadId: r.uploadId, id: r.id, title: r.title, series: r.series, episode: r.episode, size: r.size,
+      return { uploadId: r.uploadId, id: r.id, title: r.title, series: r.series, episode: r.episode, size: r.size, source: r.source || null,
         created: r.created, storageName: names[r.storage] || "", chunkSize: chunkOf(st), total: Math.ceil(r.size / chunkOf(st)), done,
         parallel: Array.isArray(st.parts) };
     }));
