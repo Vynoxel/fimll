@@ -1973,7 +1973,7 @@
             ${a ? pfp(a, "acc-pic") : `<span class="acc-pic empty">${icon("user")}</span>`}
             <div class="acc-id">
               <b>${a ? esc(a.name) : authed ? "Đã đăng nhập" : "Khách"}</b>
-              <span>${authed ? `${esc(Cloud.user()?.username || "")} · ${Cloud.canEdit() ? "Quản trị" : "Chỉ xem"}` : "Đăng nhập để xem phim của bạn"}</span>
+              <span>${authed ? (Cloud.canEdit() ? "Quản Trị Viên" : "Người xem") : "Đăng nhập để xem phim của bạn"}</span>
               ${a?.kids ? `<span class="kids-pill">Trẻ em</span>` : ""}
             </div>
           </div>
