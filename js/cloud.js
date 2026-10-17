@@ -869,6 +869,7 @@ window.Cloud = (() => {
         <div class="btns">
           <button class="btn btn-red btn-sm" type="submit">Lưu</button>
           <button class="btn btn-gray btn-sm" type="button" data-cloud="unmerge-show" data-ids="${show.episodes.map((e) => e.cloudId).join(",")}">Tách thành phim lẻ</button>
+          <button class="btn btn-gray btn-sm" type="button" data-cloud="delete-show" data-item="${show.id}">${F().icon("trash")} Xoá cả bộ</button>
           <button class="btn btn-gray btn-sm" type="button" data-close>Huỷ</button>
         </div>
       </form>`, { narrow: true });
@@ -1470,6 +1471,16 @@ window.Cloud = (() => {
     if (message) F().toast(message);
   }
 
+  // Sau khi xoá: quên Xem tiếp / Danh sách của các phim đã xoá; đang mở trang của phim (hoặc bộ) vừa mất thì về Phim của tôi.
+  async function afterDelete(ids, message) {
+    F().forget(ids.map((id) => "u-" + id));
+    const open = location.hash.match(/^#\/(?:title|watch)\/(.+)$/);
+    await loadVideos();
+    if (open && !F().byId(decodeURIComponent(open[1]))) location.replace("#/mine");
+    emit();
+    if (message) F().toast(message);
+  }
+
   // ---------- Sự kiện ----------
   document.addEventListener("submit", async (e) => {
     const form = e.target;
@@ -1759,7 +1770,18 @@ window.Cloud = (() => {
         btn.disabled = true;
         const res = await bulk("delete", ids);
         selecting = false; selected.clear();
-        await afterChange(`Đã xoá ${res.count} phim`);
+        await afterDelete(res.ids || ids, `Đã xoá ${res.count} phim`);
+      } else if (action === "delete-show") {
+        const show = library().find((m) => m.id === btn.dataset.item);
+        if (!show) return;
+        const ids = show.episodes.map((e) => e.cloudId);
+        if (!confirm(`Xoá cả bộ “${show.title}” (${ids.length} tập) khỏi Net & Chill và khỏi nguồn lưu?\n` +
+          "Thông tin bộ, ảnh bìa và bình luận cũng bị xoá. Không thể hoàn tác.")) return;
+        btn.disabled = true;
+        const res = await bulk("delete", ids);
+        F().closeModal();
+        await afterDelete(res.ids || ids, res.count < ids.length
+          ? `Đã xoá ${res.count}/${ids.length} tập của “${show.title}”` : `Đã xoá bộ “${show.title}”`);
       } else if (action === "add-storage") storageForm(btn.dataset.preset);
       else if (action === "edit") {
         const s = storages.find((x) => x.id === id);
@@ -1817,7 +1839,7 @@ window.Cloud = (() => {
         btn.disabled = true;
         await api(`/api/videos/${id}`, { method: "DELETE" });
         F().closeModal();
-        await afterChange("Đã xoá phim");
+        await afterDelete([id], "Đã xoá phim");
       }
     } catch (err) {
       F().toast(err.message, { error: true });

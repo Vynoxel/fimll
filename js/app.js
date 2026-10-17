@@ -129,6 +129,12 @@
     P.set("progress", all);
   };
 
+  // Phim đã bị xoá khỏi thư viện → bỏ khỏi Xem tiếp và Danh sách của hồ sơ đang dùng.
+  const forget = (ids) => {
+    clearProgress(ids);
+    if (getFavs().some((f) => ids.includes(f))) P.set("favs", getFavs().filter((f) => !ids.includes(f)));
+  };
+
   const progressPct = (id) => {
     const p = getProgress()[id];
     return p ? Math.min(100, (p.time / p.duration) * 100) : 0;
@@ -1043,6 +1049,7 @@
               ${m.show && !P.isKids() && Cloud.canEdit() ? `
                 <div class="manage">
                   <button class="btn btn-gray btn-sm" data-cloud="edit-item" data-item="${m.id}">${icon("edit")} Sửa bộ phim</button>
+                  <button class="btn btn-gray btn-sm" data-cloud="delete-show" data-item="${m.id}">${icon("trash")} Xoá cả bộ</button>
                 </div>` : ""}
               ${m.mine && !P.isKids() && Cloud.canEdit() ? `
                 <div class="manage">
@@ -2106,7 +2113,7 @@
     if (currentPage !== "watch" && modal.hidden) rerender();
   });
 
-  window.Fimll = { esc, icon, toast, card, openModal, closeModal, openInfo, rerender, byId, scoreColor, scoreWord, scoreCard, updateSliders };
+  window.Fimll = { esc, icon, toast, card, openModal, closeModal, openInfo, rerender, byId, forget, scoreColor, scoreWord, scoreCard, updateSliders };
   route();
 
   // Bản tĩnh (GitHub Pages) không có máy chủ → mời mở bản đầy đủ trên Cloudflare nếu đã cấu hình địa chỉ.

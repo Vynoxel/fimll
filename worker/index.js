@@ -494,6 +494,52 @@ function seriesFields(body) {
   return { series, episode };
 }
 
+// Mã trang của bộ phim, giống slug() ở js/cloud.js ("s-" + slug(tên bộ)) — để xoá bình luận của bộ.
+const seriesSlug = (s) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/đ/gi, "d")
+  .toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "bo-phim";
+
+// Xoá phim: file trên nguồn lưu, dòng trong D1, bình luận / lượt thích của phim;
+// bộ phim không còn tập nào thì xoá luôn thông tin bộ (mô tả, ảnh bìa, mốc mở đầu) và bình luận của bộ.
+// strict: nguồn lưu báo lỗi khi xoá file thì dừng (xoá một phim); không thì bỏ qua lỗi (xoá nhiều phim).
+async function deleteVideos(d, env, ids, { strict = false } = {}) {
+  const removed = [];
+  const seriesTouched = new Set();
+  const storageCache = new Map();
+  for (const id of ids) {
+    const v = await d.prepare("SELECT id, storage, ref, series FROM videos WHERE id = ?").bind(id).first();
+    if (!v) continue;
+    if (v.storage !== "link" && v.ref) {
+      if (!storageCache.has(v.storage)) storageCache.set(v.storage, await loadStorage(d, v.storage).catch(() => null));
+      const storage = storageCache.get(v.storage);
+      if (storage) {
+        await providerFor(storage.kind, env).remove(storage.config, v.ref)
+          .catch((e) => { if (strict) throw new HttpError(502, e.message); });
+      }
+    }
+    await d.batch([
+      d.prepare("DELETE FROM videos WHERE id = ?").bind(id),
+      d.prepare("DELETE FROM uploads WHERE video = ?").bind(id),
+      ...titleCleanup(d, "u-" + id),
+    ]);
+    if (v.series) seriesTouched.add(v.series);
+    removed.push(id);
+  }
+  for (const name of seriesTouched) {
+    const left = await d.prepare("SELECT 1 FROM videos WHERE LOWER(series) = LOWER(?) LIMIT 1").bind(name).first();
+    if (left) continue;
+    await d.batch([
+      d.prepare("DELETE FROM series WHERE LOWER(name) = LOWER(?)").bind(name),
+      ...titleCleanup(d, "s-" + seriesSlug(name)),
+    ]);
+  }
+  return removed;
+}
+const titleCleanup = (d, title) => [
+  d.prepare("DELETE FROM comment_likes WHERE comment IN (SELECT id FROM comments WHERE title = ?)").bind(title),
+  d.prepare("DELETE FROM comments WHERE title = ?").bind(title),
+  d.prepare("DELETE FROM title_reactions WHERE title = ?").bind(title),
+];
+
 const videoRows = async (d) => (await d.prepare(`SELECT id, title, duration, size, type, storage, created, updated,
     series, episode, description, meta, source, poster_v IS NOT NULL AS has_vposter,
     thumb IS NOT NULL AS has_thumb, subtitle IS NOT NULL AS has_sub
@@ -996,18 +1042,8 @@ async function handleApi(request, env, url) {
       return json({ ok: true, count: ids.length });
     }
     if (body.action === "delete") {
-      let removed = 0;
-      for (const id of ids) {
-        const v = await d.prepare("SELECT id, storage, ref FROM videos WHERE id = ?").bind(id).first();
-        if (!v) continue;
-        if (v.storage !== "link" && v.ref) {
-          const storage = await loadStorage(d, v.storage).catch(() => null);
-          if (storage) await providerFor(storage.kind, env).remove(storage.config, v.ref).catch(() => {});
-        }
-        await d.prepare("DELETE FROM videos WHERE id = ?").bind(id).run();
-        removed++;
-      }
-      return json({ ok: true, count: removed });
+      const removed = await deleteVideos(d, env, ids);
+      return json({ ok: true, count: removed.length, ids: removed });
     }
     throw new HttpError(400, "Thao tác không hỗ trợ");
   }
@@ -1123,14 +1159,7 @@ async function handleApi(request, env, url) {
       return json({ ok: true });
     }
     if (!sub && method === "DELETE") {
-      if (v.storage !== "link" && v.ref) {
-        const storage = await loadStorage(d, v.storage).catch(() => null);
-        if (storage) {
-          await providerFor(storage.kind, env).remove(storage.config, v.ref)
-            .catch((e) => { throw new HttpError(502, e.message); });
-        }
-      }
-      await d.prepare("DELETE FROM videos WHERE id = ?").bind(id).run();
+      await deleteVideos(d, env, [id], { strict: true });
       return json({ ok: true });
     }
     if (sub === "thumb" && method === "PUT") {

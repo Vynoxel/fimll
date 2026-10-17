@@ -148,6 +148,9 @@ Phim luôn đi qua Worker (có kiểm tra đăng nhập), nên bucket để ch�
 - **Gộp phim thành bộ**: bấm **Chọn nhiều** → chọn các phim/bộ → **Gộp thành bộ phim** → nhập tên bộ, chọn cách đánh
   số tập (theo số tập trong tên, theo ngày tải lên, hoặc giữ số cũ), xem trước rồi bấm Gộp.
   Chọn tên một bộ đã có để thêm phim vào bộ đó.
+- **Xoá phim**: nút Xoá trên trang phim (phim lẻ), "Xoá tập" ở từng tập, **"Xoá cả bộ"** trên trang bộ phim hoặc trong
+  Sửa bộ phim. Xoá là xoá cả file trên nguồn lưu, bình luận / lượt thích của phim; bộ không còn tập nào thì xoá luôn
+  mô tả, ảnh bìa, mốc mở đầu của bộ. Phim đã xoá tự rời khỏi Xem tiếp và Danh sách; đang mở trang phim đó thì về Phim của tôi.
 - **Xoá nhiều phim** cùng lúc, **lọc** Phim bộ / Phim lẻ, **sắp xếp** mới nhất / cũ nhất / A→Z.
 - Mục **Mới cập nhật** (thanh menu và hàng đầu trang chủ): phim và tập mới, nhóm theo Hôm nay / 7 ngày / 30 ngày;
   phim tải lên trong 3 ngày có nhãn **Mới** / **Tập mới**.
