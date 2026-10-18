@@ -55,7 +55,14 @@ export async function scan({ url, check, onProgress, signal }) {
     const pending = new Set();
     let checked = 0, err = null;
     const t0 = Date.now();
-    const report = (pct) => { const spent = (Date.now() - t0) / 1000; onProgress?.({ pct, left: pct > 3 ? (spent / pct) * (100 - pct) : null }); };
+    // Tiến độ chung: đọc khung hình 30% + AI xem 60% + tìm mép đoạn 10% — không bao giờ đi lùi
+    let best = 0;
+    const report = (pct) => {
+      best = Math.max(best, Math.min(99.5, pct));
+      const spent = (Date.now() - t0) / 1000;
+      onProgress?.({ pct: best, left: best > 3 ? (spent / best) * (100 - best) : null });
+    };
+    const work = () => (frames.length / keys.length) * 30 + (checked / keys.length) * 60;
     const sendBatch = async (batch) => {
       while (pending.size >= PARALLEL) await Promise.race(pending);
       if (err) throw err;
@@ -72,7 +79,7 @@ export async function scan({ url, check, onProgress, signal }) {
       const image = grid.toDataURL("image/jpeg", 0.8).split(",")[1];
       const p = check(image, batch.length).then((r) => {
         for (const a of r.ads || []) { const f = batch[a.tile - 1]; if (f) { f.flag = a.kind || "ad"; f.text = a.text || ""; } }
-      }, (e) => { err ||= e; }).finally(() => { pending.delete(p); checked += batch.length; report(10 + (checked / keys.length) * 80); });
+      }, (e) => { err ||= e; }).finally(() => { pending.delete(p); checked += batch.length; report(work()); });
       pending.add(p);
     };
     let batch = [];
@@ -84,7 +91,7 @@ export async function scan({ url, check, onProgress, signal }) {
       const f = { t: wc.timestamp, canvas: c, hash: dhash(c), flag: null };
       frames.push(f); batch.push(f);
       if (batch.length === GRID * GRID) { await sendBatch(batch); batch = []; }
-      if (frames.length % 20 === 0) report(Math.min(10, (frames.length / keys.length) * 10) + (checked / keys.length) * 80);
+      if (frames.length % 10 === 0) report(work());
     }
     if (batch.length) await sendBatch(batch);
     await Promise.all(pending);

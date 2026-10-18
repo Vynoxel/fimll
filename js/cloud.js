@@ -382,7 +382,7 @@ window.Cloud = (() => {
         const A = await import(new URL("js/adcut.js", document.baseURI).href);
         job.abort = new AbortController();
         const r = await A.cut({ url: job.src.url, ranges: job.squeeze.cut, name: job.title, signal: job.abort.signal,
-          onProgress: ({ pct }) => { job.pct = pct; job.state = `Đang cắt quảng cáo · ${pct.toFixed(0)}%`; paintUploads(); } });
+          onProgress: ({ pct }) => { job.pct = pct = Math.max(job.pct || 0, pct); job.state = `Đang cắt quảng cáo · ${pct.toFixed(0)}%`; paintUploads(); } });
         if (job.cancelled) { r.cleanup(); return; }
         job.orig = job.file; job.squeezeDone = r; job.file = r.file; job.res = job.probe?.height || null;
         job.cutInfo = { cuts: r.cuts, duration: r.duration };
@@ -401,7 +401,7 @@ window.Cloud = (() => {
       const r = await C.compress(job.parent ? job.src : job.file, {
         preset: job.squeeze.preset, name: job.file.name, signal: job.abort.signal,
         onProgress: ({ pct, speed, left }) => {
-          job.pct = pct;
+          job.pct = pct = Math.max(job.pct || 0, pct);
           job.state = `Đang nén ${label} · ${pct.toFixed(0)}%` + (speed ? ` · nhanh gấp ${speed.toFixed(1)} lần thời lượng phim` : "") +
             (left != null && Date.now() - t0 > 4000 ? ` · còn ${fmtDur(left) || "vài giây"}` : "");
           paintUploads();
@@ -476,7 +476,7 @@ window.Cloud = (() => {
         url: job.src, signal: job.abort.signal,
         send: (chunk) => post("/api/ai/transcribe", { id: job.aiFor, ...chunk }),
         onProgress: ({ pct, left }) => {
-          job.pct = pct;
+          job.pct = pct = Math.max(job.pct || 0, pct);
           job.state = `Phụ đề AI · nghe & dịch ${pct.toFixed(0)}%` + (left != null && pct > 3 ? ` · còn ${fmtDur(left) || "vài giây"}` : "");
           paintUploads();
         },
@@ -540,7 +540,7 @@ window.Cloud = (() => {
         url: job.src, signal: job.abort.signal,
         check: (image, count) => post("/api/ai/adscan", { image, count }),
         onProgress: ({ pct, left }) => {
-          job.pct = pct;
+          job.pct = pct = Math.max(job.pct || 0, pct);
           job.state = `Dò quảng cáo · ${pct.toFixed(0)}%` + (left != null && pct > 5 ? ` · còn ${fmtDur(left) || "vài giây"}` : "");
           paintUploads();
         },
