@@ -59,6 +59,7 @@
     gift: '<path d="M20 7h-2.2A3 3 0 0 0 12 3.8 3 3 0 0 0 6.2 7H4a2 2 0 0 0-2 2v2a1 1 0 0 0 1 1h8V7h2v5h8a1 1 0 0 0 1-1V9a2 2 0 0 0-2-2zM9 7a1 1 0 1 1 1-1v1zm6 0h-1V6a1 1 0 1 1 1 1zM4 13v6a2 2 0 0 0 2 2h5v-8zm9 8h5a2 2 0 0 0 2-2v-6h-7z"/>',
     spark: '<path d="M10 3l1.9 5.1L17 10l-5.1 1.9L10 17l-1.9-5.1L3 10l5.1-1.9zm8 10 .9 2.1L21 16l-2.1.9L18 19l-.9-2.1L15 16l2.1-.9zM18 2l.7 1.3L20 4l-1.3.7L18 6l-.7-1.3L16 4l1.3-.7z"/>',
     home: '<path d="M12 3 2 12h3v8h5v-6h4v6h5v-8h3z"/>',
+    sun: '<path d="M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10zM11 1h2v3h-2zm0 19h2v3h-2zM1 11h3v2H1zm19 0h3v2h-3zM4.2 5.6l1.4-1.4 2.1 2.1-1.4 1.4zm12.1 12.1 1.4-1.4 2.1 2.1-1.4 1.4zM4.2 18.4l2.1-2.1 1.4 1.4-2.1 2.1zM16.3 6.3l2.1-2.1 1.4 1.4-2.1 2.1z"/>',
     download: '<path d="M11 3h2v9.2l3.3-3.3 1.4 1.4L12 16l-5.7-5.7 1.4-1.4 3.3 3.3zM5 18h14v2H5z"/>',
     share: '<path d="M12 2l4 4-1.4 1.4L13 5.8V15h-2V5.8L9.4 7.4 8 6zM5 10h3v2H6v8h12v-8h-2v-2h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V11a1 1 0 0 1 1-1z"/>',
     moon: '<path d="M12.3 2a10 10 0 1 0 9.7 12.6A8 8 0 0 1 12.3 2z"/>',
@@ -1280,7 +1281,6 @@
             <button class="vp-ic" data-back aria-label="Đóng">${icon("close")}</button>
             <div class="vp-title" title="${esc(titleText)}">${show
               ? `<b>${esc(show.title)}</b> · Tập ${m.episode ?? "?"}<span> — ${esc(m.title)}</span>` : `<b>${esc(m.title)}</b>`}</div>
-            ${m.hq ? `<button class="vp-q${hqOn ? " on" : ""}" data-hq aria-label="Chất lượng" title="Chất lượng">${hqOn ? qHq : qStd}</button>` : ""}
             ${pip ? `<button class="vp-ic" data-pip aria-label="Hình trong hình" title="Hình trong hình (phím P)">${icon("pip")}</button>` : ""}
             <button class="vp-ic" data-vp-menu aria-label="Tuỳ chọn">${icon("more")}</button>
           </div>
@@ -1304,6 +1304,7 @@
               ${canRotate ? barBtn("data-rotate", "rotate", "Xoay") : ""}
               ${barBtn("data-fit", "aspect", "Tỷ lệ")}
               ${show ? barBtn("data-ep-drawer", "list", "Tập") : barBtn("data-vp-speed", "speed", "Tốc độ")}
+              ${barBtn("data-hq", "gear", "Chất lượng")}
               ${isTouch ? "" : barBtn("data-fs", "expand", "Toàn màn hình")}
             </div>
           </div>
@@ -1336,7 +1337,8 @@
         <button class="btn btn-white unmute-btn" data-unmute hidden>🔇 Bấm để bật tiếng</button>
         <div class="resume-note" hidden></div>
         <div class="sleep-note" hidden></div>
-        <div class="gesture-osd" hidden><span class="g-icon"></span><i class="g-bar"><i></i></i></div>
+        <div class="gesture-osd" hidden><b class="g-pct"></b><i class="g-bar"><i></i></i><span class="g-icon"></span></div>
+        <div class="dbl-tap" hidden><span></span></div>
         <div class="vp-toast" hidden></div>
         <div class="touch-lock" hidden>
           <p class="lock-msg">Đã khóa tương tác. Ấn lại vào biểu tượng nút khóa để mở khóa.</p>
@@ -1413,6 +1415,7 @@
     // ---------- Thanh tua ----------
     const range = $p(".vp-seek input"), played = $p(".vp-played"), buf = $p(".vp-buf"), knob = $p(".vp-knob"), tip = $p(".vp-tip");
     const cur = $p(".vp-cur"), dur = $p(".vp-dur");
+    const clock2 = (t) => { const x = fmtTime(t); return /^\d:\d\d$/.test(x) ? "0" + x : x; }; // 01:45 như mẫu
     let dragging = false, lastSec = -1;
     const paintSeek = (t = video.currentTime) => {
       const d = video.duration || 0;
@@ -1420,7 +1423,7 @@
       played.style.transform = `scaleX(${pct / 100})`; // vẽ bằng GPU, không tính lại bố cục
       knob.style.left = pct + "%";
       const sec = Math.floor(t);
-      if (sec !== lastSec) { lastSec = sec; cur.textContent = fmtTime(t); if (d) dur.textContent = fmtTime(d); }
+      if (sec !== lastSec) { lastSec = sec; cur.textContent = clock2(t); if (d) dur.textContent = clock2(d); }
       if (!dragging) range.value = d ? Math.round((t / d) * 1000) : 0;
     };
     // Thanh tua chạy mượt theo nhịp màn hình khi đang phát và đang hiện nút (thay vì nhảy 4 lần / giây)
@@ -1583,12 +1586,13 @@
       hqOn = hq;
       video.src = `${hq ? m.hq.video : m.video}#t=${Math.floor(t)}`;
       if (!wasPaused) video.play().catch(() => {});
-      const q = $p("[data-hq]");
-      q.textContent = hq ? qHq : qStd; q.classList.toggle("on", hq);
+      $p("[data-hq]")?.classList.toggle("on", hq);
       flash(note || (hq ? `Chất lượng cao ${qHq}` : `Chất lượng thường ${qStd}`));
     };
+    $p("[data-hq]")?.classList.toggle("on", hqOn);
     $p("[data-hq]")?.addEventListener("click", (e) => {
       e.stopPropagation();
+      if (!m.hq) { openSheet("Chất lượng", [["std", `${qStd === "HD" ? "Tự động" : qStd} · bản duy nhất của phim này`]], "std", () => {}); return; }
       openSheet("Chất lượng", [["std", `${qStd} · Thường`], ["hq", `${qHq} · Chất lượng cao${Cloud.chillx() ? "" : " 🔒 ChillX"}`]], hqOn ? "hq" : "std", (v) => {
         if (v === "hq" && !Cloud.chillx()) { flash(`Bản ${qHq} dành cho tài khoản ChillX — nâng cấp trong Tài khoản`); return; }
         if ((v === "hq") === hqOn) return;
@@ -1851,12 +1855,30 @@
       surface.addEventListener("dblclick", (e) => { if (onControl(e.target)) return; clearTimeout(clickTimer); toggleFs(); });
     }
     const gOsd = $p(".gesture-osd");
-    const showGesture = (iconTxt, v) => {
-      gOsd.querySelector(".g-icon").textContent = iconTxt;
+    // side: "r" (âm lượng, mép phải) / "l" (độ sáng, mép trái) → thanh dọc mảnh có % như mẫu; không có → hộp chữ giữa màn hình
+    const showGesture = (iconTxt, v, side) => {
+      const ic = gOsd.querySelector(".g-icon");
+      if (side) ic.innerHTML = iconTxt; else ic.textContent = iconTxt;
       const bar = gOsd.querySelector(".g-bar");
       bar.hidden = v == null;
+      gOsd.querySelector(".g-pct").textContent = v == null ? "" : Math.round(v * 100) + "%";
       if (v != null) bar.firstElementChild.style.height = Math.round(v * 100) + "%";
+      gOsd.className = "gesture-osd" + (side ? " side " + side : "");
       gOsd.hidden = false;
+    };
+    // Chạm đúp nửa trái / phải: tua 10 giây, hiện vệt gợn sóng + "▶▶ +10" (chạm tiếp khi còn hiện → cộng dồn)
+    const dblBox = $p(".dbl-tap");
+    let dbl = null;
+    const dblSeek = (dir) => {
+      if (!dbl || dbl.dir !== dir) dbl = { dir, n: 0 };
+      dbl.n += 10;
+      video.currentTime = Math.max(0, Math.min(video.duration || 0, video.currentTime + dir * 10));
+      dblBox.className = "dbl-tap " + (dir > 0 ? "r" : "l");
+      dblBox.firstElementChild.innerHTML = dir > 0 ? `${icon("fwd")} +${dbl.n}` : `${icon("rew")} −${dbl.n}`;
+      dblBox.hidden = false;
+      dblBox.style.animation = "none"; void dblBox.offsetWidth; dblBox.style.animation = "";
+      clearTimeout(dbl.t);
+      dbl.t = setTimeout(() => { dblBox.hidden = true; dbl = null; }, 750);
     };
     let bright = store.get("fimll:bright", 1);
     const applyBright = () => { video.style.filter = bright === 1 ? "" : `brightness(${bright})`; };
@@ -1898,11 +1920,11 @@
       if (g.mode === "vol") {
         video.volume = Math.max(0, Math.min(1, g.vol + delta));
         video.muted = video.volume === 0;
-        showGesture(video.volume === 0 ? "🔇" : "🔊", video.volume);
+        showGesture(icon(video.volume === 0 ? "volOff" : "volOn"), video.volume, "r");
       } else {
         bright = Math.max(0.3, Math.min(1.5, g.br + delta));
         applyBright();
-        showGesture("☀", (bright - 0.3) / 1.2);
+        showGesture(icon("sun"), (bright - 0.3) / 1.2, "l");
       }
     }, { passive: false });
     const endGesture = (e) => {
@@ -1918,9 +1940,10 @@
       if (!tap) return;
       // Chạm 1 lần: hiện / ẩn điều khiển; chạm 2 lần nửa trái / phải: tua 10 giây
       const now = Date.now();
+      if (dbl && (x < 0.4 || x > 0.6) && (x > 0.6 ? 1 : -1) === dbl.dir) { clearTimeout(tapTimer); dblSeek(dbl.dir); lastTap = 0; return; }
       if (now - lastTap < 300 && (x < 0.4 || x > 0.6)) {
         clearTimeout(tapTimer);
-        seek(x < 0.4 ? -10 : 10);
+        dblSeek(x < 0.4 ? -1 : 1);
         lastTap = 0;
         return;
       }

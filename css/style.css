@@ -1919,3 +1919,38 @@ body.watching, body.watching .player-page { overscroll-behavior: none; }
 .install-tip .vp-ic svg.i { width: 18px; height: 18px; }
 .install-help ol { margin: 10px 0 4px; padding-left: 22px; line-height: 1.9; }
 .install-help h2 { display: flex; align-items: center; gap: 8px; }
+
+/* ---------- Trình phát: theo video mẫu (giờ trên thanh tua, nút giữa gọn, thanh âm lượng / độ sáng sát mép, chạm đúp gợn sóng) ---------- */
+.vp-title { font-size: 1.05rem; font-weight: 500; }
+.vp-title b { font-weight: 600; }
+.vp-center { gap: clamp(36px, 9vw, 110px); }
+.vp-center .vp-skip { width: 56px; height: 56px; }
+.vp-center .vp-skip svg.i { font-size: 2rem; }
+.vp-center .vp-main { width: 72px; height: 72px; }
+.vp-center .vp-main svg.i { font-size: 3rem; }
+.vp-seekrow { display: grid; grid-template-columns: 1fr 1fr; grid-template-areas: "cur dur" "seek seek"; row-gap: 6px; column-gap: 0; font-size: .9rem; }
+.vp-seekrow .vp-cur { grid-area: cur; justify-self: start; }
+.vp-seekrow .vp-dur { grid-area: dur; justify-self: end; color: rgba(255,255,255,.75); }
+.vp-seekrow .vp-seek { grid-area: seek; }
+.vp-bar-btn.on svg.i { color: #f5b301; }
+@media (max-height: 500px) { .vp-title { font-size: .95rem; } .vp-center .vp-main svg.i { font-size: 2.6rem; } .vp-center .vp-skip svg.i { font-size: 1.8rem; } }
+
+.gesture-osd.side { top: 50%; left: auto; right: auto; transform: translateY(-50%); background: none; padding: 0; flex-direction: column; gap: 12px;
+  font-size: .95rem; font-weight: 600; text-shadow: 0 1px 3px rgba(0,0,0,.6); }
+.gesture-osd.side.r { right: clamp(18px, 4vw, 48px); }
+.gesture-osd.side.l { left: clamp(18px, 4vw, 48px); }
+.gesture-osd.side .g-bar { width: 4px; height: min(38vh, 220px); border-radius: 2px; background: rgba(255,255,255,.3); box-shadow: 0 0 6px rgba(0,0,0,.4); }
+.gesture-osd.side .g-icon svg.i { width: 26px; height: 26px; filter: drop-shadow(0 1px 2px rgba(0,0,0,.6)); }
+.gesture-osd:not(.side) .g-pct:empty { display: none; }
+
+.dbl-tap { position: absolute; top: 0; bottom: 0; width: 38%; z-index: 6; pointer-events: none; display: grid; place-items: center;
+  background: rgba(255,255,255,.1); animation: dblIn .75s ease-out; }
+.dbl-tap[hidden] { display: none; }
+.dbl-tap.r { right: 0; border-radius: 50% 0 0 50% / 100% 0 0 100%; }
+.dbl-tap.l { left: 0; border-radius: 0 50% 50% 0 / 0 100% 100% 0; }
+.dbl-tap span { display: inline-flex; align-items: center; gap: 6px; color: #fff; font-weight: 700; font-size: 1rem; text-shadow: 0 1px 3px rgba(0,0,0,.6); }
+.dbl-tap span svg.i { width: 28px; height: 28px; }
+@keyframes dblIn { 0% { background: rgba(255,255,255,.22); } 100% { background: rgba(255,255,255,.06); } }
+/* Đang vuốt âm lượng / độ sáng hoặc chạm đúp tua: ẩn nút như mẫu, chỉ còn thanh / gợn sóng */
+.vp:has(.gesture-osd.side:not([hidden])) .vp-ui, .vp:has(.dbl-tap:not([hidden])) .vp-ui { opacity: 0; transition: opacity .12s; }
+.gesture-osd.side .g-bar { height: min(34vh, 200px); }
