@@ -539,6 +539,7 @@ window.Cloud = (() => {
       const r = await A.scan({
         url: job.src, signal: job.abort.signal,
         check: (image, count) => post("/api/ai/adscan", { image, count }),
+        verify: (image) => post("/api/ai/adverify", { image }),
         onProgress: ({ pct, left }) => {
           job.pct = pct = Math.max(job.pct || 0, pct);
           job.state = `Dò quảng cáo · ${pct.toFixed(0)}%` + (left != null && pct > 5 ? ` · còn ${fmtDur(left) || "vài giây"}` : "");
@@ -553,8 +554,8 @@ window.Cloud = (() => {
         return;
       }
       job.found = r; job.review = true; job.pct = 100;
-      const sum = r.segments.reduce((n, x) => n + x.b - x.a, 0);
-      job.state = `Tìm thấy ${r.segments.length} đoạn quảng cáo (${fmtDur(sum) || Math.round(sum) + " giây"})${over} — bấm “Xem & cắt”`;
+      const sum = r.segments.reduce((n, x) => n + x.b - x.a, 0), unsure = r.segments.filter((x) => !x.sure).length;
+      job.state = `Tìm thấy ${r.segments.length} đoạn quảng cáo (${fmtDur(sum) || Math.round(sum) + " giây"})${unsure ? `, ${unsure} đoạn có thể nhầm` : ""}${over} — bấm “Xem & cắt”`;
       paintUploads();
       F().toast(`“${job.title}”: tìm thấy ${r.segments.length} đoạn quảng cáo — bấm “Xem & cắt” ở Phim của tôi`);
     } catch (e) {
@@ -569,10 +570,12 @@ window.Cloud = (() => {
   const unclock = (s) => { const p = String(s).trim().split(":").map(Number); if (p.some((x) => !Number.isFinite(x))) return NaN; return p.reduce((n, x) => n * 60 + x, 0); };
   const adSegRow = (sg, i) => `
       <div class="ad-seg" data-i="${i}">
-        <label class="ad-pick"><input type="checkbox" name="seg" value="${i}" checked /></label>
+        <label class="ad-pick"><input type="checkbox" name="seg" value="${i}" ${sg.sure === false ? "" : "checked"} /></label>
         ${sg.thumb ? `<img src="${sg.thumb}" alt="" />` : `<span class="ad-noimg">${F().icon("film")}</span>`}
         <div class="ad-info">
-          <b>${sg.kind === "gambling" ? "Quảng cáo cờ bạc" : sg.kind === "manual" ? "Đoạn tự chọn" : "Quảng cáo"}</b>${sg.text ? `<small>“${esc(sg.text)}”</small>` : ""}
+          <b>${sg.kind === "gambling" ? "Quảng cáo cờ bạc" : sg.kind === "manual" ? "Đoạn tự chọn" : "Quảng cáo"}
+            ${sg.sure === false ? `<em class="ad-unsure">Có thể nhầm — xem thử trước</em>` : sg.confidence ? `<em class="ad-sure">chắc ${Math.round(sg.confidence * 100)}%</em>` : ""}</b>
+          ${sg.text ? `<small>“${esc(sg.text)}”</small>` : ""}
           <div class="ad-times"><input name="a${i}" value="${clock(sg.a)}" aria-label="Bắt đầu" /> → <input name="b${i}" value="${clock(sg.b)}" aria-label="Kết thúc" />
             <button type="button" class="btn btn-gray btn-sm" data-ad-preview="${i}">${F().icon("play")} Xem thử</button></div>
         </div>

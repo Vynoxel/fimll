@@ -781,6 +781,10 @@ async function handleApi(request, env, url) {
     const b = await readJson(request);
     return json(await ai.adScan(env, { image: b.image, count: b.count }).catch(asHttp));
   }
+  if (path === "/api/ai/adverify" && method === "POST") {
+    const b = await readJson(request);
+    return json(await ai.adVerify(env, { image: b.image }).catch(asHttp));
+  }
   // "Nãy giờ có gì?" — tóm tắt đoạn vừa xem (ChillX). { id, at: giây đang xem, kind: "5" | "10" | "all" | "prev" }
   if (path === "/api/account/ai/recap" && method === "POST") {
     if (!user.chillx) throw new HttpError(403, "“Nãy giờ có gì?” dành cho tài khoản ChillX");

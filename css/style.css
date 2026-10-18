@@ -1954,3 +1954,6 @@ body.watching, body.watching .player-page { overscroll-behavior: none; }
 /* Đang vuốt âm lượng / độ sáng hoặc chạm đúp tua: ẩn nút như mẫu, chỉ còn thanh / gợn sóng */
 .vp:has(.gesture-osd.side:not([hidden])) .vp-ui, .vp:has(.dbl-tap:not([hidden])) .vp-ui { opacity: 0; transition: opacity .12s; }
 .gesture-osd.side .g-bar { height: min(34vh, 200px); }
+.ad-info em { font-style: normal; font-size: .72rem; font-weight: 700; margin-left: 8px; padding: 2px 8px; border-radius: 999px; vertical-align: 2px; }
+.ad-unsure { background: rgba(245,179,1,.18); color: #f5b301; }
+.ad-sure { background: rgba(70,211,105,.15); color: #46d369; }

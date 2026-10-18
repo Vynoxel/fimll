@@ -112,34 +112,62 @@ Lời thoại (${what}):\n${text}`;
 // Dò quảng cáo: AI xem ảnh lưới (tối đa 9 khung hình đánh số 1–9) → khung nào là quảng cáo bị chèn vào phim
 const VISION = ["@cf/meta/llama-4-scout-17b-16e-instruct", "@cf/google/gemma-3-12b-it"];
 const AD_PROMPT = (n) => `Ảnh này ghép ${n} khung hình cắt từ MỘT bộ phim, mỗi ô có số thứ tự màu vàng ở góc trên bên trái (1–${n}, đọc từ trái sang phải, trên xuống dưới).
-Có kẻ đã chèn QUẢNG CÁO vào phim (thường là web cờ bạc / cá cược / nhà cái / casino / game bài / xổ số / slot, kèm tên miền, mã khuyến mãi,
-"nạp tiền", "tặng tiền", "đăng ký", số điện thoại, Telegram, Zalo, cô gái mời chào…). Hãy chỉ ra ô nào là quảng cáo.
+Có kẻ đã chèn QUẢNG CÁO vào phim (thường là web cờ bạc / cá cược / nhà cái / casino / game bài / xổ số / slot). Hãy chỉ ra ô nào là quảng cáo.
+CHỈ đánh dấu một ô khi ĐỌC ĐƯỢC chữ quảng cáo rõ ràng trên hình: tên miền / tên web (vd ABC88.COM), tên nhà cái, "nạp tiền", "tặng 100%",
+"khuyến mãi", "đăng ký nhận", "hoàn trả", số điện thoại / Telegram / Zalo, hoặc logo casino / bàn bài / slot / thẻ cược rõ ràng.
 - kind "gambling": cả khung hình là quảng cáo cờ bạc / cá cược / casino / nhà cái.
 - kind "ad": cả khung hình là quảng cáo khác (không phải cảnh phim).
 - kind "overlay": vẫn là cảnh phim nhưng có băng rôn / chữ quảng cáo cờ bạc đè lên.
-KHÔNG tính: cảnh phim bình thường, phụ đề phim, logo nhà đài / hãng phim nhỏ ở góc, chữ tiêu đề phim, màn hình đen, cảnh có chữ thuộc nội dung phim.
-Chỉ trả về JSON: {"ads":[{"tile":<số ô>,"kind":"gambling|ad|overlay","text":"<chữ quảng cáo đọc được, ngắn>"}]} — không có thì {"ads":[]}.`;
+TUYỆT ĐỐI KHÔNG tính: cảnh phim bình thường (kể cả cảnh tối, mờ, nhoè, chuyển cảnh, cận cảnh đồ vật, văn phòng, đường phố có biển hiệu),
+phụ đề phim, logo nhà đài / hãng phim / web phim nhỏ ở góc, chữ tiêu đề / giới thiệu phim, màn hình đen. Không chắc thì KHÔNG đánh dấu.
+Chỉ trả về JSON: {"ads":[{"tile":<số ô>,"kind":"gambling|ad|overlay","text":"<chữ quảng cáo đọc được trên hình, nguyên văn>","confidence":<0-1>}]} — không có thì {"ads":[]}.`;
 
-export async function adScan(env, { image, count }) {
-  needAi(env);
-  if (typeof image !== "string" || image.length < 1000 || image.length > 2_000_000) throw httpErr(400, "Ảnh không hợp lệ");
-  const n = Math.max(1, Math.min(9, Math.round(Number(count) || 9)));
+const VERIFY_PROMPT = `Ảnh này ghép vài khung hình liên tiếp lấy từ CÙNG MỘT ĐOẠN của một bộ phim. Đoạn này có phải QUẢNG CÁO bị chèn vào phim không
+(web cờ bạc / cá cược / nhà cái / casino / game bài / quảng cáo sản phẩm khác)? Chỉ trả lời "có" khi đọc được chữ quảng cáo rõ ràng (tên miền, tên nhà cái,
+khuyến mãi, nạp tiền, số điện thoại / Telegram…) hoặc thấy rõ giao diện casino / bàn cược. Cảnh phim tối, mờ, chuyển cảnh, cảnh đời thường → "không".
+Chỉ trả về JSON: {"ad":true|false,"kind":"gambling|ad","text":"<chữ quảng cáo đọc được, nguyên văn>","confidence":<0-1>}`;
+
+// Chữ "quảng cáo" AI đưa ra phải là chữ đọc được thật (có chữ / số), không phải mô tả chung chung
+const realText = (t) => { const x = String(t || "").trim(); return x.length >= 3 && /[a-z0-9]/i.test(x) && !/^(quảng cáo|ad|advertisement|không rõ|n\/a|none|unknown)$/i.test(x); };
+
+async function vision(env, prompt, image, max = 400) {
   let last;
   for (const model of VISION) {
     try {
       const r = await env.AI.run(model, {
-        messages: [{ role: "user", content: [{ type: "text", text: AD_PROMPT(n) }, { type: "image_url", image_url: { url: "data:image/jpeg;base64," + image } }] }],
-        max_tokens: 400, temperature: 0,
+        messages: [{ role: "user", content: [{ type: "text", text: prompt }, { type: "image_url", image_url: { url: "data:image/jpeg;base64," + image } }] }],
+        max_tokens: max, temperature: 0,
       });
       const out = r?.response ?? r?.result?.response ?? r;
-      const j = out && typeof out === "object" && Array.isArray(out.ads) ? out : JSON.parse(String(out ?? "").match(/\{[\s\S]*\}/)?.[0] || "null");
-      if (!j || !Array.isArray(j.ads)) continue;
-      const ads = j.ads.map((a) => ({ tile: Math.round(Number(a.tile)), kind: ["gambling", "ad", "overlay"].includes(a.kind) ? a.kind : "ad", text: String(a.text || "").slice(0, 80) }))
-        .filter((a) => a.tile >= 1 && a.tile <= n);
-      return { ads };
-    } catch (e) { last = e; console.warn("adscan", model, e?.message); }
+      const j = out && typeof out === "object" ? out : JSON.parse(String(out ?? "").match(/\{[\s\S]*\}/)?.[0] || "null");
+      if (j && typeof j === "object") return j;
+    } catch (e) { last = e; console.warn("vision", model, e?.message); }
   }
   throw httpErr(503, "AI chưa xem được ảnh lúc này, thử lại sau" + (last?.message ? ` (${last.message.slice(0, 60)})` : ""));
+}
+const checkImage = (image) => { if (typeof image !== "string" || image.length < 1000 || image.length > 2_000_000) throw httpErr(400, "Ảnh không hợp lệ"); };
+
+export async function adScan(env, { image, count }) {
+  needAi(env);
+  checkImage(image);
+  const n = Math.max(1, Math.min(9, Math.round(Number(count) || 9)));
+  const j = await vision(env, AD_PROMPT(n), image);
+  const ads = (Array.isArray(j.ads) ? j.ads : [])
+    .map((a) => ({ tile: Math.round(Number(a.tile)), kind: ["gambling", "ad", "overlay"].includes(a.kind) ? a.kind : "ad",
+      text: String(a.text || "").slice(0, 80), confidence: Math.max(0, Math.min(1, Number(a.confidence) || 0.5)) }))
+    // Không đọc được chữ quảng cáo nào → bỏ (tránh nhận nhầm cảnh tối / mờ là quảng cáo)
+    .filter((a) => a.tile >= 1 && a.tile <= n && realText(a.text) && a.confidence >= 0.5);
+  return { ads };
+}
+
+// Kiểm tra lại một đoạn nghi là quảng cáo (ảnh lưới các khung trong đoạn, độ phân giải cao hơn)
+export async function adVerify(env, { image }) {
+  needAi(env);
+  checkImage(image);
+  const j = await vision(env, VERIFY_PROMPT, image, 200);
+  const text = String(j.text || "").slice(0, 80);
+  const confidence = Math.max(0, Math.min(1, Number(j.confidence) || 0.5));
+  return { ad: j.ad === true && realText(text), kind: j.kind === "gambling" ? "gambling" : "ad", text, confidence };
 }
 
 // Cắt bỏ các đoạn [a, b] khỏi phụ đề và dời giờ các câu phía sau cho khớp phim đã cắt

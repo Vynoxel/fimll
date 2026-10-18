@@ -31,7 +31,8 @@ async function openInput(MB, url) {
 }
 
 // check(image, count) → { ads: [{ tile, kind: "gambling" | "ad" | "overlay", text }] } (máy chủ gọi AI xem ảnh)
-export async function scan({ url, check, onProgress, signal }) {
+// verify(image) → { ad, kind, text, confidence }: AI xem lại riêng từng đoạn nghi ngờ (khung to hơn) để loại nhận nhầm
+export async function scan({ url, check, verify, onProgress, signal }) {
   const MB = await import(LIB);
   const input = await openInput(MB, url);
   try {
@@ -51,6 +52,7 @@ export async function scan({ url, check, onProgress, signal }) {
     }
     if (!keys.length) keys.push(0);
     const sink = new MB.CanvasSink(track, { width: TW, height: TH, fit: "fill", poolSize: 0 });
+    const bigSink = new MB.CanvasSink(track, { width: 480, height: 270, fit: "fill", poolSize: 0 });
     const frames = []; // { t, canvas, hash, flag }
     const pending = new Set();
     let checked = 0, err = null;
@@ -78,7 +80,7 @@ export async function scan({ url, check, onProgress, signal }) {
       });
       const image = grid.toDataURL("image/jpeg", 0.8).split(",")[1];
       const p = check(image, batch.length).then((r) => {
-        for (const a of r.ads || []) { const f = batch[a.tile - 1]; if (f) { f.flag = a.kind || "ad"; f.text = a.text || ""; } }
+        for (const a of r.ads || []) { const f = batch[a.tile - 1]; if (f) { f.flag = a.kind || "ad"; f.text = a.text || ""; f.conf = a.confidence ?? 0.5; } }
       }, (e) => { err ||= e; }).finally(() => { pending.delete(p); checked += batch.length; report(work()); });
       pending.add(p);
     };
@@ -128,11 +130,31 @@ export async function scan({ url, check, onProgress, signal }) {
       const a = before ? await edge(before.t, first.t, first.t) : 0;
       const b = after ? await edge(last.t, after.t, after.t) : total;
       const mid = frames[Math.floor((gr.start + gr.end) / 2)];
-      const texts = [...new Set(frames.slice(gr.start, gr.end + 1).map((f) => f.text).filter(Boolean))].slice(0, 3);
-      segs.push({
-        a: Math.max(0, a), b: Math.min(total, b), kind: frames.slice(gr.start, gr.end + 1).some((f) => f.flag === "gambling") ? "gambling" : "ad",
+      const span = frames.slice(gr.start, gr.end + 1);
+      const texts = [...new Set(span.map((f) => f.text).filter(Boolean))].slice(0, 3);
+      const seg = {
+        a: Math.max(0, a), b: Math.min(total, b), kind: span.some((f) => f.flag === "gambling") ? "gambling" : "ad",
         text: texts.join(" · "), thumb: mid.canvas.toDataURL("image/jpeg", 0.7),
-      });
+        confidence: span.reduce((n, f) => n + (f.conf ?? 0.5), 0) / span.length, hits: span.length,
+      };
+      // Kiểm tra lần 2: 4 khung trong đoạn, ảnh to gấp đôi → AI xác nhận; không xác nhận được thì bỏ đoạn
+      if (verify) {
+        const ts = [0.15, 0.4, 0.65, 0.9].map((k) => seg.a + (seg.b - seg.a) * k);
+        const big = Object.assign(document.createElement("canvas"), { width: 960, height: 540 }), g2 = big.getContext("2d");
+        let i = 0;
+        for await (const wc of bigSink.canvasesAtTimestamps(ts)) {
+          if (signal?.aborted) throw cancelled();
+          if (wc) g2.drawImage(wc.canvas, (i % 2) * 480, Math.floor(i / 2) * 270, 480, 270);
+          i++;
+        }
+        const v = await verify(big.toDataURL("image/jpeg", 0.82).split(",")[1]).catch(() => null);
+        if (v && !v.ad) continue; // AI xem kỹ thì không phải quảng cáo
+        if (v) { seg.text = v.text || seg.text; seg.confidence = Math.min(1, (seg.confidence + v.confidence) / 2 + 0.1); if (v.kind === "gambling") seg.kind = "gambling"; }
+        seg.verified = !!v;
+      }
+      // Chắc chắn: AI xác nhận lần 2 + độ tin cậy cao (hoặc nhiều khung liền nhau cùng bị đánh dấu) → tick sẵn; còn lại để người xem quyết
+      seg.sure = seg.verified !== false && seg.confidence >= 0.7 && (seg.verified || seg.hits >= 2);
+      segs.push(seg);
     }
     onProgress?.({ pct: 100, left: 0 });
     return { total, segments: segs.filter((s) => s.b - s.a >= 1), overlay, frames: frames.length };
