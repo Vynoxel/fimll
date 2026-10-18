@@ -287,11 +287,13 @@
   // Độc quyền ChillX: tài khoản chưa có ChillX bị khoá (máy chủ cũng chặn file phim)
   const vipLocked = (m) => !!m?.vip && !Cloud.chillx();
   const vipTag = (m) => (m.vip || m.vipEps ? `<span class="card-vip">${icon(vipLocked(m) || (m.vipEps && !Cloud.chillx()) ? "lock" : "spark")}${m.vip?.until || (!m.vip && m.vipEps) ? "Xem sớm" : "ChillX"}</span>` : "");
-  function card(m) {
+  // tall: thẻ dọc dùng poster dọc (như trang phim); phim chưa có poster dọc thì dùng ảnh ngang cắt giữa
+  function card(m, { tall = false } = {}) {
     const p = progressPct(m.id);
+    const vp = tall && m.vposter;
     return `
-      <button class="card" data-card="${m.id}" aria-label="${esc(m.title)}">
-        <div ${bgAttr(m, "thumb", true)}>
+      <button class="card${tall ? " tall" : ""}${vp ? " has-vp" : ""}" data-card="${m.id}" aria-label="${esc(m.title)}">
+        <div ${bgAttr(vp ? { ...m, poster: m.vposter } : m, "thumb", true)}${vp && m.poster ? ` data-fb="${esc(m.poster)}"` : ""}>
           ${m.badge ? `<span class="card-new">${esc(m.badge)}</span>` : ""}
           ${vipTag(m)}
           ${m.show ? `<span class="card-badge">${m.episodes.length} tập</span>` : ""}
@@ -303,17 +305,18 @@
   const top10Card = (m, i) => `
     <button class="card top10" data-card="${m.id}" aria-label="Top ${i + 1}: ${esc(m.title)}">
       <span class="rank" aria-hidden="true">${i + 1}</span>
-      <span ${bgAttr(m, "poster", true)}></span>
+      <span ${bgAttr({ ...m, poster: m.vposter || m.poster }, "poster", true)}${m.vposter && m.poster ? ` data-fb="${esc(m.poster)}"` : ""}></span>
     </button>`;
 
-  function row(title, items, { top10 = false } = {}) {
+  // Hàng phim dùng thẻ dọc (poster); wide: thẻ ngang (Xem tiếp — thấy khung hình tập đang xem và thanh tiến độ)
+  function row(title, items, { top10 = false, wide = false } = {}) {
     if (!items.length) return "";
     return `
       <section class="row">
         <h2 class="row-title">${esc(title)}</h2>
         <div class="slider">
           <button class="slider-btn prev disabled" data-slide="-1" aria-label="Xem trước">${icon("left")}</button>
-          <div class="slider-track">${items.map((m, i) => (top10 ? top10Card(m, i) : card(m))).join("")}</div>
+          <div class="slider-track">${items.map((m, i) => (top10 ? top10Card(m, i) : card(m, { tall: !wide }))).join("")}</div>
           <button class="slider-btn next" data-slide="1" aria-label="Xem tiếp">${icon("right")}</button>
         </div>
       </section>`;
@@ -337,7 +340,9 @@
       const el = e.target;
       lazyIO.unobserve(el);
       const img = new Image();
-      img.onload = img.onerror = () => { el.style.backgroundImage = `url('${el.dataset.bg}')`; el.classList.add("loaded"); };
+      img.onload = () => { el.style.backgroundImage = `url('${el.dataset.bg}')`; el.classList.add("loaded"); };
+      // Poster dọc lỗi → dùng ảnh ngang thay
+      img.onerror = () => { el.style.backgroundImage = `url('${el.dataset.fb || el.dataset.bg}')`; el.classList.add("loaded"); };
       img.src = el.dataset.bg;
     }
   }, { rootMargin: "300px 600px" }) : null;
@@ -424,7 +429,7 @@
           <button class="circle-btn billboard-mute" data-preview-mute hidden aria-label="Bật tiếng xem trước">${icon("volOff")}</button>
         </section>` : `<div style="height:calc(var(--header-h) + 20px)"></div>`}
       <div class="rows">
-        ${row("Xem tiếp", continueList)}
+        ${row("Xem tiếp", continueList, { wide: true })}
         ${P.isKids() ? "" : row("Mới cập nhật", Cloud.movies().slice(0, 20))}
         ${row("Top 10 hôm nay", top, { top10: true })}
         ${row("Gợi ý cho bạn", forYou)}
@@ -452,6 +457,7 @@
       if (!bb || scrollY > innerHeight * 0.5) return;
       const v = document.createElement("video");
       v.className = "billboard-video";
+      v.setAttribute("controlslist", "nodownload"); v.disablePictureInPicture = true;
       v.muted = true; v.playsInline = true; v.preload = "auto"; v.src = target.video;
       v.addEventListener("loadedmetadata", () => {
         if (v.duration > 180) v.currentTime = v.duration * 0.12;
@@ -1171,7 +1177,10 @@
   const warm = (m) => {
     if (!m?.video || m.locked || vipLocked(m) || warmed.has(m.id)) return;
     warmed.add(m.id);
-    fetch(m.video, { headers: { range: "bytes=0-65535" }, credentials: "same-origin" }).then((r) => r.body?.cancel()).catch(() => {});
+    // Dùng thẻ video ẩn (chỉ đọc phần đầu file) thay vì fetch: máy chủ chỉ trả phim cho trình phát (chống tải phim)
+    const v = document.createElement("video");
+    v.preload = "metadata"; v.muted = true; v.src = m.video;
+    setTimeout(() => { v.removeAttribute("src"); v.load(); }, 20000);
   };
   const warmUp = (e) => {
     const a = e.target.closest?.('a[href^="#/watch/"]');
@@ -1272,7 +1281,7 @@
 
     app.innerHTML = `
       <div class="player-page vp sub-${esc(getPrefs().subSize || "m")}" id="player">
-        <video playsinline autoplay preload="auto" src="${esc(startSrc)}" ${m.poster ? `poster="${esc(m.poster)}"` : ""}>
+        <video controlslist="nodownload" playsinline autoplay preload="auto" src="${esc(startSrc)}" ${m.poster ? `poster="${esc(m.poster)}"` : ""}>
           ${m.subtitle ? `<track kind="subtitles" srclang="vi" label="Tiếng Việt" src="${esc(m.subtitle)}" ${subStart === "sub" ? "default" : ""} />` : ""}
           ${aiOk ? `<track kind="subtitles" srclang="vi" label="Phụ đề AI" src="${esc(m.aiSub.url)}" ${subStart === "ai" ? "default" : ""} />` : ""}
         </video>
@@ -2367,6 +2376,10 @@
     if (ok) { st.setProperty("--accent", ok); st.setProperty("--accent-hover", `color-mix(in srgb, ${ok} 85%, #fff)`); }
     else { st.removeProperty("--accent"); st.removeProperty("--accent-hover"); }
   }
+  // Chống tải phim: không cho menu nhấn giữ / chuột phải trên video (có mục "Tải video xuống", "Lưu video")
+  document.addEventListener("contextmenu", (e) => { if (e.target.closest?.("video, .vp, .billboard")) e.preventDefault(); });
+  document.addEventListener("dragstart", (e) => { if (e.target.closest?.("video")) e.preventDefault(); });
+
   // ---------- Cài ứng dụng (PWA) ----------
   const appInstalled = () => !!navigator.standalone || matchMedia("(display-mode: fullscreen), (display-mode: standalone)").matches;
   let installEvt = null;

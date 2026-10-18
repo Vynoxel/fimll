@@ -602,7 +602,7 @@ window.Cloud = (() => {
         <h2>Cắt quảng cáo — ${esc(job.title)}</h2>
         <p class="muted small">AI tìm thấy các đoạn dưới đây. Bấm <b>Xem thử</b> để kiểm tra, sửa giờ (phút:giây) nếu cần, bỏ tick đoạn không phải quảng cáo.
           Phim được ghép lại không nén (giữ nguyên chất lượng); phụ đề tự dời giờ cho khớp.</p>
-        <video class="ad-preview" controls playsinline preload="none" hidden></video>
+        <video controlslist="nodownload" class="ad-preview" controls playsinline preload="none" hidden></video>
         <div class="ad-list">${job.found.segments.map(segRow).join("")}</div>
         <button type="button" class="btn btn-gray btn-sm" data-ad-add>${F().icon("plus")} Thêm đoạn tự chọn</button>
         ${v.hq ? `<label class="switch-row ad-hq">Cắt cả bản chất lượng cao (ChillX)<input type="checkbox" name="hq" checked /><span class="switch"></span></label>` : ""}
@@ -624,7 +624,7 @@ window.Cloud = (() => {
         <h2>Đã cắt quảng cáo</h2>
         <p class="muted small">Bấm <b>Xem</b> để phát lại đúng đoạn đã cắt (từ bản gốc). Cắt nhầm thì bấm <b>Khôi phục</b> — phim trở lại như trước khi cắt.
           Bản gốc tự xoá sau 7 ngày; xem xong thấy đúng thì có thể <b>Xoá bản gốc</b> ngay cho nhẹ.</p>
-        <video class="ad-preview" controls playsinline preload="none" hidden></video>
+        <video controlslist="nodownload" class="ad-preview" controls playsinline preload="none" hidden></video>
         ${list.length ? list.map((v) => `
           <section class="cut-item" data-id="${v.id}">
             <div class="cut-head"><b>${esc(name(v))}</b><small class="muted">${v.backup.cuts.length} đoạn · bớt ${fmtDur(v.backup.cuts.reduce((n, [a, b]) => n + b - a, 0)) || "vài giây"}

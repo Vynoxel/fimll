@@ -1966,3 +1966,15 @@ body.watching, body.watching .player-page { overscroll-behavior: none; }
 .cut-segs .chip svg.i { width: 14px; height: 14px; }
 .cut-note { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: #46d369; }
 .ad-auto .switch { flex: none; }
+
+/* Thẻ dọc (poster) ở các hàng phim trang chủ */
+.card.tall { --w: calc((100vw - 2 * var(--gutter) - (var(--per-row) * 1.6 - 1) * var(--gap)) / (var(--per-row) * 1.6)); }
+.card.tall .thumb { aspect-ratio: 2 / 3; }
+.card.tall.has-vp .card-label { opacity: 0; transition: opacity .15s; } /* poster đã có tên phim */
+.card.tall.has-vp:hover .card-label, .card.tall.has-vp:focus-visible .card-label { opacity: 1; }
+@media (hover: none) { .card.tall.has-vp .card-label { display: none; } }
+.card.tall .card-badge { font-size: .7rem; }
+.card.top10 { aspect-ratio: 5 / 4; }
+.top10 .poster { background-position: center top; }
+.card.tall .card-badge { top: auto; bottom: 8px; right: 8px; }
+.card.tall:not(.has-vp) .card-badge { bottom: 30px; }

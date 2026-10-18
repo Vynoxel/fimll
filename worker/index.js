@@ -1714,6 +1714,35 @@ async function handleMedia(request, env, url) {
   throw new HttpError(404, "Không tìm thấy");
 }
 
+// Chống tải phim: file phim chỉ trả về cho trình phát của chính trang này. Trình duyệt hiện đại gắn nhãn Sec-Fetch-* cho mọi yêu cầu:
+// thẻ <video> → dest "video"; mở link trong tab / tải về → "document" / không có nhãn (phần mềm tải như IDM). Công cụ của quản trị viên
+// (nén, dò quảng cáo, phụ đề AI) đọc file bằng fetch → dest "empty" → chỉ quản trị viên. Không chặn được 100% (quay màn hình…) nhưng
+// chặn được mở link trực tiếp, nhấn giữ → Tải video, trang khác nhúng phim và phần mềm bắt link tải.
+async function guardDownload(request, env, d) {
+  const dest = request.headers.get("sec-fetch-dest"), site = request.headers.get("sec-fetch-site");
+  const no = (msg) => { throw new HttpError(403, msg); };
+  if (site === "cross-site" || site === "same-site") no("Không được phát phim của Net & Chill trên trang khác");
+  if (dest === "video" || dest === "audio") return;
+  // Mở link phim trong tab: trả trang báo dễ đọc thay vì file phim
+  if (dest === "document" || dest === "iframe") {
+    return new Response(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Net & Chill</title>
+      <body style="margin:0;min-height:100vh;display:grid;place-items:center;background:#141414;color:#eee;font:16px system-ui,sans-serif;text-align:center;padding:24px">
+      <div><h1 style="font-size:1.3rem">Không tải phim về được</h1><p style="color:#aaa">Phim chỉ xem được trong trình phát của Net & Chill.</p>
+      <a href="/" style="display:inline-block;margin-top:10px;padding:10px 22px;border-radius:6px;background:#e50914;color:#fff;text-decoration:none;font-weight:700">Mở Net & Chill</a></div>`,
+      { status: 403, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
+  }
+  if (dest === "empty") {
+    if ((await auth.currentUser(request, env, d))?.role === "admin") return;
+    no("Không tải phim về được — hãy xem trong trình phát của Net & Chill");
+  }
+  if (dest) no("Không mở / tải phim trực tiếp được — hãy xem trong trình phát của Net & Chill");
+  // Không có nhãn Sec-Fetch: Safari cũ (trước iOS 16.4) vẫn cho phát nếu yêu cầu đến từ chính trang; còn lại (phần mềm tải) chặn
+  const ua = request.headers.get("user-agent") || "", ref = request.headers.get("referer") || "";
+  const oldSafari = /AppleWebKit/.test(ua) && /Safari|Mobile\//.test(ua) && !/Chrome|CriOS|Chromium|Edg|Firefox|FxiOS|OPR/.test(ua);
+  if (oldSafari && ref.startsWith(new URL(request.url).origin + "/")) return;
+  no("Không tải phim về được — hãy xem trong trình phát của Net & Chill");
+}
+
 async function streamVideo(request, env, d, id) {
   // Chỉ lấy vài cột cần thiết (không kéo theo ảnh bìa / phụ đề) và nhớ ngắn hạn
   let v = mediaVideo.get(id);
@@ -1722,6 +1751,7 @@ async function streamVideo(request, env, d, id) {
     if (!v) throw new HttpError(404, "Không tìm thấy phim");
     mediaVideo.set(id, v);
   }
+  if (env.ALLOW_DOWNLOAD !== "1") { const page = await guardDownload(request, env, d); if (page) return page; }
   // Bản gốc trước khi cắt quảng cáo: chỉ quản trị viên xem lại được
   if (v.status === "backup" && (await auth.currentUser(request, env, d))?.role !== "admin") throw new HttpError(403, "Chỉ quản trị viên xem được bản gốc");
   // Bản 4K và phim độc quyền / xem trước: chỉ tài khoản ChillX còn hạn
@@ -1749,6 +1779,8 @@ async function streamVideo(request, env, d, id) {
   headers.set("accept-ranges", "bytes");
   headers.set("cache-control", "private, max-age=3600");
   headers.set("x-content-type-options", "nosniff");
+  headers.set("content-disposition", "inline");
+  headers.set("vary", "Sec-Fetch-Dest, Sec-Fetch-Site");
   return new Response(request.method === "HEAD" ? null : upstream.body, { status: upstream.status, headers });
 }
 
