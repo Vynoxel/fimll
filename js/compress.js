@@ -16,7 +16,7 @@ export const supported = () => typeof VideoEncoder === "function" && typeof Vide
 // Ước lượng dung lượng bản nén (byte) theo độ dài phim
 export const estimate = (seconds, preset) => Math.round(((PRESETS[preset].video + AUDIO) / 8) * seconds * 1.03);
 
-const opfs = async () => {
+export const opfs = async () => {
   try {
     const root = await navigator.storage?.getDirectory?.();
     if (!root) return null;

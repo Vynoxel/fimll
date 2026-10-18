@@ -1,0 +1,214 @@
+// Dò & cắt quảng cáo (cờ bạc, nhà cái…) bị chèn vào phim.
+// Dò: lấy khung hình mẫu khắp phim (dày hơn ở đầu / cuối phim — chỗ hay chèn quảng cáo), ghép 9 khung thành 1 ảnh lưới
+// cho AI nhìn (Workers AI), rồi tìm đúng chỗ chuyển cảnh ở hai đầu mỗi đoạn quảng cáo.
+// Cắt: ghép lại phim KHÔNG nén lại (chép nguyên gói dữ liệu, bỏ đoạn quảng cáo) → nhanh, giữ nguyên chất lượng.
+import { opfs } from "./compress.js";
+const LIB = new URL("./vendor/mediabunny-1.60.0.min.mjs", import.meta.url).href;
+const TW = 256, TH = 144, GRID = 3; // ô 256×144, lưới 3×3
+const COARSE = 8, DENSE = 2, EDGE = 240; // mẫu mỗi 8 giây; 4 phút đầu / cuối: mỗi 2 giây
+const PARALLEL = 3;
+
+const cancelled = () => Object.assign(new Error("Đã huỷ"), { cancelled: true });
+const fmt = (t) => { t = Math.max(0, Math.round(t)); const h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), s = t % 60;
+  return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(s).padStart(2, "0"); };
+
+// Vân tay khung hình (dHash 8×8) để so khác biệt giữa hai khung → tìm chỗ chuyển cảnh
+const tiny = Object.assign(document.createElement("canvas"), { width: 9, height: 8 });
+const tctx = tiny.getContext("2d", { willReadFrequently: true });
+function dhash(canvas) {
+  tctx.drawImage(canvas, 0, 0, 9, 8);
+  const d = tctx.getImageData(0, 0, 9, 8).data, g = [];
+  for (let i = 0; i < d.length; i += 4) g.push(d[i] * 0.3 + d[i + 1] * 0.59 + d[i + 2] * 0.11);
+  const bits = [];
+  for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) bits.push(g[y * 9 + x] > g[y * 9 + x + 1] ? 1 : 0);
+  return bits;
+}
+const dist = (a, b) => a.reduce((n, v, i) => n + (v !== b[i]), 0);
+const copyCanvas = (c) => { const o = Object.assign(document.createElement("canvas"), { width: TW, height: TH }); o.getContext("2d").drawImage(c, 0, 0, TW, TH); return o; };
+
+async function openInput(MB, url) {
+  return new MB.Input({ source: new MB.UrlSource(url, { requestInit: { credentials: "same-origin" }, parallelism: 4 }), formats: MB.ALL_FORMATS });
+}
+
+// check(image, count) → { ads: [{ tile, kind: "gambling" | "ad" | "overlay", text }] } (máy chủ gọi AI xem ảnh)
+export async function scan({ url, check, onProgress, signal }) {
+  const MB = await import(LIB);
+  const input = await openInput(MB, url);
+  try {
+    const track = await input.getPrimaryVideoTrack();
+    if (!track) throw new Error("File không có hình");
+    if (!(await track.canDecode())) throw new Error("Trình duyệt không đọc được hình của phim này (thử Chrome / Edge bản mới)");
+    const total = await input.computeDuration();
+    const packets = new MB.EncodedPacketSink(track);
+    // Mốc lấy mẫu → khung chính (keyframe) gần nhất: giải mã khung chính rất nhanh, không phải đọc cả phim
+    const want = [];
+    for (let t = 0; t < total; t += (t < EDGE || t > total - EDGE ? DENSE : COARSE)) want.push(t);
+    const keys = [];
+    for (const t of want) {
+      if (signal?.aborted) throw cancelled();
+      const k = await packets.getKeyPacket(t, { metadataOnly: true }).catch(() => null);
+      if (k && (!keys.length || k.timestamp - keys[keys.length - 1] >= DENSE * 0.75)) keys.push(k.timestamp);
+    }
+    if (!keys.length) keys.push(0);
+    const sink = new MB.CanvasSink(track, { width: TW, height: TH, fit: "fill", poolSize: 0 });
+    const frames = []; // { t, canvas, hash, flag }
+    const pending = new Set();
+    let checked = 0, err = null;
+    const t0 = Date.now();
+    const report = (pct) => { const spent = (Date.now() - t0) / 1000; onProgress?.({ pct, left: pct > 3 ? (spent / pct) * (100 - pct) : null }); };
+    const sendBatch = async (batch) => {
+      while (pending.size >= PARALLEL) await Promise.race(pending);
+      if (err) throw err;
+      const grid = Object.assign(document.createElement("canvas"), { width: TW * GRID, height: TH * GRID });
+      const g = grid.getContext("2d");
+      g.fillStyle = "#000"; g.fillRect(0, 0, grid.width, grid.height);
+      batch.forEach((f, i) => {
+        const x = (i % GRID) * TW, y = Math.floor(i / GRID) * TH;
+        g.drawImage(f.canvas, x, y, TW, TH);
+        g.fillStyle = "rgba(0,0,0,.75)"; g.fillRect(x, y, 30, 24);
+        g.fillStyle = "#ff0"; g.font = "bold 18px sans-serif"; g.fillText(String(i + 1), x + 8, y + 18);
+        g.strokeStyle = "#000"; g.lineWidth = 3; g.strokeRect(x, y, TW, TH);
+      });
+      const image = grid.toDataURL("image/jpeg", 0.8).split(",")[1];
+      const p = check(image, batch.length).then((r) => {
+        for (const a of r.ads || []) { const f = batch[a.tile - 1]; if (f) { f.flag = a.kind || "ad"; f.text = a.text || ""; } }
+      }, (e) => { err ||= e; }).finally(() => { pending.delete(p); checked += batch.length; report(10 + (checked / keys.length) * 80); });
+      pending.add(p);
+    };
+    let batch = [];
+    for await (const wc of sink.canvasesAtTimestamps(keys)) {
+      if (signal?.aborted) throw cancelled();
+      if (err) throw err;
+      if (!wc) continue;
+      const c = copyCanvas(wc.canvas);
+      const f = { t: wc.timestamp, canvas: c, hash: dhash(c), flag: null };
+      frames.push(f); batch.push(f);
+      if (batch.length === GRID * GRID) { await sendBatch(batch); batch = []; }
+      if (frames.length % 20 === 0) report(Math.min(10, (frames.length / keys.length) * 10) + (checked / keys.length) * 80);
+    }
+    if (batch.length) await sendBatch(batch);
+    await Promise.all(pending);
+    if (err) throw err;
+
+    // Gom các khung bị đánh dấu liền nhau thành đoạn (bỏ "overlay": quảng cáo đè lên phim — không cắt được, chỉ báo)
+    const isCut = (f) => f.flag && f.flag !== "overlay";
+    const overlay = frames.filter((f) => f.flag === "overlay").length;
+    const groups = [];
+    frames.forEach((f, i) => {
+      if (!isCut(f)) return;
+      const last = groups[groups.length - 1];
+      if (last && i - last.end <= 2) last.end = i; else groups.push({ start: i, end: i });
+    });
+    // Mép đoạn: tìm khung chuyển cảnh lớn nhất giữa khung phim cuối và khung quảng cáo đầu (mỗi 0,5 giây)
+    const edge = async (from, to, fallback) => {
+      if (to - from < 1) return fallback;
+      const ts = []; for (let t = from; t <= to; t += 0.5) ts.push(t);
+      let prev = null, best = fallback, max = 10;
+      for await (const wc of sink.canvasesAtTimestamps(ts)) {
+        if (signal?.aborted) throw cancelled();
+        if (!wc) continue;
+        const h = dhash(wc.canvas);
+        if (prev) { const d = dist(prev.h, h); if (d > max) { max = d; best = wc.timestamp; } }
+        prev = { h };
+      }
+      return best;
+    };
+    const segs = [];
+    for (const [gi, gr] of groups.entries()) {
+      report(90 + (gi / Math.max(1, groups.length)) * 9);
+      const first = frames[gr.start], last = frames[gr.end];
+      const before = frames[gr.start - 1], after = frames[gr.end + 1];
+      const a = before ? await edge(before.t, first.t, first.t) : 0;
+      const b = after ? await edge(last.t, after.t, after.t) : total;
+      const mid = frames[Math.floor((gr.start + gr.end) / 2)];
+      const texts = [...new Set(frames.slice(gr.start, gr.end + 1).map((f) => f.text).filter(Boolean))].slice(0, 3);
+      segs.push({
+        a: Math.max(0, a), b: Math.min(total, b), kind: frames.slice(gr.start, gr.end + 1).some((f) => f.flag === "gambling") ? "gambling" : "ad",
+        text: texts.join(" · "), thumb: mid.canvas.toDataURL("image/jpeg", 0.7),
+      });
+    }
+    onProgress?.({ pct: 100, left: 0 });
+    return { total, segments: segs.filter((s) => s.b - s.a >= 1), overlay, frames: frames.length };
+  } finally {
+    input.dispose?.();
+  }
+}
+
+// Cắt các đoạn [a, b] (giây) khỏi phim, không nén lại. Đoạn sau mỗi chỗ cắt bắt đầu ở khung chính (keyframe) gần nhất sau b.
+// → { file, cuts: [[a, b']] (b' = chỗ nối thật), duration, cleanup }
+export async function cut({ url, ranges, name = "phim", onProgress, signal }) {
+  const MB = await import(LIB);
+  const input = await openInput(MB, url);
+  let root = null, fileName = null, writable = null;
+  const drop = async () => { if (root && fileName) await root.removeEntry(fileName).catch(() => {}); };
+  try {
+    const vt = await input.getPrimaryVideoTrack(), at = await input.getPrimaryAudioTrack();
+    if (!vt) throw new Error("File không có hình");
+    const total = await input.computeDuration();
+    const vSink = new MB.EncodedPacketSink(vt), aSink = at ? new MB.EncodedPacketSink(at) : null;
+    // Chỗ nối: khung chính đầu tiên từ b trở đi (hình phải bắt đầu bằng khung chính mới giải mã được)
+    const cuts = [];
+    for (const [a, b] of [...ranges].sort((x, y) => x[0] - y[0])) {
+      let k = await vSink.getKeyPacket(b, { metadataOnly: true });
+      if (!k || k.timestamp < b - 0.04) k = k ? await vSink.getNextKeyPacket(k, { metadataOnly: true }) : await vSink.getFirstKeyPacket({ metadataOnly: true });
+      const resume = k ? k.timestamp : total;
+      const prev = cuts[cuts.length - 1];
+      if (prev && a <= prev[1]) prev[1] = Math.max(prev[1], resume); else cuts.push([Math.max(0, a), resume]);
+    }
+    const inCut = (t) => cuts.some(([a, b]) => t >= a - 1e-3 && t < b - 1e-3);
+    const shift = (t) => cuts.reduce((n, [a, b]) => n + (t >= b - 1e-3 ? b - a : 0), 0);
+    // Định dạng ra: MP4 nếu chứa được hình + tiếng gốc, không thì MKV
+    let format = new MB.Mp4OutputFormat({ fastStart: false }), ext = "mp4";
+    if (!format.getSupportedVideoCodecs().includes(vt.codec) || (at && !format.getSupportedAudioCodecs().includes(at.codec))) { format = new MB.MkvOutputFormat(); ext = "mkv"; }
+    root = await opfs();
+    let target;
+    if (root) {
+      fileName = `nen-cut-${Date.now().toString(36)}.${ext}`;
+      writable = await (await root.getFileHandle(fileName, { create: true })).createWritable();
+      target = new MB.StreamTarget(writable, { chunked: true });
+    } else {
+      target = new MB.BufferTarget();
+      if (ext === "mp4") format = new MB.Mp4OutputFormat({ fastStart: "in-memory" });
+    }
+    const output = new MB.Output({ format, target });
+    const vSrc = new MB.EncodedVideoPacketSource(vt.codec);
+    output.addVideoTrack(vSrc, { rotation: vt.rotation });
+    const aSrc = at ? new MB.EncodedAudioPacketSource(at.codec) : null;
+    if (aSrc) output.addAudioTrack(aSrc);
+    await output.start();
+    const vCfg = await vt.getDecoderConfig(), aCfg = at ? await at.getDecoderConfig() : null;
+    // Đọc song song hình + tiếng theo thứ tự thời gian (để bộ ghép không phải giữ cả phim trong bộ nhớ)
+    const vIt = vSink.packets()[Symbol.asyncIterator](), aIt = aSink?.packets()[Symbol.asyncIterator]();
+    let v = await vIt.next(), a = aIt ? await aIt.next() : { done: true };
+    let vFirst = true, aFirst = true, n = 0;
+    while (!v.done || !a.done) {
+      if (signal?.aborted) throw cancelled();
+      const takeV = !v.done && (a.done || v.value.timestamp <= a.value.timestamp);
+      const p = takeV ? v.value : a.value;
+      if (!inCut(p.timestamp)) {
+        const q = p.clone({ timestamp: Math.max(0, p.timestamp - shift(p.timestamp)) });
+        if (takeV) { await vSrc.add(q, vFirst ? { decoderConfig: vCfg } : undefined); vFirst = false; }
+        else { await aSrc.add(q, aFirst ? { decoderConfig: aCfg } : undefined); aFirst = false; }
+      }
+      if (takeV) v = await vIt.next(); else a = await aIt.next();
+      if (++n % 300 === 0) onProgress?.({ pct: Math.min(99, (p.timestamp / total) * 100) });
+    }
+    await output.finalize();
+    const out = root ? await (await root.getFileHandle(fileName)).getFile() : new Blob([target.buffer]);
+    const type = ext === "mp4" ? "video/mp4" : "video/x-matroska";
+    onProgress?.({ pct: 100 });
+    return {
+      file: new File([out], name.replace(/\.[a-z0-9]{1,5}$/i, "") + "." + ext, { type }),
+      cuts, duration: total - cuts.reduce((n2, [x, y]) => n2 + (y - x), 0), opfsName: fileName, cleanup: drop,
+    };
+  } catch (e) {
+    try { await writable?.abort?.(); } catch {}
+    await drop();
+    if (signal?.aborted) throw cancelled();
+    throw e;
+  } finally {
+    input.dispose?.();
+  }
+}
+
+export { fmt as fmtClock };

@@ -1241,6 +1241,10 @@
     const canIntro = show && !P.isKids() && Cloud.canEdit();
     // Toàn màn hình cả trang (không chỉ khung phát): sang tập sau trang được vẽ lại mà không bị thoát toàn màn hình
     const fsRoot = document.documentElement;
+    // iPhone / iPad: Safari luôn hiện dòng "Để thoát khỏi chế độ toàn màn hình…" đè lên phim mỗi lần trang xin toàn màn hình
+    // (trang không tắt được) → không xin nữa; trình phát vốn đã phủ kín màn hình, xoay ngang là thanh Safari tự thu gọn.
+    const IOS = /iP(hone|od|ad)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+    const canFs = !IOS && !!fsRoot.requestFullscreen;
     // Xem tiếp: báo trình duyệt tải thẳng từ chỗ đang xem (#t=giây) thay vì tải từ đầu rồi mới tua
     const resumeAt = startAt || (() => { const e = getProgress()[m.id]; return e && e.time > 5 && (!e.duration || e.time < e.duration - 5) ? Math.floor(e.time) : 0; })();
     // Bản 4K (ChillX): nhớ lựa chọn trên thiết bị này
@@ -1248,6 +1252,11 @@
     // Nhãn chất lượng theo độ phân giải thật (phim nén: 720p thường / 1080p gốc…); phim cũ chưa có thông tin: HD / 4K
     const resName = (r) => (r >= 2000 ? "4K" : r >= 1400 ? "2K" : r >= 1000 ? "1080p" : r ? r + "p" : "");
     const qStd = resName(m.res) || "HD", qHq = resName(m.hq?.res) || "4K";
+    // Phụ đề: bản tải lên ("sub") hoặc phụ đề AI tiếng Việt ("ai", ChillX); nhớ lựa chọn trên máy này
+    const aiOk = !!(m.aiSub && Cloud.chillx());
+    const subPick = store.get("fimll:subPick", "");
+    const subStart = getPrefs().subtitles === false || subPick === "off" ? "off"
+      : subPick === "ai" && aiOk ? "ai" : m.subtitle ? "sub" : aiOk ? "ai" : "off";
     const baseSrc = hqOn ? m.hq.video : m.video;
     const startSrc = resumeAt ? `${baseSrc}#t=${resumeAt}` : baseSrc;
     const FITS = [["contain", "Vừa màn hình"], ["cover", "Đầy màn hình"], ["fill", "Kéo giãn"]];
@@ -1257,7 +1266,8 @@
     app.innerHTML = `
       <div class="player-page vp sub-${esc(getPrefs().subSize || "m")}" id="player">
         <video playsinline autoplay preload="auto" src="${esc(startSrc)}" ${m.poster ? `poster="${esc(m.poster)}"` : ""}>
-          ${m.subtitle ? `<track kind="subtitles" srclang="vi" label="Tiếng Việt" src="${esc(m.subtitle)}" ${getPrefs().subtitles !== false ? "default" : ""} />` : ""}
+          ${m.subtitle ? `<track kind="subtitles" srclang="vi" label="Tiếng Việt" src="${esc(m.subtitle)}" ${subStart === "sub" ? "default" : ""} />` : ""}
+          ${aiOk ? `<track kind="subtitles" srclang="vi" label="Phụ đề AI" src="${esc(m.aiSub.url)}" ${subStart === "ai" ? "default" : ""} />` : ""}
         </video>
         <div class="vp-ui">
           <div class="vp-top">
@@ -1298,10 +1308,13 @@
           <button data-vp-sleep>${icon("timer")}<span>Hẹn giờ tắt<b data-sleep-label></b></span></button>
           <button data-vp-gestures>${icon("gesture")}<span>Tùy chỉnh các cử chỉ</span></button>
           <button data-vp-share>${icon("link")}<span>Chia sẻ đúng thời điểm này</span></button>
+          ${m.subtitle || m.aiSub ? `<button data-vp-subs>${icon("cc")}<span>Phụ đề<b data-sub-label></b></span></button>` : ""}
+          ${Cloud.authed() ? `<button data-vp-recap>${icon("spark")}<span>Nãy giờ có gì? <small>AI tóm tắt</small>${Cloud.chillx() ? "" : ` <b class="vp-cx">ChillX</b>`}</span></button>` : ""}
           <button data-vp-moment>${icon("star")}<span>Lưu khoảnh khắc này${Cloud.chillx() ? "" : ` <b class="vp-cx">ChillX</b>`}</span></button>
           ${canIntro ? `<button data-mark-intro>${icon("skip")}<span>Đặt mốc hết phần mở đầu tại đây</span></button>` : ""}
         </div>
         <div class="vp-sheet" hidden role="menu"></div>
+        <div class="vp-recap-wrap" hidden><div class="vp-recap" role="dialog" aria-label="Nãy giờ có gì?"></div></div>
         <div class="vp-dialog-wrap" hidden>
           <div class="vp-dialog" role="dialog" aria-label="Tùy chỉnh các cử chỉ">
             <h3>Tùy chỉnh các cử chỉ</h3>
@@ -1476,6 +1489,68 @@
       (v) => { setSpeed(Number(v)); flash(`Tốc độ ${v}x`); });
     page.querySelectorAll("[data-vp-speed]").forEach((b) => b.addEventListener("click", (e) => { e.stopPropagation(); speedSheet(); }));
 
+    // Phụ đề: tắt / bản tải lên / phụ đề AI (ChillX)
+    const SUB_NAMES = { off: "Tắt", sub: "Tiếng Việt", ai: "Phụ đề AI" };
+    const subNow = () => { const t = [...video.textTracks].find((x) => x.mode === "showing"); return !t ? "off" : t.label === "Phụ đề AI" ? "ai" : "sub"; };
+    const setSub = (k) => {
+      for (const t of video.textTracks) t.mode = (k === "ai" ? t.label === "Phụ đề AI" : k === "sub" && t.label !== "Phụ đề AI") ? "showing" : "disabled";
+      store.set("fimll:subPick", k);
+      const l = $p("[data-sub-label]"); if (l) l.textContent = ` (${SUB_NAMES[k]})`;
+    };
+    if ($p("[data-sub-label]")) $p("[data-sub-label]").textContent = ` (${SUB_NAMES[subStart]})`;
+    $p("[data-vp-subs]")?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const items = [["off", "Tắt"]];
+      if (m.subtitle) items.push(["sub", "Tiếng Việt"]);
+      if (m.aiSub) items.push(["ai", `Phụ đề AI tiếng Việt${m.aiSub.lang && m.aiSub.lang !== "vi" ? " (dịch tự động)" : ""}${aiOk ? "" : " 🔒 ChillX"}`]);
+      openSheet("Phụ đề", items, subNow(), (v) => {
+        if (v === "ai" && !aiOk) { flash("Phụ đề AI tiếng Việt dành cho tài khoản ChillX — nâng cấp trong Tài khoản"); return; }
+        setSub(v);
+        flash(v === "off" ? "Đã tắt phụ đề" : `Phụ đề: ${SUB_NAMES[v]}`);
+      });
+    });
+
+    // "Nãy giờ có gì?" (ChillX): AI tóm tắt đoạn vừa xem / tập trước, chỉ dựa trên phần đã xem — không spoil
+    const recapWrap = $p(".vp-recap-wrap"), recapBox = $p(".vp-recap");
+    const closeRecap = () => { recapWrap.hidden = true; recapBox.innerHTML = ""; };
+    recapWrap.addEventListener("click", (e) => { e.stopPropagation(); if (e.target === recapWrap) closeRecap(); });
+    const runRecap = async (kind) => {
+      const at = Math.floor(video.currentTime);
+      const what = { 5: "5 phút vừa qua", 10: "10 phút vừa qua", all: "Từ đầu tới đây", prev: "Tóm tắt tập trước" }[kind];
+      const range = kind === "prev" ? (prevEp ? `Tập ${prevEp.episode ?? "?"}` : "")
+        : kind === "all" ? `00:00 – ${fmtTime(at)}` : `${fmtTime(Math.max(0, at - Number(kind) * 60))} – ${fmtTime(at)}`;
+      video.pause();
+      recapWrap.hidden = false;
+      recapBox.innerHTML = `<div class="vp-recap-head">${icon("spark")}<div><b>Nãy giờ có gì?</b><small>${what} · ${range}</small></div>
+          <button class="vp-ic" data-recap-close aria-label="Đóng">${icon("close")}</button></div>
+        <div class="vp-recap-body"><div class="vp-recap-load"><i></i><i></i><i></i><span>AI đang xem lại lời thoại…</span></div></div>`;
+      try {
+        const r = await Cloud.send("/api/account/ai/recap", { id: m.cloudId, at, kind });
+        if (recapWrap.hidden) return;
+        const items = r.text.split(/\n+/).map((x) => x.replace(/^\s*[•\-*]\s*/, "").trim()).filter(Boolean);
+        recapBox.querySelector(".vp-recap-body").innerHTML = `<ul>${items.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>
+          <p class="vp-recap-note">Tóm tắt bằng AI từ lời thoại — có thể chưa chính xác hoàn toàn.</p>
+          <div class="vp-recap-btns"><button class="vp-ok" data-recap-play>${icon("play")} Xem tiếp</button>
+            ${kind !== "prev" && kind !== "all" ? `<button class="vp-ghost" data-recap-rewind>${icon("rew")} Tua lại đoạn này</button>` : ""}</div>`;
+      } catch (err) {
+        if (recapWrap.hidden) return;
+        recapBox.querySelector(".vp-recap-body").innerHTML = `<p class="vp-recap-err">${esc(err.message)}</p>
+          <div class="vp-recap-btns"><button class="vp-ok" data-recap-play>${icon("play")} Xem tiếp</button></div>`;
+      }
+      recapBox.onclick = (e) => {
+        if (e.target.closest("[data-recap-close]")) closeRecap();
+        else if (e.target.closest("[data-recap-play]")) { closeRecap(); video.play().catch(() => {}); }
+        else if (e.target.closest("[data-recap-rewind]")) { closeRecap(); video.currentTime = Math.max(0, at - Number(kind) * 60); video.play().catch(() => {}); }
+      };
+    };
+    $p("[data-vp-recap]")?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (!Cloud.chillx()) { closePanels(); flash("“Nãy giờ có gì?” dành cho tài khoản ChillX — nâng cấp trong Tài khoản"); return; }
+      const items = [["5", "5 phút vừa qua"], ["10", "10 phút vừa qua"], ["all", "Từ đầu tới chỗ đang xem"]];
+      if (prevEp) items.push(["prev", `Tóm tắt tập trước (tập ${prevEp.episode ?? "?"})`]);
+      openSheet("Nãy giờ có gì? · AI tóm tắt, không spoil", items, "", (v) => runRecap(v));
+    });
+
     // Chia sẻ liên kết mở đúng thời điểm đang xem
     $p("[data-vp-share]").addEventListener("click", async (e) => {
       e.stopPropagation(); closePanels();
@@ -1589,11 +1664,11 @@
     $p("[data-rotate]")?.addEventListener("click", async () => {
       const land = (screen.orientation.type || "").startsWith("landscape");
       try {
-        if (!document.fullscreenElement) await fsRoot.requestFullscreen();
+        if (!document.fullscreenElement && canFs) await fsRoot.requestFullscreen();
         await screen.orientation.lock(land ? "portrait" : "landscape");
       } catch { toast("Máy này không cho xoay từ trang web", { error: true }); }
     });
-    const toggleFs = () => (document.fullscreenElement ? document.exitFullscreen() : fsRoot.requestFullscreen?.())?.catch?.(() => {});
+    const toggleFs = () => (document.fullscreenElement ? document.exitFullscreen() : canFs ? fsRoot.requestFullscreen() : null)?.catch?.(() => {});
     $p("[data-fs]")?.addEventListener("click", toggleFs);
     // Khoá tương tác: ẩn mọi nút, chỉ còn nút khoá tròn (chạm màn hình để hiện lại nút)
     const lockBox = $p(".touch-lock");
@@ -1666,11 +1741,16 @@
 
     // Điện thoại: tự vào toàn màn hình và xoay ngang (khi được trình duyệt cho phép)
     const goFullscreen = () => {
-      if (!(isTouch && prefs.mobileFullscreen) || document.fullscreenElement || !fsRoot.requestFullscreen) return;
+      if (!(isTouch && prefs.mobileFullscreen) || document.fullscreenElement || !canFs) return;
       fsRoot.requestFullscreen().then(() => screen.orientation?.lock?.("landscape").catch(() => {})).catch(() => {});
     };
     goFullscreen();
     video.addEventListener("play", goFullscreen, { once: true });
+    // iPhone mở bằng Safari: nhắc một lần cách xem toàn màn hình thật (mở từ biểu tượng trên Màn hình chính)
+    if (IOS && !navigator.standalone && !matchMedia("(display-mode: standalone)").matches && !store.get("fimll:iosFsTip", false)) {
+      store.set("fimll:iosFsTip", true);
+      setTimeout(() => toastVp("Mẹo: bấm Chia sẻ → “Thêm vào MH chính” rồi mở Net & Chill từ đó để xem toàn màn hình, không còn thanh Safari"), 4000);
+    }
 
     video.addEventListener("loadedmetadata", () => {
       if (saved && saved.time > 5 && saved.time < video.duration - 5) {
@@ -2116,7 +2196,7 @@
     if (u && u.chillxUntil && !u.chillxLife && u.role !== "admin") {
       const d = daysLeft(u.chillxUntil);
       if (d <= 3) items.push({ id: `cx:${u.chillxUntil}`, kind: "warn", t: u.chillxUntil - 3 * 86_400_000, always: true,
-        title: "ChillX sắp hết hạn", sub: `Còn ${d} ngày (hết hạn ${dateVi(u.chillxUntil)}) — gia hạn để giữ 4K, tốc độ 3x…`, href: "#/chillx" });
+        title: "ChillX sắp hết hạn", sub: `Còn ${d} ngày (hết hạn ${dateVi(u.chillxUntil)}) — gia hạn để giữ phụ đề AI, “Nãy giờ có gì?”, tốc độ 3x…`, href: "#/chillx" });
     }
     const w = u && !u.owner ? cxCached("wallet") : null;
     if (w) {
@@ -2256,10 +2336,11 @@
     else { st.removeProperty("--accent"); st.removeProperty("--accent-hover"); }
   }
   const PERKS = [
+    ["spark", "Nãy giờ có gì? — AI tóm tắt", "Lỡ ngủ gật hay lướt điện thoại? Bấm một nút, AI kể lại 5 / 10 phút vừa qua hoặc tóm tắt tập trước — tuyệt đối không spoil phần sau. Chỉ có ở Net & Chill."],
+    ["cc", "Phụ đề AI tiếng Việt", "Phim chưa có phụ đề? AI tự nghe lời thoại và dịch sang tiếng Việt (Hàn, Trung, Anh, Nhật…)."],
     ["lock", "Phim & tập độc quyền", "Xem phim độc quyền ChillX và xem sớm tập mới trước mọi người."],
     ["chat", "Huy hiệu trong bình luận", "Tên vàng và huy hiệu ChillX bên cạnh mọi bình luận của bạn."],
     ["star", "Lưu khoảnh khắc & thống kê", "Lưu mốc thời gian yêu thích trong phim để xem lại; thống kê thời gian xem, thể loại, chuỗi ngày xem."],
-    ["film", "Chất lượng cao 4K", "Xem bản 4K / chất lượng cao của những phim có sẵn (nút chất lượng trong trình phát)."],
     ["speed", "Tốc độ phát tới 3x", "Thêm mức 2.5x và 3x trong trình phát để xem nhanh."],
     ["user", "Tối đa 8 hồ sơ", "Thêm hồ sơ cho cả nhà — tài khoản thường tối đa 5 hồ sơ."],
     ["image", "Màu giao diện riêng", "Đổi màu chủ đạo của web cho từng hồ sơ: vàng, tím, xanh, hồng…"],
@@ -2395,7 +2476,7 @@
     cxFetch("info").then(() => { if (currentPage === "giftcode" && !typing()) { cxInfo = withMe(cxCached("info")); paintRedeem(); } }).catch(() => {});
   }
   // Tính năng ChillX để dùng thử bằng phiếu trải nghiệm
-  const TRIAL_PERKS = [["lock", "Phim độc quyền & xem sớm tập mới"], ["film", "Chất lượng 4K"], ["star", "Lưu khoảnh khắc & thống kê xem phim"],
+  const TRIAL_PERKS = [["spark", "Nãy giờ có gì? — AI tóm tắt đoạn vừa xem"], ["cc", "Phụ đề AI tiếng Việt"], ["lock", "Phim độc quyền & xem sớm tập mới"], ["star", "Lưu khoảnh khắc & thống kê xem phim"],
     ["speed", "Tốc độ phát tới 3x"], ["chat", "Huy hiệu vàng trong bình luận"], ["image", "Màu giao diện riêng"]];
   let giftHistory = null;
   function paintRedeem() {
@@ -2540,7 +2621,7 @@
         <section class="cx-what">
           ${icon("spark")}
           <div><b>Coin là gì?</b>
-            <p>Với Coin, bạn có thể nâng cấp tài khoản lên ChillX để xem phim chất lượng cao 4K, phát nhanh tới 3x, thêm hồ sơ và đổi màu giao diện.
+            <p>Với Coin, bạn có thể nâng cấp tài khoản lên ChillX để dùng phụ đề AI tiếng Việt, “Nãy giờ có gì?” (AI tóm tắt đoạn vừa xem), phát nhanh tới 3x, thêm hồ sơ và đổi màu giao diện.
               1 Coin = 1đ. Coin chỉ dùng trong Net &amp; Chill và không đổi lại thành tiền. Chúc bạn xem phim vui vẻ!</p></div>
         </section>
       </div>`;

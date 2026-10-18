@@ -1867,3 +1867,45 @@ body.watching, body.watching .player-page { overscroll-behavior: none; }
 .sq-pick-row small, .sq-pick-head small { white-space: nowrap; }
 .sq-pick > p { margin: 6px 4px 2px; }
 @media (max-width: 520px) { .sq-box legend small { display: none; } }
+
+/* ChillX AI: "Nãy giờ có gì?" */
+.vp-recap-wrap { position: absolute; inset: 0; z-index: 12; display: grid; place-items: center; background: rgba(0,0,0,.6); backdrop-filter: blur(3px); }
+.vp-recap-wrap[hidden] { display: none; }
+.vp-recap { width: min(560px, calc(100% - 32px)); max-height: calc(100% - 40px); overflow: auto; background: linear-gradient(160deg, #26231a, #18181a 60%);
+  border: 1px solid rgba(245,179,1,.35); border-radius: 22px; padding: 18px 20px 16px; color: #eee; animation: fade .15s; box-shadow: 0 20px 60px rgba(0,0,0,.5); }
+.vp-recap-head { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
+.vp-recap-head > svg.i { width: 30px; height: 30px; padding: 6px; border-radius: 10px; background: linear-gradient(135deg, #f5b301, #ffd85a); color: #1a1300; flex: none; }
+.vp-recap-head div { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.vp-recap-head b { font-size: 1.05rem; }
+.vp-recap-head small { color: #bbb; font-size: .8rem; }
+.vp-recap ul { margin: 6px 0 0; padding-left: 20px; display: grid; gap: 8px; line-height: 1.5; font-size: .95rem; }
+.vp-recap li::marker { color: #f5b301; }
+.vp-recap-note { color: #999; font-size: .75rem; margin: 12px 0 0; }
+.vp-recap-err { color: #ffb4b4; line-height: 1.5; margin: 6px 0 0; }
+.vp-recap-btns { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 14px; }
+.vp-recap-btns button { display: inline-flex; align-items: center; gap: 6px; }
+.vp-recap-btns svg.i { width: 18px; height: 18px; }
+.vp-ghost { background: rgba(255,255,255,.1); color: #fff; border: 0; border-radius: 999px; padding: 12px 22px; font: inherit; font-weight: 700; cursor: pointer; }
+.vp-recap-load { display: flex; align-items: center; gap: 6px; color: #bbb; padding: 16px 0; }
+.vp-recap-load i { width: 8px; height: 8px; border-radius: 50%; background: #f5b301; animation: recapDot 1s infinite ease-in-out; }
+.vp-recap-load i:nth-child(2) { animation-delay: .15s; } .vp-recap-load i:nth-child(3) { animation-delay: .3s; }
+.vp-recap-load span { margin-left: 8px; }
+@keyframes recapDot { 0%, 100% { opacity: .25; transform: translateY(0); } 50% { opacity: 1; transform: translateY(-4px); } }
+.vp-menu small { color: #f5b301; font-size: .72rem; margin-left: 4px; }
+
+/* Dò & cắt quảng cáo */
+.up-tag.red { background: rgba(229,9,20,.18); color: #ff6b6b; }
+.ad-preview { width: 100%; max-height: 260px; background: #000; border-radius: 12px; margin: 8px 0 10px; }
+.ad-list { display: grid; gap: 10px; margin: 10px 0; }
+.ad-seg { display: grid; grid-template-columns: auto 128px 1fr; gap: 12px; align-items: center; padding: 10px; border-radius: 14px;
+  background: rgba(255,255,255,.04); border: 1px solid rgba(255,255,255,.08); }
+.ad-seg:has(input[name=seg]:not(:checked)) { opacity: .5; }
+.ad-seg img, .ad-noimg { width: 128px; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 8px; background: #222; display: grid; place-items: center; }
+.ad-pick input { width: 20px; height: 20px; accent-color: #e50914; }
+.ad-info { min-width: 0; display: grid; gap: 4px; }
+.ad-info b { color: #ff6b6b; }
+.ad-info small { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ad-times { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.ad-times input { width: 74px; padding: 6px 8px; border-radius: 8px; border: 1px solid rgba(255,255,255,.2); background: #111; color: #fff; font: inherit; text-align: center; }
+.ad-hq { margin: 12px 0 0; }
+@media (max-width: 560px) { .ad-seg { grid-template-columns: auto 1fr; } .ad-seg img, .ad-seg .ad-noimg { grid-column: 2; width: 100%; } .ad-info { grid-column: 1 / -1; } }

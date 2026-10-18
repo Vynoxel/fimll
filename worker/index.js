@@ -11,6 +11,7 @@ import { explore } from "./explore.js";
 import { moderateImage } from "./moderate.js";
 import * as chillx from "./chillx.js";
 import * as auth from "./auth.js";
+import * as ai from "./ai.js";
 
 // Mỗi phần 20 MiB: bội số của 256 KiB (Google Drive), ≥ 5 MB (S3), < 100 MB/request của Workers.
 // Phần nhỏ + tải nhiều phần cùng lúc → nhanh hơn và rớt mạng chỉ phải gửi lại ít.
@@ -77,7 +78,7 @@ async function alter(env, sql) {
 let schemaReady = false, schemaRun = null;
 // Phiên bản cấu trúc cơ sở dữ liệu — TĂNG mỗi khi thêm bảng / cột bên dưới.
 // Máy chủ mới khởi động chỉ cần 1 câu lệnh đọc phiên bản (thay vì ~30 câu kiểm tra) nếu đã đúng phiên bản.
-const SCHEMA_V = "2026-10-17e";
+const SCHEMA_V = "2026-10-18a";
 async function db(env) {
   if (!env.DB) throw new HttpError(503, "Chưa gắn cơ sở dữ liệu D1 (binding DB). Xem README.");
   if (!schemaReady) {
@@ -160,6 +161,8 @@ async function migrate(env) {
     if (!cols.includes("vip_until")) await alter(env, "ALTER TABLE videos ADD COLUMN vip_until INTEGER"); // xem sớm: mở cho mọi người từ lúc này
     if (!cols.includes("hq_of")) await alter(env, "ALTER TABLE videos ADD COLUMN hq_of TEXT"); // bản chất lượng cao (4K) của phim nào
     if (!cols.includes("res")) await alter(env, "ALTER TABLE videos ADD COLUMN res INTEGER"); // chiều cao khung hình (720, 1080, 2160…)
+    if (!cols.includes("ai_sub")) await alter(env, "ALTER TABLE videos ADD COLUMN ai_sub TEXT"); // phụ đề AI tiếng Việt (VTT) — ChillX
+    if (!cols.includes("ai_lang")) await alter(env, "ALTER TABLE videos ADD COLUMN ai_lang TEXT"); // ngôn ngữ gốc AI nghe được
     if (!ucols.includes("chillx_req")) await alter(env, "ALTER TABLE users ADD COLUMN chillx_req INTEGER"); // lúc gửi yêu cầu nâng cấp
     if (!pcols.includes("avatar")) await alter(env, "ALTER TABLE profiles ADD COLUMN avatar INTEGER"); // mốc giờ ảnh đại diện
     const scols = (await env.DB.prepare("PRAGMA table_info(series)").all()).results.map((c) => c.name);
@@ -622,7 +625,7 @@ const titleCleanup = (d, title) => [
 
 const videoRows = async (d) => (await d.prepare(`SELECT id, title, duration, size, type, storage, created, updated,
     series, episode, description, meta, source, hq_of, res, vip, vip_until, poster_v IS NOT NULL AS has_vposter,
-    thumb IS NOT NULL AS has_thumb, subtitle IS NOT NULL AS has_sub
+    thumb IS NOT NULL AS has_thumb, subtitle IS NOT NULL AS has_sub, ai_sub IS NOT NULL AS has_ai, ai_lang
     FROM videos WHERE status = 'ready' ORDER BY created DESC`).all()).results;
 
 // Danh sách phim cho người đã đăng nhập (đọc phim và tên nguồn lưu song song)
@@ -674,6 +677,8 @@ function publicVideo(v, storageNames) {
     video: `/media/${v.id}/video?v=${v.updated}`,
     thumb: v.has_thumb ? `/media/${v.id}/thumb.jpg?v=${v.updated}` : null,
     subtitle: v.has_sub ? `/media/${v.id}/sub.vtt?v=${v.updated}` : null,
+    // Phụ đề AI: chỉ ChillX tải được (máy chủ kiểm tra); lang = ngôn ngữ gốc của phim
+    aiSub: v.has_ai ? { url: `/media/${v.id}/ai.vtt?v=${v.updated}`, lang: v.ai_lang || null } : null,
   };
 }
 
@@ -759,6 +764,53 @@ async function handleApi(request, env, url) {
     path.startsWith("/api/profiles") || path.startsWith("/api/account/") || path.startsWith("/api/comments") ||
     path === "/api/reactions";
   if (user.role !== "admin" && !viewerOk) throw new HttpError(403, "Tài khoản của bạn chỉ có quyền xem, không sửa được.");
+
+  // ----- ChillX AI -----
+  // Chép lời + dịch một đoạn tiếng của phim (chỉ quản trị viên — tốn lượt Workers AI)
+  if (path === "/api/ai/transcribe" && method === "POST") {
+    const b = await readJson(request);
+    const v = ID_RE.test(String(b.id || "")) && await d.prepare("SELECT title, series, episode FROM videos WHERE id = ?").bind(b.id).first();
+    if (!v) throw new HttpError(404, "Không tìm thấy phim");
+    const lang = /^[a-z]{2}$/.test(String(b.lang || "")) ? b.lang : null;
+    const context = Array.isArray(b.context) ? b.context.slice(-3).map((x) => String(x).slice(0, 200)) : [];
+    return json(await ai.transcribeChunk(env, { audio: b.audio, start: Number(b.start) || 0, lang,
+      title: v.series ? `${v.series} (tập ${v.episode ?? "?"}: ${v.title})` : v.title, context }).catch(asHttp));
+  }
+  // Dò quảng cáo: AI xem một ảnh lưới khung hình (chỉ quản trị viên)
+  if (path === "/api/ai/adscan" && method === "POST") {
+    const b = await readJson(request);
+    return json(await ai.adScan(env, { image: b.image, count: b.count }).catch(asHttp));
+  }
+  // "Nãy giờ có gì?" — tóm tắt đoạn vừa xem (ChillX). { id, at: giây đang xem, kind: "5" | "10" | "all" | "prev" }
+  if (path === "/api/account/ai/recap" && method === "POST") {
+    if (!user.chillx) throw new HttpError(403, "“Nãy giờ có gì?” dành cho tài khoản ChillX");
+    const b = await readJson(request);
+    const kind = ["5", "10", "all", "prev"].includes(String(b.kind)) ? String(b.kind) : "5";
+    let v = ID_RE.test(String(b.id || "")) && await d.prepare("SELECT id, title, series, episode, description, subtitle, ai_sub FROM videos WHERE id = ? AND status = 'ready'").bind(b.id).first();
+    if (!v) throw new HttpError(404, "Không tìm thấy phim");
+    let at = Math.max(0, Number(b.at) || 0);
+    if (kind === "prev") {
+      if (!v.series || !v.episode) throw new HttpError(400, "Phim này không có tập trước");
+      v = await d.prepare(`SELECT id, title, series, episode, description, subtitle, ai_sub FROM videos
+          WHERE LOWER(series) = LOWER(?) AND episode < ? AND status = 'ready' AND hq_of IS NULL ORDER BY episode DESC LIMIT 1`).bind(v.series, v.episode).first();
+      if (!v) throw new HttpError(404, "Không tìm thấy tập trước");
+      at = Infinity;
+    }
+    const all = ai.parseCues(v.ai_sub || v.subtitle);
+    if (!all.length) throw new HttpError(404, "Phim chưa có phụ đề nên AI chưa tóm tắt được — nhờ quản trị viên bấm “Phụ đề AI” cho phim này");
+    const from = kind === "5" ? at - 300 : kind === "10" ? at - 600 : 0;
+    const cues = all.filter((c) => c.s <= at && c.e >= from);
+    if (cues.length < 2) throw new HttpError(404, kind === "prev" ? "Tập trước gần như không có lời thoại" : "Đoạn vừa xem gần như không có lời thoại");
+    // Giới hạn: 40 lượt / 6 giờ mỗi tài khoản (tính trước khi gọi AI)
+    const now = Date.now(), win = 6 * 3_600_000, lk = `recap|${user.id}`;
+    const n = await d.prepare(`INSERT INTO login_fail (key, count, first) VALUES (?, 1, ?) ON CONFLICT(key) DO UPDATE SET
+        count = CASE WHEN login_fail.first < ? THEN 1 ELSE login_fail.count + 1 END,
+        first = CASE WHEN login_fail.first < ? THEN excluded.first ELSE login_fail.first END RETURNING count`).bind(lk, now, now - win, now - win).first();
+    if ((n?.count || 0) > 40) throw new HttpError(429, "Bạn đã dùng “Nãy giờ có gì?” nhiều lần — thử lại sau vài giờ nhé");
+    const text = await ai.recap(env, { cues, title: v.series || v.title, episode: v.series ? `${v.episode} — ${v.title}` : null,
+      kind, minutes: Number(kind) || 0, description: v.description }).catch(asHttp);
+    return json({ text, episode: v.episode ?? null, from: Math.max(0, from), to: Number.isFinite(at) ? at : null });
+  }
 
   // ----- Bình luận & đánh giá -----
   if (path === "/api/reactions" && method === "GET") {
@@ -1101,8 +1153,9 @@ async function handleApi(request, env, url) {
     const hqOf = body.hqOf ? String(body.hqOf) : null;
     if (hqOf) {
       const parent = ID_RE.test(hqOf) && await d.prepare("SELECT id, hq_of FROM videos WHERE id = ? AND status = 'ready'").bind(hqOf).first();
-      if (!parent || parent.hq_of) throw new HttpError(404, "Không tìm thấy phim gốc để gắn bản chất lượng cao");
-      if (await d.prepare("SELECT 1 FROM videos WHERE hq_of = ? AND status = 'ready'").bind(hqOf).first()) throw new HttpError(409, "Phim này đã có bản chất lượng cao");
+      if (!parent || (parent.hq_of && !body.replace)) throw new HttpError(404, "Không tìm thấy phim gốc để gắn bản chất lượng cao");
+      // replace: file thay thế (vd đã cắt quảng cáo) — chỉ tạm gắn vào phim đó cho tới khi đổi file
+      if (!body.replace && await d.prepare("SELECT 1 FROM videos WHERE hq_of = ? AND status = 'ready'").bind(hqOf).first()) throw new HttpError(409, "Phim này đã có bản chất lượng cao");
     }
     const res = Math.round(Number(body.res)) || null;
     const id = newId(), uploadId = newId(), now = Date.now();
@@ -1385,7 +1438,7 @@ async function handleApi(request, env, url) {
     return json({ ok: true });
   }
 
-  const vm = path.match(/^\/api\/videos\/([a-z0-9]{12})(?:\/(thumb|subtitle|vposter|hq|swap))?$/);
+  const vm = path.match(/^\/api\/videos\/([a-z0-9]{12})(?:\/(thumb|subtitle|vposter|hq|swap|aisub|replace))?$/);
   if (vm && ID_RE.test(vm[1])) {
     const [, id, sub] = vm;
     const v = await d.prepare("SELECT id, storage, ref FROM videos WHERE id = ?").bind(id).first();
@@ -1473,6 +1526,47 @@ async function handleApi(request, env, url) {
       await touch("UPDATE videos SET subtitle = NULL, updated = ? WHERE id = ?");
       return json({ ok: true });
     }
+    // Thay file phim bằng bản vừa tải lên (vd đã cắt quảng cáo): { with: id file mới (đang tạm gắn vào phim này), cuts: [[a, b]], duration }
+    // Phim giữ nguyên mã / tên / tập / bình luận; file cũ bị xoá; phụ đề (cả phụ đề AI) được cắt + dời giờ cho khớp.
+    if (sub === "replace" && method === "POST") {
+      const b = await readJson(request);
+      const [a, c] = await Promise.all([
+        d.prepare("SELECT id, storage, ref, subtitle, ai_sub FROM videos WHERE id = ? AND status = 'ready'").bind(id).first(),
+        ID_RE.test(String(b.with || "")) && d.prepare("SELECT id, storage, ref, url, type, size, hq_of FROM videos WHERE id = ? AND status = 'ready'").bind(b.with).first(),
+      ]);
+      if (!a || !c || c.hq_of !== id) throw new HttpError(400, "File thay thế không thuộc phim này");
+      const cuts = (Array.isArray(b.cuts) ? b.cuts : []).filter((x) => Array.isArray(x) && Number.isFinite(x[0]) && Number.isFinite(x[1]) && x[1] > x[0]).slice(0, 200);
+      const dur = Number(b.duration);
+      await d.batch([
+        d.prepare(`UPDATE videos SET storage = ?, ref = ?, url = ?, type = ?, size = ?, duration = COALESCE(?, duration), subtitle = ?, ai_sub = ?, updated = ? WHERE id = ?`)
+          .bind(c.storage, c.ref, c.url, c.type, c.size, Number.isFinite(dur) && dur > 0 ? dur : null,
+            cuts.length ? ai.cutVtt(a.subtitle, cuts) : a.subtitle, cuts.length ? ai.cutVtt(a.ai_sub, cuts) : a.ai_sub, Date.now(), id),
+        d.prepare("DELETE FROM videos WHERE id = ?").bind(c.id), // chỉ xoá dòng tạm — file của nó giờ thuộc phim này
+        d.prepare("DELETE FROM uploads WHERE video = ?").bind(c.id),
+      ]);
+      mediaVideo.clear();
+      // Xoá file cũ trên nguồn lưu
+      if (a.storage !== "link" && a.ref && a.ref !== c.ref) {
+        const st = await loadStorage(d, a.storage).catch(() => null);
+        if (st) await providerFor(st.kind, env).remove(st.config, a.ref).catch(() => {});
+      }
+      return json({ ok: true });
+    }
+    // Lưu phụ đề AI (trang quản trị ghép từ các đoạn đã chép lời): { cues: [{ s, e, t }], lang }
+    if (sub === "aisub" && method === "PUT") {
+      const b = await readJson(request);
+      const cues = (Array.isArray(b.cues) ? b.cues : []).filter((c) => Number.isFinite(c?.s) && Number.isFinite(c?.e) && typeof c.t === "string" && c.t.trim())
+        .map((c) => ({ s: c.s, e: Math.max(c.e, c.s + 0.5), t: c.t.trim().slice(0, 300) })).sort((a, b2) => a.s - b2.s);
+      if (!cues.length) throw new HttpError(400, "Không nghe được lời thoại nào trong phim");
+      const vtt = ai.toVtt(cues);
+      if (vtt.length > 1_500_000) throw new HttpError(413, "Phụ đề quá lớn");
+      await touch("UPDATE videos SET ai_sub = ?, ai_lang = ?, updated = ? WHERE id = ?", vtt, String(b.lang || "").slice(0, 20) || null);
+      return json({ ok: true, cues: cues.length });
+    }
+    if (sub === "aisub" && method === "DELETE") {
+      await touch("UPDATE videos SET ai_sub = NULL, ai_lang = NULL, updated = ? WHERE id = ?");
+      return json({ ok: true });
+    }
   }
   throw new HttpError(404, "Không tìm thấy");
 }
@@ -1506,7 +1600,7 @@ async function handleMedia(request, env, url) {
       headers: { "content-type": imageType(row.img), "cache-control": "private, max-age=86400" },
     });
   }
-  const m = url.pathname.match(/^\/media\/([a-z0-9]{12})\/(video|thumb\.jpg|vposter\.jpg|sub\.vtt)$/);
+  const m = url.pathname.match(/^\/media\/([a-z0-9]{12})\/(video|thumb\.jpg|vposter\.jpg|sub\.vtt|ai\.vtt)$/);
   if (!m) throw new HttpError(404, "Không tìm thấy");
   const [, id, what] = m;
   const d = await db(env);
@@ -1522,6 +1616,11 @@ async function handleMedia(request, env, url) {
   if (what === "vposter.jpg") {
     if (!v.poster_v) throw new HttpError(404, "Chưa có poster");
     return new Response(new Uint8Array(v.poster_v), { headers: { "content-type": imageType(v.poster_v), ...cache } });
+  }
+  if (what === "ai.vtt") {
+    if (!(await auth.currentUser(request, env, d))?.chillx) throw new HttpError(403, "Phụ đề AI dành cho tài khoản ChillX");
+    if (!v.ai_sub) throw new HttpError(404, "Chưa có phụ đề AI");
+    return new Response(v.ai_sub, { headers: { "content-type": "text/vtt; charset=utf-8", "cache-control": "private, max-age=3600" } });
   }
   if (what === "sub.vtt") {
     if (!v.subtitle) throw new HttpError(404, "Chưa có phụ đề");

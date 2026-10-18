@@ -136,7 +136,7 @@ Phim tải dở: chọn lại file (hoặc *Tải tiếp tất cả* nhiều fil
 "Tải phim lên" cũng tự tải tiếp chứ không tải lại từ đầu.
 
 ### ChillX (gói nâng cấp) và thanh toán
-- **Quyền lợi**: xem bản 4K, tốc độ phát 2.5x / 3x, tối đa 8 hồ sơ, màu giao diện riêng, huy hiệu. Quản Trị Viên luôn có ChillX.
+- **Quyền lợi**: phụ đề AI tiếng Việt, “Nãy giờ có gì?” (AI tóm tắt đoạn vừa xem / tập trước, không spoil), tốc độ phát 2.5x / 3x, tối đa 8 hồ sơ, màu giao diện riêng, huy hiệu. Quản Trị Viên luôn có ChillX.
 - **Thời hạn**: ChillX tính theo tháng (1 / 3 / 6 / 12), gia hạn cộng nối tiếp. Quản trị viên cũng có thể tặng vĩnh viễn.
 - **Ví Coin** (1 Coin = 1đ): thành viên vào *Nạp Coin* → chọn gói Coin → chuyển khoản bằng mã **VietQR** (đã điền sẵn số tiền và
   nội dung `CHILLX <mã đơn>`), rồi dùng Coin bấm **Chọn** gói ChillX để mua / gia hạn. Cài đặt ngân hàng, gói nạp và giá gói ở
@@ -164,6 +164,17 @@ Phim tải dở: chọn lại file (hoặc *Tải tiếp tất cả* nhiều fil
   mở phim → **Nén phim**, hoặc *Chọn nhiều* → **Nén phim** — phim giữ nguyên tên, tập, tiến độ xem, bình luận.
   Phim đã đủ nhẹ (nén không bớt được 20%) được giữ nguyên. Giữ trang mở trong lúc nén; nén xong tập nào tải lên tập đó.
   Thư viện nén: [Mediabunny](https://mediabunny.dev) (MPL-2.0), file `js/vendor/`.
+- **ChillX AI** (Workers AI — binding `AI` đã có trong `wrangler.jsonc`):
+  - *Phụ đề AI tiếng Việt*: Phim của tôi → mở phim → **Phụ đề AI** (hoặc *Chọn nhiều* → Phụ đề AI). Trình duyệt đọc phần tiếng của phim,
+    Whisper chép lời, AI dịch sang tiếng Việt. Chỉ tài khoản ChillX bật được phụ đề này (trình phát → ⋮ → Phụ đề).
+  - *Nãy giờ có gì?*: trình phát → ⋮ → AI tóm tắt 5 / 10 phút vừa qua, từ đầu tới chỗ đang xem hoặc tập trước — chỉ dựa trên lời thoại
+    đã qua (cần phụ đề tải lên hoặc phụ đề AI). Giới hạn 40 lượt / 6 giờ mỗi tài khoản.
+  - Chi phí: gói miễn phí Workers AI 10.000 neuron/ngày; vượt thì tính theo dùng (phụ đề ~1 tập 1 giờ chỉ vài trăm đồng).
+- **Dò quảng cáo**: Phim của tôi → **Dò quảng cáo** (hoặc trong trang phim / Chọn nhiều). AI xem khung hình khắp phim tìm đoạn
+  quảng cáo bị chèn (web cờ bạc, nhà cái, casino…), rồi bấm **Xem & cắt** để xem thử, sửa giờ và cắt. Phim được ghép lại không nén
+  (giữ nguyên chất lượng), phụ đề tự dời giờ; có thể cắt cả bản chất lượng cao. Chữ quảng cáo đè lên hình suốt phim thì không cắt được (chỉ báo).
+- **iPhone**: trình phát không xin "toàn màn hình" của Safari (Safari luôn hiện dòng nhắc đè lên phim). Muốn xem toàn màn hình thật:
+  Safari → Chia sẻ → *Thêm vào MH chính*, rồi mở Net & Chill từ biểu tượng đó.
 
 ### Nguồn lưu phim: Cloudflare R2
 Phim tải lên được lưu trong **Cloudflare R2** (10 GB miễn phí, xem phim không tính phí băng thông).
