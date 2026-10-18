@@ -1144,6 +1144,15 @@ window.Cloud = (() => {
       syncSqueezePick(form);
       return;
     }
+    if (e.target.matches?.("[data-enc-toggle]")) {
+      try {
+        localStorage.setItem("fimll:enc", e.target.checked ? "1" : "0");
+        localStorage.removeItem("fimll:encFail"); localStorage.removeItem("fimll:encFails"); sessionStorage.removeItem("fimll:encOff");
+      } catch {}
+      F().encSetup?.();
+      F().toast(e.target.checked ? "Đã bật mã hoá phim khi phát trên máy này" : "Đã tắt mã hoá phim trên máy này");
+      return;
+    }
     if ((e.target.name === "sq" || e.target.name === "sqPreset") && e.target.form?.querySelector(".sq-box")) {
       const form = e.target.form;
       paintSqueezeEstimate(form, form._sqItems || chosenFiles.map((file) => ({ file }))).catch(() => {});
@@ -1943,6 +1952,13 @@ window.Cloud = (() => {
         <h2 class="section" style="margin-top:32px">Chặn tải phim</h2>
         <p class="muted" style="max-width:760px;margin:-8px 0 12px">Phim chỉ phát trong trình phát của Net & Chill. Mở link phim trực tiếp, nút
           Tải của Cốc Cốc, IDM, ADM, trang khác nhúng phim… đều bị chặn. Danh sách dưới là các lần thử tải bị chặn trong 30 ngày.</p>
+        <label class="toggle-row" style="max-width:760px">
+          <input type="checkbox" data-enc-toggle ${(() => { try { return localStorage.getItem("fimll:enc") !== "0"; } catch { return true; } })() ? "checked" : ""} />
+          <span><b>Mã hoá dữ liệu phim khi phát (trên máy này)</b><br />
+            <small class="muted">Máy chủ gửi phim đã mã hoá, trình phát tự giải mã — bắt được đường truyền cũng chỉ có dữ liệu vô dụng.
+              ${navigator.serviceWorker?.controller ? (document.cookie.includes("fimll_enc=1") ? "Đang bật." : "Chưa bật được trên máy này (đã tự chuyển về cách phát thường).")
+                : "Trình duyệt này chưa bật được (cần mở lại trang một lần)."} Máy không hỗ trợ sẽ tự phát cách thường.</small></span>
+        </label>
         <div id="dl-blocks" class="dl-blocks"><p class="muted small">Đang tải…</p></div>
         <h2 class="section conn-head" style="margin-top:32px">Tự tìm thông tin phim ${connPill(tmdbOn)}</h2>
         <div class="tmdb-box">

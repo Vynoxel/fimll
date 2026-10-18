@@ -2,7 +2,7 @@
 // Khung giao diện (SHELL) lấy ngay từ bản lưu trên máy — mỗi lần triển khai đổi CACHE nên trình duyệt cài bản mới,
 // trang tự tải lại để dùng bản mới. File khác: lấy từ mạng trước, mất mạng thì dùng bản lưu.
 // Không bao giờ lưu /api/* và /media/* (dữ liệu riêng tư, phim, đăng nhập).
-const CACHE = "netchill-v44";
+const CACHE = "netchill-v45";
 const SHELL = ["./", "index.html", "css/style.css", "js/config.js", "js/cloud.js", "js/profiles.js", "js/explore.js", "js/app.js",
   "manifest.webmanifest", "icons/icon-192.png", "icons/logo-header.png"];
 
@@ -19,9 +19,60 @@ self.addEventListener("activate", (e) => {
     .then(() => self.clients.claim()));
 });
 
+// ---------- Giải mã phim khi phát ----------
+// Thẻ <video> xin /media/<id>/video → service worker lấy /media/<id>/enc (máy chủ mã hoá AES-CTR theo phiên + phim),
+// giải mã rồi trả lại như file thường (206 + Content-Range) → tua, đổi chất lượng… như cũ. Bộ tải bắt đường truyền chỉ thấy dữ liệu mã hoá.
+const ENC_PIECE = 2 * 1024 * 1024;
+const keys = new Map(); // id → Promise<{ key, nonce, tag }>
+const unb64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+function keyFor(id, fresh = false) {
+  if (fresh) keys.delete(id);
+  if (!keys.has(id)) {
+    keys.set(id, fetch(`/api/account/play-key?id=${id}`, { credentials: "same-origin", cache: "no-store" })
+      .then((r) => { if (!r.ok) throw new Error("key " + r.status); return r.json(); })
+      .then(async (j) => ({ key: await crypto.subtle.importKey("raw", unb64(j.k), "AES-CTR", false, ["decrypt"]), nonce: unb64(j.n), tag: j.t }))
+      .catch((err) => { keys.delete(id); throw err; }));
+  }
+  return keys.get(id);
+}
+async function encMedia(request, id, search) {
+  const m = /bytes=(\d+)-(\d*)/.exec(request.headers.get("range") || "bytes=0-");
+  const start = Number(m[1]);
+  const end = Math.min(m[2] ? Number(m[2]) : Infinity, start + ENC_PIECE - 1);
+  const from = start - (start % 16);
+  const get = () => fetch(`/media/${id}/enc${search}`, { credentials: "same-origin", cache: "no-store", headers: { range: `bytes=${from}-${end}`, "x-fimll-sw": "1" } });
+  let res = await get();
+  if (res.status === 416) return new Response(null, { status: 416, headers: { "content-range": res.headers.get("content-range") || "bytes */*" } });
+  if (!res.ok) return new Response(null, { status: res.status === 403 ? 403 : 502 });
+  let k = await keyFor(id);
+  if (res.headers.get("x-key-tag") && res.headers.get("x-key-tag") !== k.tag) { // vừa đăng nhập lại → khoá mới
+    k = await keyFor(id, true);
+    if (res.headers.get("x-key-tag") !== k.tag) { res = await get(); if (!res.ok) return new Response(null, { status: 502 }); }
+  }
+  const cr = /bytes (\d+)-(\d+)\/(\d+|\*)/.exec(res.headers.get("content-range") || "");
+  const got = cr ? Number(cr[1]) : from;
+  const counter = new Uint8Array(16);
+  counter.set(k.nonce, 0);
+  new DataView(counter.buffer).setBigUint64(8, BigInt(Math.floor(got / 16)));
+  const plain = new Uint8Array(await crypto.subtle.decrypt({ name: "AES-CTR", counter, length: 64 }, k.key, await res.arrayBuffer()));
+  const body = plain.subarray(start - got);
+  const total = cr ? cr[3] : "*";
+  return new Response(body, { status: 206, headers: {
+    "content-type": res.headers.get("x-media-type") || "video/mp4", "accept-ranges": "bytes",
+    "content-range": `bytes ${start}-${start + body.length - 1}/${total}`, "content-length": String(body.length), "cache-control": "no-store",
+  } });
+}
+
 self.addEventListener("fetch", (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== "GET" || url.origin !== location.origin) return;
+  // Trang hỏi: service worker này có giải mã phim không?
+  if (url.pathname === "/__sw/enc") { e.respondWith(new Response("ok", { headers: { "x-sw-enc": "1", "cache-control": "no-store" } })); return; }
+  const mv = /^\/media\/([a-z0-9]{12})\/video$/.exec(url.pathname);
+  if (mv && (e.request.destination === "video" || e.request.destination === "audio") && !url.searchParams.has("plain")) {
+    e.respondWith(encMedia(e.request, mv[1], url.search).catch(() => new Response(null, { status: 502 })));
+    return;
+  }
   if (url.pathname.startsWith("/api/") || url.pathname.startsWith("/media/")) return;
   if (e.request.headers.has("range")) return;
   const shell = SHELL_PATHS.has(url.pathname) && !url.search;

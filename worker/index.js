@@ -848,6 +848,13 @@ async function handleApi(request, env, url) {
     const b = await readJson(request);
     return json(await ai.adVerify(env, { image: b.image }).catch(asHttp));
   }
+  // Khoá giải mã phim cho service worker của trang (theo phiên đăng nhập + phim)
+  if (path === "/api/account/play-key" && method === "GET") {
+    const id = String(url.searchParams.get("id") || "");
+    if (!ID_RE.test(id)) throw new HttpError(400, "Phim không hợp lệ");
+    const k = await encKeyOf(env, d, request, id);
+    return json({ k: b64(k.raw), n: b64(k.nonce), t: k.tag });
+  }
   // "Nãy giờ có gì?" — tóm tắt đoạn vừa xem (ChillX). { id, at: giây đang xem, kind: "5" | "10" | "all" | "prev" }
   if (path === "/api/account/ai/recap" && method === "POST") {
     if (!user.chillx) throw new HttpError(403, "“Nãy giờ có gì?” dành cho tài khoản ChillX");
@@ -1695,11 +1702,12 @@ async function handleMedia(request, env, url) {
       headers: { "content-type": imageType(row.img), "cache-control": "private, max-age=86400" },
     });
   }
-  const m = url.pathname.match(/^\/media\/([a-z0-9]{12})\/(video|thumb\.jpg|vposter\.jpg|sub\.vtt|ai\.vtt)$/);
+  const m = url.pathname.match(/^\/media\/([a-z0-9]{12})\/(video|enc|thumb\.jpg|vposter\.jpg|sub\.vtt|ai\.vtt)$/);
   if (!m) throw new HttpError(404, "Không tìm thấy");
   const [, id, what] = m;
   const d = await db(env);
   if (what === "video") return streamVideo(request, env, d, id);
+  if (what === "enc") return streamVideo(request, env, d, id, { enc: true });
   const v = await d.prepare("SELECT * FROM videos WHERE id = ? AND status = 'ready'").bind(id).first();
   if (!v) throw new HttpError(404, "Không tìm thấy phim");
   const cache = { "cache-control": "private, max-age=86400" };
@@ -1728,6 +1736,44 @@ async function handleMedia(request, env, url) {
 // thẻ <video> → dest "video"; mở link trong tab / tải về → "document" / không có nhãn (phần mềm tải như IDM). Công cụ của quản trị viên
 // (nén, dò quảng cáo, phụ đề AI) đọc file bằng fetch → dest "empty" → chỉ quản trị viên. Không chặn được 100% (quay màn hình…) nhưng
 // chặn được mở link trực tiếp, nhấn giữ → Tải video, trang khác nhúng phim và phần mềm bắt link tải.
+// ---------- Mã hoá dữ liệu phim khi phát ----------
+// Máy chủ mã hoá từng đoạn (AES-128-CTR, tua được tới bất kỳ byte nào); service worker của trang giải mã rồi đưa cho thẻ <video>.
+// Khoá riêng cho từng phiên đăng nhập + từng phim: bắt được đường truyền (Cốc Cốc, IDM…) cũng chỉ có dữ liệu đã mã hoá.
+const ENC_CHUNK = 4 * 1024 * 1024; // mỗi lần tối đa 4 MB (trang xin 2 MB)
+let encSecret = null;
+async function encSecretOf(env, d) {
+  if (env.ENC_SECRET) return env.ENC_SECRET;
+  if (encSecret) return encSecret;
+  let v = await getSetting(d, "enc_secret");
+  if (!v) {
+    v = [...crypto.getRandomValues(new Uint8Array(32))].map((b) => b.toString(16).padStart(2, "0")).join("");
+    await setSetting(d, "enc_secret", v);
+    v = (await getSetting(d, "enc_secret")) || v; // hai yêu cầu tạo cùng lúc → dùng bản đã lưu
+  }
+  return (encSecret = v);
+}
+const sessionToken = (request) => {
+  for (const part of (request.headers.get("cookie") || "").split(/;\s*/)) {
+    const i = part.indexOf("=");
+    if (i > 0 && part.slice(0, i) === auth.SESSION_COOKIE) return part.slice(i + 1);
+  }
+  return "";
+};
+async function encKeyOf(env, d, request, id) {
+  const k = await crypto.subtle.importKey("raw", new TextEncoder().encode(await encSecretOf(env, d)), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const mac = new Uint8Array(await crypto.subtle.sign("HMAC", k, new TextEncoder().encode(`${sessionToken(request)}|${id}`)));
+  const tag = [...mac.slice(24, 28)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  return { raw: mac.slice(0, 16), nonce: mac.slice(16, 24), tag };
+}
+const counterAt = (nonce, offset) => {
+  const c = new Uint8Array(16);
+  c.set(nonce, 0);
+  new DataView(c.buffer).setBigUint64(8, BigInt(Math.floor(offset / 16)));
+  return c;
+};
+const b64 = (u8) => btoa(String.fromCharCode(...u8));
+const hasCookie = (request, name, value) => (request.headers.get("cookie") || "").split(/;\s*/).includes(`${name}=${value}`);
+
 // Nhận ra trình duyệt / phần mềm tải từ User-Agent (để ghi nhật ký chặn tải)
 const CLIENTS = [[/coc_coc_browser|CocCoc/i, "Cốc Cốc"], [/Internet Download Manager|\bIDM\b/i, "IDM"], [/\bADM\b|Advanced Download/i, "ADM"],
   [/\b1DM\b/i, "1DM"], [/curl|wget|python|aria2|okhttp|Go-http|libcurl|yt-dlp|youtube-dl|ffmpeg|Lavf|Java\//i, "Phần mềm tải"],
@@ -1746,7 +1792,9 @@ async function guardDownload(request, env, d, id) {
   let reason = null;
   if (site === "cross-site" || site === "same-site") reason = "Trang khác nhúng phim";
   else if (dest === "video" || dest === "audio") {
-    if (mode && mode !== "no-cors") reason = "Giả làm trình phát (sai chế độ yêu cầu)";
+    // Máy này đang phát phim mã hoá (service worker giải mã) → không còn lý do lấy file thô: ai lấy là bộ tải
+    if (hasCookie(request, "fimll_enc", "1")) reason = "Lấy file thô khi phim đang mã hoá";
+    else if (mode && mode !== "no-cors") reason = "Giả làm trình phát (sai chế độ yêu cầu)";
     else if (!fromPage) reason = "Gửi lại link phim ngoài trang";
     else return;
   } else if (dest === "empty") {
@@ -1781,7 +1829,7 @@ async function guardDownload(request, env, d, id) {
   throw new HttpError(403, reason === "Trang khác nhúng phim" ? "Không được phát phim của Net & Chill trên trang khác" : "Không tải phim về được — hãy xem trong trình phát của Net & Chill");
 }
 
-async function streamVideo(request, env, d, id) {
+async function streamVideo(request, env, d, id, { enc = false } = {}) {
   // Chỉ lấy vài cột cần thiết (không kéo theo ảnh bìa / phụ đề) và nhớ ngắn hạn
   let v = mediaVideo.get(id);
   if (!v) {
@@ -1789,7 +1837,13 @@ async function streamVideo(request, env, d, id) {
     if (!v) throw new HttpError(404, "Không tìm thấy phim");
     mediaVideo.set(id, v);
   }
-  if (env.ALLOW_DOWNLOAD !== "1") { const page = await guardDownload(request, env, d, id); if (page) return page; }
+  if (enc) {
+    // Chỉ service worker của trang (gắn x-fimll-sw) được lấy dữ liệu mã hoá; mỗi lần một đoạn có giới hạn, bắt đầu ở bội số của 16 byte
+    if (request.headers.get("x-fimll-sw") !== "1" || /cross-site|same-site/.test(request.headers.get("sec-fetch-site") || "")) throw new HttpError(403, "Không được");
+    if (v.storage === "link") throw new HttpError(409, "Phim liên kết ngoài không mã hoá được");
+    const m = /^bytes=(\d+)-(\d+)$/.exec(request.headers.get("range") || "");
+    if (!m || Number(m[1]) % 16 || Number(m[2]) < Number(m[1]) || Number(m[2]) - Number(m[1]) >= ENC_CHUNK) throw new HttpError(400, "Đoạn dữ liệu không hợp lệ");
+  } else if (env.ALLOW_DOWNLOAD !== "1" && v.storage !== "link") { const page = await guardDownload(request, env, d, id); if (page) return page; }
   // Bản gốc trước khi cắt quảng cáo: chỉ quản trị viên xem lại được
   if (v.status === "backup" && (await auth.currentUser(request, env, d))?.role !== "admin") throw new HttpError(403, "Chỉ quản trị viên xem được bản gốc");
   // Bản 4K và phim độc quyền / xem trước: chỉ tài khoản ChillX còn hạn
@@ -1800,14 +1854,24 @@ async function streamVideo(request, env, d, id) {
     if (ok === undefined) ok = mediaChillx.set(ck, !!(await auth.currentUser(request, env, d))?.chillx);
     if (!ok) throw new HttpError(403, v.hq_of ? "Bản chất lượng cao chỉ dành cho tài khoản ChillX" : "Phim độc quyền ChillX");
   }
-  if (v.storage === "link") return Response.redirect(v.url, 302);
-
+  if (v.storage === "link") return Response.redirect(v.url, 302); // phim liên kết ngoài: file không nằm ở đây, không chặn được
   const storage = mediaStorage.get(v.storage) || mediaStorage.set(v.storage, await loadStorage(d, v.storage));
   const upstream = await providerFor(storage.kind, env).serve(storage.config, v.ref, request);
   if (upstream.status === 416) {
     return new Response(null, { status: 416, headers: { "content-range": upstream.headers.get("content-range") || "bytes */*" } });
   }
   if (!upstream.ok) throw new HttpError(upstream.status === 404 ? 404 : 502, `Nguồn lưu trả về lỗi ${upstream.status}`);
+  if (enc) {
+    const range = upstream.headers.get("content-range") || "";
+    const start = Number(/bytes (\d+)-/.exec(range)?.[1] ?? 0);
+    const key = await encKeyOf(env, d, request, id);
+    const ck = await crypto.subtle.importKey("raw", key.raw, "AES-CTR", false, ["encrypt"]);
+    const data = await crypto.subtle.encrypt({ name: "AES-CTR", counter: counterAt(key.nonce, start), length: 64 }, ck, await upstream.arrayBuffer());
+    return new Response(data, { status: upstream.status, headers: {
+      "content-type": "application/octet-stream", "content-range": range, "cache-control": "private, no-store",
+      "x-key-tag": key.tag, "x-media-type": /^(video|audio)\//.test(v.type || "") ? v.type : "video/mp4", "x-content-type-options": "nosniff",
+    } });
+  }
   const headers = new Headers();
   for (const h of ["content-length", "content-range", "etag", "last-modified"]) {
     const val = upstream.headers.get(h);

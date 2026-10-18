@@ -79,7 +79,16 @@ export async function scan({ url, check, verify, onProgress, signal }) {
         g.strokeStyle = "#000"; g.lineWidth = 3; g.strokeRect(x, y, TW, TH);
       });
       const image = grid.toDataURL("image/jpeg", 0.8).split(",")[1];
-      const p = check(image, batch.length).then((r) => {
+      // AI bận / lỗi tạm thời → thử lại tối đa 3 lần (chờ 4, 8 giây) trước khi báo lỗi
+      const ask = async () => {
+        for (let attempt = 0; ; attempt++) {
+          try { return await check(image, batch.length); } catch (e) {
+            if (attempt >= 2 || e.status === 400 || e.status === 401 || e.status === 403 || signal?.aborted) throw e;
+            await new Promise((res) => setTimeout(res, 4000 * (attempt + 1)));
+          }
+        }
+      };
+      const p = ask().then((r) => {
         for (const a of r.ads || []) { const f = batch[a.tile - 1]; if (f) { f.flag = a.kind || "ad"; f.text = a.text || ""; f.conf = a.confidence ?? 0.5; } }
       }, (e) => { err ||= e; }).finally(() => { pending.delete(p); checked += batch.length; report(work()); });
       pending.add(p);

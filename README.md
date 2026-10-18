@@ -180,6 +180,10 @@ Phim tải dở: chọn lại file (hoặc *Tải tiếp tất cả* nhiều fil
   đọc được (kèm mã `x-fimll-tool`, chỉ tài khoản quản trị). Nút Tải của Cốc Cốc (Savior) gửi lại link phim bằng bộ tải riêng → bị chặn
   vì không phải thẻ video của trang (thiếu nhãn / sai chế độ / không Referer). Cài đặt → **Chặn tải phim** liệt kê các lần thử tải bị chặn
   (trình duyệt, phim, tài khoản) trong 30 ngày. Không chặn được quay màn hình. Tắt chống tải: biến môi trường `ALLOW_DOWNLOAD=1`.
+- **Mã hoá dữ liệu phim khi phát**: máy chủ gửi phim đã mã hoá (AES-128-CTR, khoá riêng theo phiên đăng nhập + phim, mỗi lần 2 MB),
+  service worker của trang giải mã rồi đưa cho trình phát — tua, đổi chất lượng như cũ. Bộ tải bắt đường truyền (Cốc Cốc, IDM…) chỉ có
+  dữ liệu mã hoá; khi máy đang bật mã hoá, đường lấy file thô bị khoá. Máy không hỗ trợ (vd iPhone cũ) tự quay về cách phát thường.
+  Bật / tắt theo từng máy ở Cài đặt → Chặn tải phim. Khoá bí mật tự tạo và lưu trong cơ sở dữ liệu (hoặc đặt secret `ENC_SECRET`).
 - **Ứng dụng toàn màn hình**: cài web như ứng dụng (Android: Chrome → ⋮ → *Cài đặt ứng dụng*; iPhone: Safari → Chia sẻ →
   *Thêm vào MH chính*; hoặc Tài khoản → *Cài ứng dụng*). Mở từ biểu tượng đó: toàn màn hình, xem phim tự xoay ngang, không còn dòng
   "vuốt xuống để thoát chế độ toàn màn hình" (trình duyệt luôn hiện dòng này khi trang trong tab xin toàn màn hình). iPhone trong Safari

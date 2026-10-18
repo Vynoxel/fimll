@@ -110,7 +110,8 @@ Lời thoại (${what}):\n${text}`;
 }
 
 // Dò quảng cáo: AI xem ảnh lưới (tối đa 9 khung hình đánh số 1–9) → khung nào là quảng cáo bị chèn vào phim
-const VISION = ["@cf/meta/llama-4-scout-17b-16e-instruct", "@cf/google/gemma-3-12b-it"];
+// Mô hình xem ảnh: thử lần lượt (Gemma không dùng được với nhiều tài khoản → bỏ); Llama 3.2 Vision cần "đồng ý" giấy phép một lần
+const VISION = ["@cf/meta/llama-4-scout-17b-16e-instruct", "@cf/meta/llama-3.2-11b-vision-instruct", "@cf/mistralai/mistral-small-3.1-24b-instruct"];
 const AD_PROMPT = (n) => `Ảnh này ghép ${n} khung hình cắt từ MỘT bộ phim, mỗi ô có số thứ tự màu vàng ở góc trên bên trái (1–${n}, đọc từ trái sang phải, trên xuống dưới).
 Có kẻ đã chèn QUẢNG CÁO vào phim (thường là web cờ bạc / cá cược / nhà cái / casino / game bài / xổ số / slot). Hãy chỉ ra ô nào là quảng cáo.
 CHỈ đánh dấu một ô khi ĐỌC ĐƯỢC chữ quảng cáo rõ ràng trên hình: tên miền / tên web (vd ABC88.COM), tên nhà cái, "nạp tiền", "tặng 100%",
@@ -130,20 +131,43 @@ Chỉ trả về JSON: {"ad":true|false,"kind":"gambling|ad","text":"<chữ qu�
 // Chữ "quảng cáo" AI đưa ra phải là chữ đọc được thật (có chữ / số), không phải mô tả chung chung
 const realText = (t) => { const x = String(t || "").trim(); return x.length >= 3 && /[a-z0-9]/i.test(x) && !/^(quảng cáo|ad|advertisement|không rõ|n\/a|none|unknown)$/i.test(x); };
 
-async function vision(env, prompt, image, max = 400) {
-  let last;
-  for (const model of VISION) {
-    try {
-      const r = await env.AI.run(model, {
-        messages: [{ role: "user", content: [{ type: "text", text: prompt }, { type: "image_url", image_url: { url: "data:image/jpeg;base64," + image } }] }],
-        max_tokens: max, temperature: 0,
-      });
-      const out = r?.response ?? r?.result?.response ?? r;
-      const j = out && typeof out === "object" ? out : JSON.parse(String(out ?? "").match(/\{[\s\S]*\}/)?.[0] || "null");
-      if (j && typeof j === "object") return j;
-    } catch (e) { last = e; console.warn("vision", model, e?.message); }
+// Đọc JSON từ câu trả lời của AI một cách dễ dãi: bỏ ```json, nháy đơn, dấu phẩy thừa, True/False…
+export function looseJson(text) {
+  if (text && typeof text === "object") return text;
+  const t = String(text ?? "").replace(/```(?:json)?/gi, "").trim();
+  const i = t.indexOf("{"), j = t.lastIndexOf("}");
+  if (i < 0 || j <= i) return null;
+  const body = t.slice(i, j + 1);
+  for (const fix of [(x) => x, (x) => x.replace(/,\s*([}\]])/g, "$1").replace(/\bTrue\b/g, "true").replace(/\bFalse\b/g, "false").replace(/\bNone\b/g, "null"),
+    (x) => x.replace(/'/g, '"').replace(/,\s*([}\]])/g, "$1")]) {
+    try { const v = JSON.parse(fix(body)); if (v && typeof v === "object") return v; } catch {}
   }
-  throw httpErr(503, "AI chưa xem được ảnh lúc này, thử lại sau" + (last?.message ? ` (${last.message.slice(0, 60)})` : ""));
+  return null;
+}
+async function vision(env, prompt, image, max = 400) {
+  const errs = [];
+  for (const model of VISION) {
+    const run = () => env.AI.run(model, {
+      messages: [{ role: "user", content: [{ type: "text", text: prompt }, { type: "image_url", image_url: { url: "data:image/jpeg;base64," + image } }] }],
+      max_tokens: max, temperature: 0,
+    });
+    try {
+      let r;
+      try { r = await run(); } catch (e) {
+        // Llama 3.2 Vision: phải gửi "agree" một lần để chấp nhận giấy phép của Meta
+        if (!/agree/i.test(e?.message || "")) throw e;
+        await env.AI.run(model, { prompt: "agree" }).catch(() => {});
+        r = await run();
+      }
+      const out = r?.response ?? r?.result?.response ?? r;
+      const j = looseJson(out);
+      if (j) return j;
+      const raw = String(out ?? "").trim();
+      if (raw) return { _raw: raw }; // trả lời không phải JSON — để hàm gọi tự đọc
+      errs.push(`${model.split("/").pop()}: trả lời rỗng`);
+    } catch (e) { errs.push(`${model.split("/").pop()}: ${(e?.message || "lỗi").slice(0, 70)}`); console.warn("vision", model, e?.message); }
+  }
+  throw httpErr(503, "AI chưa xem được ảnh lúc này, thử lại sau (" + errs.join(" · ") + ")");
 }
 const checkImage = (image) => { if (typeof image !== "string" || image.length < 1000 || image.length > 2_000_000) throw httpErr(400, "Ảnh không hợp lệ"); };
 
@@ -152,7 +176,9 @@ export async function adScan(env, { image, count }) {
   checkImage(image);
   const n = Math.max(1, Math.min(9, Math.round(Number(count) || 9)));
   const j = await vision(env, AD_PROMPT(n), image);
-  const ads = (Array.isArray(j.ads) ? j.ads : [])
+  // Không phải JSON: tìm "tile": số trong câu trả lời; không có thì coi như không thấy quảng cáo
+  if (j._raw) j.ads = [...j._raw.matchAll(/tile"?\s*[:=]\s*(\d+)[^}]*?text"?\s*[:=]\s*"([^"]{3,80})"/gi)].map((m) => ({ tile: m[1], kind: /gambl|cờ bạc|casino|cược/i.test(m[0]) ? "gambling" : "ad", text: m[2], confidence: 0.6 }));
+  const ads = (Array.isArray(j) ? j : Array.isArray(j.ads) ? j.ads : j.tile != null ? [j] : [])
     .map((a) => ({ tile: Math.round(Number(a.tile)), kind: ["gambling", "ad", "overlay"].includes(a.kind) ? a.kind : "ad",
       text: String(a.text || "").slice(0, 80), confidence: Math.max(0, Math.min(1, Number(a.confidence) || 0.5)) }))
     // Không đọc được chữ quảng cáo nào → bỏ (tránh nhận nhầm cảnh tối / mờ là quảng cáo)
@@ -165,6 +191,7 @@ export async function adVerify(env, { image }) {
   needAi(env);
   checkImage(image);
   const j = await vision(env, VERIFY_PROMPT, image, 200);
+  if (j._raw) { j.ad = /"?ad"?\s*[:=]\s*true/i.test(j._raw); j.text = j._raw.match(/text"?\s*[:=]\s*"([^"]{3,80})"/i)?.[1] || ""; j.confidence = 0.6; }
   const text = String(j.text || "").slice(0, 80);
   const confidence = Math.max(0, Math.min(1, Number(j.confidence) || 0.5));
   return { ad: j.ad === true && realText(text), kind: j.kind === "gambling" ? "gambling" : "ad", text, confidence };

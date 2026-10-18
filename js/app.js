@@ -1273,7 +1273,7 @@
     const subPick = store.get("fimll:subPick", "");
     const subStart = getPrefs().subtitles === false || subPick === "off" ? "off"
       : subPick === "ai" && aiOk ? "ai" : m.subtitle ? "sub" : aiOk ? "ai" : "off";
-    const baseSrc = hqOn ? m.hq.video : m.video;
+    const baseSrc = mediaSrc(m, hqOn ? m.hq.video : m.video);
     const startSrc = resumeAt ? `${baseSrc}#t=${resumeAt}` : baseSrc;
     const FITS = [["contain", "Vừa màn hình"], ["cover", "Đầy màn hình"], ["fill", "Kéo giãn"]];
     const titleText = show ? `${show.title} · Tập ${m.episode ?? "?"}` : m.title;
@@ -1593,7 +1593,7 @@
     const switchQuality = (hq, note) => {
       const t = video.currentTime, wasPaused = video.paused && video.currentTime > 0;
       hqOn = hq;
-      video.src = `${hq ? m.hq.video : m.video}#t=${Math.floor(t)}`;
+      video.src = `${mediaSrc(m, hq ? m.hq.video : m.video)}#t=${Math.floor(t)}`;
       if (!wasPaused) video.play().catch(() => {});
       $p("[data-hq]")?.classList.toggle("on", hq);
       flash(note || (hq ? `Chất lượng cao ${qHq}` : `Chất lượng thường ${qStd}`));
@@ -1798,7 +1798,18 @@
       saveProgress(m.id, video.currentTime, video.duration);
     });
     video.addEventListener("pause", () => saveProgress(m.id, video.currentTime, video.duration));
+    let encFallback = false;
     video.addEventListener("error", () => {
+      // Phát qua mã hoá không được (máy không cho service worker xử lý video…) → phát cách thường, lần sau máy này không thử nữa nếu lặp lại
+      if (encOn() && !encFallback) {
+        encFallback = true;
+        setEncCookie(false); sessionStorage.setItem("fimll:encOff", "1");
+        const t = video.currentTime;
+        video.src = `${plainSrc(video.currentSrc || video.src).split("#")[0]}#t=${Math.floor(t)}`;
+        video.play().catch(() => {});
+        video.addEventListener("playing", () => { const n = Number(ls.get("fimll:encFails") || 0) + 1; ls.set("fimll:encFails", n); if (n >= 2) ls.set("fimll:encFail", "1"); }, { once: true });
+        return;
+      }
       // Bản 4K không phát được (hết hạn ChillX, trình duyệt không hỗ trợ định dạng…) → tự quay về bản thường
       if (hqOn) { switchQuality(false, `Không phát được bản ${qHq} — đã chuyển về bản thường`); return; }
       spin.hidden = true;
@@ -2376,6 +2387,24 @@
     if (ok) { st.setProperty("--accent", ok); st.setProperty("--accent-hover", `color-mix(in srgb, ${ok} 85%, #fff)`); }
     else { st.removeProperty("--accent"); st.removeProperty("--accent-hover"); }
   }
+  // ---------- Mã hoá dữ liệu phim khi phát ----------
+  // Service worker giải mã phim (máy chủ gửi dữ liệu đã mã hoá). Cookie fimll_enc=1 báo máy chủ: máy này phát bằng mã hoá →
+  // đường lấy file thô bị khoá (bộ tải bắt link không lấy được gì). Máy không chạy được (iPhone cũ…) → tự quay về cách phát cũ.
+  const ls = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch {} } };
+  const setEncCookie = (on) => {
+    document.cookie = `fimll_enc=${on ? "1" : ""}; path=/; max-age=${on ? 31536000 : 0}; samesite=strict${location.protocol === "https:" ? "; secure" : ""}`;
+  };
+  const encOn = () => document.cookie.split(/;\s*/).includes("fimll_enc=1");
+  const encWanted = () => ls.get("fimll:enc") !== "0" && ls.get("fimll:encFail") !== "1" && !sessionStorage.getItem("fimll:encOff");
+  function encSetup() {
+    if (!navigator.serviceWorker?.controller || !encWanted()) { setEncCookie(false); return; }
+    fetch("/__sw/enc", { cache: "no-store" }).then((r) => setEncCookie(r.headers.get("x-sw-enc") === "1")).catch(() => setEncCookie(false));
+  }
+  encSetup();
+  // Phim liên kết ngoài không đi qua máy chủ → phát thẳng, không mã hoá
+  const mediaSrc = (m, url) => (m.storageName === "Liên kết" ? url + (url.includes("?") ? "&" : "?") + "plain=1" : url);
+  const plainSrc = (url) => (url.includes("plain=1") ? url : url.replace(/(#.*)?$/, (h) => (url.split("#")[0].includes("?") ? "&" : "?") + "plain=1" + (h || "")));
+
   // Chống tải phim: không cho menu nhấn giữ / chuột phải trên video (có mục "Tải video xuống", "Lưu video")
   document.addEventListener("contextmenu", (e) => { if (e.target.closest?.("video, .vp, .billboard")) e.preventDefault(); });
   document.addEventListener("dragstart", (e) => { if (e.target.closest?.("video")) e.preventDefault(); });
@@ -3738,7 +3767,7 @@
     if (currentPage !== "watch" && modal.hidden) rerender();
   });
 
-  window.Fimll = { esc, icon, toast, card, openModal, closeModal, openInfo, rerender, byId, forget, scoreColor, scoreWord, scoreCard, updateSliders, paintBell };
+  window.Fimll = { encSetup, esc, icon, toast, card, openModal, closeModal, openInfo, rerender, byId, forget, scoreColor, scoreWord, scoreCard, updateSliders, paintBell };
   route();
 
   // Bản tĩnh (GitHub Pages) không có máy chủ → mời mở bản đầy đủ trên Cloudflare nếu đã cấu hình địa chỉ.

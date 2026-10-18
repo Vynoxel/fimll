@@ -1,6 +1,6 @@
 // Kiểm duyệt ảnh đại diện bằng Workers AI (binding AI trong wrangler.jsonc): từ chối ảnh khiêu dâm / khoả thân,
 // bạo lực máu me, biểu tượng thù ghét, ma tuý, tự hại… Không kiểm tra được thì từ chối (không cho qua "nhầm").
-const MODELS = ["@cf/meta/llama-4-scout-17b-16e-instruct", "@cf/google/gemma-3-12b-it"];
+const MODELS = ["@cf/meta/llama-4-scout-17b-16e-instruct", "@cf/mistralai/mistral-small-3.1-24b-instruct"];
 
 const PROMPT = `You are a strict content moderator for a family movie website. Decide whether this image is acceptable as a user's profile picture (avatar), following common community standards (like Facebook/YouTube).
 REJECT if it contains any of: nudity or partial nudity, sexual or sexually suggestive content, underwear/lingerie focus, graphic violence, blood or gore, dead bodies, weapons used threateningly, self-harm, illegal drugs or drug use, hate symbols or extremist imagery (e.g. swastika), obscene gestures, or offensive/harassing text.
