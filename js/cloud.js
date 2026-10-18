@@ -1940,6 +1940,10 @@ window.Cloud = (() => {
             <small class="muted">Khách thấy tên, ảnh bìa, mô tả và danh sách tập. Muốn xem phim vẫn phải đăng nhập —
               file phim và phụ đề không bao giờ phát cho người chưa đăng nhập.</small></span>
         </label>
+        <h2 class="section" style="margin-top:32px">Chặn tải phim</h2>
+        <p class="muted" style="max-width:760px;margin:-8px 0 12px">Phim chỉ phát trong trình phát của Net & Chill. Mở link phim trực tiếp, nút
+          Tải của Cốc Cốc, IDM, ADM, trang khác nhúng phim… đều bị chặn. Danh sách dưới là các lần thử tải bị chặn trong 30 ngày.</p>
+        <div id="dl-blocks" class="dl-blocks"><p class="muted small">Đang tải…</p></div>
         <h2 class="section conn-head" style="margin-top:32px">Tự tìm thông tin phim ${connPill(tmdbOn)}</h2>
         <div class="tmdb-box">
           ${tmdbOn ? `
@@ -1987,6 +1991,22 @@ window.Cloud = (() => {
             </button>`).join("")}
         </div>
       </div>`;
+    paintDlBlocks();
+  }
+
+  // Nhật ký chặn tải phim (Cài đặt)
+  async function paintDlBlocks() {
+    const box = document.getElementById("dl-blocks");
+    if (!box) return;
+    const rows = await api("/api/dl-blocks").catch(() => null);
+    if (!rows) { box.innerHTML = `<p class="muted small">Không tải được nhật ký.</p>`; return; }
+    if (!rows.length) { box.innerHTML = `<p class="muted small">${F().icon("check")} Chưa có lần thử tải nào.</p>`; return; }
+    const when = (t) => new Date(t).toLocaleString("vi-VN", { hour: "2-digit", minute: "2-digit", day: "2-digit", month: "2-digit" });
+    box.innerHTML = `<div class="dl-list">${rows.map((r) => `
+      <div class="dl-row"><b class="dl-client">${esc(r.client || "?")}</b>
+        <span><b>${esc(r.series ? `${r.series} · Tập ${r.episode ?? "?"}` : r.title || "Phim đã xoá")}</b>
+          <small class="muted">${esc(r.reason || "")}${r.username ? ` · ${esc(r.username)}` : ""}${r.n > 1 ? ` · ${r.n} lần` : ""} · ${when(r.at)}</small></span>
+        <i class="dl-ok">${F().icon("lock")} Đã chặn</i></div>`).join("")}</div>`;
   }
 
   function storageForm(presetKey, existing) {

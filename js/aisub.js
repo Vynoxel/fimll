@@ -40,7 +40,7 @@ function quietest(x, a, b) {
 // send(chunk) → { cues, lang }; onProgress({ pct, done, left }) ; trả về { cues, lang }
 export async function generate({ url, send, onProgress, signal, lang }) {
   const MB = await import(LIB);
-  const input = new MB.Input({ source: new MB.UrlSource(url, { requestInit: { credentials: "same-origin" }, parallelism: 4 }), formats: MB.ALL_FORMATS });
+  const input = new MB.Input({ source: new MB.UrlSource(url, { requestInit: { credentials: "same-origin", headers: { "x-fimll-tool": "1" } }, parallelism: 4 }), formats: MB.ALL_FORMATS });
   const stop = () => { if (signal?.aborted) throw Object.assign(new Error("Đã huỷ"), { cancelled: true }); };
   try {
     const track = await input.getPrimaryAudioTrack();

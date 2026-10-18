@@ -1978,3 +1978,11 @@ body.watching, body.watching .player-page { overscroll-behavior: none; }
 .top10 .poster { background-position: center top; }
 .card.tall .card-badge { top: auto; bottom: 8px; right: 8px; }
 .card.tall:not(.has-vp) .card-badge { bottom: 30px; }
+.dl-list { display: grid; gap: 6px; max-width: 760px; max-height: 340px; overflow: auto; }
+.dl-row { display: grid; grid-template-columns: 110px 1fr auto; gap: 12px; align-items: center; padding: 8px 12px; border-radius: 10px; background: rgba(255,255,255,.04); }
+.dl-row span { display: grid; min-width: 0; }
+.dl-row span b, .dl-row span small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dl-client { color: #ff6b6b; font-size: .9rem; }
+.dl-ok { font-style: normal; font-size: .75rem; color: #46d369; display: inline-flex; gap: 4px; align-items: center; white-space: nowrap; }
+.dl-ok svg.i { width: 13px; height: 13px; }
+@media (max-width: 560px) { .dl-row { grid-template-columns: 1fr auto; } .dl-client { grid-column: 1 / -1; } }

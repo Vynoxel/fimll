@@ -78,7 +78,7 @@ async function alter(env, sql) {
 let schemaReady = false, schemaRun = null;
 // Phiên bản cấu trúc cơ sở dữ liệu — TĂNG mỗi khi thêm bảng / cột bên dưới.
 // Máy chủ mới khởi động chỉ cần 1 câu lệnh đọc phiên bản (thay vì ~30 câu kiểm tra) nếu đã đúng phiên bản.
-const SCHEMA_V = "2026-10-19a";
+const SCHEMA_V = "2026-10-19b";
 async function db(env) {
   if (!env.DB) throw new HttpError(503, "Chưa gắn cơ sở dữ liệu D1 (binding DB). Xem README.");
   if (!schemaReady) {
@@ -105,6 +105,10 @@ async function migrate(env) {
       env.DB.prepare(`CREATE TABLE IF NOT EXISTS uploads (
         id TEXT PRIMARY KEY, video TEXT NOT NULL, state TEXT NOT NULL, created INTEGER NOT NULL)`),
       env.DB.prepare(`CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT)`),
+      // Nhật ký chặn tải phim (gộp theo người / phim / trình duyệt / 10 phút), giữ 30 ngày
+      env.DB.prepare(`CREATE TABLE IF NOT EXISTS dl_blocks (key TEXT PRIMARY KEY, at INTEGER NOT NULL, user_id TEXT, username TEXT,
+        video TEXT, client TEXT, reason TEXT, n INTEGER NOT NULL DEFAULT 1)`),
+      env.DB.prepare("CREATE INDEX IF NOT EXISTS dl_blocks_at ON dl_blocks (at)"),
       // Mỗi phần đã tải một dòng riêng: nhiều phần có thể tải cùng lúc (tải dưới nền) mà không ghi đè nhau
       env.DB.prepare(`CREATE TABLE IF NOT EXISTS upload_parts (upload TEXT NOT NULL, n INTEGER NOT NULL, info TEXT, PRIMARY KEY (upload, n))`),
       env.DB.prepare(`CREATE TABLE IF NOT EXISTS series (
@@ -818,6 +822,12 @@ async function handleApi(request, env, url) {
     path === "/api/reactions";
   if (user.role !== "admin" && !viewerOk) throw new HttpError(403, "Tài khoản của bạn chỉ có quyền xem, không sửa được.");
 
+  // Nhật ký chặn tải phim (quản trị viên)
+  if (path === "/api/dl-blocks" && method === "GET") {
+    const rows = (await d.prepare(`SELECT b.at, b.username, b.video, b.client, b.reason, b.n, v.title, v.series, v.episode
+      FROM dl_blocks b LEFT JOIN videos v ON v.id = b.video ORDER BY b.at DESC LIMIT 60`).all()).results;
+    return json(rows);
+  }
   // ----- ChillX AI -----
   // Chép lời + dịch một đoạn tiếng của phim (chỉ quản trị viên — tốn lượt Workers AI)
   if (path === "/api/ai/transcribe" && method === "POST") {
@@ -1718,12 +1728,49 @@ async function handleMedia(request, env, url) {
 // thẻ <video> → dest "video"; mở link trong tab / tải về → "document" / không có nhãn (phần mềm tải như IDM). Công cụ của quản trị viên
 // (nén, dò quảng cáo, phụ đề AI) đọc file bằng fetch → dest "empty" → chỉ quản trị viên. Không chặn được 100% (quay màn hình…) nhưng
 // chặn được mở link trực tiếp, nhấn giữ → Tải video, trang khác nhúng phim và phần mềm bắt link tải.
-async function guardDownload(request, env, d) {
-  const dest = request.headers.get("sec-fetch-dest"), site = request.headers.get("sec-fetch-site");
-  const no = (msg) => { throw new HttpError(403, msg); };
-  if (site === "cross-site" || site === "same-site") no("Không được phát phim của Net & Chill trên trang khác");
-  if (dest === "video" || dest === "audio") return;
-  // Mở link phim trong tab: trả trang báo dễ đọc thay vì file phim
+// Nhận ra trình duyệt / phần mềm tải từ User-Agent (để ghi nhật ký chặn tải)
+const CLIENTS = [[/coc_coc_browser|CocCoc/i, "Cốc Cốc"], [/Internet Download Manager|\bIDM\b/i, "IDM"], [/\bADM\b|Advanced Download/i, "ADM"],
+  [/\b1DM\b/i, "1DM"], [/curl|wget|python|aria2|okhttp|Go-http|libcurl|yt-dlp|youtube-dl|ffmpeg|Lavf|Java\//i, "Phần mềm tải"],
+  [/Edg\//, "Edge"], [/OPR\/|Opera/, "Opera"], [/Firefox|FxiOS/, "Firefox"], [/SamsungBrowser/, "Samsung Internet"], [/CriOS|Chrome/, "Chrome"], [/Safari/, "Safari"]];
+const clientOf = (ua) => CLIENTS.find(([re]) => re.test(ua))?.[1] || "Không rõ";
+
+// Chống tải phim: file phim chỉ trả về cho thẻ <video> của chính trang này. Trình duyệt gắn nhãn Sec-Fetch-* cho mọi yêu cầu:
+// thẻ video → dest "video", mode "no-cors", có Referer là trang của mình. Mở link trong tab → "document"; bộ tải của Cốc Cốc (Savior),
+// IDM, ADM… gửi lại link với nhãn khác / không nhãn / không Referer → chặn. Công cụ của quản trị viên (nén, dò quảng cáo, phụ đề AI)
+// đọc bằng fetch có gắn x-fimll-tool → chỉ tài khoản quản trị viên. Không chặn được quay màn hình.
+async function guardDownload(request, env, d, id) {
+  const h = (k) => request.headers.get(k) || "";
+  const dest = h("sec-fetch-dest"), site = h("sec-fetch-site"), mode = h("sec-fetch-mode"), ua = h("user-agent"), ref = h("referer");
+  const origin = new URL(request.url).origin + "/";
+  const fromPage = ref.startsWith(origin);
+  let reason = null;
+  if (site === "cross-site" || site === "same-site") reason = "Trang khác nhúng phim";
+  else if (dest === "video" || dest === "audio") {
+    if (mode && mode !== "no-cors") reason = "Giả làm trình phát (sai chế độ yêu cầu)";
+    else if (!fromPage) reason = "Gửi lại link phim ngoài trang";
+    else return;
+  } else if (dest === "empty") {
+    if (h("x-fimll-tool") === "1" && fromPage && (await auth.currentUser(request, env, d))?.role === "admin") return;
+    reason = "Tải bằng lệnh / bộ tải của trình duyệt";
+  } else if (dest === "document" || dest === "iframe") reason = "Mở link phim trực tiếp";
+  else if (dest) reason = `Yêu cầu lạ (${dest.slice(0, 20)})`;
+  else {
+    // Không có nhãn Sec-Fetch: Safari cũ (trước iOS 16.4) vẫn cho phát nếu yêu cầu đến từ chính trang; còn lại (phần mềm tải) chặn
+    const oldSafari = /AppleWebKit/.test(ua) && /Safari|Mobile\//.test(ua) && !/Chrome|CriOS|Chromium|Edg|Firefox|FxiOS|OPR|coc_coc/i.test(ua);
+    if (oldSafari && fromPage) return;
+    reason = "Phần mềm tải (không có nhãn trình duyệt)";
+  }
+  // Ghi nhật ký (gộp các lần thử lặp lại trong 10 phút) để quản trị viên xem ở Cài đặt
+  try {
+    const u = await auth.currentUser(request, env, d).catch(() => null);
+    const now = Date.now(), client = clientOf(ua);
+    const key = `${u?.id || "-"}|${id}|${client}|${reason}|${Math.floor(now / 600_000)}`;
+    await d.batch([
+      d.prepare(`INSERT INTO dl_blocks (key, at, user_id, username, video, client, reason, n) VALUES (?, ?, ?, ?, ?, ?, ?, 1)
+        ON CONFLICT(key) DO UPDATE SET n = n + 1, at = excluded.at`).bind(key, now, u?.id || null, u?.username || null, id, client, reason),
+      d.prepare("DELETE FROM dl_blocks WHERE at < ?").bind(now - 30 * 86_400_000),
+    ]);
+  } catch (e) { console.warn("dl_blocks", e?.message); }
   if (dest === "document" || dest === "iframe") {
     return new Response(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Net & Chill</title>
       <body style="margin:0;min-height:100vh;display:grid;place-items:center;background:#141414;color:#eee;font:16px system-ui,sans-serif;text-align:center;padding:24px">
@@ -1731,16 +1778,7 @@ async function guardDownload(request, env, d) {
       <a href="/" style="display:inline-block;margin-top:10px;padding:10px 22px;border-radius:6px;background:#e50914;color:#fff;text-decoration:none;font-weight:700">Mở Net & Chill</a></div>`,
       { status: 403, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
   }
-  if (dest === "empty") {
-    if ((await auth.currentUser(request, env, d))?.role === "admin") return;
-    no("Không tải phim về được — hãy xem trong trình phát của Net & Chill");
-  }
-  if (dest) no("Không mở / tải phim trực tiếp được — hãy xem trong trình phát của Net & Chill");
-  // Không có nhãn Sec-Fetch: Safari cũ (trước iOS 16.4) vẫn cho phát nếu yêu cầu đến từ chính trang; còn lại (phần mềm tải) chặn
-  const ua = request.headers.get("user-agent") || "", ref = request.headers.get("referer") || "";
-  const oldSafari = /AppleWebKit/.test(ua) && /Safari|Mobile\//.test(ua) && !/Chrome|CriOS|Chromium|Edg|Firefox|FxiOS|OPR/.test(ua);
-  if (oldSafari && ref.startsWith(new URL(request.url).origin + "/")) return;
-  no("Không tải phim về được — hãy xem trong trình phát của Net & Chill");
+  throw new HttpError(403, reason === "Trang khác nhúng phim" ? "Không được phát phim của Net & Chill trên trang khác" : "Không tải phim về được — hãy xem trong trình phát của Net & Chill");
 }
 
 async function streamVideo(request, env, d, id) {
@@ -1751,7 +1789,7 @@ async function streamVideo(request, env, d, id) {
     if (!v) throw new HttpError(404, "Không tìm thấy phim");
     mediaVideo.set(id, v);
   }
-  if (env.ALLOW_DOWNLOAD !== "1") { const page = await guardDownload(request, env, d); if (page) return page; }
+  if (env.ALLOW_DOWNLOAD !== "1") { const page = await guardDownload(request, env, d, id); if (page) return page; }
   // Bản gốc trước khi cắt quảng cáo: chỉ quản trị viên xem lại được
   if (v.status === "backup" && (await auth.currentUser(request, env, d))?.role !== "admin") throw new HttpError(403, "Chỉ quản trị viên xem được bản gốc");
   // Bản 4K và phim độc quyền / xem trước: chỉ tài khoản ChillX còn hạn

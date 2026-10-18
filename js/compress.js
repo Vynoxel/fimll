@@ -48,7 +48,7 @@ export async function compress(source, { preset = 720, name = "phim", onProgress
   const MB = await import(LIB);
   const P = PRESETS[preset] || PRESETS[720];
   const input = new MB.Input({
-    source: source instanceof Blob ? new MB.BlobSource(source) : new MB.UrlSource(source.url, { requestInit: { credentials: "same-origin" }, parallelism: 4 }),
+    source: source instanceof Blob ? new MB.BlobSource(source) : new MB.UrlSource(source.url, { requestInit: { credentials: "same-origin", headers: { "x-fimll-tool": "1" } }, parallelism: 4 }),
     formats: MB.ALL_FORMATS,
   });
   let root = null, fileName = null, writable = null;

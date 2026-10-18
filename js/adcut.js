@@ -27,7 +27,7 @@ const dist = (a, b) => a.reduce((n, v, i) => n + (v !== b[i]), 0);
 const copyCanvas = (c) => { const o = Object.assign(document.createElement("canvas"), { width: TW, height: TH }); o.getContext("2d").drawImage(c, 0, 0, TW, TH); return o; };
 
 async function openInput(MB, url) {
-  return new MB.Input({ source: new MB.UrlSource(url, { requestInit: { credentials: "same-origin" }, parallelism: 4 }), formats: MB.ALL_FORMATS });
+  return new MB.Input({ source: new MB.UrlSource(url, { requestInit: { credentials: "same-origin", headers: { "x-fimll-tool": "1" } }, parallelism: 4 }), formats: MB.ALL_FORMATS });
 }
 
 // check(image, count) → { ads: [{ tile, kind: "gambling" | "ad" | "overlay", text }] } (máy chủ gọi AI xem ảnh)
