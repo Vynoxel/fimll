@@ -238,6 +238,7 @@ window.Cloud = (() => {
       userDescription: v.description || "",
       video: v.video, poster: v.thumb, subtitle: v.subtitle, storageName: v.storageName, size: v.size, res: v.res || null,
       aiSub: v.aiSub || null, // phụ đề AI tiếng Việt (ChillX)
+      backup: v.backup || null, // bản gốc trước khi cắt quảng cáo (giữ 7 ngày)
       hq: v.hq || null, // bản chất lượng cao (4K) — chỉ ChillX phát được
       vip: v.vip || null, // độc quyền ChillX ({ until }: ChillX xem trước, mở cho mọi người từ lúc đó)
       created: v.created,
@@ -517,12 +518,12 @@ window.Cloud = (() => {
       form.querySelector(".ad-list").insertAdjacentHTML("beforeend", adSegRow(segs[segs.length - 1], segs.length - 1));
     }
   });
-  function startAdScan(ids) {
+  function startAdScan(ids, { auto = false } = {}) {
     let n = 0;
     for (const id of ids) {
       const v = videos.find((x) => x.id === id);
       if (!v || v.storage === "link" || queue.some((j) => j.adFor === id)) continue;
-      queue.push({ key: Math.random().toString(36).slice(2), adscan: true, adFor: id, title: v.series ? `${v.series} · Tập ${v.episode ?? "?"}` : v.title,
+      queue.push({ key: Math.random().toString(36).slice(2), adscan: true, adFor: id, auto, title: v.series ? `${v.series} · Tập ${v.episode ?? "?"}` : v.title,
         file: { name: v.title, size: v.size || 0 }, src: new URL(v.video, location.href).href, pct: 0, state: "Chờ dò quảng cáo…" });
       n++;
     }
@@ -553,9 +554,21 @@ window.Cloud = (() => {
         F().toast(`“${job.title}”: không thấy đoạn quảng cáo chèn vào phim${over}`, { type: "info" });
         return;
       }
+      // Tự cắt liên tục: đoạn chắc chắn cắt luôn (bản gốc vẫn giữ 7 ngày để xem lại / khôi phục); đoạn có thể nhầm để người xem duyệt
+      if (job.auto) {
+        const sure = r.segments.filter((x) => x.sure), rest = r.segments.filter((x) => !x.sure);
+        if (sure.length) {
+          startCut(job.adFor, sure.map((x) => [x.a, x.b]), { hq: true });
+          F().toast(`“${job.title}”: tự cắt ${sure.length} đoạn quảng cáo — xem lại ở “Đã cắt quảng cáo”`);
+        }
+        if (!rest.length) { remove(); return; }
+        r.segments = rest;
+        job.autoCut = sure.length;
+      }
       job.found = r; job.review = true; job.pct = 100;
       const sum = r.segments.reduce((n, x) => n + x.b - x.a, 0), unsure = r.segments.filter((x) => !x.sure).length;
-      job.state = `Tìm thấy ${r.segments.length} đoạn quảng cáo (${fmtDur(sum) || Math.round(sum) + " giây"})${unsure ? `, ${unsure} đoạn có thể nhầm` : ""}${over} — bấm “Xem & cắt”`;
+      job.state = (job.autoCut ? `Đã tự cắt ${job.autoCut} đoạn; còn ` : "Tìm thấy ") +
+        `${r.segments.length} đoạn${job.autoCut ? " có thể nhầm" : " quảng cáo"} (${fmtDur(sum) || Math.round(sum) + " giây"})${!job.autoCut && unsure ? `, ${unsure} đoạn có thể nhầm` : ""}${over} — bấm “Xem & cắt”`;
       paintUploads();
       F().toast(`“${job.title}”: tìm thấy ${r.segments.length} đoạn quảng cáo — bấm “Xem & cắt” ở Phim của tôi`);
     } catch (e) {
@@ -600,6 +613,43 @@ window.Cloud = (() => {
     const form = document.getElementById("ad-form");
     form._job = job; form._video = v;
   }
+  // Xem lại các đoạn đã cắt (phát từ bản gốc còn giữ) → khôi phục nếu cắt nhầm, hoặc xoá bản gốc cho nhẹ
+  function cutsReviewDialog(ids) {
+    const list = (ids ? ids.map((id) => videos.find((v) => v.id === id)) : videos).filter((v) => v?.backup)
+      .sort((a, b) => (a.series || a.title).localeCompare(b.series || b.title, "vi", { numeric: true }) || (a.episode ?? 0) - (b.episode ?? 0));
+    const name = (v) => (v.series ? `${v.series} · Tập ${v.episode ?? "?"}` : v.title);
+    const day = (t) => new Date(t).toLocaleDateString("vi-VN");
+    F().openModal(`
+      <div class="form-pad" id="cuts-review">
+        <h2>Đã cắt quảng cáo</h2>
+        <p class="muted small">Bấm <b>Xem</b> để phát lại đúng đoạn đã cắt (từ bản gốc). Cắt nhầm thì bấm <b>Khôi phục</b> — phim trở lại như trước khi cắt.
+          Bản gốc tự xoá sau 7 ngày; xem xong thấy đúng thì có thể <b>Xoá bản gốc</b> ngay cho nhẹ.</p>
+        <video class="ad-preview" controls playsinline preload="none" hidden></video>
+        ${list.length ? list.map((v) => `
+          <section class="cut-item" data-id="${v.id}">
+            <div class="cut-head"><b>${esc(name(v))}</b><small class="muted">${v.backup.cuts.length} đoạn · bớt ${fmtDur(v.backup.cuts.reduce((n, [a, b]) => n + b - a, 0)) || "vài giây"}
+              · giữ bản gốc tới ${day(v.backup.until)}</small></div>
+            <div class="cut-segs">${v.backup.cuts.map(([a, b]) => `<button type="button" class="chip" data-cut-play="${v.id}" data-a="${a}" data-b="${b}">
+              ${F().icon("play")} ${clock(a)} – ${clock(b)}</button>`).join("")}</div>
+            <div class="btns"><button type="button" class="btn btn-gray btn-sm" data-cloud="cut-restore" data-id="${v.id}">Khôi phục bản gốc</button>
+              <button type="button" class="btn btn-gray btn-sm" data-cloud="cut-drop" data-id="${v.id}">${F().icon("trash")} Xoá bản gốc</button></div>
+          </section>`).join("") : `<p class="empty">Chưa có phim nào vừa cắt quảng cáo (bản gốc chỉ giữ 7 ngày).</p>`}
+        <div class="btns"><button type="button" class="btn btn-gray btn-sm" data-close>Đóng</button></div>
+      </div>`);
+  }
+  document.addEventListener("click", (e) => {
+    const b = e.target.closest?.("[data-cut-play]");
+    if (!b) return;
+    const v = videos.find((x) => x.id === b.dataset.cutPlay), vid = document.querySelector("#cuts-review .ad-preview");
+    if (!v?.backup || !vid) return;
+    // Phát từ 3 giây trước đoạn cắt tới 3 giây sau, để thấy rõ chỗ nối
+    const a = Number(b.dataset.a), z = Number(b.dataset.b);
+    vid.hidden = false;
+    vid.src = `${v.backup.video}#t=${Math.max(0, a - 3)},${z + 3}`;
+    vid.play().catch(() => {});
+    vid.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  });
+
   function startCut(id, ranges, { hq = false } = {}) {
     const v = videos.find((x) => x.id === id);
     if (!v) return;
@@ -1570,6 +1620,7 @@ window.Cloud = (() => {
               <input type="checkbox" data-bg-upload ${bgOn() ? "checked" : ""} /><span class="switch"></span></label>` : ""}
             ${all.length ? `<button class="btn btn-gray btn-sm" data-cloud="select-mode">${F().icon("check")} ${selecting ? "Xong" : "Chọn nhiều"}</button>` : ""}
             ${all.length ? `<button class="btn btn-gray btn-sm" data-cloud="adscan-pick">${F().icon("search")} Dò quảng cáo</button>` : ""}
+            ${videos.some((v) => v.backup) ? `<button class="btn btn-gray btn-sm" data-cloud="cuts-review">${F().icon("check")} Đã cắt quảng cáo <b class="ck-count">${videos.filter((v) => v.backup).length}</b></button>` : ""}
             ${all.length && canSqueeze() ? `<button class="btn btn-gray btn-sm" data-cloud="squeeze-pick">${F().icon("film")} Nén phim</button>` : ""}
             ${all.length ? `<a class="btn btn-gray btn-sm" href="#/check">${F().icon("search")} Dò tập lỗi${gapCount ? ` <b class="ck-count">${gapCount}</b>` : ""}</a>` : ""}
             <a class="btn btn-gray btn-sm" href="#/settings">${F().icon("gear")} Nguồn lưu</a>
@@ -2329,6 +2380,8 @@ window.Cloud = (() => {
         ${m.aiSub ? `<button class="btn btn-gray btn-sm" data-cloud="ai-sub-del" data-id="${m.cloudId}">Bỏ phụ đề AI</button>` : ""}
         <button class="btn btn-gray btn-sm" data-cloud="delete" data-id="${m.cloudId}">${F().icon("trash")} Xoá</button>
       </div>
+      ${m.backup ? `<p class="muted small cut-note">${F().icon("check")} Đã cắt ${m.backup.cuts.length} đoạn quảng cáo — bản gốc giữ tới ${new Date(m.backup.until).toLocaleDateString("vi-VN")}.
+        <button class="btn btn-gray btn-sm" data-cloud="cuts-review" data-id="${m.cloudId}">Xem lại / khôi phục</button></p>` : ""}
       ${m.hq ? `<p class="muted small">Bản chất lượng cao ${resLabel(m.hq.res) || "4K"} (chỉ ChillX): ${esc(m.hq.title)} · ${fmtSize(m.hq.size || 0)} · ${esc(m.hq.storageName)}
         ${m.res ? ` — mọi người xem bản ${resLabel(m.res)}` : ""}</p>` : ""}`;
   }
@@ -2485,8 +2538,10 @@ window.Cloud = (() => {
       e.preventDefault();
       const ids = (form.dataset.ids || "").split(",").filter(Boolean);
       if (!ids.length) { document.getElementById("adscan-error").textContent = "Chọn ít nhất một phim"; return; }
+      const auto = !!form.elements.auto?.checked;
+      try { localStorage.setItem("fimll:squeeze", JSON.stringify({ ...squeezePref(), adAuto: auto })); } catch {}
       F().closeModal();
-      afterAdStart(startAdScan(ids));
+      afterAdStart(startAdScan(ids, { auto }));
       return;
     }
     if (form.id === "ad-form") {
@@ -2828,6 +2883,20 @@ window.Cloud = (() => {
         if (!confirm("Bỏ phụ đề AI của phim này?")) return;
         await api(`/api/videos/${id}/aisub`, { method: "DELETE" });
         await afterChange("Đã bỏ phụ đề AI");
+      } else if (action === "cuts-review") {
+        cutsReviewDialog(id ? [id] : null);
+      } else if (action === "cut-restore") {
+        if (!confirm("Khôi phục bản gốc? Phim sẽ trở lại như trước khi cắt quảng cáo (có lại các đoạn đã cắt).")) return;
+        await post(`/api/videos/${id}/restore`);
+        await loadVideos(); emit();
+        F().toast("Đã khôi phục bản gốc");
+        if (document.getElementById("cuts-review")) cutsReviewDialog(null);
+      } else if (action === "cut-drop") {
+        if (!confirm("Xoá bản gốc? Sau khi xoá sẽ không khôi phục được nữa.")) return;
+        await api(`/api/videos/${id}/backup`, { method: "DELETE" });
+        await Promise.all([loadVideos(), loadStorages()]); emit();
+        F().toast("Đã xoá bản gốc");
+        if (document.getElementById("cuts-review")) cutsReviewDialog(null);
       } else if (action === "adscan-pick") {
         adScanDialog(null);
       } else if (action === "adscan" || action === "adscan-selected") {
@@ -3108,9 +3177,9 @@ window.Cloud = (() => {
     if (top) { top.checked = on.length === all.length; top.indeterminate = on.length > 0 && on.length < all.length; }
     form.dataset.ids = on.map((b) => b.value).join(",");
     form._sqItems = on.map((b) => videos.find((v) => v.id === b.value)).filter(Boolean).map((v) => ({ size: v.size || 0, seconds: v.duration || null }));
-    if (form.id === "adscan-form") return;
     const btn = form.querySelector("button.btn-red");
     if (btn) { btn.disabled = !on.length; btn.innerHTML = form.id === "adscan-form" ? `${F().icon("search")} Dò ${on.length} phim` : `${F().icon("film")} Nén ${on.length} phim`; }
+    if (form.id === "adscan-form") return;
     if (form.elements.sq) paintSqueezeEstimate(form, form._sqItems).catch(() => {});
   }
   function squeezeDialog(ids) {
@@ -3142,13 +3211,16 @@ window.Cloud = (() => {
   // Chọn phim để dò quảng cáo (ids bỏ trống → danh sách tất cả phim, gom theo bộ)
   function adScanDialog(ids) {
     const vids = (ids ? ids.map((id) => videos.find((v) => v.id === id)) : videos.slice()).filter((v) => v && v.storage !== "link");
-    if (ids && vids.length) { const n = startAdScan(vids.map((v) => v.id)); afterAdStart(n); return; }
+    if (ids && vids.length) { const n = startAdScan(vids.map((v) => v.id), { auto: squeezePref().adAuto !== false }); afterAdStart(n); return; }
     F().openModal(`
       <form class="form-pad" id="adscan-form">
         <h2>Dò quảng cáo trong phim</h2>
         <p class="muted">AI xem khung hình khắp phim (kỹ hơn ở đầu và cuối phim) để tìm đoạn quảng cáo bị chèn vào — web cờ bạc, nhà cái, casino,
           game bài… Dò xong bạn xem lại từng đoạn rồi mới cắt.</p>
         ${vids.length ? squeezePickHtml(vids, { all: true }) : `<p class="empty">Chưa có phim nào dò được.</p>`}
+        <label class="switch-row ad-auto"><span><b>Tự cắt liên tục</b><small class="muted">Dò xong tập nào tự cắt luôn đoạn chắc chắn rồi sang tập sau.
+          Đoạn có thể nhầm vẫn chờ bạn duyệt. Bản gốc được giữ ${7} ngày để xem lại đoạn đã cắt và khôi phục nếu cắt nhầm.</small></span>
+          <input type="checkbox" name="auto" ${squeezePref().adAuto === false ? "" : "checked"} /><span class="switch"></span></label>
         <p class="muted small">Mất khoảng 1–3 phút mỗi tập 1 giờ (tuỳ mạng). Giữ trang mở trong lúc dò.</p>
         <p class="form-error" id="adscan-error"></p>
         <div class="btns">${vids.length ? `<button class="btn btn-red btn-sm">${F().icon("search")} Dò</button>` : ""}

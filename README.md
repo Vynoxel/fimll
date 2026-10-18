@@ -173,6 +173,8 @@ Phim tải dở: chọn lại file (hoặc *Tải tiếp tất cả* nhiều fil
 - **Dò quảng cáo**: Phim của tôi → **Dò quảng cáo** (hoặc trong trang phim / Chọn nhiều). AI xem khung hình khắp phim tìm đoạn
   quảng cáo bị chèn (web cờ bạc, nhà cái, casino…), rồi bấm **Xem & cắt** để xem thử, sửa giờ và cắt. Phim được ghép lại không nén
   (giữ nguyên chất lượng), phụ đề tự dời giờ; có thể cắt cả bản chất lượng cao. Chữ quảng cáo đè lên hình suốt phim thì không cắt được (chỉ báo).
+  Bật **Tự cắt liên tục** để dò xong tập nào tự cắt luôn đoạn chắc chắn (đoạn có thể nhầm vẫn chờ duyệt). Bản gốc được giữ 7 ngày:
+  Phim của tôi → **Đã cắt quảng cáo** để phát lại đúng đoạn đã cắt, **Khôi phục bản gốc** nếu cắt nhầm, hoặc **Xoá bản gốc** cho nhẹ.
 - **Ứng dụng toàn màn hình**: cài web như ứng dụng (Android: Chrome → ⋮ → *Cài đặt ứng dụng*; iPhone: Safari → Chia sẻ →
   *Thêm vào MH chính*; hoặc Tài khoản → *Cài ứng dụng*). Mở từ biểu tượng đó: toàn màn hình, xem phim tự xoay ngang, không còn dòng
   "vuốt xuống để thoát chế độ toàn màn hình" (trình duyệt luôn hiện dòng này khi trang trong tab xin toàn màn hình). iPhone trong Safari

@@ -1957,3 +1957,12 @@ body.watching, body.watching .player-page { overscroll-behavior: none; }
 .ad-info em { font-style: normal; font-size: .72rem; font-weight: 700; margin-left: 8px; padding: 2px 8px; border-radius: 999px; vertical-align: 2px; }
 .ad-unsure { background: rgba(245,179,1,.18); color: #f5b301; }
 .ad-sure { background: rgba(70,211,105,.15); color: #46d369; }
+.ad-auto { align-items: flex-start; gap: 14px; margin: 14px 0 6px; }
+.ad-auto > span { display: grid; gap: 4px; }
+.cut-item { padding: 12px 14px; border-radius: 14px; background: rgba(255,255,255,.04); border: 1px solid rgba(255,255,255,.08); margin: 10px 0; }
+.cut-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; margin-bottom: 8px; }
+.cut-segs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+.cut-segs .chip { display: inline-flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; }
+.cut-segs .chip svg.i { width: 14px; height: 14px; }
+.cut-note { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: #46d369; }
+.ad-auto .switch { flex: none; }
