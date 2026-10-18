@@ -1909,3 +1909,13 @@ body.watching, body.watching .player-page { overscroll-behavior: none; }
 .ad-times input { width: 74px; padding: 6px 8px; border-radius: 8px; border: 1px solid rgba(255,255,255,.2); background: #111; color: #fff; font: inherit; text-align: center; }
 .ad-hq { margin: 12px 0 0; }
 @media (max-width: 560px) { .ad-seg { grid-template-columns: auto 1fr; } .ad-seg img, .ad-seg .ad-noimg { grid-column: 2; width: 100%; } .ad-info { grid-column: 1 / -1; } }
+
+/* Mời cài ứng dụng trong trình phát */
+.install-tip { position: absolute; left: 50%; bottom: 84px; transform: translateX(-50%); z-index: 13; display: flex; align-items: center; gap: 10px;
+  width: min(560px, calc(100% - 24px)); padding: 10px 10px 10px 14px; border-radius: 16px; background: rgba(28,28,30,.94); color: #fff;
+  box-shadow: 0 10px 30px rgba(0,0,0,.5); font-size: .88rem; line-height: 1.35; animation: fade .2s; }
+.install-tip > svg.i { width: 22px; height: 22px; color: #f5b301; flex: none; }
+.install-tip span { flex: 1; min-width: 0; }
+.install-tip .vp-ic svg.i { width: 18px; height: 18px; }
+.install-help ol { margin: 10px 0 4px; padding-left: 22px; line-height: 1.9; }
+.install-help h2 { display: flex; align-items: center; gap: 8px; }

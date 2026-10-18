@@ -173,8 +173,10 @@ Phim tải dở: chọn lại file (hoặc *Tải tiếp tất cả* nhiều fil
 - **Dò quảng cáo**: Phim của tôi → **Dò quảng cáo** (hoặc trong trang phim / Chọn nhiều). AI xem khung hình khắp phim tìm đoạn
   quảng cáo bị chèn (web cờ bạc, nhà cái, casino…), rồi bấm **Xem & cắt** để xem thử, sửa giờ và cắt. Phim được ghép lại không nén
   (giữ nguyên chất lượng), phụ đề tự dời giờ; có thể cắt cả bản chất lượng cao. Chữ quảng cáo đè lên hình suốt phim thì không cắt được (chỉ báo).
-- **iPhone**: trình phát không xin "toàn màn hình" của Safari (Safari luôn hiện dòng nhắc đè lên phim). Muốn xem toàn màn hình thật:
-  Safari → Chia sẻ → *Thêm vào MH chính*, rồi mở Net & Chill từ biểu tượng đó.
+- **Ứng dụng toàn màn hình**: cài web như ứng dụng (Android: Chrome → ⋮ → *Cài đặt ứng dụng*; iPhone: Safari → Chia sẻ →
+  *Thêm vào MH chính*; hoặc Tài khoản → *Cài ứng dụng*). Mở từ biểu tượng đó: toàn màn hình, xem phim tự xoay ngang, không còn dòng
+  "vuốt xuống để thoát chế độ toàn màn hình" (trình duyệt luôn hiện dòng này khi trang trong tab xin toàn màn hình). iPhone trong Safari
+  không xin toàn màn hình nữa.
 
 ### Nguồn lưu phim: Cloudflare R2
 Phim tải lên được lưu trong **Cloudflare R2** (10 GB miễn phí, xem phim không tính phí băng thông).

@@ -59,6 +59,8 @@
     gift: '<path d="M20 7h-2.2A3 3 0 0 0 12 3.8 3 3 0 0 0 6.2 7H4a2 2 0 0 0-2 2v2a1 1 0 0 0 1 1h8V7h2v5h8a1 1 0 0 0 1-1V9a2 2 0 0 0-2-2zM9 7a1 1 0 1 1 1-1v1zm6 0h-1V6a1 1 0 1 1 1 1zM4 13v6a2 2 0 0 0 2 2h5v-8zm9 8h5a2 2 0 0 0 2-2v-6h-7z"/>',
     spark: '<path d="M10 3l1.9 5.1L17 10l-5.1 1.9L10 17l-1.9-5.1L3 10l5.1-1.9zm8 10 .9 2.1L21 16l-2.1.9L18 19l-.9-2.1L15 16l2.1-.9zM18 2l.7 1.3L20 4l-1.3.7L18 6l-.7-1.3L16 4l1.3-.7z"/>',
     home: '<path d="M12 3 2 12h3v8h5v-6h4v6h5v-8h3z"/>',
+    download: '<path d="M11 3h2v9.2l3.3-3.3 1.4 1.4L12 16l-5.7-5.7 1.4-1.4 3.3 3.3zM5 18h14v2H5z"/>',
+    share: '<path d="M12 2l4 4-1.4 1.4L13 5.8V15h-2V5.8L9.4 7.4 8 6zM5 10h3v2H6v8h12v-8h-2v-2h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V11a1 1 0 0 1 1-1z"/>',
     moon: '<path d="M12.3 2a10 10 0 1 0 9.7 12.6A8 8 0 0 1 12.3 2z"/>',
     volOff: '<path d="M3 9v6h4l5 5V4L7 9zm13.6 3 2.7-2.7-1.4-1.4-2.7 2.7-2.7-2.7-1.4 1.4 2.7 2.7-2.7 2.7 1.4 1.4 2.7-2.7 2.7 2.7 1.4-1.4z"/>',
     volOn: '<path d="M3 9v6h4l5 5V4L7 9zm13.5 3A4.5 4.5 0 0 0 14 8v8a4.5 4.5 0 0 0 2.5-4zM14 3.2v2.1a7 7 0 0 1 0 13.4v2.1a9 9 0 0 0 0-17.6z"/>',
@@ -1244,7 +1246,11 @@
     // iPhone / iPad: Safari luôn hiện dòng "Để thoát khỏi chế độ toàn màn hình…" đè lên phim mỗi lần trang xin toàn màn hình
     // (trang không tắt được) → không xin nữa; trình phát vốn đã phủ kín màn hình, xoay ngang là thanh Safari tự thu gọn.
     const IOS = /iP(hone|od|ad)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-    const canFs = !IOS && !!fsRoot.requestFullscreen;
+    // Mở bằng ứng dụng đã cài (Thêm vào MH chính): vốn đã toàn màn hình → chỉ xoay ngang, không xin toàn màn hình
+    // (Chrome / Safari luôn hiện dòng "vuốt xuống để thoát" kèm tên miền khi trang trong tab xin toàn màn hình)
+    const installed = appInstalled();
+    const canFs = !IOS && !installed && !!fsRoot.requestFullscreen;
+    const enterFs = () => fsRoot.requestFullscreen({ navigationUI: "hide" });
     // Xem tiếp: báo trình duyệt tải thẳng từ chỗ đang xem (#t=giây) thay vì tải từ đầu rồi mới tua
     const resumeAt = startAt || (() => { const e = getProgress()[m.id]; return e && e.time > 5 && (!e.duration || e.time < e.duration - 5) ? Math.floor(e.time) : 0; })();
     // Bản 4K (ChillX): nhớ lựa chọn trên thiết bị này
@@ -1664,11 +1670,11 @@
     $p("[data-rotate]")?.addEventListener("click", async () => {
       const land = (screen.orientation.type || "").startsWith("landscape");
       try {
-        if (!document.fullscreenElement && canFs) await fsRoot.requestFullscreen();
+        if (!document.fullscreenElement && canFs) await enterFs();
         await screen.orientation.lock(land ? "portrait" : "landscape");
       } catch { toast("Máy này không cho xoay từ trang web", { error: true }); }
     });
-    const toggleFs = () => (document.fullscreenElement ? document.exitFullscreen() : canFs ? fsRoot.requestFullscreen() : null)?.catch?.(() => {});
+    const toggleFs = () => (document.fullscreenElement ? document.exitFullscreen() : canFs ? enterFs() : null)?.catch?.(() => {});
     $p("[data-fs]")?.addEventListener("click", toggleFs);
     // Khoá tương tác: ẩn mọi nút, chỉ còn nút khoá tròn (chạm màn hình để hiện lại nút)
     const lockBox = $p(".touch-lock");
@@ -1741,15 +1747,17 @@
 
     // Điện thoại: tự vào toàn màn hình và xoay ngang (khi được trình duyệt cho phép)
     const goFullscreen = () => {
-      if (!(isTouch && prefs.mobileFullscreen) || document.fullscreenElement || !canFs) return;
-      fsRoot.requestFullscreen().then(() => screen.orientation?.lock?.("landscape").catch(() => {})).catch(() => {});
+      if (!(isTouch && prefs.mobileFullscreen) || document.fullscreenElement) return;
+      if (installed) { screen.orientation?.lock?.("landscape").catch(() => {}); return; } // app đã cài: chỉ xoay ngang
+      if (!canFs) return;
+      enterFs().then(() => screen.orientation?.lock?.("landscape").catch(() => {})).catch(() => {});
     };
     goFullscreen();
     video.addEventListener("play", goFullscreen, { once: true });
-    // iPhone mở bằng Safari: nhắc một lần cách xem toàn màn hình thật (mở từ biểu tượng trên Màn hình chính)
-    if (IOS && !navigator.standalone && !matchMedia("(display-mode: standalone)").matches && !store.get("fimll:iosFsTip", false)) {
-      store.set("fimll:iosFsTip", true);
-      setTimeout(() => toastVp("Mẹo: bấm Chia sẻ → “Thêm vào MH chính” rồi mở Net & Chill từ đó để xem toàn màn hình, không còn thanh Safari"), 4000);
+    // Đang xem trong tab trình duyệt trên điện thoại: mời cài ứng dụng một lần (xem toàn màn hình, không còn dòng nhắc)
+    if (isTouch && !installed && !store.get("fimll:installTip", false)) {
+      store.set("fimll:installTip", true);
+      setTimeout(() => { if (!document.hidden) installTip(); }, 5000);
     }
 
     video.addEventListener("loadedmetadata", () => {
@@ -2310,6 +2318,7 @@
           ${row("#/liked", "heart", "Yêu thích")}
           ${Explore.available() && !P.isKids() ? row("#/explore/want", "film", "Muốn xem (tra cứu)") : ""}
           ${btnRow("data-random", "dice", "Xem ngẫu nhiên")}
+          ${appInstalled() ? "" : btnRow("data-install-app", "download", "Cài ứng dụng (xem toàn màn hình)")}
         </nav>
         <nav class="acc-list">
           ${admin ? row("#/mine", "upload", "Phim của tôi") : ""}
@@ -2335,6 +2344,45 @@
     if (ok) { st.setProperty("--accent", ok); st.setProperty("--accent-hover", `color-mix(in srgb, ${ok} 85%, #fff)`); }
     else { st.removeProperty("--accent"); st.removeProperty("--accent-hover"); }
   }
+  // ---------- Cài ứng dụng (PWA) ----------
+  const appInstalled = () => !!navigator.standalone || matchMedia("(display-mode: fullscreen), (display-mode: standalone)").matches;
+  let installEvt = null;
+  addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); installEvt = e; });
+  addEventListener("appinstalled", () => { installEvt = null; toast("Đã cài Net & Chill — mở từ biểu tượng trên màn hình chính để xem toàn màn hình", { type: "party" }); });
+  const isIOS = () => /iP(hone|od|ad)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  async function installApp() {
+    if (appInstalled()) { toast("Bạn đang dùng ứng dụng Net & Chill rồi"); return; }
+    if (installEvt) {
+      installEvt.prompt();
+      const r = await installEvt.userChoice.catch(() => null);
+      if (r?.outcome === "accepted") installEvt = null;
+      return;
+    }
+    openModal(`<div class="form-pad install-help">
+      <h2>${icon("download")} Cài ứng dụng Net & Chill</h2>
+      <p class="muted">Mở từ biểu tượng trên màn hình chính: xem phim toàn màn hình, tự xoay ngang, không còn thanh trình duyệt và dòng
+        “vuốt xuống để thoát chế độ toàn màn hình”.</p>
+      ${isIOS() ? `<ol><li>Mở trang này bằng <b>Safari</b></li><li>Bấm nút <b>Chia sẻ</b> ${icon("share")} ở thanh dưới</li>
+          <li>Chọn <b>Thêm vào MH chính</b> → <b>Thêm</b></li></ol>`
+        : `<ol><li>Mở trang này bằng <b>Chrome</b></li><li>Bấm <b>⋮</b> ở góc trên bên phải</li>
+          <li>Chọn <b>Cài đặt ứng dụng</b> (hoặc <b>Thêm vào màn hình chính</b>)</li></ol>`}
+      <div class="btns"><button class="btn btn-gray btn-sm" data-close>Đã hiểu</button></div></div>`, { narrow: true });
+  }
+  // Mời cài trong trình phát: một băng nhỏ có nút Cài
+  function installTip() {
+    const page = document.getElementById("player");
+    if (!page || page.querySelector(".install-tip")) return;
+    page.insertAdjacentHTML("beforeend", `<div class="install-tip">${icon("download")}<span>Cài ứng dụng để xem toàn màn hình, không còn dòng
+      “vuốt xuống để thoát”</span><button class="btn btn-white btn-sm" data-install>Cài</button><button class="vp-ic" data-install-close aria-label="Đóng">${icon("close")}</button></div>`);
+    const tip = page.querySelector(".install-tip");
+    tip.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (e.target.closest("[data-install]")) installApp();
+      tip.remove();
+    });
+    setTimeout(() => tip.remove(), 15000);
+  }
+
   const PERKS = [
     ["spark", "Nãy giờ có gì? — AI tóm tắt", "Lỡ ngủ gật hay lướt điện thoại? Bấm một nút, AI kể lại 5 / 10 phút vừa qua hoặc tóm tắt tập trước — tuyệt đối không spoil phần sau. Chỉ có ở Net & Chill."],
     ["cc", "Phụ đề AI tiếng Việt", "Phim chưa có phụ đề? AI tự nghe lời thoại và dịch sang tiếng Việt (Hàn, Trung, Anh, Nhật…)."],
@@ -3170,6 +3218,7 @@
     const info = t.closest("[data-info], [data-card-open]");
     if (info) { openInfo(info.dataset.info || info.dataset.cardOpen); return; }
     if (t.closest("[data-random]")) { playRandom(); return; }
+    if (t.closest("[data-install-app]")) { installApp(); return; }
     const tr = t.closest("[data-trailer]");
     if (tr) {
       openModal(`<button class="modal-close" data-close aria-label="Đóng">${icon("close")}</button>
