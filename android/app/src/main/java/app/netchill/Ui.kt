@@ -41,6 +41,15 @@ import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.border
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import coil.compose.AsyncImage
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -83,53 +92,123 @@ fun NetChillApp(state: AppState) {
 @Composable
 fun Logo() {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Icon(Icons.Filled.PlayCircleOutline, null, tint = Color.White, modifier = Modifier.size(26.dp))
-        Spacer(Modifier.width(6.dp))
+        Image(painterResource(R.drawable.ic_mark), null, Modifier.size(28.dp))
+        Spacer(Modifier.width(4.dp))
         Text("NET", fontWeight = FontWeight.Black, fontSize = 20.sp, color = Color.White)
         Text(" & CHILL", fontWeight = FontWeight.Light, fontSize = 20.sp, color = Color.White)
     }
 }
 
 // ---------- Đăng nhập ----------
+// Nền: tường poster phim trong kho (nghiêng, trôi chậm) + ánh đỏ chuyển động; thẻ kính mờ ở giữa.
+// Đổi máy chủ (ít khi cần): nhấn giữ logo.
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun LoginScreen(state: AppState) {
     val scope = rememberCoroutineScope()
     var user by remember { mutableStateOf("") }
     var pass by remember { mutableStateOf("") }
-    var server by remember { mutableStateOf(state.api.server) }
-    var showServer by remember { mutableStateOf(false) }
+    var showPass by remember { mutableStateOf(false) }
+    var serverDialog by remember { mutableStateOf(false) }
+    var posters by remember { mutableStateOf<List<String>>(emptyList()) }
+    LaunchedEffect(state.api.server) {
+        posters = runCatching {
+            val a = org.json.JSONArray(state.api.get("/api/public/videos"))
+            (0 until a.length()).mapNotNull { i -> a.getJSONObject(i).let { o -> listOf("vposter", "thumb").firstNotNullOfOrNull { k -> o.optString(k).takeIf { it.isNotEmpty() && it != "null" } } } }
+                .distinct().shuffled().take(24).mapNotNull { state.api.abs(it) }
+        }.getOrDefault(emptyList())
+    }
     val submit: () -> Unit = {
         scope.launch {
             state.busy = true; state.error = null
-            try {
-                state.api.server = server
-                state.api.login(user.trim(), pass)
-                state.boot()
-            } catch (e: Exception) { state.error = e.message } finally { state.busy = false }
+            try { state.api.login(user.trim(), pass); state.boot() } catch (e: Exception) { state.error = e.message } finally { state.busy = false }
         }
     }
-    Column(Modifier.fillMaxSize().systemBarsPadding().imePadding().padding(24.dp), verticalArrangement = Arrangement.Center) {
-        Logo()
-        Spacer(Modifier.height(28.dp))
-        Text("Đăng nhập", fontSize = 28.sp, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(16.dp))
-        OutlinedTextField(user, { user = it }, label = { Text("Tên đăng nhập") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next))
-        Spacer(Modifier.height(10.dp))
-        OutlinedTextField(pass, { pass = it }, label = { Text("Mật khẩu") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-            visualTransformation = PasswordVisualTransformation(),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
-            keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { submit() }))
-        state.error?.let { Spacer(Modifier.height(10.dp)); Text(it, color = Color(0xFFFF8A80)) }
-        Spacer(Modifier.height(18.dp))
-        Button(onClick = submit, enabled = !state.busy && user.isNotBlank() && pass.isNotEmpty(), modifier = Modifier.fillMaxWidth().height(50.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = Red), shape = RoundedCornerShape(6.dp)) {
-            if (state.busy) CircularProgressIndicator(Modifier.size(22.dp), color = Color.White, strokeWidth = 2.dp) else Text("Đăng nhập", fontWeight = FontWeight.Bold)
+    val anim = androidx.compose.animation.core.rememberInfiniteTransition(label = "bg")
+    val drift by anim.animateFloat(0f, 1f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(40000, easing = androidx.compose.animation.core.LinearEasing)), label = "drift")
+    val glow by anim.animateFloat(0f, 1f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(7000), androidx.compose.animation.core.RepeatMode.Reverse), label = "glow")
+    Box(Modifier.fillMaxSize().background(Color(0xFF07070A))) {
+        // Tường poster nghiêng trôi chậm
+        if (posters.isNotEmpty()) Box(Modifier.fillMaxSize().graphicsLayer { rotationZ = -12f; scaleX = 1.5f; scaleY = 1.5f; translationY = -drift * 600f; alpha = 0.55f }) {
+            Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (col in 0 until 4) Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (k in 0 until 8) {
+                        val url = posters[(col * 7 + k * 3) % posters.size]
+                        AsyncImage(url, null, Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(8.dp)).background(Card), contentScale = ContentScale.Crop)
+                    }
+                }
+            }
         }
-        Spacer(Modifier.height(18.dp))
-        TextButton(onClick = { showServer = !showServer }) { Text("Máy chủ: ${server.removePrefix("https://")}", color = Color.Gray, fontSize = 13.sp) }
-        if (showServer) OutlinedTextField(server, { server = it }, label = { Text("Địa chỉ web Net & Chill") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
+        // Ánh đỏ / tím chuyển động + lớp tối để chữ dễ đọc
+        Box(Modifier.fillMaxSize().background(Brush.radialGradient(listOf(Color(0xAAE50914), Color.Transparent),
+            center = androidx.compose.ui.geometry.Offset(200f + glow * 500f, 300f), radius = 900f)))
+        Box(Modifier.fillMaxSize().background(Brush.radialGradient(listOf(Color(0x887B2CBF), Color.Transparent),
+            center = androidx.compose.ui.geometry.Offset(900f - glow * 400f, 1900f), radius = 1000f)))
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0x99000000), Color(0xCC07070A), Color(0xF207070A)))))
+
+        Column(Modifier.fillMaxSize().systemBarsPadding().imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+            Spacer(Modifier.height(48.dp))
+            Image(painterResource(R.drawable.ic_mark), "Net & Chill", Modifier.size(88.dp).combinedClickable(onClick = {}, onLongClick = { serverDialog = true }))
+            Row(verticalAlignment = Alignment.Bottom) {
+                Text("NET", fontWeight = FontWeight.Black, fontSize = 30.sp, color = Color.White, letterSpacing = 2.sp)
+                Text(" & ", fontWeight = FontWeight.Light, fontSize = 26.sp, color = Color(0xFFFF4D57))
+                Text("CHILL", fontWeight = FontWeight.Light, fontSize = 30.sp, color = Color.White, letterSpacing = 2.sp)
+            }
+            Text("Phim hay mỗi tối · Phụ đề studio · Xem chung với bạn bè", color = Color(0xFFBBBBBB), fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
+            Spacer(Modifier.height(28.dp))
+            Column(Modifier.fillMaxWidth().widthIn(max = 460.dp).clip(RoundedCornerShape(24.dp))
+                .background(Brush.verticalGradient(listOf(Color(0x26FFFFFF), Color(0x10FFFFFF))))
+                .border(1.dp, Brush.verticalGradient(listOf(Color(0x55FFFFFF), Color(0x14FFFFFF))), RoundedCornerShape(24.dp)).padding(22.dp)) {
+                Text("Chào mừng trở lại 👋", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                Text("Đăng nhập để xem tiếp phim của bạn", color = Color(0xFFAAAAAA), fontSize = 13.sp, modifier = Modifier.padding(top = 2.dp, bottom = 16.dp))
+                val fieldColors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Color(0xFFFF4D57), unfocusedBorderColor = Color(0x33FFFFFF),
+                    focusedContainerColor = Color(0x22000000), unfocusedContainerColor = Color(0x22000000), focusedLeadingIconColor = Color(0xFFFF4D57), cursorColor = Color(0xFFFF4D57),
+                    focusedLabelColor = Color(0xFFFF8A80))
+                OutlinedTextField(user, { user = it }, label = { Text("Tên đăng nhập") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    leadingIcon = { Icon(Icons.Filled.Person, null) }, shape = RoundedCornerShape(14.dp), colors = fieldColors,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next))
+                Spacer(Modifier.height(12.dp))
+                OutlinedTextField(pass, { pass = it }, label = { Text("Mật khẩu") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    leadingIcon = { Icon(Icons.Filled.Lock, null) }, shape = RoundedCornerShape(14.dp), colors = fieldColors,
+                    trailingIcon = { IconButton(onClick = { showPass = !showPass }) { Icon(if (showPass) Icons.Filled.VisibilityOff else Icons.Filled.Visibility, if (showPass) "Ẩn mật khẩu" else "Hiện mật khẩu") } },
+                    visualTransformation = if (showPass) androidx.compose.ui.text.input.VisualTransformation.None else PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+                    keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { if (user.isNotBlank() && pass.isNotEmpty()) submit() }))
+                state.error?.let {
+                    Row(Modifier.fillMaxWidth().padding(top = 12.dp).clip(RoundedCornerShape(10.dp)).background(Color(0x33FF5252)).padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.ErrorOutline, null, tint = Color(0xFFFF8A80), modifier = Modifier.size(18.dp)); Spacer(Modifier.width(8.dp))
+                        Text(it, color = Color(0xFFFFB4B4), fontSize = 13.sp)
+                    }
+                }
+                Spacer(Modifier.height(18.dp))
+                val enabled = !state.busy && user.isNotBlank() && pass.isNotEmpty()
+                Box(Modifier.fillMaxWidth().height(52.dp).clip(RoundedCornerShape(14.dp))
+                    .background(if (enabled) Brush.horizontalGradient(listOf(Color(0xFFE50914), Color(0xFFFF5A36))) else Brush.horizontalGradient(listOf(Color(0xFF3A3A3A), Color(0xFF3A3A3A))))
+                    .clickable(enabled = enabled, onClick = submit), contentAlignment = Alignment.Center) {
+                    if (state.busy) CircularProgressIndicator(Modifier.size(22.dp), color = Color.White, strokeWidth = 2.dp)
+                    else Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Đăng nhập", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = if (enabled) Color.White else Color(0xFF888888))
+                        Spacer(Modifier.width(6.dp)); Icon(Icons.AutoMirrored.Filled.ArrowForward, null, tint = if (enabled) Color.White else Color(0xFF888888))
+                    }
+                }
+                Text("Chưa có tài khoản? Nhờ quản trị viên tạo cho bạn nhé.", color = Color(0xFF999999), fontSize = 12.sp, textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().padding(top = 14.dp))
+            }
+            Row(Modifier.padding(top = 22.dp, bottom = 32.dp), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                for ((ic, t) in listOf(Icons.Filled.HighQuality to "4K", Icons.Filled.ClosedCaption to "Phụ đề Việt", Icons.Filled.DownloadForOffline to "Xem offline", Icons.Filled.Groups to "Xem chung"))
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(ic, null, tint = Color(0xFFFF4D57), modifier = Modifier.size(22.dp)); Text(t, color = Color(0xFFAAAAAA), fontSize = 11.sp)
+                    }
+            }
+        }
+    }
+    if (serverDialog) {
+        var server by remember { mutableStateOf(state.api.server) }
+        AlertDialog(onDismissRequest = { serverDialog = false }, title = { Text("Địa chỉ máy chủ") },
+            text = { OutlinedTextField(server, { server = it }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri)) },
+            confirmButton = { TextButton(onClick = { state.api.server = server; serverDialog = false }) { Text("Lưu") } },
+            dismissButton = { TextButton(onClick = { serverDialog = false }) { Text("Huỷ") } })
     }
 }
 
@@ -426,7 +505,6 @@ fun AccountScreen(state: AppState) {
             Text("Đăng xuất", color = Color(0xFFFF8A80))
         }
         Spacer(Modifier.height(20.dp))
-        Text("Máy chủ: ${state.api.server}", color = Color.Gray, fontSize = 12.sp)
         Text("Ứng dụng gốc Android ${BuildConfig.VERSION_NAME} — phát phim trực tiếp từ kho lưu trữ, không dùng WebView.", color = Color.Gray, fontSize = 12.sp)
     }
 }

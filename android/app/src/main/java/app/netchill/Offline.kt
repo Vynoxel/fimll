@@ -145,6 +145,6 @@ class NcDownloadService : DownloadService(1, DEFAULT_FOREGROUND_NOTIFICATION_UPD
     override fun getDownloadManager(): DownloadManager = Offline.manager(this)
     override fun getScheduler(): Scheduler? = null
     override fun getForegroundNotification(downloads: MutableList<Download>, notMetRequirements: Int): Notification =
-        DownloadNotificationHelper(this, Offline.CHANNEL).buildProgressNotification(this, R.drawable.ic_launcher_foreground, null,
+        DownloadNotificationHelper(this, Offline.CHANNEL).buildProgressNotification(this, R.drawable.ic_launcher_monochrome, null,
             if (downloads.size == 1) "Đang tải để xem offline" else "Đang tải ${downloads.size} phim để xem offline", downloads, notMetRequirements)
 }
