@@ -295,6 +295,20 @@
         document.getElementById("pnext").style.display = nextOf(v) && video.duration && video.duration - video.currentTime < 90 ? "block" : "none";
       });
       video.addEventListener("pause", function () { saveProgress(true); });
+      // Chỉ có tiếng, không có hình (bộ giải mã của Switch không đọc được luồng hình) → báo rõ + gửi chi tiết cho quản trị viên
+      var checkedPic = false;
+      video.addEventListener("timeupdate", function () {
+        if (checkedPic || !video || video.currentTime < 3) return;
+        checkedPic = true;
+        if (video.videoWidth) return;
+        report("[Trình duyệt Switch chỉ phát tiếng, không có hình] " + (v.series ? v.series + " · Tập " + v.episode : v.title) + " (" + v.id + ")\n" + (r.codec ? r.codec.desc : "chưa rõ định dạng"));
+        var box = document.getElementById("perr");
+        box.innerHTML = "<b>Chỉ có tiếng, không có hình?</b><p>Switch không giải mã được hình của phim này" + (r.codec ? " (" + esc(r.codec.desc) + ")" : "") +
+          ". Đã báo quản trị viên chuyển phim sang định dạng Switch. Bạn có thể xem bằng bản LineageOS (Android).</p>" +
+          '<a class="btn gray" href="javascript:void 0" id="pkeep">Vẫn nghe tiếp</a>';
+        box.style.display = "block";
+        document.getElementById("pkeep").onclick = function () { box.style.display = "none"; };
+      });
       video.addEventListener("ended", function () { saveProgress(true); var n = nextOf(v); if (n) location.hash = "#/play/" + n.id; });
       video.addEventListener("error", function () {
         var code = video && video.error ? video.error.code : 0, pos = video ? video.currentTime : 0;

@@ -16,6 +16,36 @@ const u32 = (b, i) => ((b[i] << 24) >>> 0) + (b[i + 1] << 16) + (b[i + 2] << 8) 
 const AVC_PROFILE = { 66: "Baseline", 77: "Main", 88: "Extended", 100: "High", 110: "High 10", 122: "High 4:2:2", 244: "High 4:4:4" };
 const HEVC_PROFILE = { 1: "Main", 2: "Main 10", 3: "Main Still", 4: "RExt" };
 
+// Đọc SPS của H.264 (bỏ byte chống giả mã 0x000003): profile, level, chroma, bit sâu, kích thước, xen kẽ (interlaced)
+function parseSps(nal) {
+  const raw = [];
+  for (let i = 1; i < nal.length; i++) {                     // bỏ byte đầu NAL
+    if (i >= 3 && nal[i] === 3 && nal[i - 1] === 0 && nal[i - 2] === 0) continue;
+    raw.push(nal[i]);
+  }
+  let bit = 0;
+  const u = (n) => { let v = 0; for (let k = 0; k < n; k++) { v = v * 2 + ((raw[bit >> 3] >> (7 - (bit & 7))) & 1); bit++; } return v; };
+  const ue = () => { let z = 0; while (bit < raw.length * 8 && u(1) === 0) z++; return z ? (2 ** z - 1) + u(z) : 0; };
+  const se = () => { const k = ue(); return k & 1 ? (k + 1) / 2 : -k / 2; };
+  try {
+    const profile = u(8); u(8); const level = u(8); ue();
+    let chroma = 1, depth = 8;
+    if ([100, 110, 122, 244, 44, 83, 86, 118, 128, 138, 139, 134, 135].includes(profile)) {
+      chroma = ue(); if (chroma === 3) u(1);
+      depth = ue() + 8; ue(); u(1);
+      if (u(1)) for (let i = 0; i < (chroma !== 3 ? 8 : 12); i++) if (u(1)) {
+        let last = 8, next = 8;
+        for (let j = 0; j < (i < 6 ? 16 : 64); j++) { if (next) next = (last + se() + 256) % 256; last = next || last; }
+      }
+    }
+    ue(); const poc = ue();
+    if (poc === 0) ue(); else if (poc === 1) { u(1); se(); se(); const n = ue(); for (let i = 0; i < n; i++) se(); }
+    ue(); u(1);
+    const w = (ue() + 1) * 16, hUnits = ue() + 1, frameOnly = u(1);
+    return { profile, level: level / 10, chroma, depth, interlaced: !frameOnly, spsW: w, spsH: hUnits * 16 * (frameOnly ? 1 : 2) };
+  } catch { return null; }
+}
+
 // Phân tích một đoạn byte (đầu file hoặc cuối file) → các thông tin tìm thấy
 export function parseMedia(b) {
   const out = {};
@@ -33,13 +63,36 @@ export function parseMedia(b) {
   const moov = indexOf(b, "moov"), mdat = indexOf(b, "mdat");
   if (moov >= 4) out.moov = true;
   if (out.container === "mp4") out.faststart = moov >= 4 && (mdat < 0 || moov < mdat);
-  // Mã hình trong hộp mô tả mẫu (stsd)
-  const vids = [["avc1", "h264"], ["avc3", "h264"], ["hvc1", "hevc"], ["hev1", "hevc"], ["av01", "av1"], ["vp09", "vp9"], ["mp4v", "mpeg4"]];
-  for (const [fcc, name] of vids) if (indexOf(b, fcc) >= 4 && moov >= 0) { out.vcodec = name; break; }
-  const avcC = indexOf(b, "avcC");
-  if (avcC >= 0 && avcC + 8 < b.length) { out.profile = AVC_PROFILE[b[avcC + 5]] || `profile ${b[avcC + 5]}`; out.level = b[avcC + 7] / 10; out.tenBit = b[avcC + 5] >= 110; }
-  const hvcC = indexOf(b, "hvcC");
+  // Mã hình: theo hộp cấu hình của bộ giải mã (avcC / hvcC / av1C / vpcC) — chắc chắn hơn tìm "avc1" (chữ này còn nằm
+  // trong danh sách nhãn ftyp của cả file HEVC). Không thấy hộp cấu hình mới tìm tên mẫu sau hộp stsd.
+  const stsd = indexOf(b, "stsd");
+  const avcC = indexOf(b, "avcC"), hvcC = indexOf(b, "hvcC");
+  if (hvcC >= 0) out.vcodec = "hevc";
+  else if (avcC >= 0) out.vcodec = "h264";
+  else if (indexOf(b, "av1C") >= 0) out.vcodec = "av1";
+  else if (indexOf(b, "vpcC") >= 0) out.vcodec = "vp9";
+  else if (stsd >= 0) for (const [fcc, name] of [["avc1", "h264"], ["avc3", "h264"], ["hvc1", "hevc"], ["hev1", "hevc"], ["av01", "av1"], ["vp09", "vp9"], ["mp4v", "mpeg4"]])
+    if (indexOf(b, fcc, stsd) >= 0) { out.vcodec = name; break; }
+  if (avcC >= 0 && avcC + 8 < b.length) {
+    out.profile = AVC_PROFILE[b[avcC + 5]] || `profile ${b[avcC + 5]}`; out.level = b[avcC + 7] / 10; out.tenBit = b[avcC + 5] >= 110;
+    const nSps = b[avcC + 9] & 31, len = (b[avcC + 10] << 8) | b[avcC + 11];
+    if (nSps && avcC + 12 + len <= b.length) {
+      const sps = parseSps(b.subarray(avcC + 12, avcC + 12 + len));
+      if (sps) { out.interlaced = sps.interlaced; if (sps.depth > 8) out.tenBit = true; if (sps.chroma > 1) out.chroma = sps.chroma; }
+    }
+  }
   if (hvcC >= 0 && hvcC + 8 < b.length) { const p = b[hvcC + 5] & 31; out.profile = HEVC_PROFILE[p] || `profile ${p}`; out.tenBit = p === 2; }
+  // Số khung hình / giây của rãnh hình: mdhd (timescale) + stts (độ dài khung đầu) trong cùng trak có hdlr "vide"
+  let vide = -1;
+  for (let i = indexOf(b, "hdlr"); i >= 0; i = indexOf(b, "hdlr", i + 4)) if (ascii(b, i + 12, 4) === "vide") { vide = i; break; }
+  if (vide > 0) {
+    let mdhd = -1; for (let i = indexOf(b, "mdhd"); i >= 0 && i < vide; i = indexOf(b, "mdhd", i + 4)) mdhd = i;
+    const stts = indexOf(b, "stts", vide);
+    if (mdhd > 0 && stts > 0 && stts + 20 <= b.length) {
+      const scale = u32(b, mdhd + 4 + (b[mdhd + 4] === 1 ? 20 : 12)), delta = u32(b, stts + 16);
+      if (scale && delta && u32(b, stts + 8)) out.fps = Math.round((scale / delta) * 100) / 100;
+    }
+  }
   const auds = [["mp4a", "aac"], ["ec-3", "eac3"], ["ac-3", "ac3"], ["dtsc", "dts"], ["dtsh", "dts"], ["Opus", "opus"], ["fLaC", "flac"], [".mp3", "mp3"]];
   for (const [fcc, name] of auds) if (indexOf(b, fcc) >= 0 && moov >= 0) { out.acodec = name; break; }
   // Độ phân giải: hộp tkhd của rãnh hình (rộng × cao dạng 16.16)
@@ -63,6 +116,11 @@ export function verdict(i) {
   if (v && v !== "h264") sw.push(`hình ${NAMES[v] || v} (cần H.264)`);
   else if (i.tenBit) sw.push(`H.264 ${i.profile} (cần 8-bit)`);
   if (big) sw.push(`${i.width}×${i.height} (tối đa 1080p)`);
+  // Những kiểu H.264 Switch đọc được khung chứa nhưng không giải mã được hình → chỉ có tiếng
+  if (v === "h264" && i.interlaced) sw.push("hình xen kẽ / interlaced (Switch chỉ phát tiếng)");
+  if (v === "h264" && i.chroma > 1) sw.push("màu 4:2:2 / 4:4:4 (cần 4:2:0)");
+  if (v === "h264" && i.level > 4.2) sw.push(`level ${i.level} (Switch tối đa 4.2)`);
+  if (i.fps > 31 && (i.height || 0) > 720) sw.push(`${i.height}p ${Math.round(i.fps)} khung hình/giây (Switch tối đa 1080p30)`);
   if (a && a !== "aac" && a !== "mp3") sw.push(`tiếng ${NAMES[a] || a} (cần AAC)`);
   // Mục lục (moov) ở cuối file: trình duyệt Switch không mở được, máy chủ tự ghép lại khi phát ("faststart ảo") → chỉ ghi chú
   const swNote = i.container === "mp4" && i.faststart === false ? "mục lục ở cuối file — máy chủ tự sắp lại khi phát trên Switch" : null;
@@ -72,7 +130,7 @@ export function verdict(i) {
   if (["mpeg2", "vp8"].includes(v)) lo.push(`hình ${NAMES[v]}`);
   const loWarn = ["ac3", "eac3", "dts", "truehd"].includes(a) ? `tiếng ${NAMES[a]}: có thể mất tiếng (trừ khi cắm dock ra loa / TV hỗ trợ)` : null;
   const desc = [i.container && i.container.toUpperCase(), v && (NAMES[v] || v) + (i.profile ? " " + i.profile : "") + (i.level ? "@" + i.level : ""),
-    a && (NAMES[a] || a), i.width && `${i.width}×${i.height}`].filter(Boolean).join(" · ");
+    a && (NAMES[a] || a), i.width && `${i.width}×${i.height}`, i.fps && `${i.fps} fps`, i.interlaced && "xen kẽ"].filter(Boolean).join(" · ");
   return { ...i, desc, switchWeb: { ok: !sw.length, why: sw, note: swNote }, lineage: { ok: !lo.length, why: lo, warn: loWarn } };
 }
 

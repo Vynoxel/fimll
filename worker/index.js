@@ -2727,7 +2727,7 @@ async function checkTicket(env, d, id, t) {
   return auth.timingSafeEqual(m[4], await playSig(env, d, `${id}.${m[1]}.${m[2]}.${m[3]}`)) ? { user: m[1], chillx: m[3] === "1" } : null;
 }
 
-const PROBE_V = 2;   // tăng khi đổi cách kết luận → đọc lại
+const PROBE_V = 3;   // tăng khi đổi cách kết luận → đọc lại
 
 // "Faststart ảo" cho MP4 có mục lục (moov) ở cuối: máy chủ đọc moov, cộng lại vị trí dữ liệu, cất vào R2 (MEDIA) rồi khi phát
 // ghép luồng [0, P) + moov' + [P, moovPos) + [moovPos + moovSize, total) — tổng dung lượng không đổi, file gốc giữ nguyên.
