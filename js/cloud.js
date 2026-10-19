@@ -469,29 +469,38 @@ window.Cloud = (() => {
   // Phim chưa có phụ đề nào (cả phụ đề tải lên lẫn phụ đề AI)
   const noSubIds = () => videos.filter((v) => !v.hqOf && v.storage !== "link" && !v.subtitle && !v.aiSub).map((v) => v.id);
   // Hộp chọn trước khi làm phụ đề → { best } hoặc null nếu huỷ
-  function aiSubDialog(ids, kind = "studio") {
+  // pick: hiện danh sách phim / tập (gom theo bộ) để chọn đúng phim cần làm — kết quả có ids đã chọn
+  function aiSubDialog(ids, kind = "studio", { pick = ids.length > 1 } = {}) {
     return new Promise((resolve) => {
       const list = ids.map((id) => videos.find((v) => v.id === id)).filter(Boolean);
       const mins = Math.round(list.reduce((n, v) => n + (v.duration || 0), 0) / 60);
       const what = { studio: "Phụ đề studio", retr: "Dịch lại bằng phụ đề studio", upgrade: "Nâng cấp phụ đề" }[kind];
       F().openModal(`
         <form class="form-pad" id="aisub-form">
-          <h2>${F().icon("spark")} ${what} · ${list.length} phim</h2>
+          <h2>${F().icon("spark")} ${what}${pick ? "" : ` · ${list.length} phim`}</h2>
+          ${pick ? `<fieldset class="sq-box"><legend>Chọn phim / tập</legend>${squeezePickHtml(list, { all: true })}</fieldset>` : ""}
           <p class="muted small">${kind === "upgrade"
             ? "AI đọc hết phụ đề tiếng Việt có sẵn để nắm nhân vật & cách xưng hô, rồi <b>biên tập lại từng câu</b>: sửa câu cứng kiểu máy dịch, sai chính tả, xưng hô lộn xộn — giữ nguyên ý. Duyệt xong mới thay phụ đề cũ."
-            : "AI nghe lời thoại cả phim, <b>đọc hết một lượt để nắm nhân vật, quan hệ, cách xưng hô, giọng điệu</b>, rồi mới dịch từng đoạn có ngữ cảnh trước – sau. Bản chất lượng cao có thêm <b>biên tập viên soát lại từng câu</b> và <b>tổng biên tập đọc lại cả phim</b> để thống nhất xưng hô, tên, giọng nhân vật; cuối cùng canh giờ & ngắt dòng chuẩn phụ đề rạp. Dịch bằng gpt-oss-120b theo cẩm nang phụ đề Việt (Hàn, Trung cổ trang, Nhật, Âu Mỹ…)."}</p>
+            : "AI nghe cả phim, nắm nhân vật & cách xưng hô rồi mới dịch theo cẩm nang phụ đề Việt; bản chất lượng cao có thêm <b>biên tập soát từng câu</b> và <b>đọc lại cả phim</b> cho thống nhất."}</p>
           ${kind === "upgrade" ? "" : `<fieldset class="sq-box"><legend>Chất lượng</legend><div class="seg">
             <label><input type="radio" name="q" value="best" checked /><b>Cao nhất <small>dịch + biên tập soát lại</small></b></label>
             <label><input type="radio" name="q" value="fast" /><b>Nhanh <small>1 lượt dịch, ít tốn lượt AI hơn</small></b></label></div></fieldset>`}
           <p class="muted small">📥 Làm xong, phụ đề vào <b>Kho sub</b> chờ bạn xem lại & <b>duyệt</b> — duyệt rồi mọi tài khoản mới xem được.
             💾 Tiến độ được lưu sau từng bước: hết lượt AI giữa chừng thì sau 7:00 sáng vào Kho sub bấm <b>Làm tiếp</b>, không mất phần đã làm.</p>
-          <p class="muted small">Khoảng ${mins || "?"} phút phim. Mỗi tập 45 phút tốn xấp xỉ một ngày lượt AI miễn phí của Cloudflare; gói Workers Paid khoảng 0,1–0,2 USD / tập. Giữ trang mở trong lúc làm.</p>
+          <p class="muted small">Khoảng <b data-sub-mins>${mins || "?"}</b> phút phim. Mỗi tập 45 phút tốn xấp xỉ một ngày lượt AI miễn phí của Cloudflare; gói Workers Paid khoảng 0,1–0,2 USD / tập. Giữ trang mở trong lúc làm.</p>
           <div class="btns"><button class="btn btn-red btn-sm">${F().icon("spark")} Bắt đầu</button><button type="button" class="btn btn-gray btn-sm" data-close>Huỷ</button></div>
         </form>`);
       const form = document.getElementById("aisub-form");
       let done = false;
       const finish = (v) => { if (!done) { done = true; resolve(v); } };
-      form.addEventListener("submit", (e) => { e.preventDefault(); const o = { best: form.q ? form.q.value === "best" : true, kind }; F().closeModal(); finish(o); });
+      if (pick) syncSqueezePick(form);
+      form.addEventListener("submit", (e) => {
+        e.preventDefault();
+        const chosen = pick ? (form.dataset.ids || "").split(",").filter(Boolean) : ids;
+        if (!chosen.length) return;
+        const o = { best: form.q ? form.q.value === "best" : true, kind, ids: chosen };
+        F().closeModal(); finish(o);
+      });
       const obs = new MutationObserver(() => { if (!document.body.contains(form)) { obs.disconnect(); finish(null); } });
       obs.observe(document.body, { childList: true, subtree: true });
     });
@@ -1510,7 +1519,7 @@ window.Cloud = (() => {
     if (box) box.innerHTML = pendingHtml();
   }
   document.addEventListener("change", (e) => {
-    if ((e.target.form?.id === "squeeze-form" || e.target.form?.id === "adscan-form") && e.target.closest(".sq-pick")) {
+    if (["squeeze-form", "adscan-form", "aisub-form"].includes(e.target.form?.id) && e.target.closest(".sq-pick")) {
       const t = e.target, form = t.form;
       if (t.matches("[data-sq-all]")) form.querySelectorAll('.sq-pick input[name="v"]').forEach((b) => { b.checked = t.checked; });
       if (t.matches("[data-sq-group]")) t.closest(".sq-pick-group").querySelectorAll('input[name="v"]').forEach((b) => { b.checked = t.checked; });
@@ -1992,25 +2001,18 @@ window.Cloud = (() => {
     const gapCount = checkIssues().reduce((n, g) => n + g.items.filter((i) => i.sev === "bad").length, 0);
     app.innerHTML = `
       <div class="page${selecting ? " selecting" : ""}" data-page="mine">
-        <div class="page-head">
-          <h1>Phim của tôi</h1>
-          <div class="toolbar">
+        <div class="mine-head">
+          <div class="mine-title"><h1>Phim của tôi</h1>
+            <p class="muted">${all.filter((m) => !m.show).length} phim lẻ · ${all.filter((m) => m.show).length} bộ (${videos.filter((v) => v.series).length} tập) · ${fmtSize(videos.reduce((n, v) => n + (v.size || 0), 0)) || "0 MB"}</p></div>
+          <div class="mine-actions">
             ${storages.length ? `
-              <label class="btn btn-red btn-sm" id="upload-btn">${F().icon("upload")} Tải phim lên
+              <label class="btn btn-red" id="upload-btn">${F().icon("upload")} Tải phim lên
                 <input type="file" id="file-input" accept="${VIDEO_ACCEPT}" multiple hidden />
               </label>` : ""}
-            <button class="btn btn-gray btn-sm" data-cloud="add-link">${F().icon("link")} Thêm bằng liên kết</button>
+            <button class="btn btn-gray" data-cloud="add-link">${F().icon("link")} Liên kết</button>
+            ${all.length ? `<button class="btn btn-gray${selecting ? " on" : ""}" data-cloud="select-mode">${F().icon("check")} ${selecting ? "Xong" : "Chọn nhiều"}</button>` : ""}
             ${bgSupported() && storages.length ? `<label class="switch-row bg-toggle" title="Trình duyệt tự tải tiếp kể cả khi tắt màn hình hoặc đóng trang">Tải dưới nền
               <input type="checkbox" data-bg-upload ${bgOn() ? "checked" : ""} /><span class="switch"></span></label>` : ""}
-            ${all.length ? `<button class="btn btn-gray btn-sm" data-cloud="select-mode">${F().icon("check")} ${selecting ? "Xong" : "Chọn nhiều"}</button>` : ""}
-            ${all.length ? `<button class="btn btn-gray btn-sm" data-cloud="adscan-pick">${F().icon("search")} Dò quảng cáo</button>` : ""}
-            ${videos.some((v) => v.backup) ? `<button class="btn btn-gray btn-sm" data-cloud="cuts-review">${F().icon("check")} Đã cắt quảng cáo <b class="ck-count">${videos.filter((v) => v.backup).length}</b></button>` : ""}
-            ${(loadSubsBadge(), "")}<a class="btn btn-gray btn-sm" href="#/subs">${F().icon("cc")} Kho sub${subsBadge ? ` <b class="ck-count">${subsBadge}</b>` : ""}</a>
-            ${noSubIds().length ? `<button class="btn btn-gray btn-sm" data-cloud="ai-sub-missing">${F().icon("cc")} Tạo phụ đề cho phim chưa có sub <b class="ck-count">${noSubIds().length}</b></button>` : ""}
-            ${all.length ? `<button class="btn btn-gray btn-sm" data-cloud="cut-log">${F().icon("clock")} Lịch sử cắt</button>` : ""}
-            ${all.length && canSqueeze() ? `<button class="btn btn-gray btn-sm" data-cloud="squeeze-pick">${F().icon("film")} Nén phim</button>` : ""}
-            ${all.length ? `<a class="btn btn-gray btn-sm" href="#/check">${F().icon("search")} Dò tập lỗi${gapCount ? ` <b class="ck-count">${gapCount}</b>` : ""}</a>` : ""}
-            <a class="btn btn-gray btn-sm" href="#/settings">${F().icon("gear")} Nguồn lưu</a>
           </div>
         </div>
         ${storages.length ? "" : `
@@ -2018,7 +2020,26 @@ window.Cloud = (() => {
             <span>Chưa có nguồn lưu để tải phim lên. Thêm Cloudflare R2 (10 GB miễn phí).</span>
             <a class="btn btn-white btn-sm" href="#/settings">Thêm nguồn lưu</a>
           </div>`}
-        ${storages.length ? `<div class="usage-row">${storages.map(usageHtml).join("")}</div>${r2CostHtml()}` : ""}
+        ${(loadSubsBadge(), "")}${all.length ? (() => {
+          const backups = videos.filter((v) => v.backup).length, noSub = noSubIds().length;
+          const used = storages.reduce((n, st) => n + (st.usage?.used || 0), 0), cap = storages.reduce((n, st) => n + (st.usage?.limit || 0), 0);
+          // Thẻ công cụ: [thuộc tính bấm, biểu tượng, màu, tên, mô tả, số đếm]
+          const tools = [
+            ['data-cloud="adscan-pick"', "search", "red", "Dò quảng cáo", "AI tìm đoạn quảng cáo cờ bạc chèn trong phim & cắt bỏ"],
+            ['href="#/subs"', "cc", "gold", "Kho sub", "Duyệt, sửa & đăng phụ đề AI; làm tiếp khi hết lượt", subsBadge],
+            ...(noSub ? [['data-cloud="ai-sub-missing"', "spark", "violet", "Phụ đề cho phim chưa có sub", "Chọn phim / tập để làm phụ đề studio", noSub]] : []),
+            ...(canSqueeze() ? [['data-cloud="squeeze-pick"', "film", "blue", "Nén phim", "Giảm dung lượng, giữ bản gốc cho ChillX"]] : []),
+            ['data-cloud="cut-log"', "clock", "teal", "Lịch sử cắt", backups ? `${backups} phim còn bản gốc để khôi phục` : "Mọi lần cắt quảng cáo, khôi phục khi cắt nhầm"],
+            ...(backups ? [['data-cloud="cuts-review"', "check", "green", "Xem lại đoạn đã cắt", "Phát lại đúng đoạn đã cắt từ bản gốc", backups]] : []),
+            ['href="#/check"', "search", "orange", "Dò tập lỗi", "Tìm tập thiếu, trùng, file hỏng", gapCount],
+            ['href="#/settings"', "gear", "gray", "Nguồn lưu", used && cap ? `Đã dùng ${fmtSize(used)} / ${fmtSize(cap)}` : "R2, Backblaze, Google Drive…"],
+          ];
+          return `<section class="mine-tools"><h2 class="mine-tools-title">Công cụ</h2><div class="tool-grid">${tools.map(([attr, ic, color, title, desc, badge]) => {
+            const tag = attr.startsWith("href") ? "a" : "button";
+            return `<${tag} class="tool-card tc-${color}" ${attr}><i class="tool-ic">${F().icon(ic)}</i><span class="tool-txt"><b>${title}</b><small>${desc}</small></span>${badge ? `<em class="tool-badge">${badge}</em>` : ""}</${tag}>`;
+          }).join("")}</div></section>`;
+        })() : ""}
+        ${storages.length ? `<details class="mine-storage"><summary>${F().icon("gear")} Nguồn lưu & chi phí</summary><div class="usage-row">${storages.map(usageHtml).join("")}</div>${r2CostHtml()}</details>` : ""}
         ${strays.map((m) => `
           <div class="callout">
             <span>Phim lẻ “${esc(m.title)}” trùng tên bộ phim “${esc(matchSeries(m.title))}”.</span>
@@ -3299,7 +3320,7 @@ window.Cloud = (() => {
         const ids = action === "ai-sub" ? [id] : action === "ai-sub-missing" ? noSubIds() : selectedVideos().map((v) => v.cloudId);
         const opts = await aiSubDialog(ids);
         if (!opts) return;
-        const n = startAiSub(ids, opts);
+        const n = startAiSub(opts.ids, opts);
         if (action === "ai-sub-selected") { selected.clear(); selecting = false; }
         F().toast(n ? `Đang làm phụ đề studio cho ${n} phim — xem tiến độ ở Phim của tôi (giữ trang mở)` : "Không có phim nào làm được phụ đề", { error: !n });
         if (n && !location.hash.startsWith("#/mine")) location.hash = "#/mine"; else F().rerender();
@@ -3310,7 +3331,7 @@ window.Cloud = (() => {
         if (!ids.length) { F().toast(kind === "retr" ? "Phim chưa có lời gốc — hãy làm phụ đề studio" : "Phim chưa có phụ đề để nâng cấp", { error: true }); return; }
         const opts = await aiSubDialog(ids, kind);
         if (!opts) return;
-        const n = startAiSub(ids, opts);
+        const n = startAiSub(opts.ids, opts);
         if (action.endsWith("-selected")) { selected.clear(); selecting = false; }
         F().toast(`Đang ${kind === "retr" ? "dịch lại" : "nâng cấp phụ đề"} ${n} phim — xong sẽ vào Kho sub chờ duyệt`);
         if (n && !location.hash.startsWith("#/mine")) location.hash = "#/mine"; else F().rerender();
@@ -3757,7 +3778,8 @@ window.Cloud = (() => {
     form.dataset.ids = on.map((b) => b.value).join(",");
     form._sqItems = on.map((b) => videos.find((v) => v.id === b.value)).filter(Boolean).map((v) => ({ size: v.size || 0, seconds: v.duration || null }));
     const btn = form.querySelector("button.btn-red");
-    if (btn) { btn.disabled = !on.length; btn.innerHTML = form.id === "adscan-form" ? `${F().icon("search")} Dò ${on.length} phim` : `${F().icon("film")} Nén ${on.length} phim`; }
+    if (btn) { btn.disabled = !on.length; btn.innerHTML = form.id === "adscan-form" ? `${F().icon("search")} Dò ${on.length} phim` : form.id === "aisub-form" ? `${F().icon("spark")} Làm phụ đề ${on.length} phim` : `${F().icon("film")} Nén ${on.length} phim`; }
+    if (form.id === "aisub-form") { const m = form.querySelector("[data-sub-mins]"); if (m) m.textContent = Math.round(on.reduce((n, b) => n + (videos.find((v) => v.id === b.value)?.duration || 0), 0) / 60) || "?"; }
     if (form.id === "adscan-form") return;
     if (form.elements.sq) paintSqueezeEstimate(form, form._sqItems).catch(() => {});
   }

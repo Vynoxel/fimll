@@ -2281,3 +2281,48 @@ body.watching, body.watching .player-page { overscroll-behavior: none; }
 .sub-line p { margin: 0; }
 @media (max-width: 800px) { .sub-review-grid { grid-template-columns: 1fr; } .sub-preview { position: static; } .sub-row { flex-direction: column; align-items: flex-start; } }
 .sub-head { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; } .sub-head .up-tag { margin-left: 4px; }
+/* Phim của tôi — bố cục mới */
+.mine-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 18px; }
+.mine-title h1 { margin: 0; }
+.mine-title p { margin: 4px 0 0; font-size: .9rem; }
+.mine-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.mine-actions .btn { display: inline-flex; align-items: center; gap: 8px; border-radius: 10px; }
+.mine-actions .btn.on { background: #fff; color: #000; }
+.mine-actions .bg-toggle { font-size: .85rem; color: var(--muted-2, #aaa); }
+.mine-tools { margin: 6px 0 18px; }
+.mine-tools-title { font-size: 1rem; color: var(--muted-2, #aaa); margin: 0 0 10px; font-weight: 600; }
+.tool-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; }
+.tool-card { position: relative; display: flex; align-items: center; gap: 12px; padding: 14px; border-radius: 14px; background: var(--surface-2, #1f1f1f);
+  border: 1px solid rgba(255,255,255,.06); color: inherit; text-decoration: none; font: inherit; text-align: left; cursor: pointer; transition: transform .12s, background .12s, border-color .12s; }
+.tool-card:hover { transform: translateY(-2px); background: #262626; border-color: rgba(255,255,255,.14); }
+.tool-ic { flex: none; width: 42px; height: 42px; border-radius: 12px; display: grid; place-items: center; font-style: normal; }
+.tool-ic svg.i { width: 22px; height: 22px; }
+.tool-txt { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.tool-txt b { font-size: .95rem; }
+.tool-txt small { color: #9a9a9a; font-size: .78rem; line-height: 1.3; }
+.tool-badge { position: absolute; top: 8px; right: 10px; font-style: normal; font-weight: 800; font-size: .72rem; min-width: 20px; padding: 1px 7px; border-radius: 999px; background: #e50914; color: #fff; text-align: center; }
+.tc-red .tool-ic { background: rgba(229,9,20,.16); color: #ff5a63; }
+.tc-gold .tool-ic { background: rgba(245,179,1,.16); color: #f5b301; }
+.tc-violet .tool-ic { background: rgba(139,92,246,.18); color: #a78bfa; }
+.tc-blue .tool-ic { background: rgba(59,130,246,.16); color: #60a5fa; }
+.tc-teal .tool-ic { background: rgba(20,184,166,.16); color: #2dd4bf; }
+.tc-green .tool-ic { background: rgba(34,197,94,.16); color: #4ade80; }
+.tc-orange .tool-ic { background: rgba(249,115,22,.16); color: #fb923c; }
+.tc-gray .tool-ic { background: rgba(255,255,255,.08); color: #ddd; }
+.mine-storage { margin: 0 0 18px; background: var(--surface-2, #1f1f1f); border-radius: 14px; padding: 4px 14px; }
+.mine-storage summary { cursor: pointer; padding: 10px 0; font-weight: 600; display: flex; align-items: center; gap: 8px; color: #ccc; list-style: none; }
+.mine-storage summary::-webkit-details-marker { display: none; }
+.mine-storage summary svg.i { width: 18px; height: 18px; }
+.mine-storage[open] summary { border-bottom: 1px solid rgba(255,255,255,.06); margin-bottom: 10px; }
+@media (max-width: 600px) {
+  .mine-head { align-items: stretch; }
+  .mine-actions { width: 100%; }
+  .mine-actions #upload-btn { flex: 1 1 100%; justify-content: center; padding: 12px; font-size: 1rem; }
+  .mine-actions > .btn-gray { flex: 1; justify-content: center; }
+  .tool-grid { grid-template-columns: 1fr 1fr; gap: 8px; }
+  .tool-card { flex-direction: column; align-items: flex-start; gap: 8px; padding: 12px; }
+  .tool-ic { width: 36px; height: 36px; border-radius: 10px; }
+  .tool-txt b { font-size: .88rem; }
+  .tool-txt small { font-size: .72rem; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+}
+.tool-card:has(.tool-badge) .tool-txt { padding-right: 22px; }
