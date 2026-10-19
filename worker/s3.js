@@ -64,6 +64,28 @@ async function ensureOk(res, what) {
   throw new Error(`${what} thất bại (${res.status} ${code}) ${msg}`.trim());
 }
 
+// Link tải có chữ ký (query string, SigV4) — ứng dụng Android phát thẳng từ kho lưu trữ, không đi qua Worker
+export async function presignS3({ url, accessKeyId, secretAccessKey, region, expires = 21600 }) {
+  const u = new URL(url);
+  const amzDate = new Date().toISOString().replace(/[:-]|\.\d{3}/g, "");
+  const date = amzDate.slice(0, 8), scope = `${date}/${region}/s3/aws4_request`;
+  u.searchParams.set("X-Amz-Algorithm", "AWS4-HMAC-SHA256");
+  u.searchParams.set("X-Amz-Credential", `${accessKeyId}/${scope}`);
+  u.searchParams.set("X-Amz-Date", amzDate);
+  u.searchParams.set("X-Amz-Expires", String(Math.min(604800, Math.max(60, Math.round(expires)))));
+  u.searchParams.set("X-Amz-SignedHeaders", "host");
+  const canonicalUri = u.pathname.split("/").map((seg) => rfc3986(decodeURIComponent(seg))).join("/");
+  const canonicalQuery = [...u.searchParams].map(([k, v]) => [rfc3986(k), rfc3986(v)])
+    .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] < b[1] ? -1 : 1)).map(([k, v]) => `${k}=${v}`).join("&");
+  const creq = ["GET", canonicalUri, canonicalQuery, `host:${u.host}\n`, "host", "UNSIGNED-PAYLOAD"].join("\n");
+  const sts = ["AWS4-HMAC-SHA256", amzDate, scope, await sha256Hex(creq)].join("\n");
+  let key = await hmac("AWS4" + secretAccessKey, date);
+  key = await hmac(key, region);
+  key = await hmac(key, "s3");
+  key = await hmac(key, "aws4_request");
+  return `${u.origin}${canonicalUri}?${canonicalQuery}&X-Amz-Signature=${hex(await hmac(key, sts))}`;
+}
+
 export const s3 = {
   kind: "s3",
   // Trường cấu hình; secret: không bao giờ gửi lại trình duyệt.
@@ -120,6 +142,10 @@ export const s3 = {
 
   async abort(c, state) {
     await s3fetch(c, "DELETE", state.key, { query: { uploadId: state.uploadId } }).catch(() => {});
+  },
+
+  presign(c, ref, expires) {
+    return presignS3({ url: objectUrl(c, ref), accessKeyId: c.accessKeyId, secretAccessKey: c.secretAccessKey, region: c.region || "auto", expires });
   },
 
   async serve(c, ref, request) {

@@ -697,7 +697,7 @@ window.Cloud = (() => {
       segs.sort((x, y) => x.a - y.a);
       if (!segs.length) continue;
       const sure = job.auto ? segs.filter((x) => x.sure) : [], rest = segs.filter((x) => !sure.includes(x));
-      if (sure.length) { startCut(e.id, sure.map((x) => [x.a, x.b]), { hq: true }); cutN += sure.length; }
+      if (sure.length) { startCut(e.id, sure.map((x) => [x.a, x.b]), { hq: true, mode: "smart", notes: sure.map((x) => x.text || "") }); cutN += sure.length; }
       if (rest.length) {
         reviewN += rest.length;
         queue.push({ key: Math.random().toString(36).slice(2), adscan: true, adFor: e.id, begun: true, review: true, pct: 100,
@@ -744,7 +744,7 @@ window.Cloud = (() => {
       if (job.auto) {
         const sure = r.segments.filter((x) => x.sure), rest = r.segments.filter((x) => !x.sure);
         if (sure.length) {
-          startCut(job.adFor, sure.map((x) => [x.a, x.b]), { hq: true });
+          startCut(job.adFor, sure.map((x) => [x.a, x.b]), { hq: true, mode: "auto", notes: sure.map((x) => x.text || "") });
           F().toast(`“${job.title}”: tự cắt ${sure.length} đoạn quảng cáo — xem lại ở “Đã cắt quảng cáo”`);
         }
         if (!rest.length) { remove(); return; }
@@ -828,6 +828,61 @@ window.Cloud = (() => {
         <div class="btns"><button type="button" class="btn btn-gray btn-sm" data-close>Đóng</button></div>
       </div>`);
   }
+  // Lịch sử cắt quảng cáo: mọi lần cắt (tự động / dò thông minh / duyệt / thủ công), ai cắt, lúc nào, bớt bao nhiêu,
+  // xem lại đúng đoạn đã cắt khi bản gốc còn, khôi phục; lần đã khôi phục hoặc bản gốc đã xoá vẫn được ghi lại
+  const cutLog = { list: null, filter: "all" };
+  const reopenCuts = () => { const el = document.getElementById("cuts-review"); if (el) el.dataset.log ? cutLogDialog() : cutsReviewDialog(null); };
+  async function cutLogDialog(keep = false) {
+    if (!keep || !cutLog.list) {
+      try { cutLog.list = await api("/api/cutlog"); } catch (err) { F().toast(err.message, { error: true }); return; }
+    }
+    const MODES = { auto: ["Tự động", "red"], smart: ["Dò thông minh", "gold"], review: ["Duyệt đoạn AI", ""], manual: ["Thủ công", ""] };
+    const F2 = [["all", "Tất cả"], ["kept", "Còn bản gốc"], ["restored", "Đã khôi phục"], ["auto", "Tự cắt"], ["manual", "Người cắt"]];
+    const pass = (r) => ({ all: true, kept: !!r.backup, restored: !!r.restoredAt, auto: r.mode === "auto" || r.mode === "smart", manual: r.mode === "manual" || r.mode === "review" })[cutLog.filter];
+    const rows = cutLog.list.filter(pass);
+    const sum = (l, f) => l.reduce((n, r) => n + (f(r) || 0), 0);
+    const live = cutLog.list.filter((r) => !r.restoredAt);
+    const secs = sum(live, (r) => r.cuts.reduce((n, [a, b]) => n + b - a, 0));
+    const saved = sum(live, (r) => (r.sizeBefore && r.sizeAfter ? r.sizeBefore - r.sizeAfter : 0));
+    const when = (t) => new Date(t).toLocaleString("vi-VN", { hour: "2-digit", minute: "2-digit", day: "2-digit", month: "2-digit", year: "numeric" });
+    const groups = [];
+    for (const r of rows) { const k = new Date(r.at).toDateString(); if (groups[groups.length - 1]?.k !== k) groups.push({ k, t: r.at, items: [] }); groups[groups.length - 1].items.push(r); }
+    const dayName = (t) => { const d = new Date(t), y = new Date(Date.now() - 86_400_000); return d.toDateString() === new Date().toDateString() ? "Hôm nay" : d.toDateString() === y.toDateString() ? "Hôm qua" : d.toLocaleDateString("vi-VN", { weekday: "long", day: "2-digit", month: "2-digit", year: "numeric" }); };
+    F().openModal(`
+      <div class="form-pad cutlog" id="cuts-review" data-log="1">
+        <h2>Lịch sử cắt quảng cáo</h2>
+        <div class="cl-stats">
+          <div><b>${cutLog.list.length}</b><small>lần cắt</small></div>
+          <div><b>${sum(live, (r) => r.cuts.length)}</b><small>đoạn đã bỏ</small></div>
+          <div><b>${fmtDur(secs) || "0 giây"}</b><small>quảng cáo đã bỏ</small></div>
+          <div><b>${fmtSize(saved) || "—"}</b><small>dung lượng giảm</small></div>
+        </div>
+        <div class="chips cl-filter">${F2.map(([k, l]) => `<button type="button" class="chip${cutLog.filter === k ? " active" : ""}" data-cloud="cut-log-filter" data-f="${k}">${l}</button>`).join("")}</div>
+        <video controlslist="nodownload" class="ad-preview" controls playsinline preload="none" hidden></video>
+        ${groups.length ? groups.map((g) => `<h3 class="cl-day">${esc(dayName(g.t))}</h3>${g.items.map((r) => {
+          const v = videos.find((x) => x.id === r.video);
+          const removed = r.cuts.reduce((n, [a, b]) => n + b - a, 0);
+          const [ml, mc] = MODES[r.mode] || MODES.manual;
+          const playable = r.backup && v?.backup;
+          return `<section class="cut-item cl-item${r.restoredAt ? " restored" : ""}">
+            <div class="cut-head"><b>${esc(r.title || "Phim đã xoá")}</b><span class="up-tag ${mc}">${ml}</span>
+              ${r.restoredAt ? `<span class="up-tag">Đã khôi phục ${esc(when(r.restoredAt))}</span>` : r.gone ? `<span class="up-tag">Phim đã xoá</span>` : !r.backup ? `<span class="up-tag">Đã xoá bản gốc</span>` : ""}</div>
+            <small class="muted">${esc(when(r.at))}${r.by ? ` · ${esc(r.by)}` : ""} · ${r.cuts.length} đoạn, bớt ${fmtDur(removed) || Math.round(removed) + " giây"}
+              ${r.durBefore && r.durAfter ? ` · ${clock(r.durBefore)} → ${clock(r.durAfter)}` : ""}${r.sizeBefore && r.sizeAfter ? ` · ${fmtSize(r.sizeBefore)} → ${fmtSize(r.sizeAfter)}` : ""}
+              ${r.backup ? ` · giữ bản gốc tới ${new Date(r.backup.until).toLocaleDateString("vi-VN")}` : ""}</small>
+            <div class="cut-segs">${r.cuts.map(([a, b], i) => {
+              const [oa, ob] = r.orig[i] || [a, b], note = r.notes[i];
+              return playable ? `<button type="button" class="chip" data-cut-play="${r.video}" data-a="${oa}" data-b="${ob}" title="Xem lại đoạn đã cắt">${F().icon("play")} ${clock(a)} – ${clock(b)}${note ? ` <small>${esc(note)}</small>` : ""}</button>`
+                : `<span class="chip">${clock(a)} – ${clock(b)}${note ? ` <small>${esc(note)}</small>` : ""}</span>`;
+            }).join("")}</div>
+            <div class="btns">${playable ? `<button type="button" class="btn btn-gray btn-sm" data-cloud="cut-restore" data-id="${r.video}">Khôi phục bản gốc</button>` : ""}
+              ${!r.gone && !r.restoredAt ? `<a class="btn btn-gray btn-sm" href="#/watch/u-${r.video}?t=${Math.max(0, Math.floor((r.cuts[0]?.[0] || 0) - 5))}" data-close>${F().icon("play")} Xem chỗ nối</a>` : ""}
+              <button type="button" class="btn btn-gray btn-sm" data-cloud="cut-log-del" data-id="${r.id}" aria-label="Xoá khỏi lịch sử">${F().icon("trash")}</button></div>
+          </section>`;
+        }).join("")}`).join("") : `<p class="empty">${cutLog.list.length ? "Không có lần cắt nào khớp bộ lọc." : "Chưa cắt quảng cáo lần nào. Lịch sử bắt đầu ghi từ bản cập nhật này."}</p>`}
+        <div class="btns"><button type="button" class="btn btn-gray btn-sm" data-close>Đóng</button></div>
+      </div>`);
+  }
   document.addEventListener("click", (e) => {
     const b = e.target.closest?.("[data-cut-play]");
     if (!b) return;
@@ -841,12 +896,13 @@ window.Cloud = (() => {
     vid.scrollIntoView({ block: "nearest", behavior: "smooth" });
   });
 
-  function startCut(id, ranges, { hq = false } = {}) {
+  // mode: auto (dò sâu tự cắt) | smart (dò thông minh) | review (duyệt đoạn AI tìm) | manual; notes: chữ quảng cáo đọc được từng đoạn → lịch sử cắt
+  function startCut(id, ranges, { hq = false, mode = "manual", notes = [] } = {}) {
     const v = videos.find((x) => x.id === id);
     if (!v) return;
     const add = (vid, url, size, title, height) => queue.push({
       key: Math.random().toString(36).slice(2), file: { name: title + ".mp4", size: size || 0 }, pct: 0, state: "Chờ cắt quảng cáo…",
-      single: true, squeeze: { cut: ranges }, parent: vid, title, src: { url: new URL(url, location.href).href, size: size || 0 },
+      single: true, squeeze: { cut: ranges }, cutMode: mode, cutNotes: notes, parent: vid, title, src: { url: new URL(url, location.href).href, size: size || 0 },
       probe: { thumb: null, duration: v.duration || null, height: height || null },
     });
     add(v.id, v.video, v.size, v.title, v.res);
@@ -1033,7 +1089,7 @@ window.Cloud = (() => {
         // Nén phim đã có: đổi file → phim giữ nguyên mọi thứ nhưng phát bản nén; file gốc thành bản chất lượng cao (hoặc xoá)
         if (job.parent) {
           try {
-            if (job.cutInfo) await post(`/api/videos/${job.parent}/replace`, { with: job.start.id, ...job.cutInfo });
+            if (job.cutInfo) await post(`/api/videos/${job.parent}/replace`, { with: job.start.id, ...job.cutInfo, mode: job.cutMode, notes: job.cutNotes });
             else await post(`/api/videos/${job.parent}/swap`, { with: job.start.id, dropOriginal: job.squeeze.mode === "only" });
           } catch (e) { // không đổi được → bỏ bản nén vừa tải, phim giữ nguyên
             await api(`/api/videos/${job.start.id}`, { method: "DELETE" }).catch(() => {});
@@ -1822,6 +1878,7 @@ window.Cloud = (() => {
             ${all.length ? `<button class="btn btn-gray btn-sm" data-cloud="select-mode">${F().icon("check")} ${selecting ? "Xong" : "Chọn nhiều"}</button>` : ""}
             ${all.length ? `<button class="btn btn-gray btn-sm" data-cloud="adscan-pick">${F().icon("search")} Dò quảng cáo</button>` : ""}
             ${videos.some((v) => v.backup) ? `<button class="btn btn-gray btn-sm" data-cloud="cuts-review">${F().icon("check")} Đã cắt quảng cáo <b class="ck-count">${videos.filter((v) => v.backup).length}</b></button>` : ""}
+            ${all.length ? `<button class="btn btn-gray btn-sm" data-cloud="cut-log">${F().icon("clock")} Lịch sử cắt</button>` : ""}
             ${all.length && canSqueeze() ? `<button class="btn btn-gray btn-sm" data-cloud="squeeze-pick">${F().icon("film")} Nén phim</button>` : ""}
             ${all.length ? `<a class="btn btn-gray btn-sm" href="#/check">${F().icon("search")} Dò tập lỗi${gapCount ? ` <b class="ck-count">${gapCount}</b>` : ""}</a>` : ""}
             <a class="btn btn-gray btn-sm" href="#/settings">${F().icon("gear")} Nguồn lưu</a>
@@ -2794,7 +2851,7 @@ window.Cloud = (() => {
       if (!confirm(`Cắt ${ranges.length} đoạn (${fmtDur(total) || Math.round(total) + " giây"}) khỏi phim? File cũ sẽ bị thay.`)) return;
       F().closeModal();
       const i = queue.indexOf(job); if (i >= 0) queue.splice(i, 1);
-      startCut(job.adFor, ranges, { hq: !!form.elements.hq?.checked });
+      startCut(job.adFor, ranges, { hq: !!form.elements.hq?.checked, mode: job.review ? "review" : "manual" });
       F().toast("Đang cắt quảng cáo — xem tiến độ ở Phim của tôi");
       return;
     }
@@ -3132,13 +3189,21 @@ window.Cloud = (() => {
         await post(`/api/videos/${id}/restore`);
         await loadVideos(); emit();
         F().toast("Đã khôi phục bản gốc");
-        if (document.getElementById("cuts-review")) cutsReviewDialog(null);
+        reopenCuts();
       } else if (action === "cut-drop") {
         if (!confirm("Xoá bản gốc? Sau khi xoá sẽ không khôi phục được nữa.")) return;
         await api(`/api/videos/${id}/backup`, { method: "DELETE" });
         await Promise.all([loadVideos(), loadStorages()]); emit();
         F().toast("Đã xoá bản gốc");
-        if (document.getElementById("cuts-review")) cutsReviewDialog(null);
+        reopenCuts();
+      } else if (action === "cut-log") {
+        cutLogDialog();
+      } else if (action === "cut-log-filter") {
+        cutLog.filter = btn.dataset.f; cutLogDialog(true);
+      } else if (action === "cut-log-del") {
+        if (!confirm("Xoá dòng này khỏi lịch sử? (Không ảnh hưởng tới phim)")) return;
+        await api(`/api/cutlog/${id}`, { method: "DELETE" });
+        cutLogDialog();
       } else if (action === "adscan-pick") {
         adScanDialog(null);
       } else if (action === "adscan" || action === "adscan-selected") {

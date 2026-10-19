@@ -1,0 +1,81 @@
+package app.netchill
+
+import android.content.Context
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import org.json.JSONObject
+
+object Net {
+    @Volatile private var inst: Api? = null
+    // Thư viện + tài khoản + tiến độ hiện tại, để màn hình phát phim dùng chung
+    @Volatile var library: Library? = null
+    @Volatile var user: User? = null
+    @Volatile var progress: Map<String, Progress> = emptyMap()
+    fun api(ctx: Context): Api = inst ?: synchronized(this) { inst ?: Api(ctx.applicationContext).also { inst = it } }
+}
+
+sealed interface Screen {
+    data object Loading : Screen
+    data object Login : Screen
+    data object Profiles : Screen
+    data object Home : Screen
+    data object Search : Screen
+    data object Account : Screen
+    data class Detail(val key: String) : Screen
+}
+
+data class User(val name: String, val admin: Boolean, val chillx: Boolean, val chillxUntil: Long?) {
+    companion object {
+        fun parse(j: JSONObject?) = j?.let { User(it.optString("username"), it.optString("role") == "admin", it.optBoolean("chillx"), if (it.isNull("chillxUntil")) null else it.optLong("chillxUntil")) }
+    }
+}
+
+/** Trạng thái chung của ứng dụng (một Activity, điều hướng bằng ngăn xếp màn hình). */
+class AppState(val api: Api) {
+    var stack = mutableStateListOf<Screen>(Screen.Loading)
+    var library by mutableStateOf<Library?>(null)
+    var user by mutableStateOf<User?>(null)
+    var progress by mutableStateOf<Map<String, Progress>>(emptyMap())
+    var error by mutableStateOf<String?>(null)
+    var busy by mutableStateOf(false)
+
+    val screen get() = stack.last()
+    val profile get() = library?.profiles?.firstOrNull { it.id == api.profileId }
+    val titles get() = library?.forProfile(profile) ?: emptyList()
+
+    fun go(s: Screen) { stack.add(s) }
+    fun tab(s: Screen) { stack.clear(); stack.add(s) }
+    fun back(): Boolean { if (stack.size <= 1) return false; stack.removeAt(stack.lastIndex); return true }
+
+    suspend fun boot() {
+        error = null
+        try {
+            val (st, lib) = api.boot()
+            if (!st.optBoolean("authed") || lib == null) { tab(Screen.Login); return }
+            user = User.parse(st.optJSONObject("user"))
+            library = lib
+            Net.library = lib; Net.user = user
+            val p = lib.profiles
+            if (p.size == 1) api.profileId = p[0].id
+            if (api.profileId == null || p.none { it.id == api.profileId }) { if (p.size > 1) { tab(Screen.Profiles); return } }
+            refreshProgress()
+            if (screen == Screen.Loading || screen == Screen.Login || screen == Screen.Profiles) tab(Screen.Home)
+        } catch (e: Exception) {
+            error = e.message ?: "Không kết nối được máy chủ"
+            if (screen == Screen.Loading) tab(Screen.Login)
+        }
+    }
+
+    suspend fun refreshProgress() {
+        val pid = api.profileId ?: return
+        runCatching { progress = api.progress(pid); Net.progress = progress }
+    }
+
+    /** Tập nên xem tiếp của một bộ: tập đang xem dở mới nhất, hoặc tập sau tập xem gần nhất. */
+    fun resumeOf(t: Title): Pair<Video, Progress?> {
+        val seen = t.episodes.mapNotNull { v -> progress[v.id]?.let { v to it } }.maxByOrNull { it.second.updated }
+        return seen ?: (t.episodes.first() to null)
+    }
+}

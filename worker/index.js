@@ -79,7 +79,7 @@ async function alter(env, sql) {
 let schemaReady = false, schemaRun = null;
 // Phiên bản cấu trúc cơ sở dữ liệu — TĂNG mỗi khi thêm bảng / cột bên dưới.
 // Máy chủ mới khởi động chỉ cần 1 câu lệnh đọc phiên bản (thay vì ~30 câu kiểm tra) nếu đã đúng phiên bản.
-const SCHEMA_V = "2026-10-20a";
+const SCHEMA_V = "2026-10-20b";
 async function db(env) {
   if (!env.DB) throw new HttpError(503, "Chưa gắn cơ sở dữ liệu D1 (binding DB). Xem README.");
   if (!schemaReady) {
@@ -111,6 +111,9 @@ async function migrate(env) {
         video TEXT, client TEXT, reason TEXT, n INTEGER NOT NULL DEFAULT 1)`),
       env.DB.prepare("CREATE INDEX IF NOT EXISTS dl_blocks_at ON dl_blocks (at)"),
       // Theo dõi bộ phim (series = '*' → mọi phim mới), đăng ký thông báo đẩy, lịch sử thông báo tập mới
+      env.DB.prepare(`CREATE TABLE IF NOT EXISTS cut_log (id TEXT PRIMARY KEY, video TEXT NOT NULL, title TEXT, at INTEGER NOT NULL, user_id TEXT, username TEXT,
+        mode TEXT, cuts TEXT NOT NULL, orig TEXT, notes TEXT, dur_before REAL, dur_after REAL, size_before INTEGER, size_after INTEGER, restored_at INTEGER)`),
+      env.DB.prepare(`CREATE INDEX IF NOT EXISTS cut_log_at ON cut_log (at)`),
       env.DB.prepare(`CREATE TABLE IF NOT EXISTS dict_words (lang TEXT NOT NULL, word TEXT NOT NULL, data TEXT NOT NULL, hits INTEGER NOT NULL DEFAULT 0,
         created INTEGER NOT NULL, PRIMARY KEY (lang, word))`),
       env.DB.prepare(`CREATE TABLE IF NOT EXISTS dict_ctx (k TEXT PRIMARY KEY, data TEXT NOT NULL, created INTEGER NOT NULL)`),
@@ -683,6 +686,7 @@ async function restoreBackup(d, env, id) {
     d.prepare("UPDATE videos SET storage = ?, ref = ?, url = ?, type = ?, size = ?, duration = ?, res = COALESCE(?, res), subtitle = ?, ai_sub = ?, ai_src = ?, intro = ?, credits = ?, updated = ? WHERE id = ?")
       .bind(bu.storage, bu.ref, bu.url, bu.type, bu.size, bu.duration, bu.res, bu.subtitle, bu.ai_sub, bu.ai_src, bu.intro, bu.credits, Date.now(), id),
     d.prepare("DELETE FROM videos WHERE id = ?").bind(bu.id),
+    d.prepare("UPDATE cut_log SET restored_at = ? WHERE video = ? AND restored_at IS NULL").bind(Date.now(), id),
   ]);
   if (a.storage !== "link" && a.ref && a.ref !== bu.ref) {
     const st = await loadStorage(d, a.storage).catch(() => null);
@@ -1121,6 +1125,42 @@ async function handleApi(request, env, url) {
   if (path === "/api/ai/adscan" && method === "POST") {
     const b = await readJson(request);
     return json(await ai.adScan(env, { image: b.image, count: b.count }).catch(asHttp));
+  }
+  // Lịch sử cắt quảng cáo (quản trị viên): mọi lần cắt, kể cả đã khôi phục / bản gốc đã xoá
+  if (path === "/api/cutlog" && method === "GET") {
+    const rows = (await d.prepare(`SELECT l.*, v.title AS cur_title, v.series, v.episode, v.status AS v_status,
+        (SELECT b.id FROM videos b WHERE b.status = 'backup' AND b.backup_of = l.video) AS backup_id,
+        (SELECT b.created FROM videos b WHERE b.status = 'backup' AND b.backup_of = l.video) AS backup_at
+      FROM cut_log l LEFT JOIN videos v ON v.id = l.video ORDER BY l.at DESC LIMIT 500`).all()).results;
+    return json(rows.map((r) => ({
+      id: r.id, video: r.video, title: r.series ? `${r.series} · Tập ${r.episode ?? "?"}` : r.cur_title || r.title, at: r.at, by: r.username, mode: r.mode,
+      cuts: parseCutsJson(r.cuts), orig: parseCutsJson(r.orig || r.cuts), notes: (() => { try { return JSON.parse(r.notes || "[]"); } catch { return []; } })(),
+      durBefore: r.dur_before, durAfter: r.dur_after, sizeBefore: r.size_before, sizeAfter: r.size_after, restoredAt: r.restored_at,
+      gone: r.v_status !== "ready", backup: !r.restored_at && r.backup_id ? { until: r.backup_at + BACKUP_DAYS * 86_400_000 } : null,
+    })));
+  }
+  const clm = path.match(/^\/api\/cutlog\/([a-z0-9]{12})$/);
+  if (clm && method === "DELETE") {
+    await d.prepare("DELETE FROM cut_log WHERE id = ?").bind(clm[1]).run();
+    return json({ ok: true });
+  }
+  // Ứng dụng Android: link phát phim (thẳng từ kho lưu trữ nếu được) + phụ đề + mốc mở đầu / đoạn kết
+  const apm = path.match(/^\/api\/account\/app\/play\/([a-z0-9]{12})$/);
+  if (apm && method === "GET") {
+    const id = apm[1];
+    const v = await d.prepare("SELECT id, storage, ref, url, type, hq_of, vip, vip_until, status, publish_at FROM videos WHERE id = ? AND status = 'ready'").bind(id).first();
+    if (!v) throw new HttpError(404, "Không tìm thấy phim");
+    if (unreleased(v) && user.role !== "admin") throw new HttpError(403, "Phim chưa tới giờ công chiếu");
+    if ((v.hq_of || (v.vip && (!v.vip_until || v.vip_until > Date.now()))) && !user.chillx) throw new HttpError(403, v.hq_of ? "Bản chất lượng cao chỉ dành cho tài khoản ChillX" : "Phim độc quyền ChillX");
+    const type = /^(video|audio)\//.test(v.type || "") ? v.type : "video/mp4";
+    if (v.storage === "link") return json({ url: v.url, direct: true, type });
+    const st = await loadStorage(d, v.storage);
+    const prov = providerFor(st.kind, env);
+    if (prov.presign) {
+      try { return json({ url: await prov.presign(st.config, v.ref, APP_TTL / 1000), direct: true, type, expires: Date.now() + APP_TTL }); }
+      catch (e) { console.warn("presign", e?.message); }
+    }
+    return json({ url: `${url.origin}/media/${id}/video?pt=${await playTicket(env, d, id, user)}`, direct: false, type, expires: Date.now() + APP_TTL });
   }
   // Dịch lại phụ đề AI sát nghĩa từ lời gốc đã có (không phải nghe lại): { id, lines, context, after, glossary, lang }
   if (path === "/api/ai/translate" && method === "POST") {
@@ -1930,7 +1970,7 @@ async function handleApi(request, env, url) {
     if (sub === "replace" && method === "POST") {
       const b = await readJson(request);
       const [a, c] = await Promise.all([
-        d.prepare("SELECT id, title, storage, ref, url, type, size, duration, res, subtitle, ai_sub, ai_src, intro, credits FROM videos WHERE id = ? AND status = 'ready'").bind(id).first(),
+        d.prepare("SELECT id, title, storage, ref, url, type, size, duration, res, subtitle, ai_sub, ai_src, intro, credits, hq_of, series, episode FROM videos WHERE id = ? AND status = 'ready'").bind(id).first(),
         ID_RE.test(String(b.with || "")) && d.prepare("SELECT id, storage, ref, url, type, size, hq_of FROM videos WHERE id = ? AND status = 'ready'").bind(b.with).first(),
       ]);
       if (!a || !c || c.hq_of !== id) throw new HttpError(400, "File thay thế không thuộc phim này");
@@ -1946,6 +1986,10 @@ async function handleApi(request, env, url) {
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'backup', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
             .bind(newId(), a.title, a.duration, a.size, a.type, a.storage, a.ref, a.url, now0, now0, a.subtitle, a.ai_sub, a.ai_src, a.res, id, JSON.stringify(cuts), a.intro, a.credits)];
       // Dời mốc mở đầu / đoạn kết theo các đoạn đã cắt
+      // Đoạn cắt tính theo giờ của bản gốc (lần cắt thứ 2 trở đi: cộng lại các đoạn đã cắt trước) → xem lại được từ bản gốc
+      const oldCuts = parseCutsJson(old?.cuts).slice().sort((x, y) => x[0] - y[0]);
+      const toOrig = (t, end) => { let o = t; for (const [p, q] of oldCuts) if (end ? p < o : p <= o) o += q - p; return o; };
+      const origCuts = cuts.map(([x, y]) => [toOrig(x, false), toOrig(y, true)]);
       const shiftT = (t) => { let n = t; for (const [x, y] of cuts) { if (t >= y) n -= y - x; else if (t > x) n -= t - x; } return Math.max(0, n); };
       const oi = parseCutsJson(a.intro);
       const newIntro = oi.length === 2 ? JSON.stringify([shiftT(oi[0]), shiftT(oi[1])]) : null;
@@ -1957,6 +2001,12 @@ async function handleApi(request, env, url) {
             cuts.length ? ai.cutVtt(a.subtitle, cuts) : a.subtitle, cuts.length ? ai.cutVtt(a.ai_sub, cuts) : a.ai_sub, Date.now(), id),
         d.prepare("UPDATE videos SET intro = ?, credits = ?, ai_src = ? WHERE id = ?").bind(newIntro, newCredits, cuts.length ? ai.cutVtt(a.ai_src, cuts) : a.ai_src, id),
         d.prepare("DELETE FROM videos WHERE id = ?").bind(c.id), // chỉ xoá dòng tạm — file của nó giờ thuộc phim này
+        // Lịch sử cắt quảng cáo (chỉ ghi cho bản chính, bản chất lượng cao đi kèm thì không)
+        ...(cuts.length && !a.hq_of ? [d.prepare(`INSERT INTO cut_log (id, video, title, at, user_id, username, mode, cuts, orig, notes, dur_before, dur_after, size_before, size_after)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(newId(), id, a.series ? `${a.series} · Tập ${a.episode ?? "?"}` : a.title, now0, user.id, user.username,
+          ["auto", "smart", "review", "manual"].includes(b.mode) ? b.mode : "manual", JSON.stringify(cuts), JSON.stringify(origCuts),
+          JSON.stringify((Array.isArray(b.notes) ? b.notes : []).slice(0, 200).map((x) => String(x || "").slice(0, 80))),
+          a.duration || null, Number.isFinite(dur) && dur > 0 ? dur : null, a.size || null, c.size || null)] : []),
         d.prepare("DELETE FROM uploads WHERE video = ?").bind(c.id),
       ]);
       mediaVideo.clear();
@@ -2034,6 +2084,9 @@ async function handleMedia(request, env, url) {
   const ck = request.headers.get("cookie") || "";
   let authed = !!(ck && mediaAuth.get(ck));
   if (!authed) { authed = await isAuthed(request, env); if (authed && ck) mediaAuth.set(ck, true); }
+  // Ứng dụng Android: vé phát (pt) thay cho cookie đăng nhập
+  const pm = !authed && /^\/media\/([a-z0-9]{12})\/video$/.exec(url.pathname);
+  if (pm && url.searchParams.get("pt")) authed = !!(await checkTicket(env, await db(env), pm[1], url.searchParams.get("pt")));
   if (!authed && !(isImage && (await publicCatalogOn(env)))) throw new HttpError(401, "Cần đăng nhập");
   if (url.pathname === "/media/series-poster" || url.pathname === "/media/series-vposter") {
     const col = url.pathname.endsWith("vposter") ? "poster_v" : "poster";
@@ -2176,6 +2229,23 @@ async function guardDownload(request, env, d, id) {
   throw new HttpError(403, reason === "Trang khác nhúng phim" ? "Không được phát phim của Net & Chill trên trang khác" : "Không tải phim về được — hãy xem trong trình phát của Net & Chill");
 }
 
+// Ứng dụng Android (trình phát gốc, không WebView): vé phát ký HMAC gắn với phim + tài khoản + hạn dùng (6 giờ).
+// Kho S3 (B2, R2 qua S3, Wasabi…) → link có chữ ký phát THẲNG từ kho; kho khác → link qua Worker kèm vé này.
+const APP_TTL = 6 * 3_600_000;
+async function playSig(env, d, payload) {
+  const k = await crypto.subtle.importKey("raw", new TextEncoder().encode(await encSecretOf(env, d)), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return [...new Uint8Array(await crypto.subtle.sign("HMAC", k, new TextEncoder().encode("play|" + payload)))].slice(0, 16).map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+async function playTicket(env, d, id, user) {
+  const p = `${id}.${user.id}.${Date.now() + APP_TTL}.${user.chillx ? 1 : 0}`;
+  return `${p.slice(id.length + 1)}.${await playSig(env, d, p)}`;
+}
+async function checkTicket(env, d, id, t) {
+  const m = /^([a-z0-9_-]{1,40})\.(\d{13})\.([01])\.([a-f0-9]{32})$/.exec(String(t || ""));
+  if (!m || Number(m[2]) < Date.now()) return null;
+  return auth.timingSafeEqual(m[4], await playSig(env, d, `${id}.${m[1]}.${m[2]}.${m[3]}`)) ? { user: m[1], chillx: m[3] === "1" } : null;
+}
+
 async function streamVideo(request, env, d, id, { enc = false } = {}) {
   // Chỉ lấy vài cột cần thiết (không kéo theo ảnh bìa / phụ đề) và nhớ ngắn hạn
   let v = mediaVideo.get(id);
@@ -2190,13 +2260,15 @@ async function streamVideo(request, env, d, id, { enc = false } = {}) {
     if (v.storage === "link") throw new HttpError(409, "Phim liên kết ngoài không mã hoá được");
     const m = /^bytes=(\d+)-(\d+)$/.exec(request.headers.get("range") || "");
     if (!m || Number(m[1]) % 16 || Number(m[2]) < Number(m[1]) || Number(m[2]) - Number(m[1]) >= ENC_CHUNK) throw new HttpError(400, "Đoạn dữ liệu không hợp lệ");
-  } else if (env.ALLOW_DOWNLOAD !== "1" && v.storage !== "link") { const page = await guardDownload(request, env, d, id); if (page) return page; }
+  }
+  const ticket = !enc && await checkTicket(env, d, id, new URL(request.url).searchParams.get("pt"));
+  if (!enc && !ticket && env.ALLOW_DOWNLOAD !== "1" && v.storage !== "link") { const page = await guardDownload(request, env, d, id); if (page) return page; }
   if (unreleased(v) && (await auth.currentUser(request, env, d))?.role !== "admin") throw new HttpError(403, "Phim chưa tới giờ công chiếu");
   // Bản gốc trước khi cắt quảng cáo: chỉ quản trị viên xem lại được
   if (v.status === "backup" && (await auth.currentUser(request, env, d))?.role !== "admin") throw new HttpError(403, "Chỉ quản trị viên xem được bản gốc");
   // Bản 4K và phim độc quyền / xem trước: chỉ tài khoản ChillX còn hạn
   const vipNow = v.vip && (!v.vip_until || v.vip_until > Date.now());
-  if (v.hq_of || vipNow) {
+  if ((v.hq_of || vipNow) && !ticket?.chillx) {
     const ck = "x:" + (request.headers.get("cookie") || "");
     let ok = mediaChillx.get(ck);
     if (ok === undefined) ok = mediaChillx.set(ck, !!(await auth.currentUser(request, env, d))?.chillx);

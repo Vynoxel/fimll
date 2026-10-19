@@ -2245,3 +2245,13 @@ body.watching, body.watching .player-page { overscroll-behavior: none; }
 .vp.learning .skip-intro, .vp.learning .up-next { bottom: 220px; }
 @media (max-width: 700px) { .vp.learning .skip-intro, .vp.learning .up-next { bottom: 300px; } }
 @media (max-width: 700px) { .lr-bar { gap: 0; padding: 3px; flex-wrap: nowrap; max-width: 100%; overflow-x: auto; scrollbar-width: none; } .lr-bar button { padding: 8px 7px; flex: none; } }
+/* Lịch sử cắt quảng cáo */
+.cl-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 10px 0 12px; }
+.cl-stats div { background: var(--surface-2); border-radius: 12px; padding: 10px; display: flex; flex-direction: column; gap: 2px; }
+.cl-stats b { font-size: 1.15rem; } .cl-stats small { color: var(--muted-2, #aaa); font-size: .75rem; }
+.cl-filter { margin-bottom: 8px; }
+.cl-day { font-size: .85rem; color: var(--muted-2, #aaa); margin: 14px 0 6px; text-transform: capitalize; }
+.cl-item .cut-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.cl-item.restored { opacity: .7; }
+.cl-item .chip small { opacity: .75; margin-left: 4px; color: #ff8a8a; }
+@media (max-width: 560px) { .cl-stats { grid-template-columns: repeat(2, 1fr); } }

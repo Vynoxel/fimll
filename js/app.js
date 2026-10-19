@@ -3013,6 +3013,7 @@
               : !Cloud.chillx() && Cloud.user()?.chillxReq ? `<b class="acc-badge gold">Chờ duyệt</b>` : "") : ""}
           ${P.online() && P.list().length > 1 ? btnRow('data-switch-profile=""', "user", "Đổi hồ sơ") : ""}
           ${row("#/history", "clock", "Đang xem")}
+          ${/Android/i.test(navigator.userAgent) || !isTouch ? `<a class="acc-item" href="app/NetChill.apk" download>${icon("down")}<span>Tải ứng dụng Android</span><b class="acc-badge">APK</b>${icon("right")}</a>` : ""}
           ${authed && !P.isKids() ? row("#/notebook", "cc", "Sổ tay & từ điển ngoại ngữ", `<b class="acc-badge gold">ChillX</b>`) : ""}
           ${authed && !P.isKids() ? row("#/schedule", "clock", "Lịch chiếu") : ""}
           ${P.isKids() ? "" : row("#/stats", "star", "Thống kê xem phim", `<b class="acc-badge gold">ChillX</b>`)}

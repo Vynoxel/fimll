@@ -1,0 +1,135 @@
+package app.netchill
+
+import android.content.Context
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.Cookie
+import okhttp3.CookieJar
+import okhttp3.HttpUrl
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+
+class ApiError(message: String, val status: Int) : IOException(message)
+
+/** Cookie đăng nhập lưu bền trong SharedPreferences (mở lại ứng dụng vẫn còn đăng nhập). */
+private class PrefsCookieJar(ctx: Context) : CookieJar {
+    private val prefs = ctx.getSharedPreferences("cookies", Context.MODE_PRIVATE)
+    private val mem = mutableMapOf<String, Cookie>()
+
+    init {
+        for ((k, v) in prefs.all) {
+            val host = k.substringBefore('|')
+            val c = Cookie.parse(HttpUrl.Builder().scheme("https").host(host).build(), v as? String ?: continue) ?: continue
+            if (c.expiresAt > System.currentTimeMillis()) mem[k] = c
+        }
+    }
+
+    @Synchronized
+    override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
+        val e = prefs.edit()
+        for (c in cookies) {
+            val k = "${url.host}|${c.name}"
+            if (c.expiresAt <= System.currentTimeMillis() || c.value.isEmpty()) { mem.remove(k); e.remove(k) }
+            else { mem[k] = c; e.putString(k, c.toString()) }
+        }
+        e.apply()
+    }
+
+    @Synchronized
+    override fun loadForRequest(url: HttpUrl): List<Cookie> =
+        mem.filter { it.key.substringBefore('|') == url.host && it.value.expiresAt > System.currentTimeMillis() }.values.toList()
+
+    @Synchronized
+    fun clear() { mem.clear(); prefs.edit().clear().apply() }
+}
+
+/** Gọi API của web Net & Chill (cùng tài khoản, cùng thư viện phim). */
+class Api(ctx: Context) {
+    private val prefs = ctx.getSharedPreferences("app", Context.MODE_PRIVATE)
+    private val jar = PrefsCookieJar(ctx)
+    val http: OkHttpClient = OkHttpClient.Builder()
+        .cookieJar(jar)
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .addInterceptor { chain -> chain.proceed(chain.request().newBuilder().header("x-fimll-app", "android").build()) }
+        .build()
+
+    var server: String
+        get() = prefs.getString("server", BuildConfig.DEFAULT_SERVER)!!.trimEnd('/')
+        set(v) { prefs.edit().putString("server", v.trim().trimEnd('/')).apply() }
+    var profileId: String?
+        get() = prefs.getString("profile", null)
+        set(v) { prefs.edit().putString("profile", v).apply() }
+
+    fun abs(path: String?): String? = when {
+        path.isNullOrEmpty() -> null
+        path.startsWith("http") -> path
+        else -> server + path
+    }
+
+    private val JSON_TYPE = "application/json; charset=utf-8".toMediaType()
+
+    private suspend fun call(method: String, path: String, body: JSONObject? = null): String = withContext(Dispatchers.IO) {
+        val req = Request.Builder().url(server + path)
+            .method(method, body?.toString()?.toRequestBody(JSON_TYPE) ?: if (method == "GET") null else "{}".toRequestBody(JSON_TYPE))
+            .build()
+        http.newCall(req).execute().use { res ->
+            val text = res.body?.string().orEmpty()
+            if (!res.isSuccessful) {
+                val msg = runCatching { JSONObject(text).optString("error") }.getOrNull().orEmpty()
+                throw ApiError(msg.ifEmpty { "Lỗi máy chủ (${res.code})" }, res.code)
+            }
+            text
+        }
+    }
+
+    suspend fun login(user: String, pass: String): JSONObject =
+        JSONObject(call("POST", "/api/login", JSONObject().put("username", user).put("password", pass)))
+
+    suspend fun logout() {
+        runCatching { call("POST", "/api/logout") }
+        jar.clear(); profileId = null
+    }
+
+    /** Trạng thái đăng nhập + toàn bộ thư viện (phim, bộ phim, hồ sơ) trong một lượt gọi. */
+    suspend fun boot(): Pair<JSONObject, Library?> {
+        val j = JSONObject(call("GET", "/api/status?boot=1"))
+        val b = j.optJSONObject("boot") ?: return j to null
+        return j to Library.parse(b)
+    }
+
+    /** Link phát: thẳng từ kho lưu trữ (link có chữ ký) hoặc qua máy chủ kèm vé phát. */
+    suspend fun play(id: String): JSONObject = JSONObject(call("GET", "/api/account/app/play/$id"))
+
+    /** Tiến độ xem của hồ sơ (đồng bộ với web): { "u-<id>": { time, duration, updated } } */
+    suspend fun progress(pid: String): Map<String, Progress> {
+        val st = JSONObject(call("GET", "/api/profiles/$pid/state"))
+        val v = st.optJSONObject("progress")?.optJSONObject("value") ?: return emptyMap()
+        val out = mutableMapOf<String, Progress>()
+        for (k in v.keys()) {
+            val e = v.optJSONObject(k) ?: continue
+            if (e.optBoolean("deleted") || e.optDouble("duration", 0.0) <= 0) continue
+            out[k.removePrefix("u-")] = Progress(e.optDouble("time"), e.optDouble("duration"), e.optLong("updated"))
+        }
+        return out
+    }
+
+    suspend fun saveProgress(pid: String, id: String, time: Double, duration: Double) {
+        val now = System.currentTimeMillis()
+        val e = if (time / duration > 0.95 || time < 5) JSONObject().put("deleted", true).put("updated", now)
+        else JSONObject().put("time", time).put("duration", duration).put("updated", now)
+        call("PUT", "/api/profiles/$pid/state", JSONObject().put("key", "progress").put("value", JSONObject().put("u-$id", e)).put("updated", now))
+        if (time / duration > 0.95) call("PUT", "/api/profiles/$pid/state",
+            JSONObject().put("key", "watched").put("value", JSONArray().put("u-$id")).put("updated", now))
+    }
+}
+
+data class Progress(val time: Double, val duration: Double, val updated: Long) {
+    val pct: Float get() = if (duration > 0) (time / duration).toFloat().coerceIn(0f, 1f) else 0f
+}
