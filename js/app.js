@@ -3182,7 +3182,8 @@
   const isSwitch = () => /Nintendo|Switch|icosa|\bnx\b/i.test(navigator.userAgent);
   function renderDownload() {
     const ua = navigator.userAgent;
-    const pick = isSwitch() ? "switch" : /Android/i.test(ua) ? "android" : "web";
+    // Trình duyệt gốc của Switch (Atmosphère / NetChill.nro) → gợi ý bản .nro; Switch chạy Android → bản APK Switch
+    const pick = /NintendoBrowser|NetChillNX/i.test(ua) ? "nro" : isSwitch() ? "switch" : /Android/i.test(ua) ? "android" : "web";
     const installed = appInstalled();
     const card = (id, ic, name, sub, feats, action) => `
       <article class="dl-card${pick === id ? " pick" : ""}" data-dl="${id}">
@@ -3193,7 +3194,7 @@
         <ul>${feats.map((f) => `<li>${icon("check")}<span>${f}</span></li>`).join("")}</ul>
         ${action}
       </article>`;
-    const apk = (file) => `<a class="btn btn-red dl-btn" href="app/${file}" download>${icon("download")} Tải APK<small data-dl-size="${file}">${appInfo?.size?.[file] ? ` · ${appInfo.size[file]}` : ""}</small></a>`;
+    const apk = (file, label = "Tải APK") => `<a class="btn btn-red dl-btn" href="app/${file}" download>${icon("download")} ${label}<small data-dl-size="${file}">${appInfo?.size?.[file] ? ` · ${appInfo.size[file]}` : ""}</small></a>`;
     app.innerHTML = `
       <div class="page dl-page">
         <section class="dl-hero">
@@ -3206,10 +3207,14 @@
           ${card("android", "phone", "Android", "Điện thoại · máy tính bảng · TV box", [
             "Tải phim về xem khi không có mạng", "Thông báo tập mới kể cả khi đóng app",
             "Điều khiển bằng remote Android TV", "Chế độ đêm, hình trong hình"], apk("NetChill.apk"))}
-          ${card("switch", "gamepad", "Nintendo Switch", "LineageOS (Android) cho Switch", [
+          ${card("switch", "gamepad", "Switch · LineageOS", "Switch chạy Android (LineageOS)", [
             "Joy‑Con: A phát/dừng · L/R tua 30s · ZR tập tiếp", "Luôn màn ngang, cầm tay hay cắm dock đều không gián đoạn",
             "Nhẹ RAM, tối đa 1080p — mát máy, ít giật", "Văng app tự gửi báo lỗi để sửa nhanh"],
             apk("NetChill-Switch.apk") + `<button class="dl-link" data-dl-copy="app/NetChill-Switch.apk">${icon("link")} Sao chép link mở trên Switch</button>`)}
+          ${card("nro", "gamepad", "Switch · Atmosphère", "Hệ điều hành gốc của Switch · Homebrew Menu", [
+            "Mở Net & Chill toàn màn hình bằng trình duyệt có sẵn của Switch", "Cần trái di con trỏ, A để bấm, chạm khi cầm tay",
+            "Không cần cài Android, không cần khoá Nintendo", "Chép vào thẻ nhớ: <b>/switch/NetChill.nro</b>",
+            "Mở Homebrew Menu bằng cách <b>giữ R khi mở một game</b> (trình duyệt cần chế độ này)"], apk("NetChill.nro", "Tải .nro"))}
           ${card("web", "expand", "Ứng dụng web", "iPhone · iPad · máy tính · mọi trình duyệt", [
             "Không cần tải file, cài trong 1 chạm", "Toàn màn hình, không còn thanh trình duyệt",
             "Luôn là bản mới nhất"],

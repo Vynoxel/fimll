@@ -4,10 +4,12 @@
  "notes": "• Cập nhật ngay trong ứng dụng: Tài khoản → Cập nhật ứng dụng (không cần lên web)\n• Xem chung mở cho mọi thành viên\n• Bản Switch: tự đổi 720p/1080p khi cắm/rút dock, ZL tập trước, nút − xem hướng dẫn phím",
  "size": {
   "NetChill.apk": "2,9 MB",
-  "NetChill-Switch.apk": "2,9 MB"
+  "NetChill-Switch.apk": "2,9 MB",
+  "NetChill.nro": "218 KB"
  },
  "bytes": {
   "NetChill.apk": 3014026,
-  "NetChill-Switch.apk": 3014030
+  "NetChill-Switch.apk": 3014030,
+  "NetChill.nro": 222899
  }
 }

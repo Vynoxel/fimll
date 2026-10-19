@@ -2492,7 +2492,7 @@ a, button, summary, .acc-item, .chip, .btn { -webkit-tap-highlight-color: transp
 .crash-text { white-space: pre-wrap; word-break: break-all; font-size: .72rem; max-height: 320px; overflow: auto; background: #0d0d0d; padding: 8px; border-radius: 8px; }
 
 /* ---------- Trang Tải ứng dụng ---------- */
-.dl-page { max-width: 1120px; margin: 0 auto; }
+.dl-page { max-width: 1240px; margin: 0 auto; }
 .dl-hero { text-align: center; padding: 18px 0 34px; position: relative; }
 .dl-hero::before { content: ""; position: absolute; inset: -40px 10% auto; height: 260px; z-index: -1;
   background: radial-gradient(closest-side, rgba(229,9,20,.28), transparent); filter: blur(10px); }
@@ -2501,7 +2501,7 @@ a, button, summary, .acc-item, .chip, .btn { -webkit-tap-highlight-color: transp
 .dl-hero p { max-width: 520px; margin: 0 auto; line-height: 1.5; }
 .dl-ver { display: inline-block; margin-top: 14px; padding: 5px 12px; border-radius: 99px; font-size: .85rem;
   background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.12); color: var(--text-2); }
-.dl-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 18px; }
+.dl-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 18px; }
 .dl-card { position: relative; display: flex; flex-direction: column; padding: 26px 24px 22px; border-radius: 24px;
   background: linear-gradient(180deg, #1d1e23, #15161a); border: 1px solid rgba(255,255,255,.09); }
 .dl-card.pick { border-color: rgba(229,9,20,.7); box-shadow: 0 0 0 1px rgba(229,9,20,.35), 0 18px 50px rgba(229,9,20,.14); }
@@ -2511,6 +2511,7 @@ a, button, summary, .acc-item, .chip, .btn { -webkit-tap-highlight-color: transp
 .dl-ico { width: 58px; height: 58px; border-radius: 17px; display: grid; place-items: center; margin-bottom: 16px;
   background: linear-gradient(135deg, #e50914, #8c050c); color: #fff; }
 .dl-card[data-dl="switch"] .dl-ico { background: linear-gradient(135deg, #00b8e6 0 50%, #ff4554 50% 100%); }
+.dl-card[data-dl="nro"] .dl-ico { background: linear-gradient(135deg, #e60012, #7a0010); }
 .dl-card[data-dl="web"] .dl-ico { background: linear-gradient(135deg, #3d4250, #23262e); }
 .dl-ico svg.i { width: 30px; height: 30px; }
 .dl-card h2 { font-size: 1.35rem; margin: 0 0 4px; }
