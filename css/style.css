@@ -2664,3 +2664,66 @@ button.adm-tile { width: 100%; text-align: left; font: inherit; cursor: pointer;
 .acc-member:hover { background: linear-gradient(90deg, rgba(47,128,237,.3), rgba(47,128,237,.12)); }
 .acc-member > svg.i:first-child { color: #6ea8ff; }
 .acc-member small { color: #b4c8e6; }
+
+/* ===== Trang Tài khoản (gộp "Của tôi"): máy tính 2 cột — thẻ hồ sơ cố định bên trái, chức năng bên phải; điện thoại 1 cột ===== */
+.ac { display: grid; grid-template-columns: 340px minmax(0, 1fr); gap: 28px; align-items: start; max-width: 1180px; margin: 0 auto; }
+.ac-side { position: sticky; top: calc(var(--header-h, 68px) + 16px); display: grid; gap: 14px; }
+.ac-card { padding: 22px; border-radius: 22px; background: linear-gradient(160deg, #1d1e24, #15161a); border: 1px solid rgba(255,255,255,.07); }
+.ac-card.gold { border-color: rgba(245,179,1,.35); background: linear-gradient(160deg, #24200f, #15161a 60%); }
+.ac-who { display: flex; align-items: center; gap: 16px; min-width: 0; }
+.ac-pic { flex: none; width: 76px; height: 76px; border-radius: 50%; display: grid; place-items: center; font-size: 2rem; font-weight: 800; color: #fff;
+  background: #333 center / cover no-repeat; box-shadow: 0 0 0 3px rgba(255,255,255,.08); }
+.ac-pic.gold { box-shadow: 0 0 0 3px #17150d, 0 0 0 5px #f5b301, 0 0 18px rgba(245,179,1,.3); }
+.ac-pic.empty svg { width: 38px; height: 38px; color: var(--muted); }
+.ac-id { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.ac-id b { font-size: 1.4rem; line-height: 1.2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ac-id > span { color: var(--muted); font-size: .9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ac-profiles { margin-top: 16px; }
+.ac-profiles small { display: block; color: var(--muted); font-size: .78rem; margin-bottom: 6px; }
+.ac-profiles > div { display: flex; flex-wrap: wrap; gap: 6px; }
+.ac-profiles button { display: inline-flex; align-items: center; gap: 8px; padding: 5px 12px 5px 5px; border-radius: 999px; border: 1px solid rgba(255,255,255,.1);
+  background: rgba(255,255,255,.04); color: #fff; font: inherit; font-size: .88rem; cursor: pointer; }
+.ac-profiles button:hover { background: rgba(255,255,255,.1); }
+.ac-actions { display: flex; gap: 10px; margin-top: 18px; }
+.ac-actions .acc-pill { flex: 1; justify-content: center; gap: 6px; padding: 10px 14px; font-size: .95rem; }
+.ac-actions .acc-pill svg.i { width: 18px; height: 18px; }
+.ac-stats { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
+.ac-stat { padding: 14px 16px; border-radius: 16px; background: #1a1b20; border: 1px solid rgba(255,255,255,.06); color: inherit; }
+.ac-stat:hover { text-decoration: none; background: #22232a; }
+.ac-stat b { display: block; font-size: 1.25rem; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ac-stat small { color: var(--muted); font-size: .8rem; }
+.ac-stat.gold b { color: #f5b301; }
+.ac-admin { margin: 0; }
+.ac-main { display: grid; gap: 26px; min-width: 0; }
+.ac-sec h2 { margin: 0 0 10px; font-size: .82rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.ac-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.ac-item { display: flex; align-items: center; gap: 14px; padding: 14px 16px; border-radius: 16px; background: #1a1b20; border: 1px solid rgba(255,255,255,.06);
+  color: inherit; font: inherit; text-align: left; cursor: pointer; width: 100%; transition: background .12s, border-color .12s, transform .08s; }
+.ac-item:hover { text-decoration: none; background: #22232a; border-color: rgba(255,255,255,.14); }
+.ac-item:active { transform: scale(.985); }
+.ac-item > span { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.ac-item b { font-weight: 600; font-size: .98rem; }
+.ac-item small { color: var(--muted); font-size: .8rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ac-item > svg.i:last-child { width: 20px; height: 20px; color: var(--muted-2); flex: none; }
+.ac-ic { flex: none; width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; font-style: normal; }
+.ac-ic svg.i { width: 21px; height: 21px; }
+.ac-ic.red { background: rgba(229,9,20,.16); color: #ff5a63; } .ac-ic.blue { background: rgba(47,128,237,.16); color: #6ea8ff; }
+.ac-ic.pink { background: rgba(255,79,163,.15); color: #ff7ab8; } .ac-ic.amber { background: rgba(245,166,35,.15); color: #ffbe55; }
+.ac-ic.purple { background: rgba(155,81,224,.16); color: #c08cff; } .ac-ic.teal { background: rgba(0,184,148,.15); color: #3ddbb8; }
+.ac-ic.green { background: rgba(39,174,96,.16); color: #5bd68b; } .ac-ic.gold { background: rgba(245,179,1,.16); color: #f5b301; }
+.ac-ic.gray { background: rgba(255,255,255,.07); color: #ccc; }
+@media (max-width: 899px) {
+  .ac { grid-template-columns: minmax(0, 1fr); gap: 18px; }
+  .ac-side { position: static; }
+  .ac-stats { grid-template-columns: repeat(4, 1fr); gap: 8px; }
+  .ac-stat { padding: 10px 6px; text-align: center; border-radius: 14px; }
+  .ac-stat b { font-size: 1rem; }
+  .ac-stat small { font-size: .7rem; }
+  /* Điện thoại: mỗi nhóm là một khối danh sách liền, gọn như cài đặt của máy */
+  .ac-grid { grid-template-columns: minmax(0, 1fr); gap: 0; border-radius: 18px; overflow: hidden; background: #1a1b20; border: 1px solid rgba(255,255,255,.06); }
+  .ac-item { border: 0; border-radius: 0; background: none; padding: 12px 14px; }
+  .ac-item + .ac-item { border-top: 1px solid rgba(255,255,255,.06); }
+  .ac-ic { width: 36px; height: 36px; border-radius: 10px; }
+  .ac-main { gap: 20px; }
+}
+@media (max-width: 420px) { .ac-card { padding: 18px; } .ac-pic { width: 64px; height: 64px; font-size: 1.7rem; } .ac-id b { font-size: 1.2rem; } }
