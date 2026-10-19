@@ -559,9 +559,9 @@ window.Cloud = (() => {
       const t0 = Date.now();
       const r = await C.compress(job.src || job.file, {
         preset: job.squeeze.preset, name: job.file.name, signal: job.abort.signal, force: !!job.squeeze.force,
-        onProgress: ({ pct, speed, left, hw }) => {
+        onProgress: ({ pct, speed, left, hw, cool }) => {
           job.pct = pct = Math.max(job.pct || 0, pct);
-          job.state = `Đang nén ${label}${hw ? " (chip đồ hoạ)" : ""} · ${pct.toFixed(0)}%` + (speed ? ` · nhanh gấp ${speed.toFixed(1)} lần thời lượng phim` : "") +
+          job.state = `Đang nén ${label}${hw ? " (chip đồ hoạ)" : ""}${cool ? " · mát máy" : ""} · ${pct.toFixed(0)}%` + (speed ? ` · nhanh gấp ${speed.toFixed(1)} lần thời lượng phim` : "") +
             (left != null && Date.now() - t0 > 4000 ? ` · còn ${fmtDur(left) || "vài giây"}` : "");
           paintUploads();
         },

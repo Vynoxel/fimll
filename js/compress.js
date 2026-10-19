@@ -120,12 +120,14 @@ export async function compress(source, opts = {}) {
     return compressOnce(source, opts, false);
   }
 }
-async function compressOnce(source, { preset = 720, name = "phim", onProgress, signal, force = false } = {}, tryHw = true) {
+// Điện thoại / máy tính bảng: chip chạy hết công suất liên tục rất nhanh nóng → mặc định "mát máy"
+export const coolDefault = () => typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
+async function compressOnce(source, { preset = 720, name = "phim", onProgress, signal, force = false, cool = coolDefault() } = {}, tryHw = true) {
   let hw = false;
   const MB = await import(LIB);
   const P = PRESETS[preset] || PRESETS[720];
   const input = new MB.Input({
-    source: source instanceof Blob ? new MB.BlobSource(source) : new MB.UrlSource(source.url, { requestInit: { credentials: "same-origin", headers: { "x-fimll-tool": "1" } }, parallelism: 6 }),
+    source: source instanceof Blob ? new MB.BlobSource(source) : new MB.UrlSource(source.url, { requestInit: { credentials: "same-origin", headers: { "x-fimll-tool": "1" } }, parallelism: cool ? 3 : 6 }),
     formats: MB.ALL_FORMATS,
   });
   let root = null, fileName = null, writable = null;
@@ -161,12 +163,28 @@ async function compressOnce(source, { preset = 720, name = "phim", onProgress, s
     // Tiếng gốc đã là AAC stereo / mono → chép thẳng, không giải mã rồi nén lại (đỡ CPU, nhanh hơn)
     const at = await input.getPrimaryAudioTrack().catch(() => null);
     const keepAudio = at?.codec === "aac" && (at.numberOfChannels || 2) <= 2;
+    // Phim 50/60 khung hình/giây → 30 (nén nhẹ đi một nửa, Switch / TV cũ cũng chỉ cần 30)
+    const fps = await track.computePacketStats(120).then((st) => st.averagePacketRate).catch(() => 0);
+    // Mát máy: nén ~1,2 giây thì nghỉ một quãng (rút điện thì nghỉ lâu hơn) — chậm hơn chút nhưng máy không nóng ran
+    let restAt = 0, battery = null;
+    if (cool) battery = await navigator.getBattery?.().catch(() => null);
+    const breathe = async (sample) => {
+      const now = performance.now();
+      if (!restAt) restAt = now;
+      else if (now - restAt > 1200) {
+        await new Promise((r) => setTimeout(r, battery && !battery.charging ? 900 : 550));
+        restAt = performance.now();
+      }
+      return sample;
+    };
     const conversion = await MB.Conversion.init({
       input, output, tracks: "primary",
       video: {
         ...dims,
         codec: "avc", quality: new MB.Quality({ bitrate: P.video, bitrateMode: "variable" }), forceTranscode: true, keyFrameInterval: 4,
         ...(hw ? { hardwareAcceleration: "prefer-hardware" } : {}),
+        ...(fps > 31 ? { frameRate: 30 } : {}),
+        ...(cool ? { process: breathe } : {}),
       },
       // (bitrate chỉ dùng khi phải nén lại; ép 2 kênh mới buộc nén lại → chỉ ép khi tiếng gốc nhiều hơn 2 kênh)
       audio: { codec: keepAudio ? "aac" : audioCodec, quality: new MB.Quality({ bitrate: AUDIO }), ...(keepAudio ? {} : { numberOfChannels: 2 }) },
@@ -179,7 +197,7 @@ async function compressOnce(source, { preset = 720, name = "phim", onProgress, s
     const t0 = Date.now();
     conversion.onProgress = (p, at) => {
       const spent = (Date.now() - t0) / 1000;
-      onProgress?.({ pct: p * 100, speed: spent > 2 ? at / spent : 0, left: p > 0.01 ? (spent / p) * (1 - p) : null, hw });
+      onProgress?.({ pct: p * 100, speed: spent > 2 ? at / spent : 0, left: p > 0.01 ? (spent / p) * (1 - p) : null, hw, cool });
     };
     const stop = () => conversion.cancel().catch(() => {});
     signal?.addEventListener("abort", stop, { once: true });
