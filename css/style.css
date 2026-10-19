@@ -2645,3 +2645,17 @@ a, button, summary, .acc-item, .chip, .btn { -webkit-tap-highlight-color: transp
 .adm-tile > svg.i:last-child { width: 20px; height: 20px; color: #666; }
 .nav-admin { color: #ff8a90 !important; }
 @media (max-width: 600px) { .adm-stats { grid-template-columns: repeat(2, 1fr); } .adm-head { padding: 20px 18px; } .adm-head h1 { font-size: 1.6rem; } }
+
+/* Trang "Của tôi" (tiện ích thành viên) — cùng bố cục trang Quản trị, tông xanh */
+.mb-head { background: radial-gradient(600px 300px at 0% 0%, rgba(47,128,237,.28), transparent 70%), linear-gradient(180deg, #1c1d23, #141519); }
+.mb-badge { background: rgba(47,128,237,.18); color: #8ab8ff; }
+.member-hub .adm-tile > svg.i:first-child { background: rgba(47,128,237,.14); color: #6ea8ff; }
+.member-hub .adm-tile:hover { border-color: rgba(47,128,237,.5); }
+button.adm-tile { width: 100%; text-align: left; font: inherit; cursor: pointer; }
+.mb-cx { font-style: normal; font-size: .7rem; font-weight: 700; color: #1a1300; background: #f5b301; padding: 1px 7px; border-radius: 8px; vertical-align: 2px; }
+.mb-gold { color: #f5b301; }
+.adm-stats b { font-size: clamp(1.1rem, 3.5vw, 1.5rem); }
+.acc-member { background: linear-gradient(90deg, rgba(47,128,237,.22), rgba(47,128,237,.08)); border-color: rgba(47,128,237,.45); }
+.acc-member:hover { background: linear-gradient(90deg, rgba(47,128,237,.3), rgba(47,128,237,.12)); }
+.acc-member > svg.i:first-child { color: #6ea8ff; }
+.acc-member small { color: #b4c8e6; }

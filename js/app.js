@@ -2911,6 +2911,7 @@
       ${others.length ? `<div class="pm-profiles">${others.map((p) => `<button data-switch-profile="${p.id}" title="Đổi sang ${esc(p.name)}">${pfp(p, "mini-avatar")}<span>${esc(p.name)}</span></button>`).join("")}</div>` : ""}
       <div class="pm-cols">
         ${grp("Của tôi", `
+          ${it("#/member", "user", "Tất cả tiện ích của tôi")}
           ${it("#/history", "clock", "Đang xem")}
           ${it("#/list", "list", "Danh sách phim của tôi")}
           ${it("#/liked", "heart", "Yêu thích")}
@@ -3140,6 +3141,57 @@
     paintBadges();
   }
 
+  // ---------- Của tôi: mọi tiện ích của thành viên gom một chỗ (giống trang Quản trị) ----------
+  function renderMember() {
+    const authed = Cloud.authed(), kids = P.isKids(), owner = !!Cloud.user()?.owner, u = Cloud.user();
+    const notices = (() => { const read = store.get(readKey(), 0); return noticeItems().filter((n) => n.always || n.t > read).length; })();
+    const tile = (href, ic, title, sub, extra = "") =>
+      `<a class="adm-tile" href="${href}">${icon(ic)}<span><b>${title}${extra}</b><small>${sub}</small></span>${icon("right")}</a>`;
+    const btn = (attr, ic, title, sub) =>
+      `<button class="adm-tile" ${attr}>${icon(ic)}<span><b>${title}</b><small>${sub}</small></span>${icon("right")}</button>`;
+    const sec = (name, tiles) => (tiles.trim() ? `<section class="adm-sec"><h2>${name}</h2><div class="adm-grid">${tiles}</div></section>` : "");
+    const cx = (t) => (Cloud.chillx() ? t : `${t} <em class="mb-cx">ChillX</em>`);
+    const cxState = Cloud.chillx() ? (u?.chillxLife || Cloud.canEdit() ? "trọn đời" : u?.chillxUntil ? `còn ${daysLeft(u.chillxUntil)} ngày` : "đang bật") : u?.chillxReq ? "chờ duyệt" : "chưa có";
+    app.innerHTML = `
+      <div class="page admin-hub member-hub">
+        <div class="adm-head mb-head">
+          <span class="adm-badge mb-badge">${icon("user")} ${esc(P.active()?.name || u?.username || "Khách")}</span>
+          <h1>Của tôi</h1>
+          <p class="muted">Phim đang xem, danh sách, ChillX, ví Coin, hồ sơ và ứng dụng — mọi tiện ích của bạn ở một chỗ.</p>
+          <div class="adm-stats">
+            <div><b>${Object.keys(getProgress()).length}</b><small>phim đang xem</small></div>
+            <div><b>${getFavs().length}</b><small>trong danh sách</small></div>
+            ${authed && !kids && !owner ? `<div><b>${kfmt(u?.balance || 0)} C</b><small>số dư Coin</small></div>` : `<div><b>${notices}</b><small>thông báo mới</small></div>`}
+            ${authed && !kids ? `<div><b class="${Cloud.chillx() ? "mb-gold" : ""}">${esc(cxState)}</b><small>ChillX</small></div>` : `<div><b>${P.list().length}</b><small>hồ sơ</small></div>`}
+          </div>
+        </div>
+        ${sec("Xem phim", `
+          ${tile("#/history", "clock", "Đang xem", "Phim xem dở — xem tiếp đúng chỗ")}
+          ${tile("#/list", "list", "Danh sách phim của tôi", "Phim đã lưu để xem sau")}
+          ${tile("#/liked", "heart", "Yêu thích", "Phim bạn đã thả tim")}
+          ${authed && !kids ? tile("#/schedule", "clock", "Lịch chiếu", "Tập mới sắp lên sóng") : ""}
+          ${Explore.available() && !kids ? tile("#/explore/want", "film", "Muốn xem (tra cứu)", "Phim đánh dấu từ Tra cứu") : ""}
+          ${btn("data-random", "dice", "Xem ngẫu nhiên", "Để Net & Chill chọn giúp một phim")}
+          ${authed ? btn("data-ai-pick", "spark", "Tối nay xem gì?", "AI gợi ý theo tâm trạng của bạn") : ""}`)}
+        ${kids ? "" : sec("Học & thống kê", `
+          ${authed ? tile("#/notebook", "cc", cx("Sổ tay & từ điển ngoại ngữ"), "Từ, câu thoại đã lưu khi học qua phim") : ""}
+          ${tile("#/stats", "star", cx("Thống kê xem phim"), "Giờ xem, thể loại yêu thích, chuỗi ngày xem")}`)}
+        ${authed && !kids ? sec("ChillX & ví", `
+          ${tile("#/chillx", "spark", Cloud.chillx() ? "ChillX của bạn" : "Nâng cấp ChillX", "4K, phụ đề AI, phim độc quyền, xem chung, học ngoại ngữ")}
+          ${owner ? "" : tile("#/wallet", "wallet", "Nạp Coin", `Số dư ${kfmt(u?.balance || 0)} C — nạp qua chuyển khoản`)}
+          ${owner ? "" : tile("#/giftcode", "gift", "Giftcode", "Nhập mã quà tặng Coin / ChillX")}`) : ""}
+        ${sec("Tài khoản & ứng dụng", `
+          ${kids ? "" : tile("#/notices", "bell", "Thông báo", "Tập mới, tin từ Net & Chill", notices ? ` <em class="rp-badge">${notices} mới</em>` : "")}
+          ${P.online() ? tile("#/profiles", "edit", "Quản lý hồ sơ", "Thêm / sửa hồ sơ, ảnh đại diện, hồ sơ trẻ em") : ""}
+          ${P.online() && P.list().length > 1 ? btn('data-switch-profile=""', "user", "Đổi hồ sơ", "Chuyển sang người xem khác") : ""}
+          ${tile("#/playback", "play", "Cài đặt phát", "Chất lượng, phụ đề, tự phát tập tiếp, chế độ đêm")}
+          ${tile("#/download", "download", "Tải ứng dụng", "Android, Nintendo Switch, ứng dụng web")}
+          ${authed ? btn('data-cloud="change-password"', "lock", "Đổi mật khẩu", "Đặt mật khẩu mới cho tài khoản") : ""}
+          ${authed ? btn('data-cloud="logout-all"', "close", "Đăng xuất mọi thiết bị", "Khi nghi bị lộ mật khẩu") : ""}
+          ${window.NETCHILL_CONFIG?.contactEmail ? tile("mailto:" + esc(window.NETCHILL_CONFIG.contactEmail), "send", "Liên hệ & hỗ trợ", esc(window.NETCHILL_CONFIG.contactEmail)) : ""}`)}
+      </div>`;
+  }
+
   // Số báo lỗi ứng dụng mới (quản trị viên) → huy hiệu ở Tài khoản, menu tài khoản, ảnh đại diện
   function paintBadges() {
     if (!Cloud.authed() || !Cloud.canEdit()) return;
@@ -3178,32 +3230,12 @@
           </div>` : ""}
         </section>
         ${admin ? `<a class="acc-alert" href="#/admin">${icon("lock")}<span><b>Quản trị</b><small>Phim, thành viên, ChillX, nguồn lưu, AI, báo lỗi ứng dụng — chỉ quản trị viên thấy</small></span><em class="rp-badge" data-rp-badge hidden></em>${icon("right")}</a>` : ""}
+        <a class="acc-alert acc-member" href="#/member">${icon("user")}<span><b>Của tôi</b><small>Đang xem, danh sách, yêu thích, ChillX, ví Coin, hồ sơ, cài đặt phát, tải ứng dụng…</small></span>${notices ? `<em class="rp-badge">${notices} mới</em>` : ""}${icon("right")}</a>
         <nav class="acc-list">
           ${P.isKids() ? "" : row("#/notices", "bell", "Thông báo", notices ? `<b class="acc-badge">${notices}</b>` : "")}
-          ${authed && !P.isKids() && !Cloud.user()?.owner ? row("#/wallet", "wallet", "Nạp Coin", `<b class="acc-badge gold">${kfmt(Cloud.user()?.balance || 0)} C</b>`) : ""}
-          ${authed && !P.isKids() && !Cloud.user()?.owner ? row("#/giftcode", "gift", "Giftcode") : ""}
-          ${authed && !P.isKids() ? row("#/chillx", "spark", Cloud.chillx() ? "ChillX của bạn" : "Nâng cấp ChillX",
-            Cloud.chillx() && Cloud.user()?.chillxUntil && !Cloud.user()?.chillxLife && !Cloud.canEdit()
-              ? `<b class="acc-badge gold">Còn ${daysLeft(Cloud.user().chillxUntil)} ngày</b>`
-              : !Cloud.chillx() && Cloud.user()?.chillxReq ? `<b class="acc-badge gold">Chờ duyệt</b>` : "") : ""}
-          ${P.online() && P.list().length > 1 ? btnRow('data-switch-profile=""', "user", "Đổi hồ sơ") : ""}
           ${row("#/history", "clock", "Đang xem")}
-          ${row("#/download", "download", "Tải ứng dụng", `<b class="acc-badge">APK</b>`)}
-          ${authed && !P.isKids() ? row("#/notebook", "cc", "Sổ tay & từ điển ngoại ngữ", `<b class="acc-badge gold">ChillX</b>`) : ""}
-          ${authed && !P.isKids() ? row("#/schedule", "clock", "Lịch chiếu") : ""}
-          ${P.isKids() ? "" : row("#/stats", "star", "Thống kê xem phim", `<b class="acc-badge gold">ChillX</b>`)}
           ${row("#/list", "list", "Danh sách phim của tôi")}
-          ${row("#/liked", "heart", "Yêu thích")}
-          ${Explore.available() && !P.isKids() ? row("#/explore/want", "film", "Muốn xem (tra cứu)") : ""}
-          ${btnRow("data-random", "dice", "Xem ngẫu nhiên")}
-          ${authed ? btnRow("data-ai-pick", "spark", "Tối nay xem gì? (AI gợi ý)") : ""}
-          ${window.NETCHILL_CONFIG?.contactEmail ? `<a class="acc-item" href="mailto:${esc(window.NETCHILL_CONFIG.contactEmail)}">${icon("send")}<span>Liên hệ &amp; hỗ trợ<small class="acc-sub">${esc(window.NETCHILL_CONFIG.contactEmail)}</small></span>${icon("right")}</a>` : ""}
-        </nav>
-        <nav class="acc-list">
-          ${P.online() ? row("#/profiles", "edit", "Quản lý hồ sơ") : ""}
-          ${row("#/playback", "play", "Cài đặt phát")}
-          ${authed ? btnRow('data-cloud="change-password"', "lock", "Đổi mật khẩu") : ""}
-          ${authed ? btnRow('data-cloud="logout-all"', "close", "Đăng xuất mọi thiết bị") : ""}
+          ${P.online() && P.list().length > 1 ? btnRow('data-switch-profile=""', "user", "Đổi hồ sơ") : ""}
         </nav>
       </div>`;
   }
@@ -4417,6 +4449,7 @@
     else if (page === "settings") Cloud.renderSettings(app);
     else if (page === "reports") Cloud.renderReports(app);
     else if (page === "admin") renderAdmin();
+    else if (page === "member") renderMember();
     else renderHome();
   }
 
