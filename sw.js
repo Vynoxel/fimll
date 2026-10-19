@@ -2,7 +2,7 @@
 // Khung giao diện (SHELL) lấy ngay từ bản lưu trên máy — mỗi lần triển khai đổi CACHE nên trình duyệt cài bản mới,
 // trang tự tải lại để dùng bản mới. File khác: lấy từ mạng trước, mất mạng thì dùng bản lưu.
 // Không bao giờ lưu /api/* và /media/* (dữ liệu riêng tư, phim, đăng nhập).
-const CACHE = "netchill-v45";
+const CACHE = "netchill-v47";
 const SHELL = ["./", "index.html", "css/style.css", "js/config.js", "js/cloud.js", "js/profiles.js", "js/explore.js", "js/app.js",
   "manifest.webmanifest", "icons/icon-192.png", "icons/logo-header.png"];
 
@@ -92,6 +92,31 @@ self.addEventListener("fetch", (e) => {
       })
       .catch(() => caches.match(e.request).then((hit) => hit || caches.match("index.html"))),
   );
+});
+
+// ---------- Thông báo đẩy (tập mới / phim tới giờ công chiếu) ----------
+// Máy chủ gửi thông báo rỗng → hỏi tin mới nhất dành cho tài khoản này rồi hiện.
+self.addEventListener("push", (e) => {
+  e.waitUntil((async () => {
+    let n = { title: "Net & Chill", body: "Có phim mới — mở để xem", url: "#/" };
+    try {
+      const r = await fetch("/api/account/push/latest", { credentials: "same-origin", cache: "no-store" });
+      if (r.ok) n = await r.json();
+    } catch {}
+    await self.registration.showNotification(n.title, {
+      body: n.body, icon: "icons/icon-192.png", badge: "icons/icon-192.png", tag: n.tag || "netchill", renotify: true, data: { url: n.url || "#/" },
+    });
+  })());
+});
+self.addEventListener("notificationclick", (e) => {
+  e.notification.close();
+  const url = new URL(e.notification.data?.url || "#/", self.registration.scope).href;
+  e.waitUntil((async () => {
+    for (const c of await self.clients.matchAll({ type: "window", includeUncontrolled: true })) {
+      if (new URL(c.url).origin === location.origin && "focus" in c) { await c.focus(); c.navigate?.(url); return; }
+    }
+    await self.clients.openWindow(url);
+  })());
 });
 
 // ---------- Tải phim lên dưới nền (Background Fetch) ----------

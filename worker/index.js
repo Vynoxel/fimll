@@ -12,6 +12,7 @@ import { moderateImage } from "./moderate.js";
 import * as chillx from "./chillx.js";
 import * as auth from "./auth.js";
 import * as ai from "./ai.js";
+import * as push from "./push.js";
 
 // Mỗi phần 20 MiB: bội số của 256 KiB (Google Drive), ≥ 5 MB (S3), < 100 MB/request của Workers.
 // Phần nhỏ + tải nhiều phần cùng lúc → nhanh hơn và rớt mạng chỉ phải gửi lại ít.
@@ -78,7 +79,7 @@ async function alter(env, sql) {
 let schemaReady = false, schemaRun = null;
 // Phiên bản cấu trúc cơ sở dữ liệu — TĂNG mỗi khi thêm bảng / cột bên dưới.
 // Máy chủ mới khởi động chỉ cần 1 câu lệnh đọc phiên bản (thay vì ~30 câu kiểm tra) nếu đã đúng phiên bản.
-const SCHEMA_V = "2026-10-19b";
+const SCHEMA_V = "2026-10-19c";
 async function db(env) {
   if (!env.DB) throw new HttpError(503, "Chưa gắn cơ sở dữ liệu D1 (binding DB). Xem README.");
   if (!schemaReady) {
@@ -109,6 +110,11 @@ async function migrate(env) {
       env.DB.prepare(`CREATE TABLE IF NOT EXISTS dl_blocks (key TEXT PRIMARY KEY, at INTEGER NOT NULL, user_id TEXT, username TEXT,
         video TEXT, client TEXT, reason TEXT, n INTEGER NOT NULL DEFAULT 1)`),
       env.DB.prepare("CREATE INDEX IF NOT EXISTS dl_blocks_at ON dl_blocks (at)"),
+      // Theo dõi bộ phim (series = '*' → mọi phim mới), đăng ký thông báo đẩy, lịch sử thông báo tập mới
+      env.DB.prepare(`CREATE TABLE IF NOT EXISTS follows (user_id TEXT NOT NULL, series TEXT NOT NULL, created INTEGER NOT NULL, PRIMARY KEY (user_id, series))`),
+      env.DB.prepare(`CREATE TABLE IF NOT EXISTS push_subs (endpoint TEXT PRIMARY KEY, user_id TEXT NOT NULL, created INTEGER NOT NULL)`),
+      env.DB.prepare(`CREATE TABLE IF NOT EXISTS announces (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, series TEXT,
+        title TEXT NOT NULL, video TEXT, count INTEGER NOT NULL DEFAULT 1)`),
       // Mỗi phần đã tải một dòng riêng: nhiều phần có thể tải cùng lúc (tải dưới nền) mà không ghi đè nhau
       env.DB.prepare(`CREATE TABLE IF NOT EXISTS upload_parts (upload TEXT NOT NULL, n INTEGER NOT NULL, info TEXT, PRIMARY KEY (upload, n))`),
       env.DB.prepare(`CREATE TABLE IF NOT EXISTS series (
@@ -169,6 +175,8 @@ async function migrate(env) {
     if (!cols.includes("ai_lang")) await alter(env, "ALTER TABLE videos ADD COLUMN ai_lang TEXT"); // ngôn ngữ gốc AI nghe được
     if (!cols.includes("backup_of")) await alter(env, "ALTER TABLE videos ADD COLUMN backup_of TEXT"); // bản gốc trước khi cắt quảng cáo (status 'backup')
     if (!cols.includes("cuts")) await alter(env, "ALTER TABLE videos ADD COLUMN cuts TEXT"); // các đoạn đã cắt (giây, theo bản gốc) — JSON
+    if (!cols.includes("publish_at")) await alter(env, "ALTER TABLE videos ADD COLUMN publish_at INTEGER"); // công chiếu lúc (null = đã chiếu)
+    if (!cols.includes("announced")) await alter(env, "ALTER TABLE videos ADD COLUMN announced INTEGER NOT NULL DEFAULT 1"); // 0 = chưa báo người theo dõi
     if (!ucols.includes("chillx_req")) await alter(env, "ALTER TABLE users ADD COLUMN chillx_req INTEGER"); // lúc gửi yêu cầu nâng cấp
     if (!pcols.includes("avatar")) await alter(env, "ALTER TABLE profiles ADD COLUMN avatar INTEGER"); // mốc giờ ảnh đại diện
     const scols = (await env.DB.prepare("PRAGMA table_info(series)").all()).results.map((c) => c.name);
@@ -673,20 +681,24 @@ function composeCuts(prev, next) {
 }
 
 const videoRows = async (d) => (await d.prepare(`SELECT id, title, duration, size, type, storage, created, updated,
-    series, episode, description, meta, source, hq_of, res, vip, vip_until, poster_v IS NOT NULL AS has_vposter,
+    series, episode, description, meta, source, hq_of, res, vip, vip_until, publish_at, poster_v IS NOT NULL AS has_vposter,
     thumb IS NOT NULL AS has_thumb, subtitle IS NOT NULL AS has_sub, ai_sub IS NOT NULL AS has_ai, ai_lang
     FROM videos WHERE status = 'ready' ORDER BY created DESC`).all()).results;
 
 // Danh sách phim cho người đã đăng nhập (đọc phim và tên nguồn lưu song song)
-async function videoList(d) {
-  const [rows, st, bk] = await Promise.all([videoRows(d), d.prepare("SELECT id, name FROM storages").all(),
+// Công chiếu hẹn giờ: tới giờ mới hiện với người xem (quản trị viên luôn thấy, kèm giờ hẹn)
+const unreleased = (v) => v.publish_at && v.publish_at > Date.now();
+async function videoList(d, { admin = true } = {}) {
+  const [rows0, st, bk] = await Promise.all([videoRows(d), d.prepare("SELECT id, name FROM storages").all(),
     d.prepare("SELECT id, backup_of, cuts, size, created, updated FROM videos WHERE status = 'backup'").all()]);
   const backups = new Map(bk.results.map((r) => [r.backup_of, r]));
+  const rows = admin ? rows0 : rows0.filter((v) => !unreleased(v));
   const names = Object.fromEntries(st.results.map((s) => [s.id, s.name]));
   // Bản chất lượng cao (4K) không hiện thành phim riêng mà gắn vào phim gốc; chỉ tài khoản ChillX phát được
   const hq = new Map(rows.filter((v) => v.hq_of).map((v) => [v.hq_of, v]));
   return rows.filter((v) => !v.hq_of || !rows.some((p) => p.id === v.hq_of)).map((v) => {
     const out = publicVideo(v, names);
+    if (unreleased(v)) out.publishAt = v.publish_at;
     const h = hq.get(v.id);
     const bu = backups.get(v.id);
     // Đã cắt quảng cáo: bản gốc còn giữ tới hạn (chỉ quản trị viên phát được)
@@ -764,7 +776,7 @@ async function handleApi(request, env, url) {
     ]);
     const out = { enabled: true, configured: !!env.FIMLL_PASSWORD, db: !!env.DB, authed: !!user, publicCatalog, user: publicUser(user) };
     if (user && url.searchParams.get("boot")) {
-      const [videos, series, profiles] = await Promise.all([videoList(d), seriesList(d), profileList(d, user)]);
+      const [videos, series, profiles] = await Promise.all([videoList(d, { admin: user.role === "admin" }), seriesList(d), profileList(d, user)]);
       out.boot = { videos, series, profiles };
     }
     return json(out);
@@ -775,7 +787,7 @@ async function handleApi(request, env, url) {
     if (!(await publicCatalogOn(env))) throw new HttpError(403, "Danh sách phim đang ở chế độ riêng tư");
     const d = await db(env);
     if (path === "/api/public/series") return json(await seriesList(d));
-    const rows = (await videoRows(d)).filter((v) => !v.hq_of);
+    const rows = (await videoRows(d)).filter((v) => !v.hq_of && !unreleased(v));
     return json(rows.map((v) => {
       const pv = publicVideo(v, {});
       delete pv.video; delete pv.subtitle; delete pv.storage; delete pv.storageName; delete pv.size; delete pv.type;
@@ -821,6 +833,62 @@ async function handleApi(request, env, url) {
     path.startsWith("/api/profiles") || path.startsWith("/api/account/") || path.startsWith("/api/comments") ||
     path === "/api/reactions";
   if (user.role !== "admin" && !viewerOk) throw new HttpError(403, "Tài khoản của bạn chỉ có quyền xem, không sửa được.");
+
+  // ----- Theo dõi phim & thông báo đẩy -----
+  if (path === "/api/account/follows" && method === "GET") {
+    return json((await d.prepare("SELECT series FROM follows WHERE user_id = ?").bind(user.id).all()).results.map((r) => r.series));
+  }
+  if (path === "/api/account/follows" && method === "POST") {
+    const b = await readJson(request);
+    const series = String(b.series || "").trim().slice(0, MAX_TITLE);
+    if (!series) throw new HttpError(400, "Thiếu tên bộ phim");
+    if (b.on) await d.prepare("INSERT OR IGNORE INTO follows (user_id, series, created) VALUES (?, ?, ?)").bind(user.id, series, Date.now()).run();
+    else await d.prepare("DELETE FROM follows WHERE user_id = ? AND LOWER(series) = LOWER(?)").bind(user.id, series).run();
+    return json({ ok: true });
+  }
+  if (path === "/api/account/push/key" && method === "GET") return json({ key: (await push.vapid(d, getSetting, setSetting)).pub });
+  if (path === "/api/account/push" && method === "POST") {
+    const b = await readJson(request);
+    let ep;
+    try { ep = new URL(String(b.endpoint || "")); } catch { throw new HttpError(400, "Đăng ký thông báo không hợp lệ"); }
+    if (ep.protocol !== "https:" || ep.href.length > 1000) throw new HttpError(400, "Đăng ký thông báo không hợp lệ");
+    await d.prepare("INSERT INTO push_subs (endpoint, user_id, created) VALUES (?, ?, ?) ON CONFLICT(endpoint) DO UPDATE SET user_id = excluded.user_id")
+      .bind(ep.href, user.id, Date.now()).run();
+    if (url.protocol === "https:" && !(await getSetting(d, "site_origin"))) await setSetting(d, "site_origin", url.origin);
+    return json({ ok: true });
+  }
+  if (path === "/api/account/push/remove" && method === "POST") {
+    await d.prepare("DELETE FROM push_subs WHERE endpoint = ? AND user_id = ?").bind(String((await readJson(request)).endpoint || ""), user.id).run();
+    return json({ ok: true });
+  }
+  // Service worker nhận thông báo rỗng → hỏi tin mới nhất dành cho người này để hiện
+  if (path === "/api/account/push/latest" && method === "GET") {
+    const a = await d.prepare(`SELECT a.* FROM announces a WHERE a.at > ? AND (a.series = ? OR EXISTS (SELECT 1 FROM follows f WHERE f.user_id = ?
+        AND (f.series = '*' OR f.series = 'v:' || a.video OR (a.series IS NOT NULL AND LOWER(f.series) = LOWER(a.series))))) ORDER BY a.id DESC LIMIT 1`)
+      .bind(Date.now() - 2 * 86_400_000, "__test:" + user.id, user.id).first();
+    if (!a) return json({ title: "Net & Chill", body: "Có phim mới — mở để xem", url: "#/" });
+    return json({ title: a.title, body: a.series?.startsWith("__test:") ? "Thông báo đẩy đã hoạt động trên thiết bị này 🎉" : "Bấm để xem ngay trên Net & Chill",
+      url: a.video ? `#/watch/u-${a.video}` : "#/", tag: "ann-" + a.id });
+  }
+  // Gửi thử thông báo tới các thiết bị của chính mình
+  if (path === "/api/account/push/test" && method === "POST") {
+    const subs = (await d.prepare("SELECT endpoint FROM push_subs WHERE user_id = ?").bind(user.id).all()).results;
+    if (!subs.length) throw new HttpError(400, "Thiết bị này chưa bật thông báo");
+    await d.prepare("INSERT INTO announces (at, series, title, video, count) VALUES (?, ?, ?, NULL, 1)").bind(Date.now(), "__test:" + user.id, "Thử thông báo").run();
+    const subject = (await getSetting(d, "site_origin")) || "mailto:noreply@netchill.app";
+    const dead = await push.sendAll(await push.vapid(d, getSetting, setSetting), subs, subject);
+    for (const ep of dead) await d.prepare("DELETE FROM push_subs WHERE endpoint = ?").bind(ep).run();
+    return json({ sent: subs.length - dead.length });
+  }
+  // Lịch chiếu: các tập / phim hẹn giờ công chiếu
+  if (path === "/api/account/schedule" && method === "GET") {
+    const rows = (await d.prepare(`SELECT id, title, series, episode, publish_at, vip, vip_until, updated, thumb IS NOT NULL AS has_thumb FROM videos
+        WHERE status = 'ready' AND hq_of IS NULL AND publish_at > ? ORDER BY publish_at LIMIT 100`).bind(Date.now()).all()).results;
+    return json(rows.map((r) => ({ id: r.id, title: r.title, series: r.series, episode: r.episode, at: r.publish_at,
+      vip: !!r.vip, thumb: r.has_thumb ? `/media/${r.id}/thumb.jpg?v=${r.updated}` : null })));
+  }
+  // Quản trị viên: báo ngay (không chờ 5 phút)
+  if (path === "/api/push/run" && method === "POST") return json(await announce(env));
 
   // Nhật ký chặn tải phim (quản trị viên)
   if (path === "/api/dl-blocks" && method === "GET") {
@@ -1161,7 +1229,7 @@ async function handleApi(request, env, url) {
   }
 
   // ----- Phim -----
-  if (path === "/api/videos" && method === "GET") return json(await videoList(d));
+  if (path === "/api/videos" && method === "GET") return json(await videoList(d, { admin: user.role === "admin" }));
 
   if (path === "/api/videos/link" && method === "POST") {
     const body = await readJson(request);
@@ -1172,8 +1240,8 @@ async function handleApi(request, env, url) {
       decodeURIComponent(link.pathname.split("/").pop() || "Phim").replace(/\.[^.]+$/, "");
     const id = newId(), now = Date.now();
     const { series, episode } = seriesFields(body);
-    await d.prepare(`INSERT INTO videos (id, title, duration, storage, url, status, created, updated, series, episode)
-        VALUES (?, ?, ?, 'link', ?, 'ready', ?, ?, ?, ?)`)
+    await d.prepare(`INSERT INTO videos (id, title, duration, storage, url, status, created, updated, series, episode, announced)
+        VALUES (?, ?, ?, 'link', ?, 'ready', ?, ?, ?, ?, 0)`)
       .bind(id, title, Number(body.duration) || null, link.href, now, now, series, episode).run();
     return json({ id });
   }
@@ -1368,7 +1436,7 @@ async function handleApi(request, env, url) {
       }
       const ref = await provider.complete(storage.config, state).catch((e) => { throw new HttpError(502, e.message); });
       await d.batch([
-        d.prepare("UPDATE videos SET ref = ?, status = 'ready', updated = ? WHERE id = ?").bind(ref, Date.now(), up.video),
+        d.prepare("UPDATE videos SET ref = ?, status = 'ready', announced = CASE WHEN hq_of IS NULL THEN 0 ELSE 1 END, updated = ? WHERE id = ?").bind(ref, Date.now(), up.video),
         d.prepare("DELETE FROM uploads WHERE id = ?").bind(uploadId),
         d.prepare("DELETE FROM upload_parts WHERE upload = ?").bind(uploadId),
       ]);
@@ -1564,6 +1632,12 @@ async function handleApi(request, env, url) {
       await touch("UPDATE videos SET title = ?, series = ?, episode = ?, description = ?, updated = ? WHERE id = ?",
         title, series, episode, description);
       if ("vip" in body) { const [vip, until] = vipFields(body); await touch("UPDATE videos SET vip = ?, vip_until = ?, updated = ? WHERE id = ?", vip, until); mediaVideo.clear(); }
+      // Công chiếu hẹn giờ: { publishAt: ms | null } — tới giờ phim tự hiện và người theo dõi nhận thông báo
+      if ("publishAt" in body) {
+        const at = Number(body.publishAt) || null;
+        await touch("UPDATE videos SET publish_at = ?, announced = CASE WHEN ? IS NOT NULL THEN 0 ELSE announced END, updated = ? WHERE id = ?", at && at > Date.now() ? at : null, at && at > Date.now() ? at : null);
+        mediaVideo.clear();
+      }
       if ("meta" in body) {
         const old = await d.prepare("SELECT meta FROM videos WHERE id = ?").bind(id).first();
         const meta = body.meta ? mergeMeta(old?.meta, body.meta) : null;
@@ -1833,7 +1907,7 @@ async function streamVideo(request, env, d, id, { enc = false } = {}) {
   // Chỉ lấy vài cột cần thiết (không kéo theo ảnh bìa / phụ đề) và nhớ ngắn hạn
   let v = mediaVideo.get(id);
   if (!v) {
-    v = await d.prepare("SELECT id, storage, ref, url, type, hq_of, vip, vip_until, status FROM videos WHERE id = ? AND status IN ('ready', 'backup')").bind(id).first();
+    v = await d.prepare("SELECT id, storage, ref, url, type, hq_of, vip, vip_until, status, publish_at FROM videos WHERE id = ? AND status IN ('ready', 'backup')").bind(id).first();
     if (!v) throw new HttpError(404, "Không tìm thấy phim");
     mediaVideo.set(id, v);
   }
@@ -1844,6 +1918,7 @@ async function streamVideo(request, env, d, id, { enc = false } = {}) {
     const m = /^bytes=(\d+)-(\d+)$/.exec(request.headers.get("range") || "");
     if (!m || Number(m[1]) % 16 || Number(m[2]) < Number(m[1]) || Number(m[2]) - Number(m[1]) >= ENC_CHUNK) throw new HttpError(400, "Đoạn dữ liệu không hợp lệ");
   } else if (env.ALLOW_DOWNLOAD !== "1" && v.storage !== "link") { const page = await guardDownload(request, env, d, id); if (page) return page; }
+  if (unreleased(v) && (await auth.currentUser(request, env, d))?.role !== "admin") throw new HttpError(403, "Phim chưa tới giờ công chiếu");
   // Bản gốc trước khi cắt quảng cáo: chỉ quản trị viên xem lại được
   if (v.status === "backup" && (await auth.currentUser(request, env, d))?.role !== "admin") throw new HttpError(403, "Chỉ quản trị viên xem được bản gốc");
   // Bản 4K và phim độc quyền / xem trước: chỉ tài khoản ChillX còn hạn
@@ -1886,7 +1961,40 @@ async function streamVideo(request, env, d, id, { enc = false } = {}) {
   return new Response(request.method === "HEAD" ? null : upstream.body, { status: upstream.status, headers });
 }
 
+// ---------- Báo tập mới / phim mới cho người theo dõi (chạy mỗi 5 phút, và khi quản trị viên bấm) ----------
+// Gom các phim đã sẵn sàng mà chưa báo (kể cả phim hẹn giờ vừa tới giờ công chiếu) theo bộ → 1 thông báo / bộ.
+async function announce(env) {
+  const d = await db(env);
+  const now = Date.now();
+  const rows = (await d.prepare(`SELECT id, title, series, episode FROM videos WHERE status = 'ready' AND announced = 0 AND hq_of IS NULL
+      AND (publish_at IS NULL OR publish_at <= ?) ORDER BY series, episode LIMIT 200`).bind(now).all()).results;
+  if (!rows.length) return { groups: 0, sent: 0 };
+  const groups = new Map();
+  for (const r of rows) { const k = r.series ? "s:" + r.series.toLowerCase() : "v:" + r.id; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(r); }
+  const keys = await push.vapid(d, getSetting, setSetting);
+  const subject = (await getSetting(d, "site_origin")) || "mailto:noreply@netchill.app";
+  let sent = 0;
+  for (const list of groups.values()) {
+    const series = list[0].series;
+    const first = list.reduce((a, b) => ((b.episode ?? 1e9) < (a.episode ?? 1e9) ? b : a));
+    const title = series ? (list.length > 1 ? `${series}: ${list.length} tập mới` : `${series} · Tập ${first.episode ?? "?"} đã lên sóng`) : `Phim mới: ${first.title}`;
+    await d.prepare("INSERT INTO announces (at, series, title, video, count) VALUES (?, ?, ?, ?, ?)").bind(now, series || null, title, first.id, list.length).run();
+    const subs = (await d.prepare(`SELECT DISTINCT p.endpoint FROM push_subs p JOIN follows f ON f.user_id = p.user_id
+        WHERE f.series = '*' OR f.series = ? OR (? IS NOT NULL AND LOWER(f.series) = LOWER(?))`).bind("v:" + first.id, series || null, series || null).all()).results;
+    const dead = await push.sendAll(keys, subs, subject);
+    for (const ep of dead) await d.prepare("DELETE FROM push_subs WHERE endpoint = ?").bind(ep).run();
+    sent += subs.length - dead.length;
+  }
+  await d.batch(rows.map((r) => d.prepare("UPDATE videos SET announced = 1 WHERE id = ?").bind(r.id)));
+  await d.prepare("DELETE FROM announces WHERE at < ?").bind(now - 30 * 86_400_000).run();
+  return { groups: groups.size, sent };
+}
+
 export default {
+  // Cron (wrangler.jsonc → triggers.crons): báo tập mới / phim tới giờ công chiếu
+  async scheduled(controller, env, ctx) {
+    ctx.waitUntil(announce(env).catch((e) => console.warn("announce", e?.message)));
+  },
   async fetch(request, env) {
     const url = new URL(request.url);
     try {

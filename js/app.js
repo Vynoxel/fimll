@@ -431,6 +431,12 @@
       <div class="rows">
         ${row("Xem tiếp", continueList, { wide: true })}
         ${P.isKids() ? "" : row("Mới cập nhật", Cloud.movies().slice(0, 20))}
+        ${!P.isKids() && sched.list?.length ? `<section class="row"><h2 class="row-title"><a href="#/schedule">Sắp chiếu ${icon("right")}</a></h2>
+          <div class="slider">
+            <button class="slider-btn prev disabled" data-slide="-1" aria-label="Xem trước">${icon("left")}</button>
+            <div class="slider-track">${sched.list.slice(0, 20).map(upcomingCard).join("")}</div>
+            <button class="slider-btn next" data-slide="1" aria-label="Xem tiếp">${icon("right")}</button>
+          </div></section>` : ""}
         ${row("Top 10 hôm nay", top, { top10: true })}
         ${row("Gợi ý cho bạn", forYou)}
         ${row("Điểm cao — đáng xem", all.filter((x) => (scoreOf(x)?.value || 0) >= 7.5 && !x.showId)
@@ -443,6 +449,12 @@
       </div>`;
     updateSliders();
     if (hero) startPreview(hero);
+    if (sched.list?.length) tickCountdowns();
+    // Lịch chiếu tải sau (không chặn trang chủ); có dữ liệu mới thì vẽ lại
+    if (Cloud.authed() && !P.isKids() && Date.now() - sched.at > 60_000) {
+      const had = JSON.stringify(sched.list || []);
+      loadSchedule().then((l) => { if (currentPage === "home" && JSON.stringify(l) !== had) rerender(); });
+    }
   }
 
   // Sau vài giây, phát không tiếng một đoạn của phim ở ảnh lớn đầu trang (tắt được trong Cài đặt phát).
@@ -1126,10 +1138,12 @@
                 ${icon("heart")}<span>Yêu thích</span></button>
               <button class="act${isFav(m.id) ? " on" : ""}" data-fav-act="${m.id}" aria-pressed="${isFav(m.id)}">
                 ${icon(isFav(m.id) ? "check" : "plus")}<span>${isFav(m.id) ? "Đã thêm" : "Thêm vào"}</span></button>
+              ${m.show && Cloud.authed() ? followBtn(m.title, m.title) : ""}
               <button class="act" data-share="${m.id}">${icon("send")}<span>Chia sẻ</span></button>
               <button class="like-pill${ratingOf(m.id) >= 2 ? " on" : ""}" data-like="${m.id}" title="Số hồ sơ đã thích phim này — bấm để thích">
                 ${icon("star")}<b data-like-count="${m.id}" data-plain>${likeCount(m)}</b></button>
             </div>
+            ${m.publishAt ? `<p class="sched-admin">${icon("clock")} Hẹn công chiếu ${new Date(m.publishAt).toLocaleString("vi-VN")} — người xem chưa thấy phim này</p>` : ""}
             ${scoreMeter(m)}
             <div class="rate-line"><span class="muted">Đánh giá của bạn:</span> ${rateGroup(m)}</div>
             <section class="title-section">
@@ -2356,6 +2370,7 @@
               : !Cloud.chillx() && Cloud.user()?.chillxReq ? `<b class="acc-badge gold">Chờ duyệt</b>` : "") : ""}
           ${P.online() && P.list().length > 1 ? btnRow('data-switch-profile=""', "user", "Đổi hồ sơ") : ""}
           ${row("#/history", "clock", "Đang xem")}
+          ${authed && !P.isKids() ? row("#/schedule", "clock", "Lịch chiếu") : ""}
           ${P.isKids() ? "" : row("#/stats", "star", "Thống kê xem phim", `<b class="acc-badge gold">ChillX</b>`)}
           ${row("#/list", "list", "Danh sách phim của tôi")}
           ${row("#/liked", "heart", "Yêu thích")}
@@ -2408,6 +2423,10 @@
   // Chống tải phim: không cho menu nhấn giữ / chuột phải trên video (có mục "Tải video xuống", "Lưu video")
   document.addEventListener("contextmenu", (e) => { if (e.target.closest?.("video, .vp, .billboard")) e.preventDefault(); });
   document.addEventListener("dragstart", (e) => { if (e.target.closest?.("video")) e.preventDefault(); });
+  document.addEventListener("change", (e) => {
+    if (!e.target.matches?.("[data-follow-all]")) return;
+    if (e.target.checked !== isFollowing("*")) toggleFollow("*", "mọi phim mới").finally(paintPushCard);
+  });
 
   // ---------- Cài ứng dụng (PWA) ----------
   const appInstalled = () => !!navigator.standalone || matchMedia("(display-mode: fullscreen), (display-mode: standalone)").matches;
@@ -2446,6 +2465,147 @@
       tip.remove();
     });
     setTimeout(() => tip.remove(), 15000);
+  }
+
+  // ---------- Theo dõi phim & thông báo đẩy ----------
+  let follows = null; // Set (chữ thường): tên bộ phim, "*" = mọi phim mới, "v:<id>" = phim lẻ sắp chiếu
+  const fkey = (k) => String(k).toLowerCase();
+  async function loadFollows(force = false) {
+    if (!Cloud.authed()) return (follows = new Set());
+    if (follows && !force) return follows;
+    try { follows = new Set((await Cloud.call("/api/account/follows")).map(fkey)); } catch { follows ||= new Set(); }
+    paintFollowBtns();
+    return follows;
+  }
+  const isFollowing = (k) => !!follows?.has(fkey(k));
+  const followBtn = (k, label, cls = "act") => `<button class="${cls}${isFollowing(k) ? " on" : ""}" data-follow="${esc(k)}" data-follow-label="${esc(label)}"
+      aria-pressed="${isFollowing(k)}">${icon("bell")}<span>${isFollowing(k) ? "Đang theo dõi" : cls === "act" ? "Theo dõi" : "Nhắc tôi"}</span></button>`;
+  function paintFollowBtns() {
+    document.querySelectorAll("[data-follow]").forEach((b) => {
+      const on = isFollowing(b.dataset.follow);
+      b.classList.toggle("on", on); b.setAttribute("aria-pressed", on);
+      const sp = b.querySelector("span"); if (sp) sp.textContent = on ? "Đang theo dõi" : b.classList.contains("act") ? "Theo dõi" : "Nhắc tôi";
+    });
+  }
+  const pushSupported = () => "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+  const b64uToU8 = (x) => { x = x.replace(/-/g, "+").replace(/_/g, "/"); return Uint8Array.from(atob(x + "===".slice((x.length + 3) % 4)), (c) => c.charCodeAt(0)); };
+  async function pushState() {
+    if (!pushSupported()) return isIOS() && !appInstalled() ? "ios-tab" : "unsupported";
+    if (Notification.permission === "denied") return "denied";
+    const sub = await (await navigator.serviceWorker.getRegistration())?.pushManager.getSubscription();
+    return sub && Notification.permission === "granted" ? "on" : "off";
+  }
+  async function enablePush() {
+    if (!pushSupported()) throw new Error(isIOS() && !appInstalled() ? "Trên iPhone: cài ứng dụng (Chia sẻ → Thêm vào MH chính) rồi bật thông báo trong ứng dụng." : "Trình duyệt này không hỗ trợ thông báo đẩy.");
+    if (await Notification.requestPermission() !== "granted") throw new Error("Bạn chưa cho phép thông báo — bật lại trong cài đặt trình duyệt.");
+    const reg = await navigator.serviceWorker.ready;
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64uToU8((await Cloud.call("/api/account/push/key")).key) });
+    await Cloud.send("/api/account/push", { endpoint: sub.endpoint });
+  }
+  async function disablePush() {
+    const sub = await (await navigator.serviceWorker.getRegistration())?.pushManager.getSubscription();
+    if (!sub) return;
+    await Cloud.send("/api/account/push/remove", { endpoint: sub.endpoint }).catch(() => {});
+    await sub.unsubscribe().catch(() => {});
+  }
+  async function toggleFollow(k, label) {
+    await loadFollows();
+    const on = !isFollowing(k);
+    await Cloud.send("/api/account/follows", { series: k, on });
+    on ? follows.add(fkey(k)) : follows.delete(fkey(k));
+    paintFollowBtns();
+    if (!on) { toast(`Đã bỏ theo dõi “${label}”`); return; }
+    try {
+      if (await pushState() !== "on") await enablePush();
+      toast(`Đã theo dõi “${label}” — có tập mới sẽ báo về máy này`, { type: "party" });
+    } catch (e) { toast(`Đã theo dõi “${label}” (báo trong mục Thông báo). ${e.message}`); }
+  }
+
+  // ---------- Lịch chiếu (phim / tập hẹn giờ công chiếu) ----------
+  const sched = { list: null, at: 0 };
+  async function loadSchedule(force = false) {
+    if (!Cloud.authed()) return [];
+    if (!force && sched.list && Date.now() - sched.at < 60_000) return sched.list;
+    try { sched.list = await Cloud.call("/api/account/schedule"); sched.at = Date.now(); } catch { sched.list ||= []; }
+    return sched.list;
+  }
+  const countdown = (t) => {
+    const s = Math.max(0, Math.floor((t - Date.now()) / 1000)), d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);
+    return s <= 0 ? "Đang lên sóng" : d ? `Còn ${d} ngày ${h} giờ` : h ? `Còn ${h} giờ ${m} phút` : `Còn ${m} phút ${s % 60} giây`;
+  };
+  const schedName = (it) => (it.series ? `${it.series} · Tập ${it.episode ?? "?"}` : it.title);
+  const schedKey = (it) => (it.series ? it.series : "v:" + it.id);
+  function upcomingCard(it) {
+    return `<a class="card tall upcoming" href="#/schedule" aria-label="${esc(schedName(it))}">
+      <div class="thumb${it.thumb ? " lazy" : " noimg"}" ${it.thumb ? `data-bg="${esc(it.thumb)}"` : `data-hue style="--hue:${hueOf(schedName(it))}"`}>
+        <span class="card-new soon">${icon("clock")} ${new Date(it.at).toLocaleString("vi-VN", { weekday: "short", hour: "2-digit", minute: "2-digit" })}</span>
+        <div class="card-label">${esc(schedName(it))}<small data-countdown="${it.at}">${countdown(it.at)}</small></div>
+      </div></a>`;
+  }
+  let schedTick;
+  function tickCountdowns() {
+    clearInterval(schedTick);
+    schedTick = setInterval(() => {
+      const els = document.querySelectorAll("[data-countdown]");
+      if (!els.length) { clearInterval(schedTick); return; }
+      let due = false;
+      els.forEach((el) => { const t = Number(el.dataset.countdown); el.textContent = countdown(t); if (t <= Date.now()) due = true; });
+      // Vừa tới giờ công chiếu → tải lại danh sách phim để tập mới hiện ra
+      if (due) { clearInterval(schedTick); setTimeout(() => Cloud.refresh().then(() => { sched.at = 0; rerender(); }).catch(() => {}), 4000); }
+    }, 1000);
+  }
+  async function renderSchedule() {
+    if (!Cloud.authed()) { location.replace("#/login/" + encodeURIComponent("#/schedule")); return; }
+    if (!sched.list) app.innerHTML = skeleton(4);
+    const [list] = await Promise.all([loadSchedule(true), loadFollows()]);
+    if (currentPage !== "schedule") return;
+    const dayKey = (t) => new Date(t).toDateString();
+    const label = (t) => {
+      const d = new Date(t), today = new Date(), tm = new Date(Date.now() + 86_400_000);
+      return d.toDateString() === today.toDateString() ? "Hôm nay" : d.toDateString() === tm.toDateString() ? "Ngày mai"
+        : d.toLocaleDateString("vi-VN", { weekday: "long", day: "2-digit", month: "2-digit" });
+    };
+    const groups = [];
+    for (const it of list) { const k = dayKey(it.at); if (groups[groups.length - 1]?.k !== k) groups.push({ k, t: it.at, items: [] }); groups[groups.length - 1].items.push(it); }
+    app.innerHTML = `
+      <div class="page sched-page">
+        <div class="page-head"><h1>Lịch chiếu</h1><a class="btn btn-gray btn-sm" href="#/notices">${icon("bell")} Cài đặt thông báo</a></div>
+        <p class="muted" style="max-width:720px">Tập mới và phim sắp công chiếu. Bấm <b>Nhắc tôi</b> để được báo về máy ngay khi lên sóng.</p>
+        ${groups.length ? groups.map((g) => `
+          <h2 class="section">${esc(label(g.t))}</h2>
+          <div class="sched-list">${g.items.map((it) => `
+            <div class="sched-item">
+              <div class="sched-thumb${it.thumb ? " lazy" : " noimg"}" ${it.thumb ? `data-bg="${esc(it.thumb)}"` : `data-hue style="--hue:${hueOf(schedName(it))}"`}></div>
+              <div class="sched-info">
+                <span class="sched-time">${icon("clock")} ${new Date(it.at).toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" })}${it.vip ? ` <b class="vp-cx">ChillX</b>` : ""}</span>
+                <b>${esc(schedName(it))}</b>${it.series && it.title && it.title !== `Tập ${it.episode}` ? `<small class="muted">${esc(it.title)}</small>` : ""}
+                <small class="sched-cd" data-countdown="${it.at}">${countdown(it.at)}</small>
+              </div>
+              ${followBtn(schedKey(it), it.series || it.title, "btn btn-gray btn-sm sched-follow")}
+            </div>`).join("")}</div>`).join("")
+          : `<div class="nt-empty big">${icon("clock")}<b>Chưa có lịch chiếu</b><small>Khi có tập mới được hẹn giờ công chiếu, lịch sẽ hiện ở đây.</small></div>`}
+      </div>`;
+    tickCountdowns();
+  }
+
+  // Bảng thông báo đẩy (đầu trang Thông báo)
+  async function paintPushCard() {
+    const box = document.getElementById("push-card");
+    if (!box) return;
+    const [st] = await Promise.all([pushState(), loadFollows()]);
+    const list = [...(follows || [])].filter((k) => k !== "*" && !k.startsWith("v:"));
+    const shows = list.map((k) => catalog().find((m) => m.show && fkey(m.title) === k)?.title || k);
+    const txt = { on: "Đang bật trên máy này", off: "Chưa bật trên máy này", denied: "Trình duyệt đang chặn thông báo — bật lại trong cài đặt trình duyệt",
+      unsupported: "Trình duyệt này không hỗ trợ thông báo đẩy", "ios-tab": "Trên iPhone: cài ứng dụng (Chia sẻ → Thêm vào MH chính) rồi mở từ đó để nhận thông báo" }[st];
+    box.innerHTML = `
+      <div class="push-head">${icon("bell")}<div><b>Thông báo về máy</b><small class="muted">${txt}</small></div>
+        ${st === "on" ? `<button class="btn btn-gray btn-sm" data-push-test>Gửi thử</button><button class="btn btn-gray btn-sm" data-push-off>Tắt</button>`
+          : st === "off" ? `<button class="btn btn-red btn-sm" data-push-on>Bật thông báo</button>` : st === "ios-tab" ? `<button class="btn btn-gray btn-sm" data-install-app>Cài ứng dụng</button>` : ""}</div>
+      <label class="switch-row push-all"><span>Báo cả khi có <b>phim mới</b> bất kỳ (không chỉ bộ đang theo dõi)</span>
+        <input type="checkbox" data-follow-all ${isFollowing("*") ? "checked" : ""} /><span class="switch"></span></label>
+      <div class="push-follows"><small class="muted">Đang theo dõi:</small> ${shows.length ? shows.map((n) => `<button class="chip on" data-follow="${esc(n)}" data-follow-label="${esc(n)}" title="Bấm để bỏ theo dõi">${esc(n)} ×</button>`).join("")
+        : `<small class="muted">chưa có — bấm <b>Theo dõi</b> ở trang bộ phim</small>`}</div>`;
   }
 
   const PERKS = [
@@ -2999,6 +3159,7 @@
     app.innerHTML = `
       <div class="page account nt-page">
         <div class="page-head"><h1>Thông báo</h1>${fresh.some((n) => !n.always) ? `<button class="btn btn-gray btn-sm" data-nt-read>${icon("check")} Đánh dấu đã đọc</button>` : ""}</div>
+        ${Cloud.authed() && !P.isKids() ? `<section class="push-card" id="push-card"><p class="muted small">Đang tải…</p></section>` : ""}
         ${items.length ? `
           ${fresh.length ? `<h2 class="section">Mới</h2><div class="nt-list card">${fresh.map((n) => noticeHtml(n, read)).join("")}</div>` : ""}
           ${old.length ? `<h2 class="section">Trước đó</h2><div class="nt-list card">${old.map((n) => noticeHtml(n, read)).join("")}</div>` : ""}`
@@ -3136,7 +3297,8 @@
     else if (page === "playback") renderPlayback();
     else if (page === "account") renderAccount();
     else if (page === "history") renderHistory();
-    else if (page === "notices") renderNotices();
+    else if (page === "notices") { renderNotices(); paintPushCard(); }
+    else if (page === "schedule") renderSchedule();
     else if (page === "stats") renderStats();
     else if (page === "liked") renderLiked();
     else if (page === "users") Cloud.renderUsers(app);
@@ -3149,6 +3311,7 @@
     else if (page === "profiles") renderWho(true);
     else if (page === "title") {
       if (lastTitle !== arg) { titleTab = null; epPage = 0; lastTitle = arg; loadLikes(); }
+      if (!follows && Cloud.authed()) loadFollows();
       renderTitle(arg);
       markShowSeen(byId(arg));
     }
@@ -3284,6 +3447,16 @@
     if (info) { openInfo(info.dataset.info || info.dataset.cardOpen); return; }
     if (t.closest("[data-random]")) { playRandom(); return; }
     if (t.closest("[data-install-app]")) { installApp(); return; }
+    const fol = t.closest("[data-follow]");
+    if (fol) {
+      fol.disabled = true;
+      toggleFollow(fol.dataset.follow, fol.dataset.followLabel || fol.dataset.follow)
+        .catch((e) => toast(e.message, { error: true })).finally(() => { fol.disabled = false; if (currentPage === "notices") paintPushCard(); });
+      return;
+    }
+    if (t.closest("[data-push-on]")) { enablePush().then(() => toast("Đã bật thông báo về máy này", { type: "party" }), (e) => toast(e.message, { error: true })).finally(paintPushCard); return; }
+    if (t.closest("[data-push-off]")) { disablePush().then(() => toast("Đã tắt thông báo trên máy này")).finally(paintPushCard); return; }
+    if (t.closest("[data-push-test]")) { Cloud.send("/api/account/push/test").then((r) => toast(`Đã gửi thử tới ${r.sent} thiết bị — chờ vài giây`), (e) => toast(e.message, { error: true })); return; }
     const tr = t.closest("[data-trailer]");
     if (tr) {
       openModal(`<button class="modal-close" data-close aria-label="Đóng">${icon("close")}</button>

@@ -239,6 +239,7 @@ window.Cloud = (() => {
       video: v.video, poster: v.thumb, subtitle: v.subtitle, storageName: v.storageName, size: v.size, res: v.res || null,
       aiSub: v.aiSub || null, // phụ đề AI tiếng Việt (ChillX)
       backup: v.backup || null, // bản gốc trước khi cắt quảng cáo (giữ 7 ngày)
+      publishAt: v.publishAt || null, // hẹn giờ công chiếu (chỉ quản trị viên thấy trước)
       hq: v.hq || null, // bản chất lượng cao (4K) — chỉ ChillX phát được
       vip: v.vip || null, // độc quyền ChillX ({ until }: ChillX xem trước, mở cho mọi người từ lúc đó)
       created: v.created,
@@ -2388,6 +2389,9 @@ window.Cloud = (() => {
           <textarea name="description" rows="3" maxlength="2000" placeholder="Nội dung, ghi chú… (không bắt buộc)">${esc(v.description || "")}</textarea></label>
         ${coverField(v.thumb, "Ảnh ngang 16:9 đẹp nhất. Có thể chụp khung hình khi đang xem: nút “Chụp làm ảnh bìa”.")}
         ${vipField(v.vip)}
+        <label class="field"><span>Công chiếu lúc <small class="muted">(để trống = chiếu ngay)</small></span>
+          <input name="publishAt" type="datetime-local" value="${v.publishAt ? new Date(v.publishAt - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 16) : ""}" />
+          <small>Tới giờ phim / tập tự hiện với mọi người, người theo dõi nhận thông báo về máy. Trước giờ đó chỉ hiện ở trang Lịch chiếu.</small></label>
         ${metaFields(v.meta || {})}
         <p class="form-error" id="edit-error"></p>
         <div class="btns">
@@ -2633,6 +2637,7 @@ window.Cloud = (() => {
           description: form.elements.description.value,
           meta: readMeta(form),
           ...vipBody(form),
+          publishAt: form.elements.publishAt.value ? new Date(form.elements.publishAt.value).getTime() : null,
         }, "PATCH");
         const vp = form.elements.vposter.files[0];
         if (vp) await uploadVPoster(`/api/videos/${id}/vposter`, vp);
@@ -3352,6 +3357,8 @@ window.Cloud = (() => {
     takeProfiles: () => { const p = bootProfiles; bootProfiles = null; return p; },
     chillx: () => !!status?.authed && !!status?.user?.chillx,
     call: api, send: post,
+    // Tải lại danh sách phim (vd tập vừa tới giờ công chiếu)
+    async refresh() { await loadVideos(); emit(); },
     // Đọc lại thông tin tài khoản (sau khi thanh toán / nhập mã ChillX)
     async refreshMe() {
       const me = await api("/api/me");
