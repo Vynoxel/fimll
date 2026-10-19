@@ -3117,6 +3117,7 @@
           ${Explore.available() && !P.isKids() ? row("#/explore/want", "film", "Muốn xem (tra cứu)") : ""}
           ${btnRow("data-random", "dice", "Xem ngẫu nhiên")}
           ${authed ? btnRow("data-ai-pick", "spark", "Tối nay xem gì? (AI gợi ý)") : ""}
+          ${window.NETCHILL_CONFIG?.contactEmail ? `<a class="acc-item" href="mailto:${esc(window.NETCHILL_CONFIG.contactEmail)}">${icon("send")}<span>Liên hệ &amp; hỗ trợ<small class="acc-sub">${esc(window.NETCHILL_CONFIG.contactEmail)}</small></span>${icon("right")}</a>` : ""}
         </nav>
         <nav class="acc-list">
           ${admin ? row("#/mine", "upload", "Phim của tôi") : ""}

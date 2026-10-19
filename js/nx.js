@@ -213,7 +213,7 @@
       }).join("") + "</div>" +
       '<h2>Của tôi</h2><a class="btn gray" href="#/history">Xem tiếp</a><a class="btn gray" href="#/list">Danh sách của tôi</a>' +
       '<a class="btn gray" href="javascript:void 0" id="logout">Đăng xuất</a>' +
-      '<p class="muted" style="margin-top:24px">Nạp Coin, nâng cấp ChillX, sổ tay ngoại ngữ, cài đặt… mở Net &amp; Chill trên điện thoại hoặc máy tính.</p></div>';
+      '<p class="muted" style="margin-top:24px">Nạp Coin, nâng cấp ChillX, sổ tay ngoại ngữ, cài đặt… mở Net &amp; Chill trên điện thoại hoặc máy tính.<br>Liên hệ &amp; hỗ trợ: lienhe@netchill.id.vn</p></div>';
     var a = main.querySelectorAll("[data-p]");
     for (var i = 0; i < a.length; i++) a[i].onclick = function () {
       pickProfile(this.getAttribute("data-p"));
