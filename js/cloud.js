@@ -1685,7 +1685,7 @@ window.Cloud = (() => {
   }
   document.addEventListener("change", (e) => {
     if (e.target.form?.id === "move-form" && !e.target.closest(".sq-pick")) { syncSqueezePick(e.target.form); return; }
-    if (["squeeze-form", "adscan-form", "aisub-form", "sched-form", "move-form"].includes(e.target.form?.id) && e.target.closest(".sq-pick")) {
+    if (["squeeze-form", "adscan-form", "aisub-form", "sched-form", "move-form", "subx-form"].includes(e.target.form?.id) && e.target.closest(".sq-pick")) {
       const t = e.target, form = t.form;
       if (t.matches("[data-sq-all]")) form.querySelectorAll('.sq-pick input[name="v"]').forEach((b) => { b.checked = t.checked; });
       if (t.matches("[data-sq-group]")) t.closest(".sq-pick-group").querySelectorAll('input[name="v"]').forEach((b) => { b.checked = t.checked; });
@@ -2207,6 +2207,7 @@ window.Cloud = (() => {
             ['href="#/premiere"', "clock", "red", "Công chiếu hẹn giờ", "Đăng phim, hẹn giờ — tới giờ tự lên sóng & báo người xem", videos.filter((v) => v.publishAt > Date.now()).length],
             ['data-cloud="adscan-pick"', "search", "red", "Dò quảng cáo", "AI tìm đoạn quảng cáo cờ bạc chèn trong phim & cắt bỏ"],
             ['href="#/subs"', "cc", "gold", "Kho sub", "Duyệt, sửa & đăng phụ đề AI; làm tiếp khi hết lượt", subsBadge],
+            ['data-cloud="sub-export"', "download", "violet", "Xuất phụ đề", "Tải phụ đề Việt / lời gốc / song ngữ của tập đã chọn (.zip)"],
             ...(noSub ? [['data-cloud="ai-sub-missing"', "spark", "violet", "Phụ đề cho phim chưa có sub", "Chọn phim / tập để làm phụ đề studio", noSub]] : []),
             ...(canSqueeze() ? [['data-cloud="squeeze-pick"', "film", "blue", "Nén phim", "Giảm dung lượng, giữ bản gốc cho ChillX"]] : []),
             ...(storages.length > 1 ? [['data-cloud="move-pick"', "upload", "blue", "Chuyển kho", "Dời tập / cả bộ sang nguồn lưu khác, giữ nguyên mọi thứ"]] : []),
@@ -3278,6 +3279,7 @@ window.Cloud = (() => {
       enqueue(files, series, { single: to === "single", squeeze: sq && sq !== "off" ? { mode: sq, preset: Number(form.elements.sqPreset.value) || 720 } : null });
       return;
     }
+    if (form.id === "subx-form") { e.preventDefault(); runSubExport(form); return; }
     if (form.id === "move-form") {
       e.preventDefault();
       const ids = (form.dataset.ids || "").split(",").filter(Boolean);
@@ -3609,6 +3611,7 @@ window.Cloud = (() => {
       if (action === "prem-pick") { premPickDialog(); return; }
       if (action === "move-pick") { moveDialog(); return; }
       if (action === "share-video") { shareDialog(id); return; }
+      if (action === "sub-export") { subExportDialog(); return; }
       if (action === "move-from") { moveDialog({ from: id }); return; }
       if (action === "prem-now" || action === "prem-save") {
         const at = action === "prem-now" ? null : new Date(btn.closest(".prem-item").querySelector("[data-prem-at]").value).getTime();
@@ -4093,7 +4096,8 @@ window.Cloud = (() => {
               <p class="muted small">Bấm giờ của câu để xem thử đúng đoạn đó với phụ đề mới. Sửa chữ trực tiếp trong ô; <b>Duyệt & đăng</b> sẽ lưu luôn chỉnh sửa.</p>` : ""}
             <div class="btns sub-dl"><span class="muted small">Tải phụ đề về máy:</span>
               <button type="button" class="btn btn-white btn-sm" data-sub-dl="srt">${F().icon("download")} .srt</button>
-              <button type="button" class="btn btn-gray btn-sm" data-sub-dl="vtt">${F().icon("download")} .vtt</button></div>
+              <button type="button" class="btn btn-gray btn-sm" data-sub-dl="vtt">${F().icon("download")} .vtt</button>
+              ${src.length ? `<button type="button" class="btn btn-gray btn-sm" data-sub-dl="src">${F().icon("download")} Lời gốc .srt</button>` : ""}</div>
             ${old.length ? `<label class="toggle-row slim"><input type="checkbox" data-sub-only /><span>Chỉ hiện câu AI đã sửa</span></label>` : ""}</div>
           <div class="sub-lines">${cur.map((c, i) => {
             const o = old.length ? near(old, c, i) : "", s0 = src.length ? near(src, c, i) : "";
@@ -4131,20 +4135,117 @@ window.Cloud = (() => {
     page.addEventListener("click", (e) => {
       const b = e.target.closest("[data-sub-dl]");
       if (!b) return;
-      const kind = b.dataset.subDl, cues = editedCues();
+      const isSrc = b.dataset.subDl === "src", kind = isSrc ? "srt" : b.dataset.subDl, cues = isSrc ? src : editedCues();
       const t = (sec, sep) => { const ms = Math.max(0, Math.round(sec * 1000)); const p = (n, l = 2) => String(n).padStart(l, "0");
         return `${p(Math.floor(ms / 3_600_000))}:${p(Math.floor(ms / 60_000) % 60)}:${p(Math.floor(ms / 1000) % 60)}${sep}${p(ms % 1000, 3)}`; };
       const text = kind === "srt"
         ? cues.map((c, i) => `${i + 1}\r\n${t(c.s, ",")} --> ${t(c.e, ",")}\r\n${c.t}\r\n`).join("\r\n")
         : "WEBVTT\n\n" + cues.map((c) => `${t(c.s, ".")} --> ${t(c.e, ".")}\n${c.t}`).join("\n\n") + "\n";
-      const name = (x.title || "phu-de").replace(/[\\/:*?"<>|]+/g, " ").trim() + (x.lang && x.lang !== "vi" ? ".vi" : "") + "." + kind;
-      const a = document.createElement("a");
-      a.href = URL.createObjectURL(new Blob(["\ufeff" + text], { type: kind === "srt" ? "application/x-subrip;charset=utf-8" : "text/vtt;charset=utf-8" }));
-      a.download = name; document.body.append(a); a.click(); a.remove();
-      setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+      const name = (x.title || "phu-de").replace(/[\\/:*?"<>|]+/g, " ").trim() + (isSrc ? `.${x.lang || "goc"}` : x.lang && x.lang !== "vi" ? ".vi" : "") + "." + kind;
+      saveBlob(new Blob(["\ufeff" + text], { type: kind === "srt" ? "application/x-subrip;charset=utf-8" : "text/vtt;charset=utf-8" }), name);
       F().toast(`Đã tải ${name}`);
     });
   }
+  // ----- Xuất phụ đề (nhiều tập → 1 file .zip) -----
+  // Tiếng Việt (phụ đề đang dùng), Lời gốc (thoại tiếng nước ngoài AI đã nghe được), Song ngữ (gốc + Việt cùng câu)
+  const hasSubs = (v) => !!(v.subtitle || v.aiSub?.url || v.aiSub?.src);
+  function subExportDialog(ids = null) {
+    const list = videos.filter((v) => hasSubs(v) && (!ids || ids.includes(v.id)));
+    if (!list.length) return F().toast("Chưa có phim nào có phụ đề để xuất", { error: true });
+    F().openModal(`
+      <form class="form-pad" id="subx-form">
+        <h2>${F().icon("download")} Xuất phụ đề</h2>
+        <p class="muted">Chọn tập / cả bộ và loại phụ đề — tải về một file <b>.zip</b>. <b>Lời gốc</b> là thoại tiếng nước ngoài AI đã nghe được
+          (có ở phim đã làm phụ đề studio): gửi kèm bản Việt khi nhờ người sửa để đối chiếu nghĩa từng câu.</p>
+        <fieldset class="sq-box"><legend>Chọn phim / tập</legend>${squeezePickHtml(list, { all: true })}</fieldset>
+        <fieldset class="sq-box"><legend>Loại phụ đề</legend>
+          <label class="toggle-row slim"><input type="checkbox" name="vi" checked /><span>Tiếng Việt</span></label>
+          <label class="toggle-row slim"><input type="checkbox" name="src" checked /><span>Lời gốc (tiếng nước ngoài)</span></label>
+          <label class="toggle-row slim"><input type="checkbox" name="bi" /><span>Song ngữ (gốc ở trên, Việt ở dưới, cùng một câu)</span></label></fieldset>
+        <label class="field"><span>Định dạng</span><select name="fmt" class="select"><option value="srt">.srt (máy tính, TV, VLC, Aegisub…)</option><option value="vtt">.vtt (web)</option></select></label>
+        <p class="muted small" data-subx-note></p>
+        <p class="form-error" id="subx-error"></p>
+        <div class="btns"><button class="btn btn-red btn-sm">${F().icon("download")} Tải</button><button type="button" class="btn btn-gray btn-sm" data-close>Huỷ</button></div>
+      </form>`);
+    const form = document.getElementById("subx-form");
+    if (!ids) form.querySelectorAll('.sq-pick input[type="checkbox"]').forEach((b) => { b.checked = false; });
+    syncSqueezePick(form);
+  }
+  const subTime = (sec, sep) => { const ms = Math.max(0, Math.round(sec * 1000)); const p = (n, l = 2) => String(n).padStart(l, "0");
+    return `${p(Math.floor(ms / 3_600_000))}:${p(Math.floor(ms / 60_000) % 60)}:${p(Math.floor(ms / 1000) % 60)}${sep}${p(ms % 1000, 3)}`; };
+  const cuesText = (cues, fmt) => fmt === "srt"
+    ? cues.map((c, i) => `${i + 1}\r\n${subTime(c.s, ",")} --> ${subTime(c.e, ",")}\r\n${c.t}\r\n`).join("\r\n")
+    : "WEBVTT\n\n" + cues.map((c) => `${subTime(c.s, ".")} --> ${subTime(c.e, ".")}\n${c.t}`).join("\n\n") + "\n";
+  // Ghép song ngữ: mỗi câu Việt lấy câu gốc trùng thời gian nhiều nhất
+  const bilingual = (vi, src) => vi.map((c) => {
+    let best = null, ov = 0;
+    for (const x of src) { const o = Math.min(c.e, x.e) - Math.max(c.s, x.s); if (o > ov) { ov = o; best = x; } }
+    return { ...c, t: best ? `${best.t}\n${c.t}` : c.t };
+  });
+  // ZIP tối giản (không nén, đủ cho file chữ) — không cần thư viện ngoài
+  function makeZip(files) {
+    const enc = new TextEncoder(), crcT = makeZip.t ||= Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
+    const crc = (b) => { let c = 0xffffffff; for (const x of b) c = crcT[(c ^ x) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+    const parts = [], central = []; let off = 0;
+    for (const f of files) {
+      const name = enc.encode(f.name), data = enc.encode(f.text), c = crc(data);
+      const h = new DataView(new ArrayBuffer(30));
+      h.setUint32(0, 0x04034b50, true); h.setUint16(4, 20, true); h.setUint16(6, 0x0800, true); // UTF-8 tên file
+      h.setUint32(14, c, true); h.setUint32(18, data.length, true); h.setUint32(22, data.length, true); h.setUint16(26, name.length, true);
+      parts.push(new Uint8Array(h.buffer), name, data);
+      const ce = new DataView(new ArrayBuffer(46));
+      ce.setUint32(0, 0x02014b50, true); ce.setUint16(4, 20, true); ce.setUint16(6, 20, true); ce.setUint16(8, 0x0800, true);
+      ce.setUint32(16, c, true); ce.setUint32(20, data.length, true); ce.setUint32(24, data.length, true); ce.setUint16(28, name.length, true); ce.setUint32(42, off, true);
+      central.push(new Uint8Array(ce.buffer), name);
+      off += 30 + name.length + data.length;
+    }
+    const size = central.reduce((n, x) => n + x.length, 0), end = new DataView(new ArrayBuffer(22));
+    end.setUint32(0, 0x06054b50, true); end.setUint16(8, files.length, true); end.setUint16(10, files.length, true); end.setUint32(12, size, true); end.setUint32(16, off, true);
+    return new Blob([...parts, ...central, new Uint8Array(end.buffer)], { type: "application/zip" });
+  }
+  // Tên file tải về bỏ dấu (vài trình duyệt / máy bỏ qua tên có dấu và đặt thành "download")
+  const asciiName = (n) => n.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/g, "d").replace(/Đ/g, "D").replace(/[^\w .()&+-]/g, "_");
+  const saveBlob = (blob, name) => {
+    const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = asciiName(name);
+    document.body.append(a); a.click(); setTimeout(() => { a.remove(); URL.revokeObjectURL(a.href); }, 5000);
+  };
+  async function runSubExport(form) {
+    const ids = (form.dataset.ids || "").split(",").filter(Boolean), fmt = form.elements.fmt.value;
+    const want = { vi: form.elements.vi.checked, src: form.elements.src.checked, bi: form.elements.bi.checked };
+    const err = document.getElementById("subx-error"), btn = form.querySelector("button.btn-red");
+    if (!want.vi && !want.src && !want.bi) { err.textContent = "Chọn ít nhất một loại phụ đề"; return; }
+    btn.disabled = true; err.textContent = "";
+    const files = [], missing = [];
+    const safe = (x) => String(x).replace(/[\\/:*?"<>|]+/g, " ").replace(/\s+/g, " ").trim();
+    try {
+      for (const [i, id] of ids.entries()) {
+        const v = videos.find((x) => x.id === id);
+        if (!v) continue;
+        btn.textContent = `Đang lấy ${i + 1}/${ids.length}…`;
+        const base = safe(v.series ? `${v.series} - Tập ${String(v.episode ?? "").padStart(2, "0")}` : v.title);
+        const get = async (u) => (u ? vttCues(await getText(u).catch(() => "")) : []);
+        const vi = await get(v.subtitle || v.aiSub?.url), src = await get(v.aiSub?.src);
+        const lang = v.aiSub?.lang || "goc";
+        if (want.vi && vi.length) files.push({ name: `${base}.vi.${fmt}`, text: "\ufeff" + cuesText(vi, fmt) });
+        if (want.src && src.length) files.push({ name: `${base}.${lang}.${fmt}`, text: "\ufeff" + cuesText(src, fmt) });
+        if (want.bi && vi.length && src.length) files.push({ name: `${base}.song-ngu.${fmt}`, text: "\ufeff" + cuesText(bilingual(vi, src), fmt) });
+        if ((want.src || want.bi) && !src.length) missing.push(base);
+      }
+      if (!files.length) throw new Error("Các tập đã chọn không có loại phụ đề này (lời gốc chỉ có ở phim đã làm phụ đề studio)");
+      // Trùng tên (nhiều phim cùng tên) → thêm (2), (3)…
+      const seen = new Map();
+      for (const f of files) {
+        const n = (seen.get(f.name) || 0) + 1; seen.set(f.name, n);
+        if (n > 1) f.name = f.name.replace(/(\.[^.]+\.[^.]+)$/, ` (${n})$1`);
+      }
+      const groups = [...new Set(ids.map((id) => videos.find((x) => x.id === id)?.series || "Phim lẻ"))];
+      const zipName = safe(groups.length === 1 ? groups[0] : "Phu de Net & Chill") + ` (${files.length} file).zip`;
+      saveBlob(makeZip(files), zipName);
+      F().closeModal();
+      F().toast(`Đã tải ${files.length} file phụ đề` + (missing.length ? ` · ${missing.length} tập chưa có lời gốc` : ""));
+    } catch (e2) { err.textContent = e2.message; btn.disabled = false; syncSqueezePick(form); }
+  }
+
   // ----- Link chia sẻ xem riêng -----
   // Gửi cho bạn bè xem đúng một phim / tập mà không cần tài khoản; link tự hết hạn, thu hồi được bất cứ lúc nào.
   async function shareDialog(id) {
@@ -4541,7 +4642,7 @@ window.Cloud = (() => {
     form.dataset.ids = on.map((b) => b.value).join(",");
     form._sqItems = on.map((b) => videos.find((v) => v.id === b.value)).filter(Boolean).map((v) => ({ size: v.size || 0, seconds: v.duration || null }));
     const btn = form.querySelector("button.btn-red");
-    if (btn) { btn.disabled = !on.length; btn.innerHTML = form.id === "move-form" ? `${F().icon("upload")} Chuyển ${on.length} phim` : form.id === "sched-form" ? `${F().icon("clock")} Hẹn giờ ${on.length} phim` : form.id === "adscan-form" ? `${F().icon("search")} Dò ${on.length} phim` : form.id === "aisub-form" ? `${F().icon("spark")} Làm phụ đề ${on.length} phim` : `${F().icon("film")} Nén ${on.length} phim`; }
+    if (btn) { btn.disabled = !on.length; btn.innerHTML = form.id === "subx-form" ? `${F().icon("download")} Tải phụ đề ${on.length} phim` : form.id === "move-form" ? `${F().icon("upload")} Chuyển ${on.length} phim` : form.id === "sched-form" ? `${F().icon("clock")} Hẹn giờ ${on.length} phim` : form.id === "adscan-form" ? `${F().icon("search")} Dò ${on.length} phim` : form.id === "aisub-form" ? `${F().icon("spark")} Làm phụ đề ${on.length} phim` : `${F().icon("film")} Nén ${on.length} phim`; }
     if (form.id === "aisub-form") { const m = form.querySelector("[data-sub-mins]"); if (m) m.textContent = Math.round(on.reduce((n, b) => n + (videos.find((v) => v.id === b.value)?.duration || 0), 0) / 60) || "?"; }
     if (form.id === "move-form") {
       const sum = form.querySelector("[data-move-sum]"), to = storages?.find((x) => x.id === form.elements.to.value);
@@ -4551,7 +4652,7 @@ window.Cloud = (() => {
         (total > room ? ` — <b style="color:#ff8a80">không đủ chỗ, bỏ bớt phim hoặc chọn kho khác</b>` : "") : "";
       return;
     }
-    if (form.id === "adscan-form" || form.id === "sched-form") return;
+    if (form.id === "adscan-form" || form.id === "sched-form" || form.id === "subx-form") return;
     if (form.elements.sq) paintSqueezeEstimate(form, form._sqItems).catch(() => {});
   }
   function squeezeDialog(ids) {
