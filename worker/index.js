@@ -2561,6 +2561,20 @@ const memo = (ttl, max = 500) => {
 const mediaAuth = memo(15_000), mediaVideo = memo(120_000), mediaStorage = memo(300_000, 50), mediaChillx = memo(15_000);
 
 async function handleMedia(request, env, url) {
+  // Video mẫu để thử phát trên Switch (app/test/*): phục vụ qua Worker để có tải từng đoạn (Range / 206) như phim thật
+  const tm = /^\/media\/test\/([a-z0-9-]+\.(mp4|vtt))$/.exec(url.pathname);
+  if (tm) {
+    const res = await env.ASSETS.fetch(new Request(new URL(`/app/test/${tm[1]}`, url.origin)));
+    if (!res.ok) return new Response("Không tìm thấy", { status: 404 });
+    const buf = new Uint8Array(await res.arrayBuffer()), total = buf.length;
+    const type = tm[2] === "vtt" ? "text/vtt; charset=utf-8" : "video/mp4";
+    const r = /^bytes=(\d*)-(\d*)$/.exec(request.headers.get("range") || "");
+    if (!r) return new Response(buf, { headers: { "content-type": type, "accept-ranges": "bytes", "content-length": String(total) } });
+    let a = r[1] === "" ? Math.max(0, total - Number(r[2])) : Number(r[1]), b = r[1] !== "" && r[2] ? Math.min(total - 1, Number(r[2])) : total - 1;
+    if (a >= total || a > b) return new Response(null, { status: 416, headers: { "content-range": `bytes */${total}` } });
+    return new Response(buf.slice(a, b + 1), { status: 206, headers: { "content-type": type, "accept-ranges": "bytes",
+      "content-range": `bytes ${a}-${b}/${total}`, "content-length": String(b - a + 1) } });
+  }
   const isImage = /^\/media\/(series-poster|series-vposter|[a-z0-9]{12}\/(thumb|vposter)\.jpg)$/.test(url.pathname);
   const ck = request.headers.get("cookie") || "";
   let authed = !!(ck && mediaAuth.get(ck));

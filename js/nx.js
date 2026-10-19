@@ -212,7 +212,7 @@
           esc((p.name || "?").charAt(0).toUpperCase()) + "</i>" + esc(p.name) + "</a>";
       }).join("") + "</div>" +
       '<h2>Của tôi</h2><a class="btn gray" href="#/history">Xem tiếp</a><a class="btn gray" href="#/list">Danh sách của tôi</a>' +
-      '<a class="btn gray" href="javascript:void 0" id="logout">Đăng xuất</a>' +
+      '<a class="btn gray" href="javascript:void 0" id="logout">Đăng xuất</a><a class="btn gray" href="#/test">Thử phát video (chẩn đoán)</a>' +
       '<p class="muted" style="margin-top:24px">Nạp Coin, nâng cấp ChillX, sổ tay ngoại ngữ, cài đặt… mở Net &amp; Chill trên điện thoại hoặc máy tính.<br>Liên hệ &amp; hỗ trợ: lienhe@netchill.id.vn</p></div>';
     var a = main.querySelectorAll("[data-p]");
     for (var i = 0; i < a.length; i++) a[i].onclick = function () {
@@ -223,6 +223,69 @@
       api("POST", "/api/logout", {}, function () { store("nx:profile", null); store("nx:profile:chosen", null); boot = null; location.hash = "#/"; start(); });
     };
   }
+  // ---------- Thử phát (chẩn đoán lỗi 2800-2900): từng kiểu video, ghi lại có hình / có tiếng / lỗi, gửi cho quản trị viên ----------
+  var TESTS = [
+    { n: "H.264 Baseline 480p", src: "media/test/a-baseline480.mp4" },
+    { n: "H.264 Baseline 480p + phụ đề", src: "media/test/a-baseline480.mp4", sub: true },
+    { n: "H.264 Main 480p", src: "media/test/e-main480.mp4" },
+    { n: "H.264 High 1080p", src: "media/test/c-high1080.mp4" },
+    { n: "Mục lục cuối file (480p)", src: "media/test/d-noFaststart.mp4" },
+    { n: "Phim thật — qua máy chủ", real: "proxy" },
+    { n: "Phim thật — thẳng từ kho lưu", real: "direct" }
+  ];
+  var testRes = {};
+  function renderTest() {
+    main.innerHTML = '<div class="acct"><h1>Thử phát video</h1><p class="muted">Bấm lần lượt từng mục. Xem xong 5 giây, chọn <b>Có hình</b> / <b>Chỉ có tiếng</b> / <b>Lỗi</b>. ' +
+      "Cuối cùng bấm <b>Gửi kết quả</b> để quản trị viên biết Switch phát được kiểu nào.</p>" +
+      TESTS.map(function (t, i) {
+        return '<div class="trow"><a class="btn gray" href="javascript:void 0" data-t="' + i + '">▶ ' + (i + 1) + ". " + esc(t.n) + "</a>" +
+          '<span class="tres">' + esc(testRes[i] || "") + "</span></div>";
+      }).join("") + '<a class="btn" href="javascript:void 0" id="tsend">Gửi kết quả</a></div>';
+    var a = main.querySelectorAll("[data-t]");
+    for (var i = 0; i < a.length; i++) a[i].onclick = function () { runTest(+this.getAttribute("data-t")); };
+    document.getElementById("tsend").onclick = function () {
+      var lines = TESTS.map(function (t, i) { return (i + 1) + ". " + t.n + ": " + (testRes[i] || "chưa thử"); });
+      report("[Thử phát video trên Switch]\n" + lines.join("\n"));
+      this.textContent = "Đã gửi ✓";
+    };
+  }
+  function runTest(i) {
+    var t = TESTS[i];
+    var go = function (src) {
+      if (video) closePlayer();
+      video = document.createElement("video");
+      video.controls = true; video.autoplay = true; video.setAttribute("playsinline", "");
+      video.src = src;
+      if (t.sub) { var tr = document.createElement("track"); tr.kind = "subtitles"; tr.srclang = "vi"; tr.label = "Tiếng Việt"; tr.src = "media/test/sub.vtt"; tr["default"] = true; video.appendChild(tr); }
+      var auto = "";
+      video.addEventListener("error", function () { auto = "lỗi mã " + (video && video.error ? video.error.code : "?"); });
+      player.insertBefore(video, player.firstChild);
+      player.style.display = "block";
+      var box = document.getElementById("perr");
+      setTimeout(function () {
+        if (!video) return;
+        var info = auto || ("đã chạy " + Math.round(video.currentTime) + "s, hình " + (video.videoWidth ? video.videoWidth + "×" + video.videoHeight : "không có"));
+        box.innerHTML = "<b>" + esc((i + 1) + ". " + t.n) + "</b><p>Máy ghi nhận: " + esc(info) + "</p><p>Bạn thấy gì?</p>" +
+          '<a class="btn" href="javascript:void 0" data-r="Có hình + tiếng">Có hình</a><a class="btn gray" href="javascript:void 0" data-r="Chỉ có tiếng">Chỉ có tiếng</a>' +
+          '<a class="btn gray" href="javascript:void 0" data-r="Lỗi / không phát">Lỗi</a>';
+        box.style.display = "block";
+        var bs = box.querySelectorAll("[data-r]");
+        for (var k = 0; k < bs.length; k++) bs[k].onclick = function () {
+          testRes[i] = this.getAttribute("data-r") + " (" + info + ")";
+          box.style.display = "none"; closePlayer(); renderTest();
+        };
+      }, 6000);
+      var pr = video.play && video.play(); if (pr && pr["catch"]) pr["catch"](function () {});
+    };
+    if (!t.real) return go(t.src);
+    var v = boot.videos[0];
+    if (!v) { testRes[i] = "không có phim"; return renderTest(); }
+    api("GET", "/api/account/app/play/" + v.id + (t.real === "proxy" ? "?proxy=1&codec=1" : ""), null, function (e, r) {
+      if (e) { testRes[i] = "lỗi: " + e.message; return renderTest(); }
+      go(r.url);
+    });
+  }
+
   function pickProfile(id) {
     var ps = (boot && boot.profiles) || [];
     profile = null;
@@ -347,6 +410,7 @@
     else if (page === "play") play(arg, false, 0);
     else if (page === "profiles") renderProfiles();
     else if (page === "account") renderAccount();
+    else if (page === "test") renderTest();
     else if (page === "search") { renderSearch(""); var q = document.getElementById("q"); q.focus(); }
     else if (page === "q") renderSearch(arg);
     else renderHome(page === "history" || page === "list" || page === "series" || page === "movies" ? page : "");
