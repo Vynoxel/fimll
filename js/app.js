@@ -3212,7 +3212,7 @@
             "Nhẹ RAM, tối đa 1080p — mát máy, ít giật", "Văng app tự gửi báo lỗi để sửa nhanh"],
             apk("NetChill-Switch.apk") + `<button class="dl-link" data-dl-copy="app/NetChill-Switch.apk">${icon("link")} Sao chép link mở trên Switch</button>`)}
           ${card("nro", "gamepad", "Switch · Atmosphère", "Hệ điều hành gốc của Switch · Homebrew Menu", [
-            "Mở Net & Chill toàn màn hình bằng trình duyệt có sẵn của Switch", "Cần trái di con trỏ, A để bấm, chạm khi cầm tay",
+            "Màn hình chính riêng: Xem tiếp, Tìm kiếm, Danh sách, Lịch chiếu…", "Mở phim toàn màn hình bằng trình duyệt của Switch, cần trái di con trỏ",
             "Không cần cài Android, không cần khoá Nintendo", "Tự cập nhật ngay trong app (nút Y) — chỉ chép file lần đầu",
             "Chép vào thẻ nhớ: <b>/switch/NetChill.nro</b>",
             "Mở Homebrew Menu bằng cách <b>giữ R khi mở một game</b> (trình duyệt cần chế độ này)"], apk("NetChill.nro", "Tải .nro"))}

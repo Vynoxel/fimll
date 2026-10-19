@@ -5,16 +5,17 @@
  "size": {
   "NetChill.apk": "2,9 MB",
   "NetChill-Switch.apk": "2,9 MB",
-  "NetChill.nro": "718 KB"
+  "NetChill.nro": "9,3 MB"
  },
  "bytes": {
   "NetChill.apk": 3014026,
   "NetChill-Switch.apk": 3014030,
-  "NetChill.nro": 734899
+  "NetChill.nro": 9701535
  },
  "nro": {
-  "version": "1.1.0",
-  "code": 2,
-  "bytes": 734899
+  "version": "1.2.0",
+  "code": 3,
+  "bytes": 9701535,
+  "notes": "• Màn hình chính mới: logo, ô lối tắt (Xem tiếp, Tìm kiếm, Danh sách…)\n• Hiện giờ, pin, Wi-Fi · chạm màn hình khi cầm tay\n• Cập nhật có thanh tiến độ, không cần chép file"
  }
 }

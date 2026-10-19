@@ -40,13 +40,13 @@ include $(DEVKITPRO)/libnx/switch_rules
 TARGET		:=	NetChill
 APP_TITLE	:=	Net & Chill
 APP_AUTHOR	:=	Net & Chill
-APP_VERSION	:=	1.1.0
+APP_VERSION	:=	1.2.0
 ICON		:=	icon.jpg
 BUILD		:=	build
 SOURCES		:=	source
 DATA		:=	data
 INCLUDES	:=	include
-#ROMFS	:=	romfs
+ROMFS	:=	romfs
 
 #---------------------------------------------------------------------------------
 # options for code generation
@@ -63,7 +63,7 @@ CXXFLAGS	:= $(CFLAGS) -fno-rtti -fno-exceptions
 ASFLAGS	:=	-g $(ARCH)
 LDFLAGS	=	-specs=$(DEVKITPRO)/libnx/switch.specs -g $(ARCH) -Wl,-Map,$(notdir $*.map)
 
-LIBS	:= -lcurl -lz -ljansson -lnx
+LIBS	:= `$(PREFIX)pkg-config --libs --static SDL2_ttf SDL2_image sdl2 libcurl jansson` -lm
 
 #---------------------------------------------------------------------------------
 # list of directories containing libraries, this must be the top level containing
