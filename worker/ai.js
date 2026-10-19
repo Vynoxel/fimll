@@ -25,7 +25,7 @@ export const ENGINES = {
 };
 export const DEFAULT_ENGINE = "cf-gpt-oss";
 // Ước tính chi phí 1 tập ~45 phút (~700 câu, qua hồ sơ → nháp → biên tập → đọc lại), USD — để hiện trong hộp chọn
-export const ENGINE_COST = { "claude-opus": 1.2, "claude-sonnet": 0.6, "claude-haiku": 0.04 };
+export const ENGINE_COST = { "claude-opus": 4, "claude-sonnet": 2, "claude-haiku": 0.15 };
 
 // Gọi Gemini (Google AI Studio, gói miễn phí giới hạn số lượt / phút và / ngày)
 async function geminiText(eng, messages, max) {
