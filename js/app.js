@@ -3213,7 +3213,8 @@
             apk("NetChill-Switch.apk") + `<button class="dl-link" data-dl-copy="app/NetChill-Switch.apk">${icon("link")} Sao chép link mở trên Switch</button>`)}
           ${card("nro", "gamepad", "Switch · Atmosphère", "Hệ điều hành gốc của Switch · Homebrew Menu", [
             "Mở Net & Chill toàn màn hình bằng trình duyệt có sẵn của Switch", "Cần trái di con trỏ, A để bấm, chạm khi cầm tay",
-            "Không cần cài Android, không cần khoá Nintendo", "Chép vào thẻ nhớ: <b>/switch/NetChill.nro</b>",
+            "Không cần cài Android, không cần khoá Nintendo", "Tự cập nhật ngay trong app (nút Y) — chỉ chép file lần đầu",
+            "Chép vào thẻ nhớ: <b>/switch/NetChill.nro</b>",
             "Mở Homebrew Menu bằng cách <b>giữ R khi mở một game</b> (trình duyệt cần chế độ này)"], apk("NetChill.nro", "Tải .nro"))}
           ${card("web", "expand", "Ứng dụng web", "iPhone · iPad · máy tính · mọi trình duyệt", [
             "Không cần tải file, cài trong 1 chạm", "Toàn màn hình, không còn thanh trình duyệt",

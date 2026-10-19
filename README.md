@@ -345,6 +345,8 @@ Cloudflare (Settings → General) rồi sửa `name` trong `wrangler.jsonc` cho 
 ## Ứng dụng Android (không WebView)
 
 Mã nguồn ở `android/` (Kotlin + Jetpack Compose + Media3 ExoPlayer). File cài sẵn: `app/NetChill.apk` (điện thoại, TV box) và `app/NetChill-Switch.apk` (LineageOS cho Nintendo Switch) — web: Tài khoản → **Tải xuống**. Build: `gradle assembleRelease` ra 2 bản (flavor `phone` / `switch`).
+
+Switch chạy Atmosphère (hệ điều hành gốc): `app/NetChill.nro` — mã nguồn `switch-nro/` (libnx). Build: `docker run --rm -v "$PWD/switch-nro":/src -w /src devkitpro/devkita64 make`. Ra bản mới: tăng `VERSION`/`VERSION_CODE` trong `source/main.c`, chép .nro vào `app/`, sửa mục `nro` trong `app/version.json` (version, code, bytes) — app trên Switch tự cập nhật.
 - Đăng nhập bằng tài khoản web, chọn hồ sơ, Trang chủ / Tìm kiếm / trang phim / danh sách tập; tiến độ xem đồng bộ với web.
 - Trình phát gốc: phụ đề (cả phụ đề AI với ChillX), tốc độ, tua ±10s, **Bỏ qua mở đầu**, **Tập tiếp theo**, hình trong hình, chặn quay / chụp màn hình.
 - **Như bản web (1.2.0)** — dùng chung dữ liệu với web: Danh sách của tôi, Yêu thích / Thích, Theo dõi bộ phim, Chia sẻ, Xin phụ đề,
