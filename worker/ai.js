@@ -13,14 +13,15 @@ const TRANSLATORS = [GPT_OSS, LLMS[1], LLMS[0]];
 const DEEPSEEK = "@cf/deepseek-ai/deepseek-v4-pro-0813";
 // needs: khoá cần có ("claude" | "gemini"); paid: tính tiền theo lượng dùng
 export const ENGINES = {
+  // Xếp từ dịch hay nhất → kém nhất (hộp chọn model hiện đúng thứ tự này)
+  "claude-opus": { label: "Claude Opus 5.5 · hay nhất, như người Việt dịch (trả phí)", claude: "claude-opus-5-5", effort: "high", needs: "claude", paid: true },
+  "claude-sonnet": { label: "Claude Sonnet 5.5 · rất hay, rẻ hơn (trả phí)", claude: "claude-sonnet-5-5", effort: "high", needs: "claude", paid: true },
   "gemini-flash": { label: "Gemini 3.8 Flash · Google, miễn phí — hay nhất sau Claude (cần khoá AI Studio)", gemini: "gemini-3.8-flash", needs: "gemini" },
   "cf-deepseek": { label: "DeepSeek V4 Pro · Workers AI (miễn phí, rất hay)", models: [DEEPSEEK, GPT_OSS, LLMS[1]] },
+  "claude-haiku": { label: "Claude Haiku 5.5 · nhanh, rẻ nhất (trả phí)", claude: "claude-haiku-5-5", effort: "medium", needs: "claude", paid: true },
   "cf-gpt-oss": { label: "GPT-OSS 120B · Workers AI (miễn phí)", models: [GPT_OSS, LLMS[1], LLMS[0]] },
   "cf-llama70b": { label: "Llama 3.3 70B · Workers AI (miễn phí)", models: [LLMS[1], GPT_OSS, LLMS[0]] },
   "cf-scout": { label: "Llama 4 Scout · Workers AI (miễn phí, nhanh)", models: [LLMS[0], LLMS[1], GPT_OSS] },
-  "claude-opus": { label: "Claude Opus 5.5 · hay nhất, như người Việt dịch (trả phí)", claude: "claude-opus-5-5", effort: "high", needs: "claude", paid: true },
-  "claude-sonnet": { label: "Claude Sonnet 5.5 · rất hay, rẻ hơn (trả phí)", claude: "claude-sonnet-5-5", effort: "high", needs: "claude", paid: true },
-  "claude-haiku": { label: "Claude Haiku 5.5 · nhanh, rẻ nhất (trả phí)", claude: "claude-haiku-5-5", effort: "medium", needs: "claude", paid: true },
 };
 export const DEFAULT_ENGINE = "cf-gpt-oss";
 // Ước tính chi phí 1 tập ~45 phút (~700 câu, qua hồ sơ → nháp → biên tập → đọc lại), USD — để hiện trong hộp chọn
