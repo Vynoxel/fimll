@@ -2166,7 +2166,7 @@ async function handleApi(request, env, url) {
       const key = String(body.geminiKey || "").trim();
       if (key) {
         // Kiểm tra khoá bằng danh sách model (không tốn lượt)
-        const r = await fetch("https://generativelanguage.googleapis.com/v1beta/models?pageSize=1", { headers: { "x-goog-api-key": key } }).catch(() => null);
+        const r = await ai.geminiFetch(env, "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1", { headers: { "x-goog-api-key": key } }).catch(() => null);
         if (!r?.ok) throw new HttpError(400, r ? "Khoá Gemini không đúng — chép lại từ aistudio.google.com/apikey" : "Không kết nối được Google để kiểm tra khoá");
         await setSetting(d, "gemini_key", key);
         message = "Khoá Gemini hợp lệ";
@@ -2772,6 +2772,16 @@ async function announce(env) {
   await d.batch(rows.map((r) => d.prepare("UPDATE videos SET announced = 1 WHERE id = ?").bind(r.id)));
   await d.prepare("DELETE FROM announces WHERE at < ?").bind(now - 30 * 86_400_000).run();
   return { groups: groups.size, sent };
+}
+
+// Proxy gọi Gemini từ Mỹ (locationHint "wnam" khi tạo lần đầu): chỉ chuyển tiếp yêu cầu tới generativelanguage.googleapis.com
+import { DurableObject } from "cloudflare:workers";
+export class GeminiProxy extends DurableObject {
+  async fetch(request) {
+    const u = new URL(request.url);
+    if (u.hostname !== "generativelanguage.googleapis.com") return new Response("forbidden", { status: 403 });
+    return fetch(request);
+  }
 }
 
 export default {

@@ -27,14 +27,24 @@ export const DEFAULT_ENGINE = "cf-gpt-oss";
 // Ước tính chi phí 1 tập ~45 phút (~700 câu, qua hồ sơ → nháp → biên tập → đọc lại), USD — để hiện trong hộp chọn
 export const ENGINE_COST = { "claude-opus": 4, "claude-sonnet": 2, "claude-haiku": 0.15 };
 
+// Gemini API chặn một số vùng (trạm Cloudflare Hồng Kông gần Việt Nam…) → gửi qua Durable Object đặt ở Mỹ nếu có
+export function geminiFetch(env, url, init) {
+  const ns = env?.GEMINI_PROXY;
+  if (!ns) return fetch(url, init);
+  return ns.get(ns.idFromName("gemini-us-west"), { locationHint: "wnam" }).fetch(new Request(url, init));
+}
+const geminiErr = (status, msg) => /location is not supported/i.test(msg)
+  ? httpErr(400, "Google chặn Gemini ở vùng máy chủ đang chạy — kiểm tra lại cấu hình Durable Object GEMINI_PROXY (wrangler.jsonc) rồi deploy lại")
+  : null;
+
 // Gọi Gemini (Google AI Studio, gói miễn phí giới hạn số lượt / phút và / ngày)
-async function geminiText(eng, messages, max) {
+async function geminiText(env, eng, messages, max) {
   const system = messages.filter((m) => m.role === "system").map((m) => m.content).join("\n\n");
   const contents = messages.filter((m) => m.role !== "system").map((m) => ({ role: m.role === "assistant" ? "model" : "user", parts: [{ text: m.content }] }));
   // Phim có cảnh bạo lực / chửi thề: chỉ chặn nội dung mức cao, tránh bị từ chối nhầm cả lô thoại
   const safetySettings = ["HARM_CATEGORY_HARASSMENT", "HARM_CATEGORY_HATE_SPEECH", "HARM_CATEGORY_SEXUALLY_EXPLICIT", "HARM_CATEGORY_DANGEROUS_CONTENT"]
     .map((category) => ({ category, threshold: "BLOCK_ONLY_HIGH" }));
-  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${eng.gemini}:generateContent`, {
+  const res = await geminiFetch(env, `https://generativelanguage.googleapis.com/v1beta/models/${eng.gemini}:generateContent`, {
     method: "POST",
     headers: { "content-type": "application/json", "x-goog-api-key": eng.key },
     body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents, safetySettings,
@@ -43,6 +53,7 @@ async function geminiText(eng, messages, max) {
   const j = await res.json().catch(() => ({}));
   if (!res.ok) {
     const msg = j.error?.message || String(res.status);
+    const loc = geminiErr(res.status, msg); if (loc) throw loc;
     if (res.status === 429) throw Object.assign(httpErr(429, "Hết lượt Gemini miễn phí lúc này (giới hạn theo phút / ngày) — tiến độ đã lưu, đợi một lúc rồi bấm Làm tiếp ở Kho sub, hoặc chọn model khác"), { quota: true });
     if (res.status === 400 && /API key|API_KEY/i.test(msg)) throw httpErr(400, "Khoá API Gemini không đúng — sửa trong Cài đặt → Phụ đề studio");
     if (res.status === 403) throw httpErr(400, "Khoá Gemini không dùng được model này (" + msg.slice(0, 100) + ")");
@@ -122,7 +133,7 @@ const textOf = (r) => r?.response ?? r?.result?.response ?? r?.choices?.[0]?.mes
   ?? (Array.isArray(r?.output) ? r.output.filter((o) => o?.type === "message").flatMap((o) => o.content || []).map((c) => c?.text || "").join("") || undefined : undefined) ?? r;
 async function llm(env, messages, { max = 1200, json = false, models = LLMS, engine = null } = {}) {
   if (engine?.claude) return claudeText(engine, messages, max);
-  if (engine?.gemini) return geminiText(engine, messages, max);
+  if (engine?.gemini) return geminiText(env, engine, messages, max);
   if (engine?.models) models = engine.models;
   let last;
   for (const model of models) {
@@ -175,12 +186,12 @@ Dịch ${lines.length} dòng sau:\n${lines.map((l, i) => `${i + 1}. ${l}`).join(
 
 // Chép lời một đoạn tiếng (base64 WAV), dịch nếu không phải tiếng Việt. start: giây bắt đầu của đoạn trong phim.
 // Gemini nghe thay Whisper (khi Workers AI hết lượt miễn phí / chưa bật): chép nguyên văn lời thoại kèm mốc giờ trong đoạn
-async function geminiHear(eng, { audio, lang, context }) {
+async function geminiHear(env, eng, { audio, lang, context }) {
   const sys = `Bạn là người chép lời phụ đề. Nghe đoạn âm thanh phim (khoảng 30 giây) và chép NGUYÊN VĂN lời thoại bằng đúng ngôn ngữ đang nói (không dịch).
 Chia theo từng câu / lượt nói, mỗi câu kèm thời điểm bắt đầu và kết thúc (giây, tính từ đầu đoạn âm thanh, chính xác tới 0,1 giây).
 Bỏ qua nhạc nền, tiếng động, đoạn im lặng; không bịa lời khi không nghe rõ.${lang ? ` Ngôn ngữ dự kiến: ${lang}.` : ""}
 Chỉ trả về JSON: {"lang":"<mã ISO 639-1, vd en, ko, zh, ja>","segments":[{"start":0.0,"end":2.4,"text":"…"}]} — không có lời thoại thì segments rỗng.`;
-  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${eng.gemini}:generateContent`, {
+  const res = await geminiFetch(env, `https://generativelanguage.googleapis.com/v1beta/models/${eng.gemini}:generateContent`, {
     method: "POST", headers: { "content-type": "application/json", "x-goog-api-key": eng.key },
     body: JSON.stringify({
       systemInstruction: { parts: [{ text: sys }] },
@@ -194,7 +205,7 @@ Chỉ trả về JSON: {"lang":"<mã ISO 639-1, vd en, ko, zh, ja>","segments":[
   }).catch(() => { throw httpErr(503, "Không kết nối được Gemini, thử lại sau"); });
   const j = await res.json().catch(() => ({}));
   if (res.status === 429) throw Object.assign(httpErr(429, "Workers AI và Gemini đều đã hết lượt miễn phí lúc này — tiến độ đã lưu, đợi một lúc rồi bấm Làm tiếp ở Kho sub"), { quota: true });
-  if (!res.ok) throw httpErr(res.status === 400 ? 400 : 503, "Gemini không nghe được đoạn này: " + String(j.error?.message || res.status).slice(0, 120));
+  if (!res.ok) throw geminiErr(res.status, String(j.error?.message || "")) || httpErr(res.status === 400 ? 400 : 503, "Gemini không nghe được đoạn này: " + String(j.error?.message || res.status).slice(0, 120));
   const out = looseJson((j.candidates?.[0]?.content?.parts || []).map((x) => x.text || "").join("")) || {};
   return {
     transcription_info: { language: String(out.lang || lang || "").slice(0, 5).toLowerCase() },
@@ -215,7 +226,7 @@ export async function transcribeChunk(env, { audio, start = 0, lang, title, cont
       .catch((e) => { throw isQuota(e) ? quotaErr() : httpErr(503, "Không nhận diện được giọng nói lúc này: " + (e?.message || "").slice(0, 80)); });
   } catch (e) {
     if (!hearWith?.gemini || !(e.quota || e.status === 503)) throw e;
-    r = await geminiHear(hearWith, { audio, lang, context });
+    r = await geminiHear(env, hearWith, { audio, lang, context });
   }
   const detected = r?.transcription_info?.language || lang || "";
   const segs = (r?.segments || [])

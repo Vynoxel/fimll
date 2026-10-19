@@ -20,6 +20,9 @@
   ],
   // Workers AI: kiểm duyệt ảnh đại diện hồ sơ (chặn ảnh vi phạm tiêu chuẩn cộng đồng). Gói miễn phí là đủ dùng.
   "ai": { "binding": "AI" },
+  // Gọi Gemini qua Durable Object đặt ở Mỹ: Gemini API chặn một số vùng (vd trạm Cloudflare Hồng Kông gần Việt Nam)
+  "durable_objects": { "bindings": [{ "name": "GEMINI_PROXY", "class_name": "GeminiProxy" }] },
+  "migrations": [{ "tag": "v1-gemini-proxy", "new_sqlite_classes": ["GeminiProxy"] }],
   // Mỗi 5 phút: báo tập mới / phim tới giờ công chiếu cho người theo dõi (thông báo đẩy)
   "triggers": { "crons": ["*/5 * * * *"] }
   // Mật khẩu: secret FIMLL_PASSWORD (Dashboard → Worker → Settings → Variables and Secrets).
