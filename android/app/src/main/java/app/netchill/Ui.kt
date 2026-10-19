@@ -15,6 +15,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -254,7 +255,7 @@ fun DetailScreen(state: AppState, key: String) {
             Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f)) {
                 AsyncImage(state.api.abs(t.backdrop ?: t.poster), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                 Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0x88000000), Color.Transparent, Bg))))
-                IconButton(onClick = { state.back() }, Modifier.statusBarsPadding().padding(4.dp)) { Icon(Icons.Filled.ArrowBack, "Quay lại", tint = Color.White) }
+                IconButton(onClick = { state.back() }, Modifier.statusBarsPadding().padding(4.dp)) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Quay lại", tint = Color.White) }
             }
         }
         item {

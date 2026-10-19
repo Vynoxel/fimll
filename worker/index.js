@@ -1118,7 +1118,7 @@ async function handleApi(request, env, url) {
     if (!v) throw new HttpError(404, "Không tìm thấy phim");
     const lang = /^[a-z]{2}$/.test(String(b.lang || "")) ? b.lang : null;
     const context = Array.isArray(b.context) ? b.context.slice(-3).map((x) => String(x).slice(0, 200)) : [];
-    return json(await ai.transcribeChunk(env, { audio: b.audio, start: Number(b.start) || 0, lang, glossary: String(b.glossary || "").slice(0, 600),
+    return json(await ai.transcribeChunk(env, { audio: b.audio, start: Number(b.start) || 0, lang, glossary: String(b.glossary || "").slice(0, 600), translate: b.translate !== false,
       title: v.series ? `${v.series} (tập ${v.episode ?? "?"}: ${v.title})` : v.title, context }).catch(asHttp));
   }
   // Dò quảng cáo: AI xem một ảnh lưới khung hình (chỉ quản trị viên)
@@ -1161,6 +1161,22 @@ async function handleApi(request, env, url) {
       catch (e) { console.warn("presign", e?.message); }
     }
     return json({ url: `${url.origin}/media/${id}/video?pt=${await playTicket(env, d, id, user)}`, direct: false, type, expires: Date.now() + APP_TTL });
+  }
+  // Phụ đề studio: hồ sơ phim (nhân vật, xưng hô, thuật ngữ) → dịch nháp theo lô → biên tập soát lại
+  if ((path === "/api/ai/bible" || path === "/api/ai/studio") && method === "POST") {
+    const b = await readJson(request);
+    const v = ID_RE.test(String(b.id || "")) && await d.prepare("SELECT title, series, episode, description FROM videos WHERE id = ?").bind(b.id).first();
+    if (!v) throw new HttpError(404, "Không tìm thấy phim");
+    const arr = (x, n) => (Array.isArray(x) ? x : []).slice(0, n).map((y) => String(y ?? "").slice(0, 300));
+    const title = v.series ? `${v.series} (tập ${v.episode ?? "?"}: ${v.title})` : v.title, from = String(b.lang || "").slice(0, 10);
+    if (path === "/api/ai/bible") {
+      const ser = v.series && await d.prepare("SELECT description FROM series WHERE name = ?").bind(v.series).first();
+      return json(await ai.subtitleBible(env, { title, from, description: ser?.description || v.description, lines: arr(b.lines, 3000) }).catch(asHttp));
+    }
+    const lines = arr(b.lines, 40), bible = String(b.bible || "").slice(0, 3500), before = arr(b.before, 8), after = arr(b.after, 6);
+    if (!lines.length) throw new HttpError(400, "Thiếu câu thoại");
+    if (b.step === "polish") return json(await ai.studioPolish(env, { lines, draft: arr(b.draft, 40), before, bible, title, from }).catch(asHttp));
+    return json(await ai.studioDraft(env, { lines, before, after, bible, title, from }).catch(asHttp));
   }
   // Dịch lại phụ đề AI sát nghĩa từ lời gốc đã có (không phải nghe lại): { id, lines, context, after, glossary, lang }
   if (path === "/api/ai/translate" && method === "POST") {
@@ -2055,6 +2071,8 @@ async function handleApi(request, env, url) {
       const srcVtt = raw.length >= cues.length / 2 ? ai.toVtt(raw) : null;
       if (vtt.length + (srcVtt?.length || 0) > 2_500_000) throw new HttpError(413, "Phụ đề quá lớn");
       await touch("UPDATE videos SET ai_sub = ?, ai_src = ?, ai_lang = ?, updated = ? WHERE id = ?", vtt, srcVtt, String(b.lang || "").slice(0, 20) || null);
+      // Phim chưa có phụ đề: dùng luôn bản studio làm phụ đề chính cho mọi người xem (không chỉ ChillX)
+      if (b.primary === true) await d.prepare("UPDATE videos SET subtitle = ? WHERE id = ? AND (subtitle IS NULL OR ? = 1)").bind(vtt, id, b.replaceSub === true ? 1 : 0).run();
       return json({ ok: true, cues: cues.length });
     }
     if (sub === "aisub" && method === "DELETE") {

@@ -191,6 +191,13 @@ Phim tải dở: chọn lại file (hoặc *Tải tiếp tất cả* nhiều fil
 - **Dịch sát nghĩa**: phụ đề AI dịch bằng mô hình lớn với yêu cầu giữ đủ ý / thì / phủ định / sắc thái, thành ngữ dịch theo cách nói Việt,
   và một **sổ xưng hô** (tên nhân vật, ai xưng gì với ai) mang suốt cả phim cho nhất quán. Phim đã có phụ đề AI: bấm **Dịch lại sát nghĩa**
   (trang phim, hoặc Chọn nhiều ở Phim của tôi) — dịch lại từ lời gốc, không phải nghe lại phim.
+- **Phụ đề studio** (phim chưa có sub): Phim của tôi → **Tạo phụ đề cho phim chưa có sub** (hoặc nút trên từng phim). Quy trình như nhóm làm phụ đề:
+  (1) Whisper chép lời gốc cả phim; (2) AI đọc hết một lượt lập **hồ sơ dịch** — nhân vật, quan hệ, cặp xưng hô, giọng điệu, thuật ngữ;
+  (3) dịch từng lô 30 câu kèm hồ sơ + câu trước / sau; (4) **biên tập viên AI soát lại** từng câu (sai nghĩa, câu cứng kiểu máy dịch, xưng hô lệch);
+  (5) canh giờ đủ thời gian đọc, ngắt 2 dòng ở chỗ tự nhiên. Tuỳ chọn dùng làm **phụ đề chính** cho mọi người. Mỗi tập ~45 phút tốn xấp xỉ
+  10.000 neuron (cả ngày miễn phí của Workers AI) — nên bật Workers Paid (~0,1–0,2 USD / tập).
+- **Lịch sử cắt quảng cáo**: Phim của tôi → **Lịch sử cắt** — mọi lần cắt (tự động / dò thông minh / duyệt / thủ công), chữ quảng cáo,
+  thời lượng & dung lượng trước → sau, xem lại đoạn đã cắt khi còn bản gốc, khôi phục.
 - **Dò thông minh** (mặc định khi chọn ≥ 2 tập cùng bộ): so "dấu vân tay" hình 8 phút đầu/cuối mỗi tập để tìm đoạn lặp lại giữa
   các tập, AI chỉ xác nhận mỗi đoạn lặp 1 lần (cả bộ chỉ vài lượt AI). Đoạn lặp là quảng cáo → cắt; là nhạc mở đầu / đoạn kết →
   tự đánh dấu để trình phát hiện **Bỏ qua mở đầu** và mời **Tập tiếp theo** ngay khi vào đoạn kết. Hết lượt AI miễn phí
@@ -314,3 +321,13 @@ Chỉ tải lên video mà bạn có quyền xem / chia sẻ.
 Tên Worker trên Cloudflare (`fimll`), database D1 (`fimll`) và các khoá lưu trong trình duyệt giữ tên cũ
 để bản đang chạy tự cập nhật mà không mất dữ liệu. Muốn đổi địa chỉ `*.workers.dev`, đổi tên Worker trong
 Cloudflare (Settings → General) rồi sửa `name` trong `wrangler.jsonc` cho khớp.
+
+## Ứng dụng Android (không WebView)
+
+Mã nguồn ở `android/` (Kotlin + Jetpack Compose + Media3 ExoPlayer). File cài sẵn: `app/NetChill.apk` (web: Tài khoản → **Tải ứng dụng Android**).
+- Đăng nhập bằng tài khoản web, chọn hồ sơ, Trang chủ / Tìm kiếm / trang phim / danh sách tập; tiến độ xem đồng bộ với web.
+- Trình phát gốc: phụ đề (cả phụ đề AI với ChillX), tốc độ, tua ±10s, **Bỏ qua mở đầu**, **Tập tiếp theo**, hình trong hình, chặn quay / chụp màn hình.
+- **Phát thẳng từ kho lưu trữ**: nguồn lưu kiểu S3 (B2, R2 qua S3, Wasabi…) → `/api/account/app/play/:id` trả link có chữ ký SigV4 (6 giờ),
+  ứng dụng tải phim trực tiếp từ kho. Nguồn R2 tích hợp / Google Drive → link qua Worker kèm **vé phát** HMAC (theo phim + tài khoản, 6 giờ).
+- Build: cài Android SDK (platform 35, build-tools 35), `cd android && gradle assembleRelease`. Khoá ký đặt trong `android/keystore.properties`
+  (không đưa lên git) hoặc biến môi trường `NC_KEYSTORE`, `NC_KEYSTORE_PASSWORD`, `NC_KEY_ALIAS`, `NC_KEY_PASSWORD`. Bản cập nhật phải ký cùng khoá.

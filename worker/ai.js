@@ -85,11 +85,13 @@ Dịch ${lines.length} dòng sau:\n${lines.map((l, i) => `${i + 1}. ${l}`).join(
 }
 
 // Chép lời một đoạn tiếng (base64 WAV), dịch nếu không phải tiếng Việt. start: giây bắt đầu của đoạn trong phim.
-export async function transcribeChunk(env, { audio, start = 0, lang, title, context, glossary }) {
+export async function transcribeChunk(env, { audio, start = 0, lang, title, context, glossary, translate: doTranslate = true }) {
   needAi(env);
   if (typeof audio !== "string" || audio.length < 1000) throw httpErr(400, "Thiếu dữ liệu âm thanh");
   if (audio.length > 4_000_000) throw httpErr(413, "Đoạn âm thanh quá dài");
-  const r = await env.AI.run(WHISPER, { audio, task: "transcribe", vad_filter: true, ...(lang ? { language: lang } : {}) })
+  // Lời thoại ngay trước làm "gợi ý" cho Whisper → tên riêng, cách viết giữ nhất quán giữa các đoạn
+  const prompt = !doTranslate && context?.length ? context.join(" ").slice(-220) : "";
+  const r = await env.AI.run(WHISPER, { audio, task: "transcribe", vad_filter: true, ...(lang ? { language: lang } : {}), ...(prompt ? { initial_prompt: prompt } : {}) })
     .catch((e) => { throw isQuota(e) ? quotaErr() : httpErr(503, "Không nhận diện được giọng nói lúc này: " + (e?.message || "").slice(0, 80)); });
   const detected = r?.transcription_info?.language || lang || "";
   const segs = (r?.segments || [])
@@ -104,6 +106,8 @@ export async function transcribeChunk(env, { audio, start = 0, lang, title, cont
     } else cues.push({ ...c, e: Math.max(c.e, c.s + 0.8) });
   }
   const vi = detected === "vi" || detected === "vietnamese";
+  // Phụ đề studio: chỉ chép lời ở bước này, dịch sau khi đã hiểu cả phim
+  if (!doTranslate) { cues.forEach((c) => { c.src = c.t; }); return { lang: detected, cues }; }
   if (!vi && cues.length) {
     const tr = await translateLines(env, cues.map((c) => c.t), { from: detected, title, context, glossary });
     cues.forEach((c, i) => { c.src = c.t; c.t = tr.lines[i] || c.t; });
@@ -334,4 +338,86 @@ export async function hearSpeech(env, { audio, lang }) {
     .catch((e) => { throw isQuota(e) ? quotaErr() : httpErr(503, "Không nhận diện được giọng nói lúc này: " + (e?.message || "").slice(0, 80)); });
   const text = String(r?.text || (r?.segments || []).map((x) => x.text).join(" ") || "").replace(/\s+/g, " ").trim();
   return { text: JUNK.test(text) ? "" : text.slice(0, 400) };
+}
+
+
+// ---------- Phụ đề studio: dịch như người làm phụ đề chuyên nghiệp, không phải "máy dịch" ----------
+// Bước 1 — "Hồ sơ phim": đọc toàn bộ lời thoại một lần → nhân vật, quan hệ, cách xưng hô, giọng điệu, thuật ngữ.
+export async function subtitleBible(env, { title, description, lines, from }) {
+  needAi(env);
+  let text = lines.map((l, i) => `${i + 1}. ${l}`).join("\n");
+  if (text.length > 60_000) { const step = Math.ceil(text.length / 60_000); text = lines.filter((_, i) => i % step === 0).map((l) => `- ${l}`).join("\n"); }
+  const sys = `Bạn là trưởng nhóm biên dịch phụ đề phim chuyên nghiệp người Việt. Đọc TOÀN BỘ lời thoại gốc (${from || "tiếng nước ngoài"}) và lập "hồ sơ dịch" cho cả nhóm dùng chung.
+Chỉ trả về JSON:
+{"summary":"<2–3 câu: phim nói về gì, bối cảnh, thời đại>",
+"tone":"<giọng điệu: hài / lãng mạn / cổ trang / hình sự / học đường… và văn phong tiếng Việt nên dùng>",
+"characters":[{"name":"<tên như trong lời thoại>","vi":"<tên dùng trong phụ đề tiếng Việt (giữ nguyên tên riêng; tên Hán Việt nếu là phim cổ trang Trung Quốc)>","note":"<giới tính, tuổi tương đối, vai trò, quan hệ>"}],
+"address":["<cặp xưng hô cố định, vd: Minho → Jiwoo: anh – em (người yêu); Sếp Park → Minho: tôi – cậu; bạn thân: tao – mày>"],
+"terms":[{"src":"<thuật ngữ / biệt danh / câu cửa miệng / tên tổ chức>","vi":"<cách dịch thống nhất>"}]}
+Tối đa 15 nhân vật, 20 cặp xưng hô, 25 thuật ngữ. Chỉ dựa vào lời thoại, không bịa.`;
+  const out = await llm(env, [{ role: "system", content: sys }, { role: "user", content: `Phim: ${title || "?"}${description ? `\nGiới thiệu: ${description.slice(0, 500)}` : ""}\n\nLời thoại:\n${text}` }],
+    { max: 2200, json: true, models: [LLMS[0], LLMS[1]] });
+  const j = looseJson(out) || {};
+  const list = (a, n, f) => (Array.isArray(a) ? a : []).slice(0, n).map(f).filter(Boolean);
+  const chars = list(j.characters, 15, (c) => c?.name && `${c.name}${c.vi && c.vi !== c.name ? ` (phụ đề: ${c.vi})` : ""}${c.note ? ` — ${c.note}` : ""}`);
+  const address = list(j.address, 20, (x) => (typeof x === "string" ? x : null));
+  const terms = list(j.terms, 25, (t) => t?.src && t?.vi && `${t.src} = ${t.vi}`);
+  const parts = [
+    j.summary && `Nội dung: ${String(j.summary).slice(0, 400)}`,
+    j.tone && `Giọng điệu: ${String(j.tone).slice(0, 200)}`,
+    chars.length && `Nhân vật: ${chars.join("; ")}`,
+    address.length && `Xưng hô: ${address.join("; ")}`,
+    terms.length && `Thuật ngữ: ${terms.join("; ")}`,
+  ].filter(Boolean);
+  return { bible: parts.join("\n").slice(0, 3500) };
+}
+
+const STUDIO_RULES = `QUY TẮC PHỤ ĐỀ CHUẨN RẠP (bắt buộc):
+1. SÁT NGHĨA: đủ ý, đúng phủ định, thì, số lượng, câu hỏi / cảm thán, đúng người nói với ai. Không thêm thắt, không bỏ ý, không làm nhẹ câu chửi / gắt.
+2. KHÔNG GIỌNG MÁY DỊCH: viết như người Việt nói thật trong hoàn cảnh đó. Dùng tiểu từ tự nhiên (à, ạ, nhé, đấy, mà, chứ, cơ, hả, thôi) đúng lúc.
+   Tránh: lạm dụng "Tôi" / "Bạn" khi đã có cặp xưng hô; "Oh my god" → "Trời ơi / Chúa ơi" (không "Ôi chúa ơi của tôi"); "Are you okay?" → "Không sao chứ?";
+   "I'm sorry" → "Xin lỗi / Tôi xin lỗi / Tiếc quá" tuỳ cảnh; "Let's go" → "Đi thôi"; "What?" → "Gì cơ? / Hả?"; bỏ chủ ngữ khi tiếng Việt không cần.
+3. THÀNH NGỮ, TIẾNG LÓNG, CHƠI CHỮ → cách nói tương đương của người Việt (giữ sắc thái), không dịch từng chữ.
+4. XƯNG HÔ & TÊN theo đúng "Hồ sơ dịch"; nhất quán suốt phim. Kính ngữ Hàn / Nhật (oppa, sunbae, -san, -sama…) chuyển thành xưng hô Việt phù hợp.
+5. GỌN ĐỂ ĐỌC KỊP: mỗi dòng phụ đề tối đa ~80 ký tự; câu dài thì rút gọn ý phụ, giữ ý chính. Không chú thích, không ngoặc giải thích.
+6. Một câu bị ngắt sang dòng sau: dịch sao cho đọc nối liền mạch, mỗi dòng ứng đúng phần lời của nó. Dòng chỉ có tiếng kêu / cảm thán → dịch ngắn ("Á!", "Hừ.", "Ừm…").`;
+
+// Bước 2 — dịch nháp theo lô, có ngữ cảnh trước / sau và hồ sơ phim
+export async function studioDraft(env, { lines, before, after, bible, title, from }) {
+  needAi(env);
+  const n = lines.length;
+  const sys = `Bạn là biên dịch viên phụ đề phim hàng đầu Việt Nam. Dịch ${n} dòng thoại được đánh số sang tiếng Việt.\n${STUDIO_RULES}
+Chỉ trả về JSON: {"lines":["<dòng 1>", …]} — ĐÚNG ${n} phần tử, cùng thứ tự.`;
+  const user = `Phim: ${title || "?"} · ngôn ngữ gốc: ${from || "?"}\nHỒ SƠ DỊCH:\n${bible || "(chưa có)"}\n
+${before?.length ? `Lời thoại NGAY TRƯỚC (đã dịch xong, chỉ để hiểu mạch, không dịch lại):\n${before.join("\n")}\n` : ""}${after?.length ? `Lời thoại NGAY SAU (chỉ để hiểu mạch):\n${after.join("\n")}\n` : ""}
+Dịch ${n} dòng:\n${lines.map((l, i) => `${i + 1}. ${l}`).join("\n")}`;
+  return countLines(env, [{ role: "system", content: sys }, { role: "user", content: user }], n, lines);
+}
+
+// Bước 3 — biên tập viên soát lại: so bản gốc với bản nháp, sửa sai nghĩa, câu cứng, xưng hô lệch, dòng quá dài
+export async function studioPolish(env, { lines, draft, before, bible, title, from }) {
+  needAi(env);
+  const n = lines.length;
+  const sys = `Bạn là biên tập viên phụ đề (QC) khó tính nhất của một hãng phát hành phim Việt Nam. Bạn nhận bản gốc và bản dịch nháp của ${n} dòng.
+Nhiệm vụ: sửa từng dòng để đạt chất lượng phụ đề rạp — sửa chỗ sai / thiếu nghĩa, câu cứng như máy dịch, xưng hô sai hồ sơ, tên không thống nhất, dòng quá dài.
+Dòng nào đã tốt thì GIỮ NGUYÊN. Không thêm chú thích.\n${STUDIO_RULES}
+Chỉ trả về JSON: {"lines":["<bản cuối dòng 1>", …]} — ĐÚNG ${n} phần tử, cùng thứ tự.`;
+  const user = `Phim: ${title || "?"} · ngôn ngữ gốc: ${from || "?"}\nHỒ SƠ DỊCH:\n${bible || "(chưa có)"}\n
+${before?.length ? `Bản dịch cuối của các dòng ngay trước (để giữ mạch & xưng hô):\n${before.join("\n")}\n` : ""}
+${lines.map((l, i) => `${i + 1}. GỐC: ${l}\n   NHÁP: ${draft[i] || ""}`).join("\n")}`;
+  return countLines(env, [{ role: "system", content: sys }, { role: "user", content: user }], n, draft);
+}
+
+// Gọi AI, đòi đúng số dòng; lệch số dòng → thử mô hình còn lại; vẫn lệch → giữ bản dự phòng
+async function countLines(env, msgs, n, fallback) {
+  const chars = msgs.map((m) => m.content).join("").length;
+  for (const models of [[LLMS[1]], [LLMS[0]]]) {
+    try {
+      const out = await llm(env, msgs, { max: Math.min(4000, 400 + Math.round(chars * 0.9)), json: true, models });
+      const j = looseJson(out) || {};
+      const arr = (Array.isArray(j) ? j : j.lines || []).map((x) => String(typeof x === "object" ? x?.text ?? x?.t ?? "" : x).replace(/^\s*\d+[.)]\s*/, "").replace(/^(GỐC|NHÁP):\s*/i, "").trim());
+      if (arr.length === n && arr.every(Boolean)) return { lines: arr };
+    } catch (e) { if (e.quota) throw e; console.warn("studio", e?.message); }
+  }
+  return { lines: fallback.map((x) => String(x || "")), fallback: true };
 }

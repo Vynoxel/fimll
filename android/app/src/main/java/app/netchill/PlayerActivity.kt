@@ -202,8 +202,9 @@ class PlayerActivity : ComponentActivity() {
             runCatching { enterPictureInPictureMode(PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9)).build()) }
     }
 
-    override fun onPictureInPictureModeChanged(isInPip: Boolean, newConfig: android.content.res.Configuration) {
-        super.onPictureInPictureModeChanged(isInPip, newConfig)
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: android.content.res.Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        val isInPip = isInPictureInPictureMode
         view.useController = !isInPip
         titleView.visibility = if (isInPip) View.GONE else View.VISIBLE
     }
