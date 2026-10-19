@@ -1361,11 +1361,12 @@ async function handleApi(request, env, url) {
     const st = await loadStorage(d, v.storage);
     const prov = providerFor(st.kind, env);
     // ?proxy=1: máy không phát được link thẳng của kho (Switch, mạng chặn tên miền kho…) → phát qua máy chủ kèm vé
-    if (prov.presign && url.searchParams.get("proxy") !== "1") {
+    const fs = codec?.container === "mp4" && codec?.faststart === false && !!env.MEDIA;
+    if (prov.presign && url.searchParams.get("proxy") !== "1" && !fs) {
       try { return json({ url: await prov.presign(st.config, v.ref, APP_TTL / 1000), direct: true, type, codec, expires: Date.now() + APP_TTL }); }
       catch (e) { console.warn("presign", e?.message); }
     }
-    return json({ url: `${url.origin}/media/${id}/video?pt=${await playTicket(env, d, id, user)}`, direct: false, type, codec, expires: Date.now() + APP_TTL });
+    return json({ url: `${url.origin}/media/${id}/video?pt=${await playTicket(env, d, id, user)}${fs ? "&fs=1" : ""}`, direct: false, type, codec, expires: Date.now() + APP_TTL });
   }
   // Phụ đề studio: hồ sơ phim (nhân vật, xưng hô, thuật ngữ) → dịch nháp theo lô → biên tập soát lại
   if ((path === "/api/ai/bible" || path === "/api/ai/studio") && method === "POST") {
@@ -2726,10 +2727,83 @@ async function checkTicket(env, d, id, t) {
   return auth.timingSafeEqual(m[4], await playSig(env, d, `${id}.${m[1]}.${m[2]}.${m[3]}`)) ? { user: m[1], chillx: m[3] === "1" } : null;
 }
 
+const PROBE_V = 2;   // tăng khi đổi cách kết luận → đọc lại
+
+// "Faststart ảo" cho MP4 có mục lục (moov) ở cuối: máy chủ đọc moov, cộng lại vị trí dữ liệu, cất vào R2 (MEDIA) rồi khi phát
+// ghép luồng [0, P) + moov' + [P, moovPos) + [moovPos + moovSize, total) — tổng dung lượng không đổi, file gốc giữ nguyên.
+async function fsPlan(env, d, v, storage) {
+  if (!env.MEDIA) return null;
+  const key = `faststart/${v.id}-${v.updated || 0}.moov`;
+  const head = await env.MEDIA.head(key);
+  if (head?.customMetadata?.plan) return { key, ...JSON.parse(head.customMetadata.plan) };
+  const prov = providerFor(storage.kind, env);
+  const get = async (range) => {
+    const r = await prov.serve(storage.config, v.ref, new Request("https://probe.invalid/", { headers: { range } }));
+    if (!r.ok) throw new Error(`Nguồn lưu trả về lỗi ${r.status}`);
+    const total = Number(/\/(\d+)$/.exec(r.headers.get("content-range") || "")?.[1] || r.headers.get("content-length") || 0);
+    return { b: new Uint8Array(await r.arrayBuffer()), total };
+  };
+  const first = await get("bytes=0-65535");
+  const boxes = probe.topBoxes(first.b, first.total);
+  const mdat = boxes.find((b) => b.type === "mdat");
+  if (!mdat || boxes.some((b) => b.type === "moov")) return null;            // moov đã ở đầu → không cần
+  const moovPos = mdat.pos + mdat.size;
+  const hdr = (await get(`bytes=${moovPos}-${moovPos + 15}`)).b;
+  if (String.fromCharCode(...hdr.subarray(4, 8)) !== "moov") return null;
+  let moovSize = ((hdr[0] << 24) >>> 0) + (hdr[1] << 16) + (hdr[2] << 8) + hdr[3];
+  if (moovSize === 1) moovSize = (((hdr[8] << 24) >>> 0) + (hdr[9] << 16) + (hdr[10] << 8) + hdr[11]) * 4294967296 + ((hdr[12] << 24) >>> 0) + (hdr[13] << 16) + (hdr[14] << 8) + hdr[15];
+  if (moovSize < 16 || moovSize > 64 * 1024 * 1024) return null;
+  const moov = (await get(`bytes=${moovPos}-${moovPos + moovSize - 1}`)).b;
+  if (moov.length !== moovSize || !probe.patchMoov(moov, moovSize)) return null;
+  const plan = { P: mdat.pos, moovPos, moovSize, total: first.total };
+  await env.MEDIA.put(key, moov, { customMetadata: { plan: JSON.stringify(plan) } });
+  return { key, ...plan };
+}
+async function serveFaststart(request, env, v, storage, plan) {
+  const { P, moovPos, moovSize, total, key } = plan;
+  const m = /^bytes=(\d*)-(\d*)$/.exec(request.headers.get("range") || "");
+  let a = 0, b = total - 1;
+  if (m) {
+    if (m[1] === "" && m[2]) { a = Math.max(0, total - Number(m[2])); }
+    else { a = Number(m[1]); if (m[2]) b = Math.min(total - 1, Number(m[2])); }
+    if (a >= total || a > b) return new Response(null, { status: 416, headers: { "content-range": `bytes */${total}` } });
+  }
+  // Các đoạn của luồng ảo: [đầu ảo, cuối ảo, nguồn, vị trí trong nguồn]
+  const segs = [[0, P, "src", 0], [P, P + moovSize, "moov", 0], [P + moovSize, moovPos + moovSize, "src", P]];
+  if (moovPos + moovSize < total) segs.push([moovPos + moovSize, total, "src", moovPos + moovSize]);
+  const prov = providerFor(storage.kind, env);
+  const parts = segs.filter(([s, e]) => e > a && s <= b).map(([s, e, src, off]) => {
+    const from = Math.max(a, s) - s + off, to = Math.min(b + 1, e) - s + off - 1;
+    return { src, from, to };
+  });
+  // FixedLengthStream: gửi kèm Content-Length chuẩn (trình phát Switch cần biết độ dài đoạn)
+  const { readable, writable } = typeof FixedLengthStream === "function" && request.method !== "HEAD" ? new FixedLengthStream(b - a + 1) : new TransformStream();
+  (async () => {
+    const w = writable.getWriter();
+    try {
+      for (const p of parts) {
+        const r = p.src === "moov"
+          ? await env.MEDIA.get(key, { range: { offset: p.from, length: p.to - p.from + 1 } })
+          : await prov.serve(storage.config, v.ref, new Request("https://fs.invalid/", { headers: { range: `bytes=${p.from}-${p.to}` } }));
+        const body = r?.body;
+        if (!body || (r.status && !r.ok)) throw new Error("nguồn lỗi");
+        const rd = body.getReader();
+        for (;;) { const { done, value } = await rd.read(); if (done) break; await w.write(value); }
+      }
+      await w.close();
+    } catch (e) { await w.abort(e).catch(() => {}); }
+  })();
+  const headers = new Headers({ "content-type": "video/mp4", "accept-ranges": "bytes", "content-length": String(b - a + 1),
+    "cache-control": "private, max-age=3600", "x-content-type-options": "nosniff", "content-disposition": "inline" });
+  if (m) headers.set("content-range", `bytes ${a}-${b}/${total}`);
+  return new Response(request.method === "HEAD" ? null : readable, { status: m ? 206 : 200, headers });
+}
+
 // Đọc định dạng file phim: 512 KB đầu (MKV / MP4 có moov ở đầu), không thấy thì 4 MB cuối (MP4 moov ở cuối). Nhớ kết quả theo lần sửa file.
 async function probeVideo(env, d, v) {
   const hit = await d.prepare("SELECT updated, info FROM media_probe WHERE id = ?").bind(v.id).first();
-  if (hit && hit.updated === v.updated) return JSON.parse(hit.info);
+  const cached = hit && hit.updated === v.updated ? JSON.parse(hit.info) : null;
+  if (cached?.pv === PROBE_V) return cached;
   if (v.storage === "link") return null;
   const st = await loadStorage(d, v.storage);
   const prov = providerFor(st.kind, env);
@@ -2745,7 +2819,7 @@ async function probeVideo(env, d, v) {
     const tail = await get(`bytes=${Math.max(head.b.length, head.total - 4_194_304)}-${head.total - 1}`);
     info = { ...info, ...probe.parseMedia(tail.b), container: "mp4", faststart: false };
   }
-  const out = probe.verdict(info);
+  const out = { ...probe.verdict(info), pv: PROBE_V };
   await d.prepare("INSERT INTO media_probe (id, updated, info) VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET updated = excluded.updated, info = excluded.info")
     .bind(v.id, v.updated, JSON.stringify(out)).run();
   return out;
@@ -2755,7 +2829,7 @@ async function streamVideo(request, env, d, id, { enc = false } = {}) {
   // Chỉ lấy vài cột cần thiết (không kéo theo ảnh bìa / phụ đề) và nhớ ngắn hạn
   let v = mediaVideo.get(id);
   if (!v) {
-    v = await d.prepare("SELECT id, storage, ref, url, type, hq_of, vip, vip_until, status, publish_at FROM videos WHERE id = ? AND status IN ('ready', 'backup')").bind(id).first();
+    v = await d.prepare("SELECT id, storage, ref, url, type, hq_of, vip, vip_until, status, publish_at, updated FROM videos WHERE id = ? AND status IN ('ready', 'backup')").bind(id).first();
     if (!v) throw new HttpError(404, "Không tìm thấy phim");
     mediaVideo.set(id, v);
   }
@@ -2783,6 +2857,11 @@ async function streamVideo(request, env, d, id, { enc = false } = {}) {
   }
   if (v.storage === "link") return Response.redirect(v.url, 302); // phim liên kết ngoài: file không nằm ở đây, không chặn được
   const storage = mediaStorage.get(v.storage) || mediaStorage.set(v.storage, await loadStorage(d, v.storage));
+  // ?fs=1 (trang Switch): MP4 mục lục ở cuối → ghép luồng có mục lục ở đầu
+  if (!enc && new URL(request.url).searchParams.get("fs") === "1") {
+    const plan = await fsPlan(env, d, v, storage).catch((e) => { console.warn("faststart", e?.message); return null; });
+    if (plan) return serveFaststart(request, env, v, storage, plan);
+  }
   const upstream = await providerFor(storage.kind, env).serve(storage.config, v.ref, request);
   if (upstream.status === 416) {
     return new Response(null, { status: 416, headers: { "content-range": upstream.headers.get("content-range") || "bytes */*" } });

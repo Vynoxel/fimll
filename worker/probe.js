@@ -64,8 +64,8 @@ export function verdict(i) {
   else if (i.tenBit) sw.push(`H.264 ${i.profile} (cần 8-bit)`);
   if (big) sw.push(`${i.width}×${i.height} (tối đa 1080p)`);
   if (a && a !== "aac" && a !== "mp3") sw.push(`tiếng ${NAMES[a] || a} (cần AAC)`);
-  // Trình phát của Switch đọc phim theo luồng: mục lục (moov) nằm cuối file thì thường không mở được
-  if (i.container === "mp4" && i.faststart === false) sw.push("mục lục phim nằm cuối file (cần “faststart”)");
+  // Mục lục (moov) ở cuối file: trình duyệt Switch không mở được, máy chủ tự ghép lại khi phát ("faststart ảo") → chỉ ghi chú
+  const swNote = i.container === "mp4" && i.faststart === false ? "mục lục ở cuối file — máy chủ tự sắp lại khi phát trên Switch" : null;
   const lo = [];
   if (v === "av1") lo.push("hình AV1 (Tegra X1 không giải mã được)");
   if (v === "h264" && i.tenBit) lo.push(`H.264 ${i.profile} (chip không giải mã 10-bit H.264)`);
@@ -73,5 +73,53 @@ export function verdict(i) {
   const loWarn = ["ac3", "eac3", "dts", "truehd"].includes(a) ? `tiếng ${NAMES[a]}: có thể mất tiếng (trừ khi cắm dock ra loa / TV hỗ trợ)` : null;
   const desc = [i.container && i.container.toUpperCase(), v && (NAMES[v] || v) + (i.profile ? " " + i.profile : "") + (i.level ? "@" + i.level : ""),
     a && (NAMES[a] || a), i.width && `${i.width}×${i.height}`].filter(Boolean).join(" · ");
-  return { ...i, desc, switchWeb: { ok: !sw.length, why: sw }, lineage: { ok: !lo.length, why: lo, warn: loWarn } };
+  return { ...i, desc, switchWeb: { ok: !sw.length, why: sw, note: swNote }, lineage: { ok: !lo.length, why: lo, warn: loWarn } };
+}
+
+// ---------- "Faststart ảo": phát MP4 có mục lục (moov) ở cuối cho máy chỉ đọc được moov ở đầu (trình duyệt Switch) ----------
+// Không sửa file gốc: máy chủ ghép luồng [đầu file … trước mdat] + [moov đã sửa vị trí] + [mdat …] khi phát.
+// Hộp cấp đầu từ đoạn đầu file → vị trí mdat, moov
+export function topBoxes(b, total) {
+  const out = [];
+  for (let p = 0; p + 8 <= b.length;) {
+    let size = u32(b, p), hdr = 8;
+    const type = ascii(b, p + 4, 4);
+    if (size === 1) { if (p + 16 > b.length) break; size = u32(b, p + 8) * 4294967296 + u32(b, p + 12); hdr = 16; }
+    else if (size === 0) size = total - p;
+    if (size < 8) break;
+    out.push({ type, pos: p, size, hdr });
+    p += size;
+    if (type === "mdat") {                                   // sau mdat (thường là moov) nằm ngoài đoạn đã đọc
+      if (p < total) out.push({ type: "?", pos: p, size: 0 });
+      break;
+    }
+  }
+  return out;
+}
+// Cộng shift vào mọi vị trí dữ liệu (stco / co64) trong moov; false nếu vượt 4 GB ở stco
+export function patchMoov(m, shift) {
+  const dv = new DataView(m.buffer, m.byteOffset, m.byteLength);
+  const CONT = new Set(["moov", "trak", "mdia", "minf", "stbl", "edts", "dinf"]);
+  let ok = true;
+  const walk = (start, end) => {
+    for (let p = start; p + 8 <= end && ok;) {
+      let size = dv.getUint32(p), hdr = 8;
+      if (size === 1) { size = Number(dv.getBigUint64(p + 8)); hdr = 16; } else if (size === 0) size = end - p;
+      if (size < 8) { ok = false; return; }
+      const t = ascii(m, p + 4, 4);
+      if (CONT.has(t)) walk(p + hdr, p + size);
+      else if (t === "stco") {
+        for (let i = 0, n = dv.getUint32(p + 12); i < n; i++) {
+          const o = dv.getUint32(p + 16 + 4 * i) + shift;
+          if (o > 0xffffffff) { ok = false; return; }
+          dv.setUint32(p + 16 + 4 * i, o);
+        }
+      } else if (t === "co64") {
+        for (let i = 0, n = dv.getUint32(p + 12); i < n; i++) dv.setBigUint64(p + 16 + 8 * i, dv.getBigUint64(p + 16 + 8 * i) + BigInt(shift));
+      }
+      p += size;
+    }
+  };
+  walk(8, m.length);
+  return ok;
 }

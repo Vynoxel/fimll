@@ -4718,7 +4718,8 @@ window.Cloud = (() => {
   async function probeDialog(ids) {
     const vids = ids.map((id) => videos.find((v) => v.id === id)).filter(Boolean);
     const name = (v) => (v.series ? `${v.series} · Tập ${v.episode ?? "?"}` : v.title);
-    const mark = (r) => (r.ok ? `<span class="pb-ok">✓</span>` : `<span class="pb-bad" title="${esc(r.why.join("; "))}">✗ ${esc(r.why.join("; "))}</span>`);
+    const mark = (r) => (r.ok ? `<span class="pb-ok">✓</span>${r.note ? ` <span class="pb-warn">${esc(r.note)}</span>` : ""}`
+      : `<span class="pb-bad" title="${esc(r.why.join("; "))}">✗ ${esc(r.why.join("; "))}</span>`);
     F().openModal(`<div class="form-pad"><h2>Kiểm tra định dạng phim</h2>
       <p class="muted">Máy chủ đọc phần đầu / cuối file để biết định dạng — không tải cả phim. <b>Switch</b> = trình duyệt gốc của Nintendo Switch
         (Atmosphère), chỉ phát MP4 · H.264 · AAC. <b>LineageOS</b> = ứng dụng Android trên Switch.</p>
