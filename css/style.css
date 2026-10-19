@@ -2596,3 +2596,24 @@ a, button, summary, .acc-item, .chip, .btn { -webkit-tap-highlight-color: transp
 @media (max-width: 600px) { #profile-menu .pm-cols { grid-template-columns: 1fr; } }
 #profile-menu .pm-pic { display: grid; place-items: center; font-weight: 800; font-size: 1.2rem; color: #fff; background-size: cover; background-position: center; }
 #profile-menu .pm-profiles span { flex: none; white-space: nowrap; }
+
+/* Báo lỗi ứng dụng: ô nổi bật ở Tài khoản + trang riêng + huy hiệu */
+.acc-alert { display: flex; align-items: center; gap: 14px; padding: 16px 20px; margin-bottom: 18px; border-radius: 18px;
+  background: linear-gradient(90deg, rgba(229,9,20,.22), rgba(229,9,20,.08)); border: 1px solid rgba(229,9,20,.45); color: #fff; }
+.acc-alert:hover { text-decoration: none; background: linear-gradient(90deg, rgba(229,9,20,.3), rgba(229,9,20,.12)); }
+.acc-alert > svg.i:first-child { width: 28px; height: 28px; color: #ff5a63; flex: none; }
+.acc-alert span { flex: 1; display: flex; flex-direction: column; gap: 3px; }
+.acc-alert small { color: #d8b4b6; font-size: .82rem; }
+.acc-alert > svg.i:last-child { width: 22px; height: 22px; color: #d8b4b6; }
+.rp-badge { font-style: normal; background: #e50914; color: #fff !important; font-weight: 700; font-size: .78rem; padding: 2px 9px; border-radius: 11px; white-space: nowrap; }
+.avatar.has-alert { position: relative; }
+.avatar.has-alert::after { content: ""; position: absolute; top: -3px; right: -3px; width: 10px; height: 10px; border-radius: 50%; background: #e50914; box-shadow: 0 0 0 2px #000; }
+.page.reports { max-width: 980px; }
+.rp-chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0 16px; }
+.rp-chip { padding: 8px 14px; border-radius: 18px; border: 1px solid rgba(255,255,255,.15); background: rgba(255,255,255,.05); color: var(--text-2); cursor: pointer; }
+.rp-chip b { color: var(--muted); margin-left: 4px; }
+.rp-chip.on { background: #fff; color: #000; } .rp-chip.on b { color: #555; }
+.reports .crash-row { margin-bottom: 10px; padding: 12px 14px; border-radius: 12px; background: rgba(255,255,255,.05); }
+.reports .crash-row.new { border: 1px solid rgba(229,9,20,.5); }
+.rp-new { display: inline-block; margin-right: 8px; padding: 1px 8px; border-radius: 8px; background: #e50914; font-size: .72rem; font-weight: 700; }
+.reports .crash-text { font-family: inherit; font-size: .85rem; line-height: 1.5; word-break: break-word; }

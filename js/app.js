@@ -2928,7 +2928,7 @@
           ${it("#/premiere", "clock", "Đăng phim & công chiếu")}
           ${it("#/settings", "gear", "Cài đặt")}
           ${it("#/users", "user", "Quản lý tài khoản")}
-          ${it("#/settings/crashes", "info", "Báo lỗi ứng dụng")}
+          ${it("#/reports", "info", "Báo lỗi ứng dụng", `<em class="rp-badge" data-rp-badge hidden></em>`)}
           ${it("#/giftcode-admin", "gift", "Quản lý Giftcode")}`) : ""}
         ${grp("Khác", `
           ${it("#/account", "user", "Tài khoản")}
@@ -2938,6 +2938,7 @@
           ${window.NETCHILL_CONFIG?.contactEmail ? it("mailto:" + esc(window.NETCHILL_CONFIG.contactEmail), "send", "Liên hệ & hỗ trợ") : ""}
           ${authed ? `<button data-action="logout" role="menuitem">${icon("close")}<span>Đăng xuất</span></button>` : ""}`)}
       </div>`;
+    setTimeout(paintBadges, 0);
     if (P.isKids()) $("#profile-menu").insertAdjacentHTML("afterbegin", `<div class="menu-note">Đang dùng hồ sơ trẻ em</div>`);
   }
 
@@ -3099,7 +3100,16 @@
     if (e.target.closest?.('a[href="#/chillx"], a[href^="#/wallet"], a[href="#/giftcode"], .cx-nap')) prefetchCx();
   }, { passive: true });
 
+  // Số báo lỗi ứng dụng mới (quản trị viên) → huy hiệu ở Tài khoản, menu tài khoản, ảnh đại diện
+  function paintBadges() {
+    if (!Cloud.authed() || !Cloud.canEdit()) return;
+    Cloud.crashUnseen?.().then((n) => {
+      document.querySelectorAll("[data-rp-badge]").forEach((el) => { el.hidden = !n; el.textContent = n ? `${n} mới` : ""; });
+      document.getElementById("avatar")?.classList.toggle("has-alert", n > 0);
+    }).catch(() => {});
+  }
   function renderAccount() {
+    setTimeout(paintBadges, 0);
     prefetchCx();
     // Quản trị viên: tải sẵn danh sách tài khoản / ChillX để bấm vào là hiện ngay
     if (Cloud.authed() && Cloud.canEdit() && !P.isKids()) setTimeout(() => { Cloud.prefetchUsers?.(); prefetchCxAdmin(); }, 300);
@@ -3127,6 +3137,7 @@
             ${authed ? `<button class="acc-pill" data-action="logout">Đăng xuất</button>` : `<a class="acc-pill accent" href="#/login">Đăng nhập</a>`}
           </div>` : ""}
         </section>
+        ${admin ? `<a class="acc-alert" href="#/reports">${icon("info")}<span><b>Báo lỗi ứng dụng</b><small>Android · LineageOS · Switch — văng ứng dụng, phim không phát, kết quả thử phát</small></span><em class="rp-badge" data-rp-badge hidden></em>${icon("right")}</a>` : ""}
         <nav class="acc-list">
           ${P.isKids() ? "" : row("#/notices", "bell", "Thông báo", notices ? `<b class="acc-badge">${notices}</b>` : "")}
           ${authed && !P.isKids() && !Cloud.user()?.owner ? row("#/wallet", "wallet", "Nạp Coin", `<b class="acc-badge gold">${kfmt(Cloud.user()?.balance || 0)} C</b>`) : ""}
@@ -3154,7 +3165,6 @@
           ${admin ? row("#/settings", "gear", "Cài đặt") : ""}
           ${admin ? row("#/giftcode-admin", "gift", "Quản lý Giftcode") : ""}
           ${admin ? row("#/users", "user", "Quản lý tài khoản") : ""}
-          ${admin ? row("#/settings/crashes", "info", "Báo lỗi ứng dụng (Android · Switch)") : ""}
           ${P.online() ? row("#/profiles", "edit", "Quản lý hồ sơ") : ""}
           ${row("#/playback", "play", "Cài đặt phát")}
           ${authed ? btnRow('data-cloud="change-password"', "lock", "Đổi mật khẩu") : ""}
@@ -4368,7 +4378,9 @@
     } else if (page === "mine") Cloud.renderMine(app);
     else if (page === "check") Cloud.renderCheck(app);
     else if (page === "new") Cloud.renderNew(app);
+    else if (page === "settings" && arg === "crashes") location.replace("#/reports");
     else if (page === "settings") Cloud.renderSettings(app);
+    else if (page === "reports") Cloud.renderReports(app);
     else renderHome();
   }
 
@@ -4991,7 +5003,7 @@
     if (currentPage !== "watch" && modal.hidden) rerender();
   });
 
-  window.Fimll = { encSetup, esc, icon, toast, card, openModal, closeModal, openInfo, rerender, byId, forget, scoreColor, scoreWord, scoreCard, updateSliders, paintBell };
+  window.Fimll = { encSetup, esc, icon, toast, card, openModal, closeModal, openInfo, rerender, byId, forget, scoreColor, scoreWord, scoreCard, updateSliders, paintBell, paintBadges };
   route();
 
   // Bản tĩnh (GitHub Pages) không có máy chủ → mời mở bản đầy đủ trên Cloudflare nếu đã cấu hình địa chỉ.

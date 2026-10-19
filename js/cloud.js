@@ -2660,11 +2660,7 @@ window.Cloud = (() => {
       </div>`;
     paintDlBlocks();
     paintCrashes();
-    // #/settings/crashes: mở sẵn mục báo lỗi và cuộn tới
-    if (/^#\/settings\/crashes/.test(location.hash)) {
-      const box = document.getElementById("app-crashes");
-      if (box) { box.open = true; setTimeout(() => box.scrollIntoView({ block: "start", behavior: "smooth" }), 150); }
-    }
+
   }
 
   // Báo lỗi văng ứng dụng Android (máy gửi ở lần mở sau): máy, bản Android, phiên bản app, dòng lỗi
@@ -2683,11 +2679,62 @@ window.Cloud = (() => {
     }).join("") + `<div class="btns"><button class="btn btn-gray btn-sm" data-copy="${esc(rows.map((r) => r.text).join("\n\n-----\n\n"))}">${F().icon("link")} Sao chép tất cả</button>
       <button class="btn btn-gray btn-sm" data-crash-clear>Xoá hết</button></div>`;
   }
+  // Trang riêng "Báo lỗi ứng dụng" (#/reports): Android, LineageOS, trình duyệt Switch — lọc theo loại, mở sẵn báo lỗi mới
+  const crashSeen = () => Number(localStorage.getItem("fimll:crashSeen") || 0);
+  const crashKind = (t) => (/Switch/.test(t) ? "switch" : /^\[Lỗi phát phim/.test(t) ? "play" : "crash");
+  let crashCache = null, crashAt = 0;
+  async function crashRows(fresh = false) {
+    if (!fresh && crashCache && Date.now() - crashAt < 60_000) return crashCache;
+    crashCache = await api("/api/app/crashes").catch(() => null); crashAt = Date.now();
+    return crashCache;
+  }
+  async function crashUnseen() {
+    if (!canEdit()) return 0;
+    const rows = await crashRows();
+    return rows ? rows.filter((r) => r.id > crashSeen()).length : 0;
+  }
+  let crashFilter = "all";
+  async function renderReports(app) {
+    if (await gate(app)) return;
+    if (!canEdit()) { messagePage(app, "Báo lỗi ứng dụng", "Chỉ quản trị viên xem được."); return; }
+    app.innerHTML = `<div class="page reports"><div class="page-head"><h1>${F().icon("info")} Báo lỗi ứng dụng</h1></div>
+      <p class="muted">Ứng dụng Android, bản LineageOS cho Switch và trang Switch (Atmosphère) tự gửi lỗi về đây — văng ứng dụng, phim không phát,
+        định dạng Switch không hỗ trợ, kết quả <b>Thử phát video</b>.</p><div id="rp-list">${pageSkeleton("", 4)}</div></div>`;
+    const rows = await crashRows(true);
+    const seen = crashSeen();
+    const box = document.getElementById("rp-list");
+    if (!box) return;
+    if (!rows) { box.innerHTML = `<p class="muted">Không tải được.</p>`; return; }
+    if (rows.length) localStorage.setItem("fimll:crashSeen", String(Math.max(...rows.map((r) => r.id))));
+    const n = (k) => rows.filter((r) => k === "all" || crashKind(r.text || "") === k).length;
+    const chip = (k, label) => `<button class="rp-chip${crashFilter === k ? " on" : ""}" data-rp-filter="${k}">${label} <b>${n(k)}</b></button>`;
+    const list = rows.filter((r) => crashFilter === "all" || crashKind(r.text || "") === crashFilter);
+    box.innerHTML = `<div class="rp-chips">${chip("all", "Tất cả")}${chip("switch", "Switch")}${chip("play", "Phát phim")}${chip("crash", "Văng ứng dụng")}</div>
+      ${list.length ? list.map((r) => {
+        const t = String(r.text || ""), lines = t.split("\n");
+        const title = lines[0].startsWith("[") ? lines[0] : lines.find((l) => /Exception|Error/.test(l)) || lines[0];
+        const isNew = r.id > seen;
+        return `<details class="crash-row${isNew ? " new" : ""}"${isNew ? " open" : ""}><summary>${isNew ? `<span class="rp-new">Mới</span>` : ""}<b>${esc(title.slice(0, 180))}</b><br>
+          <small class="muted">${new Date(r.at).toLocaleString("vi-VN")} · ${esc(r.username || "")} · ${esc(r.device || "")}</small></summary>
+          <pre class="crash-text">${esc(t)}</pre></details>`;
+      }).join("") : `<p class="empty">${F().icon("check")} Chưa có báo lỗi nào.</p>`}
+      ${rows.length ? `<div class="btns"><button class="btn btn-gray btn-sm" data-copy="${esc(rows.map((r) => r.text).join("\n\n-----\n\n"))}">${F().icon("link")} Sao chép tất cả</button>
+        <button class="btn btn-gray btn-sm" data-crash-clear>Xoá hết</button></div>` : ""}`;
+    F().paintBadges?.();
+  }
+  document.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-rp-filter]");
+    if (!b) return;
+    crashFilter = b.dataset.rpFilter;
+    renderReports(document.getElementById("app"));
+  });
   document.addEventListener("click", async (e) => {
     if (!e.target.closest("[data-crash-clear]")) return;
     if (!confirm("Xoá hết báo lỗi ứng dụng?")) return;
     await api("/api/app/crashes", { method: "DELETE" }).catch(() => {});
+    crashCache = null;
     paintCrashes();
+    if (location.hash.startsWith("#/reports")) renderReports(document.getElementById("app"));
   });
 
   // Nhật ký chặn tải phim (Cài đặt)
@@ -4910,7 +4957,7 @@ window.Cloud = (() => {
     renderUsers, prefetchUsers, renderPremiere,
     async setIntro(name, t) { await setIntro(name, t); await afterChange(t ? `Đã đặt mốc mở đầu ${fmtClock(t)}` : "Đã bỏ mốc mở đầu"); },
     whenReady: () => readyPromise,
-    renderMine, renderSettings, renderNew, manageHtml, addEpisodesBtn, logout, renderCheck,
+    renderMine, renderSettings, renderReports, crashUnseen, renderNew, manageHtml, addEpisodesBtn, logout, renderCheck,
     busy: () => queue.some((j) => !j.error && !j.bg),
     // Việc cần làm của quản trị viên (cho chuông thông báo): phim tải dở, tập thiếu / lỗi đã biết
     alerts: () => (canEdit() ? {
