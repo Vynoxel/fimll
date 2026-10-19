@@ -65,6 +65,7 @@ fun NetChillApp(state: AppState) {
     MaterialTheme(colorScheme = darkColorScheme(primary = Red, background = Bg, surface = Bg, onBackground = Color.White, onSurface = Color.White)) {
         Surface(Modifier.fillMaxSize(), color = Bg) {
             BackHandler(enabled = state.stack.size > 1) { state.back() }
+            if (Updater.show) UpdateDialog(state.api)
             when (val s = state.screen) {
                 Screen.Loading -> LoadingScreen(state)
                 Screen.Login -> LoginScreen(state)
@@ -567,6 +568,17 @@ fun AccountScreen(state: AppState) {
                 if (on && android.os.Build.VERSION.SDK_INT >= 33 && !Notify.allowed(ctx)) askNotify.launch(android.Manifest.permission.POST_NOTIFICATIONS)
                 else { Notify.set(ctx, on); notifyOn = on }
             })
+        }
+        // Cập nhật ngay trong ứng dụng (bản Switch tải đúng file Switch)
+        val updScope = rememberCoroutineScope()
+        Row(Modifier.fillMaxWidth().focusRing(6).clickable {
+                Toast.makeText(ctx, "Đang kiểm tra bản mới…", Toast.LENGTH_SHORT).show()
+                updScope.launch { Updater.check(state.api); Updater.status = null; Updater.show = true }
+            }.padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Filled.SystemUpdate, null, tint = Color.LightGray); Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) { Text("Cập nhật ứng dụng"); Text("Bản ${BuildConfig.VERSION_NAME}" + (Updater.info?.let { " · có bản mới ${it.version}" } ?: ""), color = Color.Gray, fontSize = 12.sp) }
+            if (Updater.info != null) Text("MỚI", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clip(RoundedCornerShape(4.dp)).background(Red).padding(horizontal = 6.dp, vertical = 1.dp))
+            Icon(Icons.Filled.ChevronRight, null, tint = Color.Gray)
         }
         row(Icons.Filled.List, "Danh sách của tôi") { state.go(Screen.MyList) }
         row(Icons.Filled.History, "Đang xem") { state.go(Screen.History) }
