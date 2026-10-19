@@ -1,6 +1,8 @@
 <!doctype html>
 <html lang="vi">
 <head>
+  <!-- Trình duyệt gốc của Nintendo Switch (WebKit cũ, không có phông tiếng Việt) → giao diện riêng nx.html -->
+  <script>if (/NintendoBrowser|NetChillNX/.test(navigator.userAgent)) location.replace("nx.html" + location.hash);</script>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="theme-color" content="#141414" />

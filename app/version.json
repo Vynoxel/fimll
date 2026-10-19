@@ -13,9 +13,9 @@
   "NetChill.nro": 9701535
  },
  "nro": {
-  "version": "1.2.0",
-  "code": 3,
+  "version": "1.3.0",
+  "code": 4,
   "bytes": 9701535,
-  "notes": "• Màn hình chính mới: logo, ô lối tắt (Xem tiếp, Tìm kiếm, Danh sách…)\n• Hiện giờ, pin, Wi-Fi · chạm màn hình khi cầm tay\n• Cập nhật có thanh tiến độ, không cần chép file"
+  "notes": "• Sửa lỗi phông chữ tiếng Việt và trang không tải được\n• Giao diện riêng cho trình duyệt Switch: nhẹ, nhanh, phát phim ổn định\n• Ô lối tắt mới: Phim bộ, Phim lẻ"
  }
 }

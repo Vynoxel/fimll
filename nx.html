@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Net & Chill</title>
+<!-- Giao diện riêng cho trình duyệt gốc của Nintendo Switch (Atmosphère / NetChill.nro): WebKit đời cũ (≈ Safari 12),
+     không có phông tiếng Việt, không chạy được JavaScript mới của trang chính → trang nhẹ, phông nhúng sẵn, JS kiểu cũ. -->
+<style>
+@font-face { font-family: NX; src: url(fonts/nx-inter-Regular.woff) format("woff"); font-weight: 400; }
+@font-face { font-family: NX; src: url(fonts/nx-inter-SemiBold.woff) format("woff"); font-weight: 600; }
+* { box-sizing: border-box; }
+html, body { margin: 0; background: #0f1014; color: #fff; font: 20px/1.4 NX, sans-serif; }
+a { color: inherit; text-decoration: none; }
+button, input { font: inherit; }
+#top { position: fixed; left: 0; right: 0; top: 0; height: 76px; padding: 0 36px; display: flex; align-items: center;
+  background: #0f1014; border-bottom: 1px solid #222; z-index: 5; }
+#top img { height: 30px; margin-right: 36px; }
+.nav { padding: 10px 18px; margin-right: 6px; border-radius: 22px; color: #bbb; font-weight: 600; }
+.nav.on, .nav:hover { background: #24252b; color: #fff; }
+#q { margin-left: auto; width: 300px; padding: 10px 18px; border-radius: 22px; border: 1px solid #333; background: #1b1c21; color: #fff; }
+#who { margin-left: 16px; width: 40px; height: 40px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: 600; background: #e50914; }
+#main { padding: 100px 36px 60px; }
+h2 { font-size: 26px; margin: 26px 0 14px; }
+.row { display: flex; flex-wrap: wrap; margin: 0 -8px; }
+.card { width: 16.666%; padding: 8px; }
+.card.wide { width: 25%; }
+.pic { position: relative; padding-top: 150%; border-radius: 12px; overflow: hidden; background: #1d1e23 center/cover no-repeat; }
+.wide .pic { padding-top: 56.25%; }
+.pic .bar { position: absolute; left: 0; bottom: 0; height: 5px; background: #e50914; }
+.pic .tag { position: absolute; left: 8px; top: 8px; padding: 2px 8px; border-radius: 6px; background: #e50914; font-size: 14px; font-weight: 600; }
+.card b { display: block; margin-top: 8px; font-size: 18px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.card small { color: #999; font-size: 15px; }
+.card:hover .pic, .card:focus .pic { outline: 4px solid #fff; }
+.btn { display: inline-block; padding: 14px 30px; margin: 0 12px 12px 0; border: 0; border-radius: 12px; background: #e50914; color: #fff; font-weight: 600; cursor: pointer; }
+.btn.gray { background: #2a2b31; }
+.detail { display: flex; }
+.detail .pic { width: 280px; padding-top: 420px; flex: none; margin-right: 36px; }
+.detail h1 { margin: 0 0 8px; font-size: 40px; }
+.muted { color: #9a9a9a; }
+.eps { display: flex; flex-wrap: wrap; margin-top: 18px; }
+.ep { width: 120px; padding: 14px 0; margin: 0 10px 10px 0; text-align: center; border-radius: 10px; background: #1d1e23; font-weight: 600; }
+.ep:hover { background: #e50914; }
+.ep.seen { color: #888; }
+.ep .bar { display: block; height: 4px; margin: 8px 14px 0; background: #e50914; }
+.form { width: 460px; margin: 40px auto; padding: 36px; border-radius: 20px; background: #1b1c21; }
+.form input { display: block; width: 100%; margin-bottom: 16px; padding: 14px 18px; border-radius: 12px; border: 1px solid #333; background: #0f1014; color: #fff; }
+.err { color: #ff5a63; margin-bottom: 12px; }
+.profiles { text-align: center; margin-top: 80px; }
+.prof { display: inline-block; width: 160px; margin: 20px; }
+.prof i { display: block; width: 140px; height: 140px; margin: 0 auto 12px; border-radius: 20px; font: 600 60px/140px NX, sans-serif; font-style: normal; }
+.prof:hover i { outline: 4px solid #fff; }
+#player { position: fixed; left: 0; top: 0; right: 0; bottom: 0; background: #000; z-index: 9; display: none; }
+#player video { width: 100%; height: 100%; }
+#player .x { position: absolute; right: 24px; top: 20px; z-index: 2; }
+#player .nx { position: absolute; right: 24px; bottom: 90px; z-index: 2; display: none; }
+.empty { padding: 40px; text-align: center; color: #999; }
+</style>
+</head>
+<body>
+<div id="top">
+  <img src="icons/logo-header.png" alt="Net &amp; Chill" />
+  <a class="nav" href="#/">Trang chủ</a>
+  <a class="nav" href="#/series">Phim bộ</a>
+  <a class="nav" href="#/movies">Phim lẻ</a>
+  <a class="nav" href="#/list">Danh sách</a>
+  <input id="q" type="search" placeholder="Tìm phim…" />
+  <a id="who" href="#/profiles" title="Đổi hồ sơ">?</a>
+</div>
+<div id="main"><div class="empty">Đang tải…</div></div>
+<div id="player">
+  <a class="btn gray x" href="javascript:void 0" id="pclose">× Đóng</a>
+  <a class="btn nx" href="javascript:void 0" id="pnext">Tập tiếp ▶</a>
+</div>
+<script src="js/nx.js"></script>
+</body>
+</html>

@@ -15,8 +15,8 @@
 #include <jansson.h>
 
 #define SITE "https://fimll.dov77471.workers.dev/"
-#define VERSION "1.2.0"
-#define VERSION_CODE 3
+#define VERSION "1.3.0"
+#define VERSION_CODE 4
 #define W 1280
 #define H 720
 
@@ -163,12 +163,13 @@ static int draw(TTF_Font* f, const char* s, int x, int y, Uint32 rgb, int align)
 
 typedef struct { const char* title; const char* sub; const char* path; const char* glyph; } Tile;
 static const Tile tiles[] = {
-    { "Xem phim", "Trang chủ Net & Chill", "", "▶" },
-    { "Xem tiếp", "Phim đang xem dở", "#/history", "↻" },
-    { "Tìm kiếm", "Tìm phim, diễn viên", "#/search", "" },
-    { "Danh sách", "Phim đã lưu của tôi", "#/list", "★" },
-    { "Lịch chiếu", "Tập mới sắp ra", "#/schedule", "◷" },
-    { "Thông báo", "Tập mới, tin nhắn", "#/notices", "♪" },
+    // Trang riêng cho trình duyệt Switch (nx.html): phông tiếng Việt nhúng sẵn, JavaScript kiểu cũ
+    { "Xem phim", "Trang chủ Net & Chill", "nx.html#/", "▶" },
+    { "Xem tiếp", "Phim đang xem dở", "nx.html#/history", "↻" },
+    { "Tìm kiếm", "Tìm phim theo tên", "nx.html#/search", "" },
+    { "Danh sách", "Phim đã lưu của tôi", "nx.html#/list", "★" },
+    { "Phim bộ", "Tất cả phim bộ", "nx.html#/series", "☰" },
+    { "Phim lẻ", "Tất cả phim lẻ", "nx.html#/movies", "♪" },
     { "Cập nhật", "Phiên bản " VERSION, NULL, "⇩" },
     { "Thoát", "Về Homebrew Menu", NULL, "✕" },
 };

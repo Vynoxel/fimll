@@ -1,0 +1,303 @@
+// Net & Chill — giao diện cho trình duyệt gốc của Nintendo Switch (nx.html).
+// Viết kiểu ES5 (var, function, XMLHttpRequest): trình duyệt Switch là WebKit đời cũ, không hiểu cú pháp mới của trang chính.
+// Dùng chung API với ứng dụng Android: /api/status?boot=1 (thư viện), /api/account/app/play/:id (link phát có vé),
+// /api/profiles/:id/state (tiến độ xem, danh sách) → xem dở trên Switch, mở điện thoại xem tiếp được.
+(function () {
+  var main = document.getElementById("main");
+  var player = document.getElementById("player");
+  var boot = null, user = null, profile = null, state = { progress: {}, favs: [] };
+  var titles = [], byKey = {};
+  var video = null, playing = null, lastSave = 0;
+
+  // ---------- Tiện ích ----------
+  function esc(s) { return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
+  function store(k, v) { try { if (v === undefined) return localStorage.getItem(k); if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (e) {} return null; }
+  function api(method, path, body, cb) {
+    var x = new XMLHttpRequest();
+    x.open(method, path, true);
+    x.withCredentials = true;
+    if (body) x.setRequestHeader("content-type", "application/json");
+    x.onload = function () {
+      var j = {};
+      try { j = JSON.parse(x.responseText); } catch (e) {}
+      if (x.status >= 200 && x.status < 300) cb(null, j); else cb({ status: x.status, message: j.error || "Lỗi " + x.status }, j);
+    };
+    x.onerror = function () { cb({ status: 0, message: "Không kết nối được — kiểm tra Wi-Fi" }); };
+    x.send(body ? JSON.stringify(body) : null);
+  }
+  function slug(s) {
+    s = s.toLowerCase().replace(/đ/g, "d");
+    if (s.normalize) s = s.normalize("NFD").replace(/[̀-ͯ]/g, "");
+    return s.replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "bo-phim";
+  }
+  function fmt(t) { t = Math.floor(t || 0); var m = Math.floor(t / 60); return m >= 60 ? Math.floor(m / 60) + " giờ " + (m % 60) + " phút" : m + " phút"; }
+
+  // ---------- Thư viện: phim lẻ + bộ phim (gom tập) ----------
+  function buildLibrary() {
+    var meta = {}, i, v;
+    for (i = 0; i < (boot.series || []).length; i++) meta[boot.series[i].name.toLowerCase()] = boot.series[i];
+    titles = []; byKey = {};
+    for (i = 0; i < boot.videos.length; i++) {
+      v = boot.videos[i];
+      if (!v.series) {
+        var t = { key: "u-" + v.id, name: v.title, show: false, eps: [v], poster: v.vposter, thumb: v.thumb, created: v.created, desc: v.description || "", meta: v.meta || {} };
+        titles.push(t); byKey[t.key] = t;
+        continue;
+      }
+      var key = "s-" + slug(v.series);
+      var s = byKey[key];
+      if (!s) {
+        var sm = meta[v.series.toLowerCase()] || {};
+        s = { key: key, name: v.series, show: true, eps: [], poster: sm.vposter || null, thumb: sm.poster || null, created: 0, desc: sm.description || "", meta: sm.meta || {} };
+        titles.push(s); byKey[key] = s;
+      }
+      s.eps.push(v);
+      if (v.created > s.created) s.created = v.created;
+    }
+    for (i = 0; i < titles.length; i++) {
+      var tt = titles[i];
+      tt.eps.sort(function (a, b) { return (a.episode || 1e9) - (b.episode || 1e9) || a.created - b.created; });
+      if (!tt.thumb) for (var j = 0; j < tt.eps.length && !tt.thumb; j++) tt.thumb = tt.eps[j].thumb;
+      if (!tt.poster) for (var k = 0; k < tt.eps.length && !tt.poster; k++) tt.poster = tt.eps[k].vposter;
+      if (!tt.created) tt.created = tt.eps[0].created;
+    }
+    titles.sort(function (a, b) { return b.created - a.created; });
+  }
+  function titleOf(videoId) {
+    for (var i = 0; i < titles.length; i++) for (var j = 0; j < titles[i].eps.length; j++) if (titles[i].eps[j].id === videoId) return titles[i];
+    return null;
+  }
+
+  // ---------- Hồ sơ & dữ liệu xem ----------
+  function loadState(cb) {
+    if (!profile) return cb();
+    api("GET", "/api/profiles/" + profile.id + "/state", null, function (e, st) {
+      state.progress = (st && st.progress && st.progress.value) || {};
+      state.favs = (st && st.favs && st.favs.value) || [];
+      cb();
+    });
+  }
+  function putState(key, value) {
+    if (profile) api("PUT", "/api/profiles/" + profile.id + "/state", { key: key, value: value, updated: Date.now() }, function () {});
+  }
+  function progOf(id) { var p = state.progress["u-" + id]; return p && !p.deleted && p.duration > 0 ? p : null; }
+  function saveProgress(force) {
+    if (!video || !playing || !video.duration) return;
+    var now = Date.now();
+    if (!force && now - lastSave < 15000) return;
+    lastSave = now;
+    var t = video.currentTime, d = video.duration, e = {};
+    e["u-" + playing.id] = t / d > 0.95 || t < 5 ? { deleted: true, updated: now } : { time: t, duration: d, updated: now };
+    state.progress["u-" + playing.id] = e["u-" + playing.id];
+    putState("progress", e);
+    if (t / d > 0.95) putState("watched", ["u-" + playing.id]);
+  }
+
+  // ---------- Giao diện ----------
+  function card(t, wide, extra) {
+    var img = wide ? (t.thumb || t.poster) : (t.poster || t.thumb);
+    var sub = t.show ? t.eps.length + " tập" : fmt(t.eps[0].duration);
+    return '<a class="card' + (wide ? " wide" : "") + '" href="#/t/' + encodeURIComponent(t.key) + '">' +
+      '<div class="pic" style="background-image:url(\'' + esc(img || "icons/icon-512.png") + '\')">' + (extra || "") + "</div>" +
+      "<b>" + esc(t.name) + "</b><small>" + esc(sub) + "</small></a>";
+  }
+  function continueRow() {
+    var list = [], seen = {};
+    for (var k in state.progress) {
+      var p = state.progress[k];
+      if (!p || p.deleted || !p.duration) continue;
+      var t = titleOf(k.replace(/^u-/, ""));
+      if (t && !seen[t.key]) { seen[t.key] = 1; list.push({ t: t, p: p }); }
+    }
+    list.sort(function (a, b) { return b.p.updated - a.p.updated; });
+    return list.slice(0, 8).map(function (x) {
+      return card(x.t, true, '<i class="bar" style="width:' + Math.min(100, Math.round(x.p.time / x.p.duration * 100)) + '%"></i>');
+    }).join("");
+  }
+  function setNav(h) {
+    var a = document.querySelectorAll(".nav");
+    for (var i = 0; i < a.length; i++) a[i].className = "nav" + (a[i].getAttribute("href") === "#/" + h ? " on" : "");
+  }
+  function renderHome(what) {
+    var html = "";
+    if (what === "history" || !what) {
+      var c = continueRow();
+      html += c ? "<h2>Xem tiếp</h2><div class=row>" + c + "</div>" : what === "history" ? '<div class="empty">Chưa có phim đang xem dở.</div>' : "";
+    }
+    if (what === "list") {
+      var favs = state.favs.map(function (k) { return byKey[k]; }).filter(Boolean);
+      html += "<h2>Danh sách của tôi</h2>" + (favs.length ? "<div class=row>" + favs.map(function (t) { return card(t); }).join("") + "</div>"
+        : '<div class="empty">Chưa có phim nào — bấm “Thêm vào danh sách” ở trang phim.</div>');
+    }
+    if (!what || what === "series") {
+      var ss = titles.filter(function (t) { return t.show; });
+      if (ss.length) html += "<h2>Phim bộ</h2><div class=row>" + ss.map(function (t) { return card(t); }).join("") + "</div>";
+    }
+    if (!what || what === "movies") {
+      var ms = titles.filter(function (t) { return !t.show; });
+      if (ms.length) html += "<h2>Phim lẻ</h2><div class=row>" + ms.map(function (t) { return card(t); }).join("") + "</div>";
+    }
+    main.innerHTML = html || '<div class="empty">Chưa có phim nào.</div>';
+  }
+  function renderSearch(q) {
+    var n = slug(q).replace(/-/g, " ");
+    var hits = titles.filter(function (t) { return slug(t.name).replace(/-/g, " ").indexOf(n) >= 0; });
+    main.innerHTML = "<h2>Kết quả cho “" + esc(q) + "”</h2>" + (hits.length ? "<div class=row>" + hits.map(function (t) { return card(t); }).join("") + "</div>"
+      : '<div class="empty">Không tìm thấy phim nào.</div>');
+  }
+  function renderTitle(key) {
+    var t = byKey[key];
+    if (!t) { location.hash = "#/"; return; }
+    // Tập nên xem: tập đang xem dở gần nhất, không thì tập đầu
+    var resume = null, best = 0;
+    for (var i = 0; i < t.eps.length; i++) { var p = progOf(t.eps[i].id); if (p && p.updated > best) { best = p.updated; resume = t.eps[i]; } }
+    var start = resume || t.eps[0];
+    var fav = state.favs.indexOf(t.key) >= 0;
+    var m = t.meta || {};
+    var info = [m.year, m.genres && m.genres.slice(0, 3).join(", "), t.show ? t.eps.length + " tập" : fmt(t.eps[0].duration)].filter(Boolean).join(" · ");
+    var html = '<div class="detail"><div class="pic" style="background-image:url(\'' + esc(t.poster || t.thumb || "icons/icon-512.png") + '\')"></div><div>' +
+      "<h1>" + esc(t.name) + '</h1><div class="muted">' + esc(info) + "</div>" +
+      '<p style="max-width:760px">' + esc(t.desc || (t.eps[0].description || m.overview || "")) + "</p>" +
+      '<a class="btn" href="#/play/' + start.id + '">▶ ' + (resume ? "Xem tiếp" + (t.show ? " tập " + (resume.episode || "") : "") : t.show ? "Xem tập " + (start.episode || 1) : "Xem phim") + "</a>" +
+      '<a class="btn gray" href="javascript:void 0" id="fav">' + (fav ? "Đã trong danh sách" : "+ Thêm vào danh sách") + "</a>";
+    if (t.show) {
+      html += '<div class="eps">' + t.eps.map(function (e) {
+        var p = progOf(e.id);
+        return '<a class="ep" href="#/play/' + e.id + '">Tập ' + esc(e.episode == null ? "?" : e.episode) +
+          (p ? '<i class="bar" style="width:' + Math.round(p.time / p.duration * 100) + '%"></i>' : "") + "</a>";
+      }).join("") + "</div>";
+    }
+    main.innerHTML = html + "</div></div>";
+    document.getElementById("fav").onclick = function () {
+      var i = state.favs.indexOf(t.key);
+      if (i >= 0) state.favs.splice(i, 1); else state.favs.unshift(t.key);
+      putState("favs", state.favs);
+      renderTitle(key);
+    };
+  }
+  function renderLogin(msg) {
+    main.innerHTML = '<form class="form" id="lf"><h2 style="margin-top:0">Đăng nhập Net &amp; Chill</h2>' +
+      (msg ? '<div class="err">' + esc(msg) + "</div>" : "") +
+      '<input name="u" placeholder="Tên đăng nhập" autocomplete="username" /><input name="p" type="password" placeholder="Mật khẩu" autocomplete="current-password" />' +
+      '<button class="btn" style="width:100%">Đăng nhập</button></form>';
+    document.getElementById("lf").onsubmit = function (ev) {
+      ev.preventDefault();
+      api("POST", "/api/login", { username: this.u.value.trim(), password: this.p.value }, function (e) {
+        if (e) renderLogin(e.message); else start();
+      });
+    };
+  }
+  function renderProfiles() {
+    var ps = (boot && boot.profiles) || [];
+    main.innerHTML = '<div class="profiles"><h2>Ai đang xem?</h2>' + ps.map(function (p) {
+      return '<a class="prof" href="javascript:void 0" data-p="' + esc(p.id) + '"><i style="background:' + esc(p.color || "#e50914") + '">' +
+        esc((p.name || "?").charAt(0).toUpperCase()) + "</i>" + esc(p.name) + "</a>";
+    }).join("") + "</div>";
+    var a = main.querySelectorAll("[data-p]");
+    for (var i = 0; i < a.length; i++) a[i].onclick = function () {
+      pickProfile(this.getAttribute("data-p"));
+      loadState(function () { if (location.hash === "#/") route(); else location.hash = "#/"; });
+    };
+  }
+  function pickProfile(id) {
+    var ps = (boot && boot.profiles) || [];
+    profile = null;
+    for (var i = 0; i < ps.length; i++) if (ps[i].id === id) profile = ps[i];
+    if (!profile && ps.length) profile = ps[0];
+    if (profile) store("nx:profile", profile.id);
+    var w = document.getElementById("who");
+    w.textContent = profile ? (profile.name || "?").charAt(0).toUpperCase() : "?";
+    w.style.background = (profile && profile.color) || "#e50914";
+  }
+
+  // ---------- Trình phát ----------
+  function nextOf(v) {
+    var t = titleOf(v.id);
+    if (!t || !t.show) return null;
+    for (var i = 0; i < t.eps.length; i++) if (t.eps[i].id === v.id) return t.eps[i + 1] || null;
+    return null;
+  }
+  function closePlayer() {
+    saveProgress(true);
+    if (video) { video.pause(); video.removeAttribute("src"); video.load(); player.removeChild(video); }
+    video = null; playing = null;
+    player.style.display = "none";
+  }
+  function play(id) {
+    var v = null;
+    for (var i = 0; i < boot.videos.length; i++) if (boot.videos[i].id === id) v = boot.videos[i];
+    if (!v) { location.hash = "#/"; return; }
+    main.innerHTML = '<div class="empty">Đang mở phim…</div>';
+    api("GET", "/api/account/app/play/" + id, null, function (e, r) {
+      if (e) { main.innerHTML = '<div class="empty">' + esc(e.message) + '</div><div class="empty"><a class="btn gray" href="javascript:history.back()">Quay lại</a></div>'; return; }
+      if (video) closePlayer();
+      var t = titleOf(id);
+      playing = v; lastSave = 0;
+      video = document.createElement("video");
+      video.controls = true; video.autoplay = true;
+      video.setAttribute("playsinline", "");
+      video.src = r.url;
+      if (v.subtitle) {
+        var tr = document.createElement("track");
+        tr.kind = "subtitles"; tr.label = "Tiếng Việt"; tr.srclang = "vi"; tr.src = v.subtitle; tr["default"] = true;
+        video.appendChild(tr);
+      }
+      var p = progOf(id);
+      video.addEventListener("loadedmetadata", function () { if (p && p.time > 5 && p.time < video.duration - 10) video.currentTime = p.time; });
+      video.addEventListener("timeupdate", function () {
+        saveProgress(false);
+        document.getElementById("pnext").style.display = nextOf(v) && video.duration && video.duration - video.currentTime < 90 ? "block" : "none";
+      });
+      video.addEventListener("pause", function () { saveProgress(true); });
+      video.addEventListener("ended", function () { saveProgress(true); var n = nextOf(v); if (n) location.hash = "#/play/" + n.id; });
+      player.insertBefore(video, player.firstChild);
+      player.style.display = "block";
+      if (t) renderTitle(t.key);
+      var pr = video.play && video.play();
+      if (pr && pr["catch"]) pr["catch"](function () {});
+    });
+  }
+  document.getElementById("pclose").onclick = function () {
+    var t = playing && titleOf(playing.id);
+    closePlayer();
+    location.hash = t ? "#/t/" + encodeURIComponent(t.key) : "#/";
+  };
+  document.getElementById("pnext").onclick = function () { var n = playing && nextOf(playing); if (n) location.hash = "#/play/" + n.id; };
+
+  // ---------- Điều hướng ----------
+  function route() {
+    if (!boot) return;
+    var h = location.hash.replace(/^#\/?/, "").split("/");
+    var page = h[0] || "", arg = decodeURIComponent(h.slice(1).join("/"));
+    if (page !== "play" && video) closePlayer();
+    setNav(page);
+    window.scrollTo(0, 0);
+    if (page === "t") renderTitle(arg);
+    else if (page === "play") play(arg);
+    else if (page === "profiles") renderProfiles();
+    else if (page === "search") { renderSearch(""); var q = document.getElementById("q"); q.focus(); }
+    else if (page === "q") renderSearch(arg);
+    else renderHome(page === "history" || page === "list" || page === "series" || page === "movies" ? page : "");
+  }
+  document.getElementById("q").onkeydown = function (ev) {
+    if (ev.keyCode === 13) { ev.preventDefault(); location.hash = "#/q/" + encodeURIComponent(this.value.trim()); this.blur(); }
+  };
+  window.addEventListener("hashchange", route);
+
+  function start() {
+    main.innerHTML = '<div class="empty">Đang tải…</div>';
+    api("GET", "/api/status?boot=1", null, function (e, j) {
+      if (e && e.status !== 401) { main.innerHTML = '<div class="empty">' + esc(e.message) + '</div><div class="empty"><a class="btn" href="javascript:location.reload()">Thử lại</a></div>'; return; }
+      if (!j || !j.authed || !j.boot) { boot = null; renderLogin(); return; }
+      user = j.user; boot = j.boot;
+      buildLibrary();
+      var ps = boot.profiles || [];
+      pickProfile(store("nx:profile"));
+      loadState(function () {
+        if (ps.length > 1 && !store("nx:profile:chosen")) { store("nx:profile:chosen", "1"); location.hash = "#/profiles"; }
+        route();
+      });
+    });
+  }
+  start();
+})();
