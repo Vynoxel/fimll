@@ -342,18 +342,49 @@ body.watching .topbar, body.watching .footer { display: none; }
   display: grid; place-items: center; font-size: 1.6rem; font-weight: 800; pointer-events: none;
 }
 
-.login-wrap {
-  min-height: 100vh; display: grid; place-items: center; padding: 90px 16px 40px;
-  background: linear-gradient(rgba(0,0,0,.65), rgba(0,0,0,.65)), var(--login-bg, #000) center / cover;
-}
-.login-box { width: min(450px, 100%); background: rgba(0,0,0,.75); padding: 48px 56px 56px; border-radius: 4px; }
-.login-box h1 { margin: 0 0 24px; font-size: 2rem; }
-.login-box input {
-  width: 100%; padding: 16px; border-radius: 4px; border: 1px solid rgba(128,128,128,.7);
-  background: rgba(22,22,22,.7); color: #fff; margin-bottom: 10px;
-}
-.login-box .btn { width: 100%; margin-top: 14px; }
-@media (max-width: 499px) { .login-box { padding: 32px 22px; } }
+/* Đăng nhập (giống ứng dụng Android): tường poster nghiêng trôi chậm + ánh đỏ / tím + khung kính mờ */
+.login-wrap { position: relative; min-height: 100vh; display: grid; place-items: center; padding: 90px 16px 40px; overflow: hidden; background: #07070a; }
+.login-bg { position: absolute; inset: 0; overflow: hidden; }
+.login-wall { position: absolute; inset: -40%; display: flex; gap: 10px; transform: rotate(-12deg); opacity: 0; transition: opacity 1.2s; }
+.login-wall.on { opacity: .5; animation: login-drift 60s linear infinite; }
+.login-col { flex: 1; display: flex; flex-direction: column; gap: 10px; }
+.login-col i { display: block; padding-top: 150%; border-radius: 10px; background: #1b1c22 center / cover no-repeat; }
+.login-col:nth-child(even) { margin-top: -90px; }
+@keyframes login-drift { from { transform: rotate(-12deg) translateY(0); } to { transform: rotate(-12deg) translateY(-25%); } }
+.login-glow { position: absolute; inset: 0; pointer-events: none;
+  background: radial-gradient(900px 700px at 25% 25%, rgba(229,9,20,.55), transparent 60%),
+    radial-gradient(1000px 800px at 85% 100%, rgba(123,44,191,.45), transparent 60%),
+    linear-gradient(rgba(0,0,0,.6), rgba(7,7,10,.82) 50%, rgba(7,7,10,.95)); }
+.login-inner { position: relative; width: min(460px, 100%); display: flex; flex-direction: column; align-items: center; text-align: center; }
+.login-mark { border-radius: 22px; box-shadow: 0 14px 40px rgba(229,9,20,.4); }
+.login-brand { margin-top: 14px; font-size: 2rem; letter-spacing: 2px; display: flex; align-items: baseline; gap: 6px; }
+.login-brand b { font-weight: 900; } .login-brand i { font-style: normal; font-weight: 300; color: #ff4d57; font-size: 1.7rem; } .login-brand span { font-weight: 300; }
+.login-tag { margin: 4px 0 26px; color: #bbb; font-size: .9rem; }
+.login-box { width: 100%; text-align: left; padding: 26px 24px 22px; border-radius: 24px;
+  background: linear-gradient(rgba(255,255,255,.15), rgba(255,255,255,.06)); border: 1px solid rgba(255,255,255,.18);
+  backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); box-shadow: 0 30px 80px rgba(0,0,0,.45); }
+.login-box h1 { margin: 0; font-size: 1.45rem; }
+.login-box > .muted { margin: 4px 0 18px; font-size: .9rem; }
+.login-field { position: relative; display: flex; align-items: center; margin-bottom: 12px; }
+.login-field > svg.i { position: absolute; left: 15px; width: 20px; height: 20px; color: #9a9aa2; pointer-events: none; transition: color .15s; }
+.login-field input { width: 100%; padding: 15px 48px; border-radius: 14px; border: 1px solid rgba(255,255,255,.2); background: rgba(0,0,0,.25); color: #fff; font-size: 1rem; }
+.login-field input:focus { outline: none; border-color: #ff4d57; box-shadow: 0 0 0 3px rgba(255,77,87,.18); }
+.login-field:focus-within > svg.i { color: #ff4d57; }
+.login-eye { position: absolute; right: 8px; width: 36px; height: 36px; display: grid; place-items: center; border: 0; border-radius: 10px; background: none; color: #aaa; cursor: pointer; }
+.login-eye:hover { background: rgba(255,255,255,.08); color: #fff; }
+.login-eye svg.i { width: 20px; height: 20px; }
+.login-box .form-error:not(:empty) { margin: 2px 0 10px; padding: 10px 12px; border-radius: 10px; background: rgba(255,82,82,.2); color: #ffb4b4; font-size: .88rem; }
+.login-submit { width: 100%; height: 52px; margin-top: 6px; display: flex; align-items: center; justify-content: center; gap: 6px; border: 0; border-radius: 14px;
+  background: linear-gradient(90deg, #e50914, #ff5a36); color: #fff; font-weight: 700; font-size: 1.02rem; cursor: pointer; transition: filter .15s, transform .1s; }
+.login-submit:hover { filter: brightness(1.1); } .login-submit:active { transform: scale(.99); }
+.login-submit:disabled { background: #3a3a3a; color: #888; cursor: default; }
+.login-submit svg.i { width: 20px; height: 20px; }
+.login-note { margin: 14px 0 0; text-align: center; color: #999; font-size: .82rem; }
+.login-feats { display: flex; gap: 22px; margin-top: 22px; color: #aaa; font-size: .78rem; }
+.login-feats span { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.login-feats svg.i { width: 22px; height: 22px; color: #ff4d57; }
+@media (max-width: 499px) { .login-box { padding: 22px 18px; } .login-brand { font-size: 1.7rem; } }
+@media (prefers-reduced-motion: reduce) { .login-wall.on { animation: none; } }
 
 .storages { display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); margin-bottom: 36px; }
 .storage-card { background: var(--surface-2); border-radius: 6px; padding: 18px 20px; display: flex; flex-direction: column; gap: 10px; }
@@ -2545,3 +2576,23 @@ a, button, summary, .acc-item, .chip, .btn { -webkit-tap-highlight-color: transp
 .pb-ok { color: #46d369; font-weight: 700; }
 .pb-bad { color: #ff6b73; }
 .pb-warn { color: #f5b301; font-size: .85rem; }
+
+/* Menu tài khoản (máy tính): đầu menu + đổi hồ sơ nhanh + các nhóm 2 cột */
+#profile-menu { width: min(560px, calc(100vw - 24px)); padding: 10px; border-radius: 16px; background: rgba(16,16,20,.97); border-color: rgba(255,255,255,.12);
+  box-shadow: 0 24px 60px rgba(0,0,0,.55); font-size: .9rem; max-height: calc(100vh - 90px); overflow: auto; }
+#profile-menu a, #profile-menu button { border-radius: 10px; padding: 9px 12px; }
+#profile-menu a:hover, #profile-menu button:hover { background: rgba(255,255,255,.07); text-decoration: none; }
+#profile-menu svg.i { width: 18px; height: 18px; flex: none; color: #9a9aa2; }
+#profile-menu span { flex: 1; }
+#profile-menu em { font-style: normal; color: #f5b301; font-weight: 600; font-size: .82rem; }
+#profile-menu .pm-head { padding: 10px 12px; gap: 12px; }
+#profile-menu .pm-head b { display: block; font-size: 1.02rem; color: #fff; }
+#profile-menu .pm-head small { color: var(--muted); }
+#profile-menu .pm-pic { width: 44px; height: 44px; border-radius: 10px; flex: none; }
+#profile-menu .pm-profiles { display: flex; flex-wrap: wrap; gap: 4px; padding: 2px 4px 8px; border-bottom: 1px solid rgba(255,255,255,.08); margin-bottom: 6px; }
+#profile-menu .pm-profiles button { width: auto; padding: 6px 10px; background: rgba(255,255,255,.05); }
+#profile-menu .pm-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 10px; }
+#profile-menu .pm-group small { display: block; padding: 10px 12px 4px; font-size: .72rem; letter-spacing: .06em; text-transform: uppercase; color: #77777f; }
+@media (max-width: 600px) { #profile-menu .pm-cols { grid-template-columns: 1fr; } }
+#profile-menu .pm-pic { display: grid; place-items: center; font-weight: 800; font-size: 1.2rem; color: #fff; background-size: cover; background-position: center; }
+#profile-menu .pm-profiles span { flex: none; white-space: nowrap; }

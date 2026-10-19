@@ -1786,18 +1786,43 @@ window.Cloud = (() => {
     app.innerHTML = `<div class="page"><h1>${esc(title)}</h1><p class="empty">${text}</p></div>`;
   }
 
+  // Đăng nhập (giống ứng dụng Android): tường poster nghiêng trôi chậm, ánh đỏ / tím, khung kính mờ
   function renderLogin(app, next = "", reason = "") {
+    const I = F().icon;
     app.innerHTML = `
       <div class="login-wrap">
-        <form class="login-box" id="login-form" data-next="${esc(next)}">
-          <h1>Đăng nhập</h1>
-          <p class="muted">${esc(reason || "Nhập mật khẩu để xem và tải lên phim của bạn trên mọi thiết bị.")}</p>
-          <input name="username" placeholder="Tên đăng nhập" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus />
-          <input type="password" name="password" placeholder="Mật khẩu" autocomplete="current-password" required />
-          <button class="btn btn-red">Đăng nhập</button>
-          <p class="form-error" id="login-error"></p>
-        </form>
+        <div class="login-bg" aria-hidden="true"><div class="login-wall"></div></div>
+        <div class="login-glow" aria-hidden="true"></div>
+        <div class="login-inner">
+          <img class="login-mark" src="icons/icon-192.png" alt="" width="84" height="84" />
+          <div class="login-brand"><b>NET</b><i>&amp;</i><span>CHILL</span></div>
+          <p class="login-tag">Phim hay mỗi tối · Phụ đề studio · Xem chung với bạn bè</p>
+          <form class="login-box" id="login-form" data-next="${esc(next)}">
+            <h1>Chào mừng trở lại 👋</h1>
+            <p class="muted">${esc(reason || "Đăng nhập để xem tiếp phim của bạn")}</p>
+            <label class="login-field">${I("user")}
+              <input name="username" placeholder="Tên đăng nhập" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus /></label>
+            <label class="login-field">${I("lock")}
+              <input type="password" name="password" placeholder="Mật khẩu" autocomplete="current-password" required />
+              <button type="button" class="login-eye" data-login-eye aria-label="Hiện mật khẩu" title="Hiện mật khẩu">${I("eye")}</button></label>
+            <p class="form-error" id="login-error"></p>
+            <button class="login-submit">Đăng nhập ${I("right")}</button>
+            <p class="login-note">Chưa có tài khoản? Nhờ quản trị viên tạo cho bạn nhé.</p>
+          </form>
+          <div class="login-feats">
+            <span>${I("star")}4K</span><span>${I("cc")}Phụ đề Việt</span><span>${I("download")}Xem offline</span><span>${I("users")}Xem chung</span>
+          </div>
+        </div>
       </div>`;
+    // Tường poster: phim công khai (nếu chủ trang bật danh sách công khai)
+    api("/api/public/videos").then((list) => {
+      const pics = [...new Set(list.map((v) => v.vposter || v.thumb).filter(Boolean))].sort(() => Math.random() - 0.5).slice(0, 24);
+      const wall = app.querySelector(".login-wall");
+      if (!pics.length || !wall) return;
+      wall.innerHTML = Array.from({ length: 6 }, (_, c) => `<div class="login-col">${Array.from({ length: 10 }, (_, k) =>
+        `<i style="background-image:url('${esc(pics[(c * 7 + k * 3) % pics.length])}')"></i>`).join("")}</div>`).join("");
+      wall.classList.add("on");
+    }).catch(() => {});
   }
 
   // Trả về true nếu trang đã được hiển thị (chưa sẵn sàng / chưa đăng nhập / lỗi cấu hình).
@@ -3237,7 +3262,7 @@ window.Cloud = (() => {
     const form = e.target;
     if (form.id === "login-form") {
       e.preventDefault();
-      const btn = form.querySelector("button");
+      const btn = form.querySelector(".login-submit");
       btn.disabled = true;
       try {
         const r = await post("/api/login", { username: form.elements.username.value.trim(), password: form.elements.password.value });

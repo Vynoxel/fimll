@@ -14,6 +14,8 @@
     plus: '<path d="M11 4h2v7h7v2h-7v7h-2v-7H4v-2h7z"/>',
     check: '<path d="M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z"/>',
     info: '<path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 2a8 8 0 1 1 0 16 8 8 0 0 1 0-16zm-1 6h2v8h-2zm0-4h2v2h-2z"/>',
+    eye: '<path d="M12 5C6.5 5 2.7 9.1 1.5 12c1.2 2.9 5 7 10.5 7s9.3-4.1 10.5-7C21.3 9.1 17.5 5 12 5zm0 11.5a4.5 4.5 0 1 1 0-9 4.5 4.5 0 0 1 0 9zm0-7a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z"/>',
+    eyeoff: '<path d="M3.3 2 2 3.3l3.3 3.3C3.4 8 2.1 9.9 1.5 12c1.2 2.9 5 7 10.5 7 1.9 0 3.6-.5 5-1.2l3.7 3.7 1.3-1.3zM12 16.5a4.5 4.5 0 0 1-4.5-4.5c0-.7.2-1.4.5-2l1.5 1.5v.5A2.5 2.5 0 0 0 12 14.5h.5l1.5 1.5c-.6.3-1.3.5-2 .5zM12 5c-1.3 0-2.6.2-3.7.7l2 2c.5-.1 1.1-.2 1.7-.2a4.5 4.5 0 0 1 4.5 4.5c0 .6-.1 1.2-.2 1.7l3.1 3.1c1.4-1.2 2.5-2.7 3.1-4.3C21.3 9.1 17.5 5 12 5z"/>',
     phone: '<path d="M7 1.5h10A1.5 1.5 0 0 1 18.5 3v18a1.5 1.5 0 0 1-1.5 1.5H7A1.5 1.5 0 0 1 5.5 21V3A1.5 1.5 0 0 1 7 1.5zm.5 2.5v14h9V4zm4.5 15.2a1.1 1.1 0 1 0 0 2.2 1.1 1.1 0 0 0 0-2.2z"/>',
     gamepad: '<path d="M6.5 4h3v16h-3A4.5 4.5 0 0 1 2 15.5v-7A4.5 4.5 0 0 1 6.5 4zm1 3.2a1.6 1.6 0 1 0 0 3.2 1.6 1.6 0 0 0 0-3.2zM14.5 4h3A4.5 4.5 0 0 1 22 8.5v7a4.5 4.5 0 0 1-4.5 4.5h-3zm2 8.6a1.6 1.6 0 1 0 0 3.2 1.6 1.6 0 0 0 0-3.2z"/>',
     down: '<path d="m12 15.6-7-7L6.4 7.2l5.6 5.6 5.6-5.6L19 8.6z"/>',
@@ -2899,16 +2901,42 @@
     avatar.classList.toggle("pic", !!pic);
     document.body.classList.toggle("kids", P.isKids());
     const others = P.list().filter((p) => p.id !== a?.id);
+    // Menu tài khoản trên máy tính: đủ các mục như trang Tài khoản (điện thoại), chia nhóm, có biểu tượng
+    const authed = Cloud.authed(), kids = P.isKids(), admin = authed && !kids && Cloud.canEdit(), owner = !!Cloud.user()?.owner;
+    const it = (href, ic, label, extra = "") => `<a href="${href}" role="menuitem">${icon(ic)}<span>${label}</span>${extra}</a>`;
+    const grp = (title, items) => (items.trim() ? `<div class="pm-group"><small>${title}</small>${items}</div>` : "");
     $("#profile-menu").innerHTML = `
-      ${others.map((p) => `<button data-switch-profile="${p.id}">${pfp(p, "mini-avatar")}${esc(p.name)}</button>`).join("")}
-      ${P.online() ? `<a href="#/profiles">Quản lý hồ sơ</a>` : ""}
-      ${P.online() ? `<button data-switch-profile="">Đổi hồ sơ…</button>` : ""}
-      <hr />
-      ${P.isKids() || !Cloud.canEdit() ? "" : `<a href="#/mine">Phim của tôi</a><a href="#/settings">Cài đặt</a><a href="#/users">Quản lý tài khoản</a><hr />`}
-      <a href="#/account">Tài khoản: ${esc(Cloud.user()?.username || "")}</a>
-      <a href="#/history">Lịch sử xem</a>
-      <a href="#/playback">Cài đặt phát</a>
-      <button data-action="logout">Đăng xuất</button>`;
+      <a class="pm-head" href="#/account" role="menuitem">${a ? pfp(a, "pm-pic") : ""}<span><b>${esc(a?.name || Cloud.user()?.username || "Khách")}</b>
+        <small>${esc(Cloud.user()?.username || "")}${Cloud.chillx() ? ` · <em>ChillX</em>` : ""}</small></span></a>
+      ${others.length ? `<div class="pm-profiles">${others.map((p) => `<button data-switch-profile="${p.id}" title="Đổi sang ${esc(p.name)}">${pfp(p, "mini-avatar")}<span>${esc(p.name)}</span></button>`).join("")}</div>` : ""}
+      <div class="pm-cols">
+        ${grp("Của tôi", `
+          ${it("#/history", "clock", "Đang xem")}
+          ${it("#/list", "list", "Danh sách phim của tôi")}
+          ${it("#/liked", "heart", "Yêu thích")}
+          ${kids ? "" : it("#/notices", "bell", "Thông báo")}
+          ${authed && !kids ? it("#/schedule", "clock", "Lịch chiếu") : ""}
+          ${kids ? "" : it("#/stats", "star", "Thống kê xem phim")}
+          ${authed && !kids ? it("#/notebook", "cc", "Sổ tay & từ điển") : ""}
+          ${Explore.available() && !kids ? it("#/explore/want", "film", "Muốn xem (tra cứu)") : ""}`)}
+        ${authed && !kids ? grp("ChillX & ví", `
+          ${it("#/chillx", "spark", Cloud.chillx() ? "ChillX của bạn" : "Nâng cấp ChillX")}
+          ${owner ? "" : it("#/wallet", "wallet", "Nạp Coin", `<em>${Number(Cloud.user()?.balance || 0).toLocaleString("vi-VN")} C</em>`)}
+          ${owner ? "" : it("#/giftcode", "gift", "Giftcode")}`) : ""}
+        ${admin ? grp("Quản trị", `
+          ${it("#/mine", "upload", "Phim của tôi")}
+          ${it("#/premiere", "clock", "Đăng phim & công chiếu")}
+          ${it("#/settings", "gear", "Cài đặt")}
+          ${it("#/users", "user", "Quản lý tài khoản")}
+          ${it("#/giftcode-admin", "gift", "Quản lý Giftcode")}`) : ""}
+        ${grp("Khác", `
+          ${it("#/account", "user", "Tài khoản")}
+          ${P.online() ? it("#/profiles", "edit", "Quản lý hồ sơ") : ""}
+          ${it("#/playback", "play", "Cài đặt phát")}
+          ${it("#/download", "download", "Tải ứng dụng")}
+          ${window.NETCHILL_CONFIG?.contactEmail ? it("mailto:" + esc(window.NETCHILL_CONFIG.contactEmail), "send", "Liên hệ & hỗ trợ") : ""}
+          ${authed ? `<button data-action="logout" role="menuitem">${icon("close")}<span>Đăng xuất</span></button>` : ""}`)}
+      </div>`;
     if (P.isKids()) $("#profile-menu").insertAdjacentHTML("afterbegin", `<div class="menu-note">Đang dùng hồ sơ trẻ em</div>`);
   }
 
@@ -3168,6 +3196,18 @@
   document.addEventListener("change", (e) => {
     if (!e.target.matches?.("[data-follow-all]")) return;
     if (e.target.checked !== isFollowing("*")) toggleFollow("*", "mọi phim mới").finally(paintPushCard);
+  });
+
+  // Trang đăng nhập: nút hiện / ẩn mật khẩu
+  document.addEventListener("click", (e) => {
+    const b = e.target.closest?.("[data-login-eye]");
+    if (!b) return;
+    const inp = b.parentElement.querySelector("input");
+    const show = inp.type === "password";
+    inp.type = show ? "text" : "password";
+    b.innerHTML = icon(show ? "eyeoff" : "eye");
+    b.setAttribute("aria-label", show ? "Ẩn mật khẩu" : "Hiện mật khẩu");
+    inp.focus();
   });
 
   // ---------- Cài ứng dụng (PWA) ----------
