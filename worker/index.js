@@ -79,7 +79,7 @@ async function alter(env, sql) {
 let schemaReady = false, schemaRun = null;
 // Phiên bản cấu trúc cơ sở dữ liệu — TĂNG mỗi khi thêm bảng / cột bên dưới.
 // Máy chủ mới khởi động chỉ cần 1 câu lệnh đọc phiên bản (thay vì ~30 câu kiểm tra) nếu đã đúng phiên bản.
-const SCHEMA_V = "2026-10-21a";
+const SCHEMA_V = "2026-10-22a";
 async function db(env) {
   if (!env.DB) throw new HttpError(503, "Chưa gắn cơ sở dữ liệu D1 (binding DB). Xem README.");
   if (!schemaReady) {
@@ -116,6 +116,9 @@ async function migrate(env) {
         state TEXT, vtt TEXT, src TEXT, old TEXT, lines INTEGER, pct REAL, note TEXT, best INTEGER NOT NULL DEFAULT 1,
         user_id TEXT, username TEXT, reviewer TEXT, reviewed INTEGER, created INTEGER NOT NULL, updated INTEGER NOT NULL)`),
       env.DB.prepare(`CREATE INDEX IF NOT EXISTS subs_video ON subs (video)`),
+      // Link chia sẻ xem riêng: khách không cần tài khoản xem được đúng một phim tới khi link hết hạn
+      env.DB.prepare(`CREATE TABLE IF NOT EXISTS shares (token TEXT PRIMARY KEY, video TEXT NOT NULL, created INTEGER NOT NULL, expires INTEGER NOT NULL,
+        views INTEGER NOT NULL DEFAULT 0, by_user TEXT)`),
       env.DB.prepare(`CREATE TABLE IF NOT EXISTS sub_requests (video TEXT NOT NULL, user_id TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (video, user_id))`),
       env.DB.prepare(`CREATE TABLE IF NOT EXISTS cut_log (id TEXT PRIMARY KEY, video TEXT NOT NULL, title TEXT, at INTEGER NOT NULL, user_id TEXT, username TEXT,
         mode TEXT, cuts TEXT NOT NULL, orig TEXT, notes TEXT, dur_before REAL, dur_after REAL, size_before INTEGER, size_after INTEGER, restored_at INTEGER)`),
@@ -574,6 +577,7 @@ const publicUser = (u) => (u ? { username: u.username, role: u.role, owner: !!u.
 function vipFields(body) {
   const mode = body.vip;
   if (mode === "chillx") return [1, null];
+  if (mode === "admin") return [2, null]; // chỉ quản trị viên: ẩn hẳn với mọi tài khoản khác
   if (mode === "early") {
     const until = Number(new Date(body.vipUntil)) || Number(body.vipUntil);
     if (!Number.isFinite(until) || until < Date.now()) throw new HttpError(400, "Ngày mở cho mọi người phải ở tương lai");
@@ -734,11 +738,12 @@ const videoRows = async (d) => (await d.prepare(`SELECT id, title, duration, siz
 // Danh sách phim cho người đã đăng nhập (đọc phim và tên nguồn lưu song song)
 // Công chiếu hẹn giờ: tới giờ mới hiện với người xem (quản trị viên luôn thấy, kèm giờ hẹn)
 const unreleased = (v) => v.publish_at && v.publish_at > Date.now();
+const adminOnly = (v) => v.vip === 2; // "Ai được xem: chỉ quản trị viên"
 async function videoList(d, { admin = true } = {}) {
   const [rows0, st, bk] = await Promise.all([videoRows(d), d.prepare("SELECT id, name FROM storages").all(),
     d.prepare("SELECT id, backup_of, cuts, size, created, updated FROM videos WHERE status = 'backup'").all()]);
   const backups = new Map(bk.results.map((r) => [r.backup_of, r]));
-  const rows = admin ? rows0 : rows0.filter((v) => !unreleased(v));
+  const rows = admin ? rows0 : rows0.filter((v) => !unreleased(v) && !adminOnly(v));
   const names = Object.fromEntries(st.results.map((s) => [s.id, s.name]));
   // Bản chất lượng cao (4K) không hiện thành phim riêng mà gắn vào phim gốc; chỉ tài khoản ChillX phát được
   const hq = new Map(rows.filter((v) => v.hq_of).map((v) => [v.hq_of, v]));
@@ -785,7 +790,7 @@ function publicVideo(v, storageNames) {
     series: v.series || null, episode: v.episode ?? null, description: v.description || "", source: v.source || null,
     meta: parseMeta(v.meta),
     // Độc quyền ChillX (vip_until: mở cho mọi người từ lúc này — "ChillX xem trước")
-    vip: v.vip && (!v.vip_until || v.vip_until > Date.now()) ? { until: v.vip_until || null } : null,
+    vip: v.vip === 2 ? { admin: true } : v.vip && (!v.vip_until || v.vip_until > Date.now()) ? { until: v.vip_until || null } : null,
     vposter: v.has_vposter ? `/media/${v.id}/vposter.jpg?v=${v.updated}` : null,
     storage: v.storage, storageName: v.storage === "link" ? "Liên kết" : storageNames[v.storage] || "?",
     created: v.created,
@@ -834,12 +839,30 @@ async function handleApi(request, env, url) {
     if (!(await publicCatalogOn(env))) throw new HttpError(403, "Danh sách phim đang ở chế độ riêng tư");
     const d = await db(env);
     if (path === "/api/public/series") return json(await seriesList(d));
-    const rows = (await videoRows(d)).filter((v) => !v.hq_of && !unreleased(v));
+    const rows = (await videoRows(d)).filter((v) => !v.hq_of && !unreleased(v) && !adminOnly(v));
     return json(rows.map((v) => {
       const pv = publicVideo(v, {});
       delete pv.video; delete pv.subtitle; delete pv.storage; delete pv.storageName; delete pv.size; delete pv.type;
       return { ...pv, locked: true };
     }));
+  }
+  // Link chia sẻ: khách mở share.html?t=… → thông tin phim + vé phát 6 giờ (cấp mới mỗi lần mở, tới khi link hết hạn)
+  const shm = path.match(/^\/api\/public\/share\/([a-z0-9]{20})$/);
+  if (shm && method === "GET") {
+    const d = await db(env);
+    const sh = await d.prepare("SELECT * FROM shares WHERE token = ?").bind(shm[1]).first();
+    if (!sh || sh.expires < Date.now()) throw new HttpError(410, "Link chia sẻ đã hết hạn hoặc đã bị thu hồi");
+    const v = await d.prepare(`SELECT id, title, series, episode, description, duration, meta, updated, thumb IS NOT NULL AS has_thumb, subtitle IS NOT NULL AS has_sub
+        FROM videos WHERE id = ? AND status = 'ready'`).bind(sh.video).first();
+    if (!v) throw new HttpError(404, "Phim không còn");
+    await d.prepare("UPDATE shares SET views = views + 1 WHERE token = ?").bind(sh.token).run();
+    const pt = await playTicket(env, d, v.id, { id: "share", chillx: true });
+    let meta = {}; try { meta = JSON.parse(v.meta || "{}") || {}; } catch {}
+    return json({ title: v.title, series: v.series, episode: v.episode, description: v.description || meta.overview || "", duration: v.duration,
+      year: meta.year || null, expires: sh.expires,
+      video: `/media/${v.id}/video?pt=${encodeURIComponent(pt)}`,
+      thumb: v.has_thumb ? `/media/${v.id}/thumb.jpg?v=${v.updated}&pt=${encodeURIComponent(pt)}` : null,
+      subtitle: v.has_sub ? `/media/${v.id}/sub.vtt?pt=${encodeURIComponent(pt)}` : null });
   }
   // Bình luận cho khách: chỉ đọc, và chỉ khi danh sách phim đang công khai.
   if (path === "/api/public/comments" && method === "GET") {
@@ -1133,7 +1156,7 @@ async function handleApi(request, env, url) {
   if (path === "/api/account/schedule" && method === "GET") {
     const rows = (await d.prepare(`SELECT id, title, series, episode, publish_at, vip, vip_until, updated, thumb IS NOT NULL AS has_thumb FROM videos
         WHERE status = 'ready' AND hq_of IS NULL AND publish_at > ? ORDER BY publish_at LIMIT 100`).bind(Date.now()).all()).results;
-    return json(rows.map((r) => ({ id: r.id, title: r.title, series: r.series, episode: r.episode, at: r.publish_at,
+    return json(rows.filter((r) => user.role === "admin" || r.vip !== 2).map((r) => ({ id: r.id, title: r.title, series: r.series, episode: r.episode, at: r.publish_at,
       vip: !!r.vip, thumb: r.has_thumb ? `/media/${r.id}/thumb.jpg?v=${r.updated}` : null })));
   }
   // Quản trị viên: báo ngay (không chờ 5 phút)
@@ -1280,6 +1303,7 @@ async function handleApi(request, env, url) {
     const v = await d.prepare("SELECT id, storage, ref, url, type, hq_of, vip, vip_until, status, publish_at FROM videos WHERE id = ? AND status = 'ready'").bind(id).first();
     if (!v) throw new HttpError(404, "Không tìm thấy phim");
     if (unreleased(v) && user.role !== "admin") throw new HttpError(403, "Phim chưa tới giờ công chiếu");
+    if (adminOnly(v) && user.role !== "admin") throw new HttpError(404, "Không tìm thấy phim");
     if ((v.hq_of || (v.vip && (!v.vip_until || v.vip_until > Date.now()))) && !user.chillx) throw new HttpError(403, v.hq_of ? "Bản chất lượng cao chỉ dành cho tài khoản ChillX" : "Phim độc quyền ChillX");
     const type = /^(video|audio)\//.test(v.type || "") ? v.type : "video/mp4";
     if (v.storage === "link") return json({ url: v.url, direct: true, type });
@@ -2195,7 +2219,7 @@ async function handleApi(request, env, url) {
     return json({ ok: true });
   }
 
-  const vm = path.match(/^\/api\/videos\/([a-z0-9]{12})(?:\/(thumb|subtitle|vposter|hq|swap|aisub|replace|restore|backup|marks|publish|move))?$/);
+  const vm = path.match(/^\/api\/videos\/([a-z0-9]{12})(?:\/(thumb|subtitle|vposter|hq|swap|aisub|replace|restore|backup|marks|publish|move|share))?$/);
   if (vm && ID_RE.test(vm[1])) {
     const [, id, sub] = vm;
     const v = await d.prepare("SELECT id, storage, ref FROM videos WHERE id = ?").bind(id).first();
@@ -2271,6 +2295,22 @@ async function handleApi(request, env, url) {
           .bind(uploadId, copyId, JSON.stringify({ ...st0, size: src.size, storage: dest.id, chunk: CHUNK, src: { storage: src.storage, ref: src.ref } }), now),
       ]);
       return json({ copyId, uploadId, chunkSize: CHUNK, total: Math.ceil(src.size / CHUNK), parallel: Array.isArray(st0.parts), to: dest.name });
+    }
+    // Link chia sẻ xem riêng: { hours } → link cho khách xem phim này không cần tài khoản (hết hạn tự khoá)
+    if (sub === "share" && method === "POST") {
+      const b = await readJson(request);
+      const hours = Math.min(24 * 30, Math.max(1, Number(b.hours) || 24));
+      const token = (newId() + newId()).slice(0, 20), now = Date.now();
+      await d.prepare("INSERT INTO shares (token, video, created, expires, by_user) VALUES (?, ?, ?, ?, ?)").bind(token, id, now, now + hours * 3_600_000, user.username || user.id).run();
+      return json({ token, url: `${url.origin}/share.html?t=${token}`, expires: now + hours * 3_600_000 });
+    }
+    if (sub === "share" && method === "GET") {
+      return json((await d.prepare("SELECT token, created, expires, views FROM shares WHERE video = ? AND expires > ? ORDER BY created DESC").bind(id, Date.now()).all()).results
+        .map((r) => ({ ...r, url: `${url.origin}/share.html?t=${r.token}` })));
+    }
+    if (sub === "share" && method === "DELETE") {
+      await d.prepare("DELETE FROM shares WHERE token = ? AND video = ?").bind(String(url.searchParams.get("t") || ""), id).run();
+      return json({ ok: true });
     }
     // Lịch công chiếu: { at: ms (hẹn giờ) | null (chiếu ngay), vip? } — chỉ đổi giờ, không đụng tên / mô tả
     if (sub === "publish" && method === "PUT") {
@@ -2456,7 +2496,7 @@ async function handleMedia(request, env, url) {
   let authed = !!(ck && mediaAuth.get(ck));
   if (!authed) { authed = await isAuthed(request, env); if (authed && ck) mediaAuth.set(ck, true); }
   // Ứng dụng Android: vé phát (pt) thay cho cookie đăng nhập
-  const pm = !authed && /^\/media\/([a-z0-9]{12})\/video$/.exec(url.pathname);
+  const pm = !authed && /^\/media\/([a-z0-9]{12})\/(?:video|thumb\.jpg|sub\.vtt)$/.exec(url.pathname);
   if (pm && url.searchParams.get("pt")) authed = !!(await checkTicket(env, await db(env), pm[1], url.searchParams.get("pt")));
   if (!authed && !(isImage && (await publicCatalogOn(env)))) throw new HttpError(401, "Cần đăng nhập");
   if (url.pathname === "/media/series-poster" || url.pathname === "/media/series-vposter") {
@@ -2637,6 +2677,8 @@ async function streamVideo(request, env, d, id, { enc = false } = {}) {
   if (unreleased(v) && (await auth.currentUser(request, env, d))?.role !== "admin") throw new HttpError(403, "Phim chưa tới giờ công chiếu");
   // Bản gốc trước khi cắt quảng cáo: chỉ quản trị viên xem lại được
   if (v.status === "backup" && (await auth.currentUser(request, env, d))?.role !== "admin") throw new HttpError(403, "Chỉ quản trị viên xem được bản gốc");
+  // Chỉ quản trị viên (link chia sẻ có vé riêng thì vẫn xem được)
+  if (adminOnly(v) && !ticket && (await auth.currentUser(request, env, d))?.role !== "admin") throw new HttpError(404, "Không tìm thấy phim");
   // Bản 4K và phim độc quyền / xem trước: chỉ tài khoản ChillX còn hạn
   const vipNow = v.vip && (!v.vip_until || v.vip_until > Date.now());
   if ((v.hq_of || vipNow) && !ticket?.chillx) {
@@ -2682,8 +2724,13 @@ async function streamVideo(request, env, d, id, { enc = false } = {}) {
 async function announce(env) {
   const d = await db(env);
   const now = Date.now();
-  const rows = (await d.prepare(`SELECT id, title, series, episode FROM videos WHERE status = 'ready' AND announced = 0 AND hq_of IS NULL
+  const rows = (await d.prepare(`SELECT id, title, series, episode, vip FROM videos WHERE status = 'ready' AND announced = 0 AND hq_of IS NULL
       AND (publish_at IS NULL OR publish_at <= ?) ORDER BY series, episode LIMIT 200`).bind(now).all()).results;
+  if (!rows.length) return { groups: 0, sent: 0 };
+  // Phim "chỉ quản trị viên" không báo cho ai (vẫn đánh dấu đã xử lý)
+  const hidden = rows.filter((r) => r.vip === 2);
+  if (hidden.length) await d.batch(hidden.map((r) => d.prepare("UPDATE videos SET announced = 1 WHERE id = ?").bind(r.id)));
+  rows.splice(0, rows.length, ...rows.filter((r) => r.vip !== 2));
   if (!rows.length) return { groups: 0, sent: 0 };
   const groups = new Map();
   for (const r of rows) { const k = r.series ? "s:" + r.series.toLowerCase() : "v:" + r.id; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(r); }

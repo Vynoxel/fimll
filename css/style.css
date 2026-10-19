@@ -2477,3 +2477,9 @@ a, button, summary, .acc-item, .chip, .btn { -webkit-tap-highlight-color: transp
 @media (max-width: 520px) { .vp-net { flex-wrap: wrap; top: 12%; } .vp-net-txt { flex: 1 1 60%; } }
 .gd-quick { margin: 4px 0 8px; } .gd-quick label { cursor: pointer; }
 .gd-other { margin-top: 10px; } .gd-link { text-decoration: underline; cursor: pointer; color: var(--text-2, #ddd); }
+
+/* Chỉ quản trị viên & link chia sẻ */
+.card-vip.qtv { background: rgba(20,20,20,.85); color: #ff9aa0; border: 1px solid rgba(229,9,20,.6); }
+.share-list { display: grid; gap: 10px; margin: 12px 0; }
+.share-row { display: grid; gap: 6px; padding: 10px 12px; border-radius: 12px; background: rgba(255,255,255,.05); }
+.share-url { word-break: break-all; font-size: .82rem; color: #ddd; }

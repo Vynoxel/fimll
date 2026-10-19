@@ -380,7 +380,8 @@
   // ---------- Thẻ phim & hàng phim ----------
   // Độc quyền ChillX: tài khoản chưa có ChillX bị khoá (máy chủ cũng chặn file phim)
   const vipLocked = (m) => !!m?.vip && !Cloud.chillx();
-  const vipTag = (m) => (m.vip || m.vipEps ? `<span class="card-vip">${icon(vipLocked(m) || (m.vipEps && !Cloud.chillx()) ? "lock" : "spark")}${m.vip?.until || (!m.vip && m.vipEps) ? "Xem sớm" : "ChillX"}</span>` : "");
+  const vipTag = (m) => (m.vip?.admin ? `<span class="card-vip qtv">${icon("lock")}Chỉ QTV</span>`
+    : m.vip || m.vipEps ? `<span class="card-vip">${icon(vipLocked(m) || (m.vipEps && !Cloud.chillx()) ? "lock" : "spark")}${m.vip?.until || (!m.vip && m.vipEps) ? "Xem sớm" : "ChillX"}</span>` : "");
   // tall: thẻ dọc dùng poster dọc (như trang phim); phim chưa có poster dọc thì dùng ảnh ngang cắt giữa
   function card(m, { tall = false } = {}) {
     const p = progressPct(m.id);
@@ -820,7 +821,7 @@
       <div class="ep-card${current ? " current" : ""}${seen ? " seen" : ""}">
         <a ${bgAttr(ep, "ep-card-thumb")} href="${href}" aria-label="Phát tập ${ep.episode ?? ""}">
           <span class="ep-play">${icon(ep.locked || vipLocked(ep) ? "lock" : "play")}</span>
-          ${ep.vip ? `<span class="card-vip">${icon("spark")}${ep.vip.until ? "Xem sớm" : "ChillX"}</span>` : ""}
+          ${ep.vip ? `<span class="card-vip${ep.vip.admin ? " qtv" : ""}">${icon(ep.vip.admin ? "lock" : "spark")}${ep.vip.admin ? "Chỉ QTV" : ep.vip.until ? "Xem sớm" : "ChillX"}</span>` : ""}
           ${seen ? `<span class="ep-seen-badge" title="Đã xem">${icon("check")}</span>` : ""}
           ${ep.duration ? `<span class="ep-dur">${esc(ep.duration)}</span>` : ""}
           ${p ? `<i class="ep-bar" style="width:${p}%"></i>` : ""}

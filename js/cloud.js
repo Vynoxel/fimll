@@ -2066,9 +2066,16 @@ window.Cloud = (() => {
     <label class="btn btn-gray btn-sm">${F().icon("upload")} Tải thêm tập
       <input type="file" accept="${VIDEO_ACCEPT}" multiple hidden data-upload-to="${esc(name)}" /></label>`;
 
-  // Ai được xem: mọi người / chỉ ChillX / ChillX xem trước đến ngày…
+  // Ai được xem: mọi người / chỉ ChillX / ChillX xem trước đến ngày… / chỉ quản trị viên
+  const VIP_HELP = {
+    all: "Mọi tài khoản đều xem được.",
+    chillx: "Người chưa có ChillX thấy phim nhưng bị khoá, kèm lời mời nâng cấp. Máy chủ chặn luôn file phim.",
+    early: "Thành viên ChillX xem ngay; tới ngày đã chọn thì mở cho mọi người.",
+    admin: "Chỉ tài khoản Quản trị viên thấy và xem được — thành viên không thấy trong danh sách, tìm kiếm, lịch chiếu, cũng không nhận thông báo. Hợp để duyệt phim trước khi đăng, hoặc gửi riêng bằng link chia sẻ.",
+    keep: "Giữ nguyên cài đặt riêng của từng tập.",
+  };
   function vipField(cur, { mixed = false } = {}) {
-    const mode = mixed ? "keep" : !cur ? "all" : cur.until ? "early" : "chillx";
+    const mode = mixed ? "keep" : !cur ? "all" : cur.admin ? "admin" : cur.until ? "early" : "chillx";
     const day = cur?.until ? new Date(cur.until).toISOString().slice(0, 10) : new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10);
     return `
       <div class="field vip-field"><span>${F().icon("spark")} Ai được xem</span>
@@ -2077,9 +2084,10 @@ window.Cloud = (() => {
           <option value="all"${mode === "all" ? " selected" : ""}>Mọi người</option>
           <option value="chillx"${mode === "chillx" ? " selected" : ""}>Độc quyền ChillX</option>
           <option value="early"${mode === "early" ? " selected" : ""}>ChillX xem trước, mở cho mọi người từ ngày…</option>
+          <option value="admin"${mode === "admin" ? " selected" : ""}>Chỉ Quản trị viên (ẩn hẳn với mọi tài khoản khác)</option>
         </select>
         <input type="date" name="vipUntil" value="${day}" min="${new Date(Date.now() + 86_400_000).toISOString().slice(0, 10)}" ${mode === "early" ? "" : "hidden"} />
-        <small>Người chưa có ChillX thấy phim nhưng bị khoá, kèm lời mời nâng cấp. Máy chủ chặn luôn file phim.</small></div>`;
+        <small data-vip-help>${VIP_HELP[mode] || VIP_HELP.chillx}</small></div>`;
   }
   const vipBody = (form) => ({ vip: form.elements.vip.value,
     vipUntil: form.elements.vip.value === "early" ? new Date(form.elements.vipUntil.value + "T00:00:00").getTime() : null });
@@ -3126,6 +3134,7 @@ window.Cloud = (() => {
         <p class="form-error" id="edit-error"></p>
         <div class="btns">
           <button class="btn btn-red btn-sm" type="submit">Lưu</button>
+          <button class="btn btn-gray btn-sm" type="button" data-cloud="share-video" data-id="${v.id}">${F().icon("link")} Link chia sẻ</button>
           <button class="btn btn-gray btn-sm" type="button" data-cloud="delete" data-id="${v.id}">${F().icon("trash")} ${v.series ? "Xoá tập" : "Xoá phim"}</button>
           <button class="btn btn-gray btn-sm" type="button" data-close>Huỷ</button>
         </div>
@@ -3570,6 +3579,7 @@ window.Cloud = (() => {
       }
       if (action === "prem-pick") { premPickDialog(); return; }
       if (action === "move-pick") { moveDialog(); return; }
+      if (action === "share-video") { shareDialog(id); return; }
       if (action === "move-from") { moveDialog({ from: id }); return; }
       if (action === "prem-now" || action === "prem-save") {
         const at = action === "prem-now" ? null : new Date(btn.closest(".prem-item").querySelector("[data-prem-at]").value).getTime();
@@ -3907,7 +3917,11 @@ window.Cloud = (() => {
       return;
     }
     if (e.target.matches?.("[data-check-deep]")) { check.deep = e.target.checked; return; }
-    if (e.target.matches?.('.vip-field select[name="vip"]')) { e.target.parentElement.querySelector('[name="vipUntil"]').hidden = e.target.value !== "early"; return; }
+    if (e.target.matches?.('.vip-field select[name="vip"]')) {
+      e.target.parentElement.querySelector('[name="vipUntil"]').hidden = e.target.value !== "early";
+      const h = e.target.parentElement.querySelector("[data-vip-help]"); if (h) h.textContent = VIP_HELP[e.target.value] || "";
+      return;
+    }
     if (e.target.id === "file-input") {
       uploadDialog([...e.target.files]);
       e.target.value = "";
@@ -4082,6 +4096,57 @@ window.Cloud = (() => {
     page.addEventListener("change", (e) => { if (e.target.matches("[data-sub-only]")) page.classList.toggle("only-changed", e.target.checked); });
     page._cues = editedCues;
   }
+  // ----- Link chia sẻ xem riêng -----
+  // Gửi cho bạn bè xem đúng một phim / tập mà không cần tài khoản; link tự hết hạn, thu hồi được bất cứ lúc nào.
+  async function shareDialog(id) {
+    const v = videos.find((x) => x.id === id);
+    if (!v) return;
+    const name = v.series ? `${v.series} · Tập ${v.episode ?? "?"}` : v.title;
+    const paint = (links) => `
+      <div class="form-pad" id="share-box" data-id="${id}">
+        <h2>${F().icon("link")} Link chia sẻ</h2>
+        <p class="muted">“${esc(name)}” — người nhận mở link là xem được ngay, <b>không cần tài khoản</b>, chỉ xem được đúng phim này.
+          Link tự khoá khi hết hạn; bấm Thu hồi để khoá ngay.</p>
+        <div class="field"><span>Tạo link mới, hiệu lực</span>
+          <div class="chips">${[[3, "3 giờ"], [24, "1 ngày"], [72, "3 ngày"], [168, "7 ngày"], [720, "30 ngày"]].map(([h, l]) =>
+            `<button type="button" class="chip" data-share-new="${h}">${l}</button>`).join("")}</div></div>
+        <div class="share-list">${links.length ? links.map((l) => `
+          <div class="share-row">
+            <code class="share-url">${esc(l.url)}</code>
+            <small class="muted">Hết hạn ${new Date(l.expires).toLocaleString("vi-VN", { hour: "2-digit", minute: "2-digit", day: "2-digit", month: "2-digit" })} · ${l.views} lượt mở</small>
+            <div class="btns">
+              <button type="button" class="btn btn-white btn-sm" data-copy="${esc(l.url)}">${F().icon("link")} Sao chép</button>
+              ${navigator.share ? `<button type="button" class="btn btn-gray btn-sm" data-share-send="${esc(l.url)}">Gửi…</button>` : ""}
+              <button type="button" class="btn btn-gray btn-sm" data-share-revoke="${esc(l.token)}">Thu hồi</button>
+            </div></div>`).join("") : `<p class="muted small">Chưa có link nào đang hoạt động.</p>`}</div>
+        <div class="btns"><button type="button" class="btn btn-gray btn-sm" data-close>Đóng</button></div>
+      </div>`;
+    F().openModal(`<div class="form-pad"><p class="empty">Đang tải…</p></div>`, { narrow: true });
+    const load = async () => { const links = await api(`/api/videos/${id}/share`).catch(() => []); F().openModal(paint(links), { narrow: true }); };
+    await load();
+    shareDialog.reload = load;
+  }
+  document.addEventListener("click", async (e) => {
+    const box = e.target.closest("#share-box");
+    if (!box) return;
+    const id = box.dataset.id;
+    const nw = e.target.closest("[data-share-new]"), rv = e.target.closest("[data-share-revoke]"), sd = e.target.closest("[data-share-send]");
+    try {
+      if (nw) {
+        nw.disabled = true;
+        const r = await post(`/api/videos/${id}/share`, { hours: Number(nw.dataset.shareNew) });
+        try { await navigator.clipboard.writeText(r.url); F().toast("Đã tạo link và sao chép — dán gửi cho bạn bè"); } catch { F().toast("Đã tạo link chia sẻ"); }
+        await shareDialog.reload();
+      } else if (rv) {
+        if (!confirm("Thu hồi link này? Người đang giữ link sẽ không xem được nữa.")) return;
+        await api(`/api/videos/${id}/share?t=${rv.dataset.shareRevoke}`, { method: "DELETE" });
+        F().toast("Đã thu hồi link"); await shareDialog.reload();
+      } else if (sd) {
+        await navigator.share({ title: "Xem phim trên Net & Chill", url: sd.dataset.shareSend }).catch(() => {});
+      }
+    } catch (err) { F().toast(err.message, { error: true }); }
+  });
+
   // ----- Công chiếu hẹn giờ -----
   // Đăng phim mới (hoặc chọn phim đã có) rồi hẹn giờ: trước giờ đó phim ẩn với người xem; tới giờ tự lên sóng
   // (danh sách tự hiện phim, trang đang mở tự tải lại) và người theo dõi nhận thông báo.
