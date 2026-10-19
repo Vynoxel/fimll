@@ -292,6 +292,7 @@ window.Cloud = (() => {
       aiSub: v.aiSub || null, // phụ đề AI tiếng Việt (ChillX)
       backup: v.backup || null, // bản gốc trước khi cắt quảng cáo (giữ 7 ngày)
       publishAt: v.publishAt || null, // hẹn giờ công chiếu (chỉ quản trị viên thấy trước)
+      airedAt: v.airedAt || null, // lúc phim hẹn giờ lên sóng
       intro: v.intro || null, credits: v.credits || null, // mốc mở đầu / đoạn kết tự nhận
       hq: v.hq || null, // bản chất lượng cao (4K) — chỉ ChillX phát được
       vip: v.vip || null, // độc quyền ChillX ({ until }: ChillX xem trước, mở cho mọi người từ lúc đó)
@@ -319,8 +320,11 @@ window.Cloud = (() => {
       }
       shows.get(key).episodes.push(m);
     }
-    const RECENT = Date.now() - 3 * 86_400_000;
-    for (const m of items) if (!m.series && m.created > RECENT) m.badge = "Mới";
+    // Nhãn trên poster: "Mới" (phim lẻ / bộ mới lên) giữ 3 ngày, "Tập mới" (bộ cũ có thêm tập) giữ 1 ngày.
+    // Phim hẹn giờ công chiếu tính từ lúc lên sóng chứ không phải lúc tải lên.
+    const now = Date.now(), NEW_MS = 3 * 86_400_000, EP_MS = 86_400_000;
+    const airedAt = (e) => Math.max(e.created || 0, e.airedAt || 0);
+    for (const m of items) if (!m.series && now - airedAt(m) < NEW_MS) m.badge = "Mới";
     for (const show of shows.values()) {
       show.episodes.sort((a, b) => (a.episode ?? 1e9) - (b.episode ?? 1e9) || a.created - b.created);
       show.episodes.forEach((e) => { e.showId = show.id; });
@@ -351,7 +355,9 @@ window.Cloud = (() => {
       if (sm.year) show.year = sm.year;
       if (sm.genres?.length) show.genres = [...sm.genres, "Phim bộ", "Phim của tôi"];
       show.description = meta?.description || "";
-      if (show.created > RECENT) show.badge = show.episodes.length > 1 ? "Tập mới" : "Mới";
+      const aired = show.episodes.map(airedAt), firstAt = Math.min(...aired), lastAt = Math.max(...aired);
+      if (now - firstAt < NEW_MS) show.badge = "Mới";                // cả bộ mới lên trong 3 ngày
+      else if (now - lastAt < EP_MS) show.badge = "Tập mới";         // bộ cũ vừa có tập mới trong 1 ngày
     }
     return items.sort((a, b) => b.created - a.created);
   }

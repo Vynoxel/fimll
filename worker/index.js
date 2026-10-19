@@ -778,6 +778,7 @@ async function videoList(d, { admin = true } = {}) {
   return rows.filter((v) => !v.hq_of || !rows.some((p) => p.id === v.hq_of)).map((v) => {
     const out = publicVideo(v, names);
     if (unreleased(v)) out.publishAt = v.publish_at;
+    else if (v.publish_at) out.airedAt = v.publish_at; // phim hẹn giờ đã lên sóng: nhãn "Mới / Tập mới" tính từ lúc này
     const h = hq.get(v.id);
     const bu = backups.get(v.id);
     // Đã cắt quảng cáo: bản gốc còn giữ tới hạn (chỉ quản trị viên phát được)
