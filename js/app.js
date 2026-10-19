@@ -1234,6 +1234,14 @@
               <button class="act${isFav(m.id) ? " on" : ""}" data-fav-act="${m.id}" aria-pressed="${isFav(m.id)}">
                 ${icon(isFav(m.id) ? "check" : "plus")}<span>${isFav(m.id) ? "Đã thêm" : "Thêm vào"}</span></button>
               ${m.show && Cloud.authed() ? followBtn(m.title, m.title) : ""}
+              ${(() => {
+                // Phim / tập chưa có phụ đề → thành viên xin phụ đề (quản trị viên thấy trong Kho sub)
+                const need = (m.show ? eps : [m]).filter((x) => x.cloudId && !x.subtitle && !x.aiSub);
+                if (!Cloud.authed() || !need.length) return "";
+                const asked = need.every((x) => store.get("fimll:subreq", []).includes(x.cloudId));
+                return `<button class="act${asked ? " on" : ""}" data-subreq="${need.map((x) => x.cloudId).join(",")}" ${asked ? "disabled" : ""}>
+                  ${icon("cc")}<span>${asked ? "Đã xin phụ đề" : "Xin phụ đề"}</span></button>`;
+              })()}
               <button class="act" data-share="${m.id}">${icon("send")}<span>Chia sẻ</span></button>
               <button class="like-pill${ratingOf(m.id) >= 2 ? " on" : ""}" data-like="${m.id}" title="Số hồ sơ đã thích phim này — bấm để thích">
                 ${icon("star")}<b data-like-count="${m.id}" data-plain>${likeCount(m)}</b></button>
@@ -4084,7 +4092,7 @@
     paintBottomNav(page || "home");
     paintBell();
     if (P.needsChoice() && page !== "profiles") { currentPage = "who"; renderWho(); return; }
-    if (P.isKids() && ["mine", "settings", "new", "users", "explore", "t", "check", "chillx-admin", "giftcode-admin"].includes(page)) { location.replace("#/"); return; }
+    if (P.isKids() && ["mine", "settings", "new", "users", "subs", "explore", "t", "check", "chillx-admin", "giftcode-admin"].includes(page)) { location.replace("#/"); return; }
     if (page === "login") Cloud.renderLoginPage(app, arg);
     else if (page === "playback") renderPlayback();
     else if (page === "account") renderAccount();
@@ -4096,6 +4104,7 @@
     else if (page === "stats") renderStats();
     else if (page === "liked") renderLiked();
     else if (page === "users") Cloud.renderUsers(app);
+    else if (page === "subs") Cloud.renderSubs(app, arg);
     else if (page === "chillx") renderChillx();
     else if (page === "chillx-admin") renderChillxAdmin();
     else if (page === "wallet") renderWallet(arg);
@@ -4367,6 +4376,16 @@
       const on = toggleFav(favAct.dataset.favAct);
       toast(on ? "Đã thêm vào Danh sách của tôi" : "Đã bỏ khỏi Danh sách của tôi");
       rerender();
+      return;
+    }
+    const subreq = t.closest("[data-subreq]");
+    if (subreq) {
+      const ids = subreq.dataset.subreq.split(",");
+      Promise.all(ids.map((v) => Cloud.send("/api/account/subreq", { video: v }))).then(() => {
+        store.set("fimll:subreq", [...new Set([...store.get("fimll:subreq", []), ...ids])].slice(-500));
+        toast("Đã gửi yêu cầu phụ đề — quản trị viên sẽ làm và duyệt sớm");
+        rerender();
+      }).catch((err) => toast(err.message, { error: true }));
       return;
     }
     const share = t.closest("[data-share]");

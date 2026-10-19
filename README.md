@@ -196,6 +196,10 @@ Phim tải dở: chọn lại file (hoặc *Tải tiếp tất cả* nhiều fil
   (3) dịch từng lô 30 câu kèm hồ sơ + câu trước / sau; (4) **biên tập viên AI soát lại** từng câu (sai nghĩa, câu cứng kiểu máy dịch, xưng hô lệch);
   (5) canh giờ đủ thời gian đọc, ngắt 2 dòng ở chỗ tự nhiên. Tuỳ chọn dùng làm **phụ đề chính** cho mọi người. Mỗi tập ~45 phút tốn xấp xỉ
   10.000 neuron (cả ngày miễn phí của Workers AI) — nên bật Workers Paid (~0,1–0,2 USD / tập).
+- **Kho sub** (`#/subs`, nút ở Phim của tôi): mọi phụ đề AI (studio / dịch lại / **nâng cấp phụ đề** có sẵn) làm xong vào kho **chờ duyệt**;
+  quản trị viên xem thử với phụ đề mới, sửa từng câu (bản nâng cấp hiện "Cũ:" để so), **Duyệt & đăng** → thành phụ đề chính, mọi tài khoản xem được.
+  Tiến độ lưu sau từng bước (nghe xong từng đoạn, hồ sơ phim, mỗi lô 30 câu): **hết lượt AI giữa chừng không mất gì** — bấm **Làm tiếp**
+  chạy tiếp từ đúng chỗ dừng. Thành viên bấm **Xin phụ đề** ở trang phim chưa có sub → hiện ở đầu Kho sub.
 - **Lịch sử cắt quảng cáo**: Phim của tôi → **Lịch sử cắt** — mọi lần cắt (tự động / dò thông minh / duyệt / thủ công), chữ quảng cáo,
   thời lượng & dung lượng trước → sau, xem lại đoạn đã cắt khi còn bản gốc, khôi phục.
 - **Dò thông minh** (mặc định khi chọn ≥ 2 tập cùng bộ): so "dấu vân tay" hình 8 phút đầu/cuối mỗi tập để tìm đoạn lặp lại giữa

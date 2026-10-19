@@ -38,7 +38,8 @@ function quietest(x, a, b) {
 }
 
 // send(chunk) → { cues, lang }; onProgress({ pct, done, left }) ; trả về { cues, lang }
-export async function generate({ url, send, onProgress, signal, lang }) {
+// startAt: nghe tiếp từ giây này (làm tiếp phần đã lưu khi hết lượt AI); onChunk({ n, start, end, cues, lang }): mỗi đoạn xong (kể cả đoạn lặng)
+export async function generate({ url, send, onProgress, signal, lang, startAt = 0, onChunk }) {
   const MB = await import(LIB);
   const input = new MB.Input({ source: new MB.UrlSource(url, { requestInit: { credentials: "same-origin", headers: { "x-fimll-tool": "1" } }, parallelism: 4 }), formats: MB.ALL_FORMATS });
   const stop = () => { if (signal?.aborted) throw Object.assign(new Error("Đã huỷ"), { cancelled: true }); };
@@ -51,7 +52,7 @@ export async function generate({ url, send, onProgress, signal, lang }) {
     // Tiếng 16 kHz chưa gửi (bộ đệm cấp sẵn, không cấp phát lại mỗi khối nhỏ), bắt đầu từ giây pcmStart
     let pcm = new Float32Array((CHUNK + LOOK) * RATE * 2), used = 0, pcmStart = null;
     const pending = new Set(), results = [];
-    let detected = lang || null, sent = 0, doneSec = 0, err = null;
+    let detected = lang || null, sent = 0, doneSec = startAt, err = null;
     let glossary = ""; // sổ tên riêng / xưng hô do AI ghi lại, gửi kèm đoạn sau để cả phim dịch nhất quán
     const t0 = Date.now();
     const report = () => {
@@ -63,7 +64,8 @@ export async function generate({ url, send, onProgress, signal, lang }) {
       let e = 0;
       for (let i = 0; i < samples.length; i += 8) e += samples[i] * samples[i];
       const n = sent++;
-      if (e / (samples.length / 8) < 1e-6) { doneSec += samples.length / RATE; report(); return; }
+      const end = start + samples.length / RATE;
+      if (e / (samples.length / 8) < 1e-6) { doneSec += samples.length / RATE; report(); onChunk?.({ n, start, end, cues: [], lang: detected }); return; }
       const ctx = results.slice(-1)[0]?.cues.slice(-3).map((c) => c.src || c.t) || [];
       while (pending.size >= PARALLEL) await Promise.race(pending);
       if (err) throw err;
@@ -75,16 +77,17 @@ export async function generate({ url, send, onProgress, signal, lang }) {
             if (!detected && r.lang && r.cues.length) detected = r.lang; // giữ ngôn ngữ nhận được ở đoạn đầu có lời
             if (r.glossary) glossary = r.glossary;
             results[n] = r;
+            onChunk?.({ n, start, end, cues: r.cues, lang: r.lang || detected });
             return;
           } catch (e2) {
-            if (attempt >= 3 || e2.status === 400 || e2.status === 403 || e2.status === 413) throw e2;
+            if (e2.quota || attempt >= 3 || e2.status === 400 || e2.status === 403 || e2.status === 413) throw e2;
             await new Promise((res) => setTimeout(res, 3000 * (attempt + 1)));
           }
         }
       })().then(() => { doneSec += samples.length / RATE; report(); }, (e2) => { err ||= e2; }).finally(() => pending.delete(p));
       pending.add(p);
     };
-    for await (const buf of sink.buffers()) {
+    for await (const buf of sink.buffers(startAt > 0 ? startAt : undefined)) {
       stop();
       if (err) throw err;
       const { buffer, timestamp } = buf;

@@ -445,113 +445,189 @@ window.Cloud = (() => {
     }
   }
 
-  // ---------- Phụ đề AI (ChillX) ----------
-  // Mỗi lần một phim: đọc tiếng từ nguồn lưu → máy chủ chép lời + dịch → lưu thành phụ đề AI tiếng Việt
+  // ---------- Phụ đề studio & Kho sub ----------
+  // Mỗi lần một phim. Mỗi bước xong (nghe xong một đoạn, lập hồ sơ, dịch xong một lô) đều LƯU vào Kho sub → hết lượt AI / đóng trang
+  // thì sau bấm "Làm tiếp" là chạy tiếp từ chỗ đã dừng. Xong → vào Kho sub chờ quản trị viên duyệt; duyệt mới thành phụ đề cho mọi người.
+  // kind: studio (nghe + dịch từ đầu) | retr (dịch lại từ lời gốc đã có) | upgrade (biên tập lại phụ đề tiếng Việt có sẵn)
   let aiBusy = false;
-  // opts: best (dịch + biên tập soát lại), primary (phim chưa có phụ đề → dùng làm phụ đề chính cho mọi người)
-  function startAiSub(ids, { best = true, primary = true } = {}) {
+  function startAiSub(ids, { best = true, kind = "studio" } = {}) {
     let n = 0;
     for (const id of ids) {
       const v = videos.find((x) => x.id === id);
-      if (!v || v.storage === "link" || queue.some((j) => j.ai && j.aiFor === id)) continue;
-      queue.push({ key: Math.random().toString(36).slice(2), ai: true, aiFor: id, title: v.title, file: { name: v.title, size: v.size || 0 },
-        src: new URL(v.video, location.href).href, pct: 0, state: "Chờ tạo phụ đề studio…", best, primary });
+      // Việc cũ của phim này đã dừng vì lỗi / hết lượt AI → bỏ khỏi hàng chờ, làm tiếp bằng việc mới (tiến độ nằm ở Kho sub)
+      for (let i = queue.length - 1; i >= 0; i--) if (queue[i].ai && queue[i].aiFor === id && queue[i].error) queue.splice(i, 1);
+      if (!v || (kind === "studio" && v.storage === "link") || queue.some((j) => j.ai && j.aiFor === id)) continue;
+      queue.push({ key: Math.random().toString(36).slice(2), ai: true, kind, aiFor: id, title: v.title, file: { name: v.title, size: v.size || 0 },
+        src: new URL(v.video, location.href).href, pct: 0, state: "Chờ làm phụ đề…", best });
       n++;
     }
     paintUploads();
     pump();
     return n;
   }
+  const startRetranslate = (ids) => startAiSub(ids.filter((id) => videos.find((v) => v.id === id)?.aiSub?.src), { kind: "retr" });
   // Phim chưa có phụ đề nào (cả phụ đề tải lên lẫn phụ đề AI)
   const noSubIds = () => videos.filter((v) => !v.hqOf && v.storage !== "link" && !v.subtitle && !v.aiSub).map((v) => v.id);
-  // Hộp chọn trước khi tạo phụ đề studio → { best, primary } hoặc null nếu huỷ
-  function aiSubDialog(ids) {
+  // Hộp chọn trước khi làm phụ đề → { best } hoặc null nếu huỷ
+  function aiSubDialog(ids, kind = "studio") {
     return new Promise((resolve) => {
       const list = ids.map((id) => videos.find((v) => v.id === id)).filter(Boolean);
-      const had = list.filter((v) => v.aiSub).length, noSub = list.filter((v) => !v.subtitle).length;
       const mins = Math.round(list.reduce((n, v) => n + (v.duration || 0), 0) / 60);
+      const what = { studio: "Phụ đề studio", retr: "Dịch lại bằng phụ đề studio", upgrade: "Nâng cấp phụ đề" }[kind];
       F().openModal(`
         <form class="form-pad" id="aisub-form">
-          <h2>${F().icon("spark")} Phụ đề studio · ${list.length} phim</h2>
-          <p class="muted small">AI nghe lời thoại cả phim, <b>đọc hết một lượt để nắm nhân vật, quan hệ, cách xưng hô, giọng điệu</b>, rồi mới dịch từng đoạn có ngữ cảnh trước – sau.
-            Bản chất lượng cao có thêm một lượt <b>biên tập viên soát lại</b>: sửa chỗ sai nghĩa, câu cứng kiểu máy dịch, xưng hô lệch; cuối cùng canh giờ & ngắt dòng chuẩn phụ đề rạp.</p>
-          <fieldset class="sq-box"><legend>Chất lượng</legend><div class="seg">
+          <h2>${F().icon("spark")} ${what} · ${list.length} phim</h2>
+          <p class="muted small">${kind === "upgrade"
+            ? "AI đọc hết phụ đề tiếng Việt có sẵn để nắm nhân vật & cách xưng hô, rồi <b>biên tập lại từng câu</b>: sửa câu cứng kiểu máy dịch, sai chính tả, xưng hô lộn xộn — giữ nguyên ý. Duyệt xong mới thay phụ đề cũ."
+            : "AI nghe lời thoại cả phim, <b>đọc hết một lượt để nắm nhân vật, quan hệ, cách xưng hô, giọng điệu</b>, rồi mới dịch từng đoạn có ngữ cảnh trước – sau. Bản chất lượng cao có thêm một lượt <b>biên tập viên soát lại</b>; cuối cùng canh giờ & ngắt dòng chuẩn phụ đề rạp."}</p>
+          ${kind === "upgrade" ? "" : `<fieldset class="sq-box"><legend>Chất lượng</legend><div class="seg">
             <label><input type="radio" name="q" value="best" checked /><b>Cao nhất <small>dịch + biên tập soát lại</small></b></label>
-            <label><input type="radio" name="q" value="fast" /><b>Nhanh <small>1 lượt dịch, ít tốn lượt AI hơn</small></b></label></div></fieldset>
-          ${noSub ? `<label class="toggle-row slim"><input type="checkbox" name="primary" checked /><span><b>Dùng làm phụ đề chính</b> cho ${noSub} phim chưa có phụ đề — mọi người đều xem được (không chỉ ChillX)</span></label>` : ""}
-          ${had ? `<p class="muted small">⚠ ${had} phim đã có phụ đề AI — bản mới sẽ thay bản cũ.</p>` : ""}
-          <p class="muted small">Khoảng ${mins || "?"} phút phim. Mỗi tập 45 phút tốn xấp xỉ một ngày lượt AI miễn phí của Cloudflare (10.000 neuron); bật gói Workers Paid thì khoảng 0,1–0,2 USD / tập. Giữ trang mở trong lúc tạo.</p>
-          <div class="btns"><button class="btn btn-red btn-sm">${F().icon("spark")} Tạo phụ đề</button><button type="button" class="btn btn-gray btn-sm" data-close>Huỷ</button></div>
+            <label><input type="radio" name="q" value="fast" /><b>Nhanh <small>1 lượt dịch, ít tốn lượt AI hơn</small></b></label></div></fieldset>`}
+          <p class="muted small">📥 Làm xong, phụ đề vào <b>Kho sub</b> chờ bạn xem lại & <b>duyệt</b> — duyệt rồi mọi tài khoản mới xem được.
+            💾 Tiến độ được lưu sau từng bước: hết lượt AI giữa chừng thì sau 7:00 sáng vào Kho sub bấm <b>Làm tiếp</b>, không mất phần đã làm.</p>
+          <p class="muted small">Khoảng ${mins || "?"} phút phim. Mỗi tập 45 phút tốn xấp xỉ một ngày lượt AI miễn phí của Cloudflare; gói Workers Paid khoảng 0,1–0,2 USD / tập. Giữ trang mở trong lúc làm.</p>
+          <div class="btns"><button class="btn btn-red btn-sm">${F().icon("spark")} Bắt đầu</button><button type="button" class="btn btn-gray btn-sm" data-close>Huỷ</button></div>
         </form>`);
       const form = document.getElementById("aisub-form");
       let done = false;
       const finish = (v) => { if (!done) { done = true; resolve(v); } };
-      form.addEventListener("submit", (e) => { e.preventDefault(); const o = { best: form.q.value === "best", primary: !!form.primary?.checked }; F().closeModal(); finish(o); });
+      form.addEventListener("submit", (e) => { e.preventDefault(); const o = { best: form.q ? form.q.value === "best" : true, kind }; F().closeModal(); finish(o); });
       const obs = new MutationObserver(() => { if (!document.body.contains(form)) { obs.disconnect(); finish(null); } });
       obs.observe(document.body, { childList: true, subtree: true });
     });
-  }
-  // Dịch lại phụ đề AI sát nghĩa từ lời gốc đã chép (không nghe lại phim → nhanh, ít tốn lượt AI)
-  function startRetranslate(ids) {
-    let n = 0;
-    for (const id of ids) {
-      const v = videos.find((x) => x.id === id);
-      if (!v?.aiSub?.src || queue.some((j) => j.ai && j.aiFor === id)) continue;
-      queue.push({ key: Math.random().toString(36).slice(2), ai: true, retr: true, aiFor: id, title: v.title, file: { name: v.title, size: 0 },
-        srcUrl: v.aiSub.src, lang: v.aiSub.lang, pct: 0, state: "Chờ dịch lại…", best: true, primary: !v.subtitle });
-      n++;
-    }
-    paintUploads();
-    pump();
-    return n;
   }
   const vttCues = (text) => String(text || "").replace(/\r/g, "").split(/\n\n+/).map((b) => {
     const lines = b.split("\n"), k = lines.findIndex((l) => l.includes("-->"));
     if (k < 0) return null;
     const sec = (x) => { const p = x.trim().split(" ")[0].replace(",", ".").split(":").map(Number); return p.length === 3 ? p[0] * 3600 + p[1] * 60 + p[2] : p[0] * 60 + p[1]; };
-    const [a, z] = lines[k].split("-->"), t = lines.slice(k + 1).join(" ").trim();
+    const [a, z] = lines[k].split("-->"), t = lines.slice(k + 1).join(" ").replace(/<[^>]+>/g, "").trim();
     return t ? { s: sec(a), e: sec(z), t } : null;
   }).filter(Boolean);
-  async function runRetranslate(job) {
-    const r0 = await fetch(job.srcUrl, { credentials: "same-origin" });
-    if (!r0.ok) throw new Error("Không tải được lời gốc của phim");
-    const src = vttCues(await r0.text());
-    if (!src.length) throw new Error("Phim chưa có lời gốc");
-    return { cues: await studioTranslate(job, src, job.lang), lang: job.lang };
-  }
   // Gọi AI có thử lại (mạng chập chờn / AI bận); hết lượt AI hoặc lỗi dữ liệu thì dừng ngay
-  const postRetry = async (path, body) => {
+  const postRetry = async (path, body, method) => {
     for (let attempt = 0; ; attempt++) {
-      try { return await post(path, body); } catch (e) {
+      try { return await post(path, body, method); } catch (e) {
         if (e.quota || attempt >= 2 || [400, 403, 404, 413].includes(e.status)) throw e;
         await new Promise((res) => setTimeout(res, 3000 * (attempt + 1)));
       }
     }
   };
-  // Phụ đề studio: hồ sơ phim → dịch nháp từng lô 30 câu (có ngữ cảnh trước / sau) → biên tập soát lại → canh giờ & ngắt dòng
-  // base / span: phần thanh tiến độ dành cho bước dịch (tạo mới: 40–100%, sau bước nghe)
-  async function studioTranslate(job, src, lang, base = 0, span = 100) {
-    const lines = src.map((c) => c.t), B = 30, out = [];
-    const step = (txt, pct) => { job.pct = Math.max(job.pct || 0, base + (pct * span) / 100); job.state = `Phụ đề studio · ${txt}`; paintUploads(); };
+  const getText = async (url) => { const r = await fetch(url, { credentials: "same-origin" }); if (!r.ok) throw new Error("Không tải được phụ đề"); return r.text(); };
+  function pumpAi() {
+    if (aiBusy) return;
+    const job = queue.find((j) => (j.ai || j.adscan) && !j.error && !j.cancelled && !j.begun);
+    if (!job) return;
+    job.begun = aiBusy = true;
+    (job.adscan ? runAdScan(job) : runAi(job)).finally(() => { aiBusy = false; pumpAi(); });
+  }
+  async function runAi(job) {
+    keepAwake();
+    const remove = () => { const i = queue.indexOf(job); if (i >= 0) queue.splice(i, 1); paintUploads(); keepAwake(); };
+    const v = videos.find((x) => x.id === job.aiFor);
+    let st = null;
+    // Lưu tiến độ lên Kho sub (gộp: tối đa ~1 lần / 4 giây, trừ khi bắt buộc)
+    let lastSave = 0;
+    const save = async (force = false, extra = {}) => {
+      if (!job.subId || (!force && Date.now() - lastSave < 4000)) return;
+      lastSave = Date.now();
+      await post(`/api/subs/${job.subId}/state`, { state: st, pct: job.pct, lang: st.lang, ...extra }, "PUT").catch(() => {});
+    };
+    const step = (txt, pct) => { if (pct != null) job.pct = Math.max(job.pct || 0, Math.min(99, pct)); job.state = txt; paintUploads(); };
     const stop = () => { if (job.cancelled) throw Object.assign(new Error("Đã huỷ"), { cancelled: true }); };
-    step("đọc cả phim để nắm nhân vật, xưng hô, thuật ngữ…", 1);
-    const { bible } = await postRetry("/api/ai/bible", { id: job.aiFor, lang, lines });
-    job.bible = bible;
-    for (let i = 0; i < lines.length; i += B) {
-      stop();
-      const part = lines.slice(i, i + B), ctx = { id: job.aiFor, lang, bible, before: out.slice(-6) };
-      const pct = (k) => 3 + ((i + part.length * k) / lines.length) * 95;
-      step(`dịch ${i + part.length}/${lines.length} câu`, pct(0.5));
-      const draft = await postRetry("/api/ai/studio", { ...ctx, lines: part, after: lines.slice(i + B, i + B + 4) });
-      let fin = draft.lines;
-      if (job.best !== false) {
-        stop();
-        step(`biên tập soát lại ${i + part.length}/${lines.length} câu`, pct(1));
-        fin = (await postRetry("/api/ai/studio", { ...ctx, step: "polish", lines: part, draft: draft.lines })).lines;
+    try {
+      const open = await post("/api/subs", { video: job.aiFor, kind: job.kind, best: job.best });
+      job.subId = open.id;
+      if (open.resumed) job.best = open.best;
+      st = open.state || { phase: job.kind === "studio" ? "listen" : "load", until: 0, src: [], old: null, bible: null, out: [], lang: null };
+      job.pct = open.state ? open.state.pct || 0 : 0;
+      const W = { listen: 40, translate: 57 }; // phần thanh tiến độ: nghe 0–40%, hồ sơ 40–43%, dịch 43–100%
+      // ---- Bước 1: nghe lời thoại (chỉ khi làm từ đầu); lưu sau mỗi đoạn liền mạch ----
+      if (st.phase === "listen") {
+        const A = await import(new URL("js/aisub.js", document.baseURI).href);
+        job.abort = new AbortController();
+        const done = new Map(); let nextN = 0;
+        step(st.until ? `Phụ đề studio · nghe tiếp từ ${clock(st.until)}…` : "Phụ đề studio · đọc tiếng phim…");
+        const res = await A.generate({
+          url: job.src, signal: job.abort.signal, startAt: st.until || 0, lang: st.lang || undefined,
+          send: (chunk) => post("/api/ai/transcribe", { id: job.aiFor, ...chunk, translate: false }),
+          onChunk: (c) => {
+            done.set(c.n, c);
+            if (c.lang && !st.lang && c.cues.length) st.lang = c.lang;
+            while (done.has(nextN)) { const x = done.get(nextN); done.delete(nextN); nextN++; st.src.push(...x.cues.map((q) => ({ s: q.s, e: q.e, t: q.src || q.t }))); st.until = x.end; }
+            save();
+          },
+          onProgress: ({ pct, left }) => step(`Phụ đề studio · nghe lời thoại ${pct.toFixed(0)}%` + (left != null && pct > 3 ? ` · còn ${fmtDur(left) || "vài giây"}` : ""), (pct * W.listen) / 100),
+        });
+        st.lang ||= res.lang;
+        if (!st.src.length) throw new Error("Không nghe được lời thoại nào trong phim");
+        st.phase = /^vi/.test(st.lang || "") ? "done" : "bible";
+        await save(true);
       }
-      out.push(...fin);
-    }
-    return fitTiming(src.map((c, k) => ({ s: c.s, e: c.e, src: c.t, t: out[k] || c.t })));
+      // ---- Dịch lại / nâng cấp: lấy lời gốc hoặc phụ đề Việt có sẵn ----
+      if (st.phase === "load") {
+        if (job.kind === "retr") {
+          st.src = vttCues(await getText(v.aiSub.src)); st.lang = v.aiSub.lang;
+        } else {
+          const cur = vttCues(await getText(v.subtitle || v.aiSub?.url));
+          st.src = cur.map((c) => ({ s: c.s, e: c.e, t: c.t })); st.old = cur.map((c) => c.t); st.lang = "vi";
+        }
+        if (!st.src.length) throw new Error("Phim chưa có phụ đề / lời gốc để làm");
+        st.phase = "bible"; await save(true);
+      }
+      const lines = st.src.map((c) => c.t);
+      const name = job.kind === "upgrade" ? "Nâng cấp phụ đề" : "Phụ đề studio";
+      // ---- Bước 2: hồ sơ phim (nhân vật, xưng hô, thuật ngữ) ----
+      if (st.phase === "bible") {
+        stop();
+        step(`${name} · đọc cả phim để nắm nhân vật, xưng hô, thuật ngữ…`, W.listen + 1);
+        st.bible = (await postRetry("/api/ai/bible", { id: job.aiFor, lang: st.lang, lines })).bible;
+        st.phase = "translate"; await save(true);
+      }
+      // ---- Bước 3: dịch nháp + biên tập soát lại (hoặc biên tập phụ đề Việt có sẵn), lưu sau mỗi lô 30 câu ----
+      if (st.phase === "translate") {
+        const B = 30;
+        for (let i = st.out.length; i < lines.length; i += B) {
+          stop();
+          const part = lines.slice(i, i + B), ctx = { id: job.aiFor, lang: st.lang, bible: st.bible, before: st.out.slice(-6), after: lines.slice(i + B, i + B + 4) };
+          const pct = (k) => W.listen + 3 + ((i + part.length * k) / lines.length) * W.translate;
+          let fin;
+          if (job.kind === "upgrade") {
+            step(`${name} · biên tập ${i + part.length}/${lines.length} câu`, pct(1));
+            fin = (await postRetry("/api/ai/studio", { ...ctx, step: "upgrade", lines: part })).lines;
+          } else {
+            step(`${name} · dịch ${i + part.length}/${lines.length} câu`, pct(0.5));
+            const draft = await postRetry("/api/ai/studio", { ...ctx, lines: part });
+            fin = draft.lines;
+            if (job.best !== false) {
+              stop();
+              step(`${name} · biên tập soát lại ${i + part.length}/${lines.length} câu`, pct(1));
+              fin = (await postRetry("/api/ai/studio", { ...ctx, step: "polish", lines: part, draft: draft.lines })).lines;
+            }
+          }
+          st.out.push(...fin);
+          await save(true);
+        }
+        st.phase = "done";
+      }
+      // ---- Bước 4: canh giờ, gửi vào Kho sub chờ duyệt ----
+      stop();
+      step(`${name} · canh giờ & lưu vào Kho sub…`, 99);
+      const out = st.out.length === st.src.length ? st.out : st.src.map((c) => c.t);
+      const cues = fitTiming(st.src.map((c, k) => ({ s: c.s, e: c.e, t: out[k] || c.t, src: job.kind === "upgrade" ? undefined : c.t, old: st.old?.[k] })));
+      const r = await postRetry(`/api/subs/${job.subId}/result`, { cues, lang: job.kind === "upgrade" ? null : st.lang }, "PUT");
+      remove();
+      subsBadge = null; emit();
+      F().toast(`“${job.title}”: ${r.lines} câu đã vào Kho sub — chờ duyệt`);
+    } catch (e) {
+      // Hết lượt AI / lỗi / huỷ: phần đã làm vẫn nằm trong Kho sub
+      const paused = e.cancelled || job.cancelled;
+      if (job.subId && st) await save(true, { status: "paused", note: e.quota ? "Hết lượt AI — làm tiếp sau 7:00 sáng" : paused ? "Đã dừng" : String(e.message || "Lỗi").slice(0, 200) });
+      if (paused) return remove();
+      job.error = true;
+      job.state = (e.quota ? "Tạm dừng — hết lượt AI. Đã lưu " : "Lỗi — đã lưu ") + `${Math.round(job.pct || 0)}% vào Kho sub, bấm Làm tiếp ở đó${e.quota ? " sau 7:00 sáng" : ""}` + (e.quota ? "" : `: ${e.message}`);
+      paintUploads();
+      if (e.quota) F().toast("Hết lượt AI hôm nay — phụ đề đang làm đã được lưu trong Kho sub, mai bấm Làm tiếp", { error: true });
+    } finally { job.abort = null; keepAwake(); }
   }
   // Canh giờ kiểu phụ đề rạp: đủ thời gian đọc (~15 ký tự / giây, 1–7 giây), không chồng câu sau; câu dài ngắt 2 dòng ở chỗ tự nhiên
   function fitTiming(cues) {
@@ -573,58 +649,10 @@ window.Cloud = (() => {
       const next = cues[i + 1]?.s ?? Infinity;
       let e = Math.max(c.e, c.s + need);
       if (e > next - 0.08) e = Math.max(c.e, Math.min(e, next - 0.08));
-      return { ...c, t, e: Math.max(e, c.s + 0.5) };
+      return { ...c, t, e: Math.max(e, Math.min(c.s + 0.5, next - 0.05), c.s + 0.2) };
     });
   }
-  function pumpAi() {
-    if (aiBusy) return;
-    const job = queue.find((j) => (j.ai || j.adscan) && !j.error && !j.cancelled && !j.begun);
-    if (!job) return;
-    job.begun = aiBusy = true;
-    (job.adscan ? runAdScan(job) : runAi(job)).finally(() => { aiBusy = false; pumpAi(); });
-  }
-  async function runAi(job) {
-    keepAwake();
-    const remove = () => { const i = queue.indexOf(job); if (i >= 0) queue.splice(i, 1); paintUploads(); keepAwake(); };
-    try {
-      job.state = job.retr ? "Đang đọc lời gốc…" : "Đang đọc tiếng phim…"; paintUploads();
-      const A = job.retr ? null : await import(new URL("js/aisub.js", document.baseURI).href);
-      job.abort = new AbortController();
-      let r;
-      if (job.retr) r = await runRetranslate(job);
-      else {
-        // Bước 1: nghe & chép lời gốc cả phim (chưa dịch) — chiếm 40% thanh tiến độ
-        const heard = await A.generate({
-          url: job.src, signal: job.abort.signal,
-          send: (chunk) => post("/api/ai/transcribe", { id: job.aiFor, ...chunk, translate: false }),
-          onProgress: ({ pct, left }) => {
-            job.pct = Math.max(job.pct || 0, pct * 0.4);
-            job.state = `Phụ đề studio · nghe lời thoại ${pct.toFixed(0)}%` + (left != null && pct > 3 ? ` · còn ${fmtDur(left) || "vài giây"}` : "");
-            paintUploads();
-          },
-        });
-        if (!heard.cues.length) throw new Error("Không nghe được lời thoại nào trong phim");
-        const vi = /^vi/.test(heard.lang || "");
-        job.pct = 40;
-        // Bước 2: hiểu cả phim rồi mới dịch (phim tiếng Việt: chỉ canh giờ)
-        const cues = vi ? fitTiming(heard.cues.map((c) => ({ s: c.s, e: c.e, t: c.t })))
-          : await studioTranslate(job, heard.cues.map((c) => ({ s: c.s, e: c.e, t: c.src || c.t })), heard.lang, 40, 60);
-        r = { cues, lang: heard.lang };
-      }
-      if (job.cancelled) return remove();
-      job.state = "Đang lưu phụ đề…"; paintUploads();
-      const saved = await post(`/api/videos/${job.aiFor}/aisub`, { ...r, primary: !!job.primary }, "PUT");
-      remove();
-      await loadVideos(); emit();
-      const LANGS = { en: "tiếng Anh", ko: "tiếng Hàn", zh: "tiếng Trung", ja: "tiếng Nhật", th: "tiếng Thái", fr: "tiếng Pháp", es: "tiếng Tây Ban Nha", vi: "tiếng Việt" };
-      F().toast(job.retr ? `Đã dịch lại “${job.title}” bằng phụ đề studio — ${saved.cues} câu` : `Đã tạo phụ đề studio cho “${job.title}” — ${saved.cues} câu${r.lang && r.lang !== "vi" ? `, dịch từ ${LANGS[r.lang] || r.lang}` : ""}${job.primary ? " · dùng làm phụ đề chính" : ""}`);
-    } catch (e) {
-      if (e.cancelled || job.cancelled) return remove();
-      job.error = true;
-      job.state = (job.retr ? "Lỗi dịch lại: " : "Lỗi phụ đề AI: ") + e.message;
-      paintUploads();
-    } finally { job.abort = null; keepAwake(); }
-  }
+
 
   // ---------- Dò & cắt quảng cáo ----------
   document.addEventListener("click", (e) => {
@@ -1646,6 +1674,7 @@ window.Cloud = (() => {
           <button class="btn btn-gray btn-sm" data-cloud="adscan-selected" ${vids.length ? "" : "disabled"}>${F().icon("search")} Dò quảng cáo</button>
           <button class="btn btn-gray btn-sm" data-cloud="ai-sub-selected" ${vids.length ? "" : "disabled"}>${F().icon("spark")} Phụ đề AI</button>
           ${vids.some((v) => v.aiSub?.src) ? `<button class="btn btn-gray btn-sm" data-cloud="ai-retr-selected">${F().icon("spark")} Dịch lại sát nghĩa</button>` : ""}
+          ${vids.some((v) => v.subtitle || v.aiSub) ? `<button class="btn btn-gray btn-sm" data-cloud="sub-upgrade-selected">${F().icon("spark")} Nâng cấp phụ đề</button>` : ""}
           ${canSqueeze() ? `<button class="btn btn-gray btn-sm" data-cloud="squeeze-selected" ${vids.length ? "" : "disabled"}>${F().icon("film")} Nén phim</button>` : ""}
           <button class="btn btn-gray btn-sm" data-cloud="bulk-delete" ${vids.length ? "" : "disabled"}>${F().icon("trash")} Xoá</button>
           <button class="btn btn-gray btn-sm" data-cloud="select-mode">Huỷ</button>
@@ -1958,6 +1987,7 @@ window.Cloud = (() => {
             ${all.length ? `<button class="btn btn-gray btn-sm" data-cloud="select-mode">${F().icon("check")} ${selecting ? "Xong" : "Chọn nhiều"}</button>` : ""}
             ${all.length ? `<button class="btn btn-gray btn-sm" data-cloud="adscan-pick">${F().icon("search")} Dò quảng cáo</button>` : ""}
             ${videos.some((v) => v.backup) ? `<button class="btn btn-gray btn-sm" data-cloud="cuts-review">${F().icon("check")} Đã cắt quảng cáo <b class="ck-count">${videos.filter((v) => v.backup).length}</b></button>` : ""}
+            ${(loadSubsBadge(), "")}<a class="btn btn-gray btn-sm" href="#/subs">${F().icon("cc")} Kho sub${subsBadge ? ` <b class="ck-count">${subsBadge}</b>` : ""}</a>
             ${noSubIds().length ? `<button class="btn btn-gray btn-sm" data-cloud="ai-sub-missing">${F().icon("cc")} Tạo phụ đề cho phim chưa có sub <b class="ck-count">${noSubIds().length}</b></button>` : ""}
             ${all.length ? `<button class="btn btn-gray btn-sm" data-cloud="cut-log">${F().icon("clock")} Lịch sử cắt</button>` : ""}
             ${all.length && canSqueeze() ? `<button class="btn btn-gray btn-sm" data-cloud="squeeze-pick">${F().icon("film")} Nén phim</button>` : ""}
@@ -2747,6 +2777,7 @@ window.Cloud = (() => {
         ${m.storageName !== "Liên kết" ? `<button class="btn btn-gray btn-sm" data-cloud="adscan" data-id="${m.cloudId}">${F().icon("search")} Dò quảng cáo</button>` : ""}
         ${m.storageName !== "Liên kết" ? `<button class="btn btn-gray btn-sm" data-cloud="ai-sub" data-id="${m.cloudId}">${F().icon("spark")} ${m.aiSub ? "Tạo lại phụ đề AI" : "Phụ đề AI"}</button>` : ""}
         ${m.aiSub?.src ? `<button class="btn btn-gray btn-sm" data-cloud="ai-retr" data-id="${m.cloudId}" title="Dịch lại từ lời gốc đã có, không phải nghe lại phim">${F().icon("spark")} Dịch lại bằng phụ đề studio</button>` : ""}
+        ${m.subtitle || m.aiSub ? `<button class="btn btn-gray btn-sm" data-cloud="sub-upgrade" data-id="${m.cloudId}" title="AI biên tập lại phụ đề tiếng Việt có sẵn">${F().icon("spark")} Nâng cấp phụ đề</button>` : ""}
         ${m.aiSub ? `<button class="btn btn-gray btn-sm" data-cloud="ai-sub-del" data-id="${m.cloudId}">Bỏ phụ đề AI</button>` : ""}
         <button class="btn btn-gray btn-sm" data-cloud="delete" data-id="${m.cloudId}">${F().icon("trash")} Xoá</button>
       </div>
@@ -3252,13 +3283,43 @@ window.Cloud = (() => {
         if (!opts) return;
         const n = startAiSub(ids, opts);
         if (action === "ai-sub-selected") { selected.clear(); selecting = false; }
-        F().toast(n ? `Đang tạo phụ đề studio cho ${n} phim — xem tiến độ ở Phim của tôi (giữ trang mở)` : "Không có phim nào tạo được phụ đề AI", { error: !n });
+        F().toast(n ? `Đang làm phụ đề studio cho ${n} phim — xem tiến độ ở Phim của tôi (giữ trang mở)` : "Không có phim nào làm được phụ đề", { error: !n });
         if (n && !location.hash.startsWith("#/mine")) location.hash = "#/mine"; else F().rerender();
-      } else if (action === "ai-retr" || action === "ai-retr-selected") {
-        const n = startRetranslate(action === "ai-retr" ? [id] : selectedVideos().map((v) => v.cloudId));
-        if (action === "ai-retr-selected") { selected.clear(); selecting = false; }
-        F().toast(n ? "Đang dịch lại phụ đề AI sát nghĩa — xem tiến độ ở Phim của tôi" : "Phim này chưa có lời gốc — hãy tạo lại phụ đề AI", { error: !n });
+      } else if (action === "ai-retr" || action === "ai-retr-selected" || action === "sub-upgrade" || action === "sub-upgrade-selected") {
+        const kind = action.startsWith("ai-retr") ? "retr" : "upgrade";
+        let ids = action === "ai-retr" || action === "sub-upgrade" ? [id] : selectedVideos().map((v) => v.cloudId);
+        ids = ids.filter((x) => { const v = videos.find((y) => y.id === x); return kind === "retr" ? v?.aiSub?.src : v?.subtitle || v?.aiSub; });
+        if (!ids.length) { F().toast(kind === "retr" ? "Phim chưa có lời gốc — hãy làm phụ đề studio" : "Phim chưa có phụ đề để nâng cấp", { error: true }); return; }
+        const opts = await aiSubDialog(ids, kind);
+        if (!opts) return;
+        const n = startAiSub(ids, opts);
+        if (action.endsWith("-selected")) { selected.clear(); selecting = false; }
+        F().toast(`Đang ${kind === "retr" ? "dịch lại" : "nâng cấp phụ đề"} ${n} phim — xong sẽ vào Kho sub chờ duyệt`);
         if (n && !location.hash.startsWith("#/mine")) location.hash = "#/mine"; else F().rerender();
+      } else if (action === "subs-tab") {
+        subsTab = btn.dataset.tab; renderSubs(document.getElementById("app"));
+      } else if (action === "sub-resume") {
+        const n = startAiSub([id], { kind: btn.dataset.kind });
+        F().toast(n ? "Đang làm tiếp từ chỗ đã lưu — giữ trang mở" : "Phim này đang được làm", { error: !n });
+        renderSubs(document.getElementById("app"));
+      } else if (action === "sub-del") {
+        if (!confirm("Xoá bản phụ đề này khỏi Kho sub? (Phụ đề đã đăng của phim không bị ảnh hưởng)")) return;
+        await api(`/api/subs/${btn.dataset.sid}`, { method: "DELETE" });
+        subsBadge = null; renderSubs(document.getElementById("app"));
+      } else if (action === "sub-save" || action === "sub-approve") {
+        const page = document.querySelector(".sub-review");
+        await post(`/api/subs/${btn.dataset.sid}/lines`, { cues: page._cues() }, "PUT");
+        if (action === "sub-save") { F().toast("Đã lưu chỉnh sửa"); return; }
+        if (!confirm("Duyệt & đăng? Phụ đề này sẽ thành phụ đề chính của phim cho mọi tài khoản.")) return;
+        await post(`/api/subs/${btn.dataset.sid}/approve`);
+        subsBadge = null; await loadVideos(); emit();
+        F().toast("Đã duyệt — mọi tài khoản đã xem được phụ đề mới");
+        location.hash = "#/subs";
+      } else if (action === "sub-reject") {
+        const note = prompt("Lý do từ chối (không bắt buộc):", "");
+        if (note === null) return;
+        await post(`/api/subs/${btn.dataset.sid}/reject`, { note });
+        subsBadge = null; F().toast("Đã từ chối"); location.hash = "#/subs";
       } else if (action === "ai-sub-del") {
         if (!confirm("Bỏ phụ đề AI của phim này?")) return;
         await api(`/api/videos/${id}/aisub`, { method: "DELETE" });
@@ -3436,6 +3497,118 @@ window.Cloud = (() => {
   });
 
   // ----- Quản lý tài khoản (quản trị) -----
+  // ---------- Kho sub (quản trị viên) ----------
+  // Danh sách: thành viên đang xin phụ đề, bản chờ duyệt, đang làm / tạm dừng (hết lượt AI → Làm tiếp), đã duyệt, từ chối.
+  // Trang duyệt (#/subs/<id>): xem thử với phụ đề mới, sửa từng câu, so với bản cũ (nâng cấp) → Duyệt & đăng cho mọi tài khoản.
+  let subsBadge = null, subsBadgeBusy = false, subsTab = "pending";
+  function loadSubsBadge() {
+    if (subsBadgeBusy || subsBadge !== null || !canEdit()) return;
+    subsBadgeBusy = true;
+    api("/api/subs").then((r) => {
+      subsBadge = r.subs.filter((x) => x.status === "pending" || x.status === "paused").length + r.requests.length;
+      if (subsBadge && location.hash.startsWith("#/mine")) F().rerender();
+    }).catch(() => { subsBadge = 0; }).finally(() => { subsBadgeBusy = false; });
+  }
+  const SUB_KIND = { studio: ["Phụ đề studio", "gold"], retr: ["Dịch lại", ""], upgrade: ["Nâng cấp", "red"] };
+  const SUB_ST = { pending: "Chờ duyệt", working: "Đang làm", paused: "Tạm dừng", approved: "Đã duyệt", replaced: "Đã thay bằng bản mới", rejected: "Từ chối" };
+  async function renderSubs(app, arg) {
+    if (await gate(app)) return;
+    if (arg) return renderSubReview(app, arg);
+    let data;
+    try { data = await api("/api/subs"); } catch (err) { return messagePage(app, "Kho sub", esc(err.message)); }
+    subsBadge = data.subs.filter((x) => x.status === "pending" || x.status === "paused").length + data.requests.length;
+    const busy = new Set(queue.filter((j) => j.ai && !j.error && !j.cancelled).map((j) => j.aiFor));
+    const TABS = [["pending", "Chờ duyệt", (x) => x.status === "pending"], ["work", "Đang làm / tạm dừng", (x) => x.status === "working" || x.status === "paused"],
+      ["approved", "Đã duyệt", (x) => x.status === "approved" || x.status === "replaced"], ["rejected", "Từ chối", (x) => x.status === "rejected"]];
+    const tab = TABS.find((t) => t[0] === subsTab) || TABS[0];
+    const rows = data.subs.filter(tab[2]);
+    const when = (t) => new Date(t).toLocaleString("vi-VN", { hour: "2-digit", minute: "2-digit", day: "2-digit", month: "2-digit" });
+    app.innerHTML = `
+      <div class="page subs-page">
+        <div class="page-head"><h1>Kho sub</h1><a class="btn btn-gray btn-sm" href="#/mine">${F().icon("film")} Phim của tôi</a></div>
+        <p class="muted" style="max-width:780px;margin-top:-8px">Phụ đề AI (studio, dịch lại, nâng cấp) làm xong nằm ở đây <b>chờ bạn duyệt</b>; duyệt rồi mới thành phụ đề cho mọi tài khoản.
+          Tiến độ được lưu sau từng bước — hết lượt AI giữa chừng thì bấm <b>Làm tiếp</b> (sau 7:00 sáng), không mất phần đã làm.</p>
+        ${data.requests.length ? `<section class="subs-req"><h2 class="section">${F().icon("bell")} Thành viên đang xin phụ đề</h2>
+          ${data.requests.map((r) => `<div class="sub-row"><div><b>${esc(r.title)}</b><small class="muted">${r.n} người xin · ${when(r.at)}</small></div>
+            <div class="btns">${busy.has(r.video) ? `<span class="up-tag gold">Đang làm</span>` : `<button class="btn btn-red btn-sm" data-cloud="ai-sub" data-id="${r.video}">${F().icon("spark")} Làm phụ đề</button>`}</div></div>`).join("")}</section>` : ""}
+        <div class="chips subs-tabs">${TABS.map(([k, l, f]) => `<button class="chip${k === tab[0] ? " active" : ""}" data-cloud="subs-tab" data-tab="${k}">${l} <small>${data.subs.filter(f).length}</small></button>`).join("")}</div>
+        ${rows.length ? rows.map((x) => {
+          const [kl, kc] = SUB_KIND[x.kind] || SUB_KIND.studio;
+          const running = busy.has(x.video) && (x.status === "working" || x.status === "paused");
+          return `<div class="sub-row">
+            <div><span class="sub-head"><b>${esc(x.title)}</b><span class="up-tag ${kc}">${kl}</span><span class="up-tag">${running ? "Đang chạy" : SUB_ST[x.status] || x.status}</span></span>
+              <small class="muted">${x.lines ? `${x.lines} câu · ` : ""}${x.status === "working" || x.status === "paused" ? `đã làm ${Math.round(x.pct || 0)}% · ` : ""}${esc(x.username || "")} · ${when(x.updated)}
+                ${x.reviewer ? ` · duyệt bởi ${esc(x.reviewer)}` : ""}</small>
+              ${x.note ? `<small class="sub-note">${esc(x.note)}</small>` : ""}
+              ${x.status === "working" || x.status === "paused" ? `<i class="sub-bar"><i style="width:${Math.round(x.pct || 0)}%"></i></i>` : ""}</div>
+            <div class="btns">
+              ${x.status === "pending" ? `<a class="btn btn-red btn-sm" href="#/subs/${x.id}">${F().icon("check")} Xem & duyệt</a>` : ""}
+              ${(x.status === "paused" || x.status === "working") && !running ? `<button class="btn btn-red btn-sm" data-cloud="sub-resume" data-id="${x.video}" data-kind="${x.kind}">${F().icon("play")} Làm tiếp</button>` : ""}
+              ${x.status === "approved" || x.status === "replaced" || x.status === "rejected" ? `<a class="btn btn-gray btn-sm" href="#/subs/${x.id}">Xem</a>` : ""}
+              ${running ? "" : `<button class="btn btn-gray btn-sm" data-cloud="sub-del" data-sid="${x.id}" aria-label="Xoá">${F().icon("trash")}</button>`}
+            </div></div>`;
+        }).join("") : `<p class="empty">${{ pending: "Không có bản nào chờ duyệt.", work: "Không có bản nào đang làm.", approved: "Chưa duyệt bản nào.", rejected: "Không có bản bị từ chối." }[tab[0]]}</p>`}
+      </div>`;
+  }
+  async function renderSubReview(app, sid) {
+    let x;
+    try { x = await api(`/api/subs/${sid}`); } catch (err) { return messagePage(app, "Kho sub", esc(err.message)); }
+    const v = videos.find((y) => y.id === x.video);
+    const cur = vttCues(x.vtt || ""), src = vttCues(x.src || ""), old = vttCues(x.old || "");
+    // Bản cũ / lời gốc lưu cùng thứ tự câu → so theo vị trí; lệch số câu thì lấy câu gần giờ nhất
+    const near = (list, c, i) => (list.length === cur.length ? list[i]?.t
+      : list.reduce((best, y) => (Math.abs(y.s - c.s) < Math.abs((best?.s ?? Infinity) - c.s) ? y : best), null)?.t) || "";
+    const same = (a, b) => a.replace(/\s+/g, " ").trim() === b.replace(/\s+/g, " ").trim();
+    const [kl, kc] = SUB_KIND[x.kind] || SUB_KIND.studio;
+    const editable = x.status === "pending";
+    const changed = cur.filter((c, i) => old.length && !same(near(old, c, i), c.t)).length;
+    app.innerHTML = `
+      <div class="page sub-review" data-sid="${sid}">
+        <div class="page-head"><h1>${esc(x.title)}</h1><a class="btn btn-gray btn-sm" href="#/subs">← Kho sub</a></div>
+        <p><span class="up-tag ${kc}">${kl}</span> <span class="up-tag">${SUB_ST[x.status] || x.status}</span>
+          <span class="muted small">${cur.length} câu${x.lang && x.lang !== "vi" ? ` · dịch từ ${esc(x.lang)}` : ""}${old.length ? ` · AI đã sửa ${changed} / ${old.length} câu` : ""}
+          ${x.has_sub && editable ? " · duyệt sẽ <b>thay</b> phụ đề hiện tại của phim" : ""}</span></p>
+        ${x.state && !x.vtt ? `<p class="muted">Bản này chưa xong (${Math.round(x.pct || 0)}%). ${esc(x.note || "")}</p>` : `
+        <div class="sub-review-grid">
+          <div class="sub-preview">${v ? `<video controlslist="nodownload" controls playsinline preload="metadata" src="${esc(v.video)}"></video>` : `<p class="muted">Phim đã bị xoá.</p>`}
+            ${editable ? `<div class="btns"><button class="btn btn-red btn-sm" data-cloud="sub-approve" data-sid="${sid}">${F().icon("check")} Duyệt & đăng</button>
+              <button class="btn btn-gray btn-sm" data-cloud="sub-save" data-sid="${sid}">Lưu chỉnh sửa</button>
+              <button class="btn btn-gray btn-sm" data-cloud="sub-reject" data-sid="${sid}">Từ chối</button></div>
+              <p class="muted small">Bấm giờ của câu để xem thử đúng đoạn đó với phụ đề mới. Sửa chữ trực tiếp trong ô; <b>Duyệt & đăng</b> sẽ lưu luôn chỉnh sửa.</p>` : ""}
+            ${old.length ? `<label class="toggle-row slim"><input type="checkbox" data-sub-only /><span>Chỉ hiện câu AI đã sửa</span></label>` : ""}</div>
+          <div class="sub-lines">${cur.map((c, i) => {
+            const o = old.length ? near(old, c, i) : "", s0 = src.length ? near(src, c, i) : "";
+            return `<div class="sub-line${o && !same(o, c.t) ? " changed" : ""}" data-i="${i}" data-s="${c.s}" data-e="${c.e}">
+              <button type="button" class="sub-time" data-sub-seek="${c.s}">${clock(c.s)}</button>
+              <div>${s0 ? `<small class="sub-src">${esc(s0)}</small>` : ""}${o && !same(o, c.t) ? `<small class="sub-old">Cũ: ${esc(o)}</small>` : ""}
+                ${editable ? `<textarea rows="${c.t.includes("\n") ? 2 : 1}" data-sub-text>${esc(c.t)}</textarea>` : `<p>${esc(c.t).replace(/\n/g, "<br>")}</p>`}</div></div>`;
+          }).join("")}</div>
+        </div>`}
+      </div>`;
+    const page = app.querySelector(".sub-review"), vid = page.querySelector("video");
+    const editedCues = () => [...page.querySelectorAll(".sub-line")].map((el) => ({ s: Number(el.dataset.s), e: Number(el.dataset.e), t: el.querySelector("textarea")?.value.trim() || cur[el.dataset.i].t }));
+    let trackUrl = null;
+    // Gắn phụ đề đang sửa vào trình xem thử (tạo lại mỗi lần xem để thấy ngay chữ vừa sửa)
+    const attach = () => {
+      if (!vid) return;
+      const fmt = (t) => new Date(Math.max(0, t) * 1000).toISOString().slice(11, 23);
+      const text = "WEBVTT\n\n" + editedCues().map((c) => `${fmt(c.s)} --> ${fmt(c.e)}\n${c.t}`).join("\n\n");
+      if (trackUrl) URL.revokeObjectURL(trackUrl);
+      trackUrl = URL.createObjectURL(new Blob([text], { type: "text/vtt" }));
+      vid.querySelectorAll("track").forEach((t) => t.remove());
+      const tr = document.createElement("track");
+      tr.kind = "subtitles"; tr.srclang = "vi"; tr.label = "Bản đang duyệt"; tr.src = trackUrl; tr.default = true;
+      vid.appendChild(tr);
+      tr.track.mode = "showing";
+    };
+    attach();
+    page.addEventListener("click", (e) => {
+      const b = e.target.closest("[data-sub-seek]");
+      if (b && vid) { attach(); vid.currentTime = Math.max(0, Number(b.dataset.subSeek) - 0.3); vid.play().catch(() => {}); vid.scrollIntoView({ block: "nearest", behavior: "smooth" }); }
+    });
+    page.addEventListener("change", (e) => { if (e.target.matches("[data-sub-only]")) page.classList.toggle("only-changed", e.target.checked); });
+    page._cues = editedCues;
+  }
   async function renderUsers(app) {
     if (await gate(app)) return;
     let users = [];
@@ -3711,7 +3884,7 @@ window.Cloud = (() => {
     // Hồ sơ gửi kèm lúc mở trang (dùng một lần)
     takeProfiles: () => { const p = bootProfiles; bootProfiles = null; return p; },
     chillx: () => !!status?.authed && !!status?.user?.chillx,
-    call: api, send: post,
+    call: api, send: post, renderSubs,
     // Tải lại danh sách phim (vd tập vừa tới giờ công chiếu)
     async refresh() { await loadVideos(); emit(); },
     // Đọc lại thông tin tài khoản (sau khi thanh toán / nhập mã ChillX)

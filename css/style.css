@@ -2255,3 +2255,29 @@ body.watching, body.watching .player-page { overscroll-behavior: none; }
 .cl-item.restored { opacity: .7; }
 .cl-item .chip small { opacity: .75; margin-left: 4px; color: #ff8a8a; }
 @media (max-width: 560px) { .cl-stats { grid-template-columns: repeat(2, 1fr); } }
+/* Kho sub */
+.sub-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 14px; background: var(--surface-2); border-radius: 12px; margin: 8px 0; max-width: 980px; }
+.sub-row > div:first-child { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.sub-row > div:first-child > b { display: inline; }
+.sub-row .btns { flex: none; margin: 0; }
+.sub-note { color: #ffb4b4; }
+.sub-bar { display: block; height: 4px; border-radius: 4px; background: rgba(255,255,255,.1); overflow: hidden; max-width: 320px; margin-top: 4px; }
+.sub-bar i { display: block; height: 100%; background: #f5b301; }
+.subs-tabs { margin: 18px 0 6px; }
+.subs-req { max-width: 980px; }
+.sub-review-grid { display: grid; grid-template-columns: minmax(280px, 520px) 1fr; gap: 18px; align-items: start; margin-top: 12px; }
+.sub-preview { position: sticky; top: 76px; display: grid; gap: 10px; }
+.sub-preview video { width: 100%; border-radius: 12px; background: #000; max-height: 320px; }
+.sub-preview video::cue { background: rgba(0,0,0,.65); font-size: 1.05rem; }
+.sub-lines { display: grid; gap: 6px; }
+.sub-line { display: grid; grid-template-columns: 70px 1fr; gap: 10px; align-items: start; padding: 8px 10px; border-radius: 10px; background: var(--surface-2); }
+.sub-line.changed { border-left: 3px solid #f5b301; }
+.sub-review.only-changed .sub-line:not(.changed) { display: none; }
+.sub-time { background: rgba(255,255,255,.08); border: 0; color: #f5b301; border-radius: 6px; padding: 4px 6px; font: inherit; font-size: .8rem; cursor: pointer; font-variant-numeric: tabular-nums; }
+.sub-line > div { display: grid; gap: 3px; min-width: 0; }
+.sub-src { color: #9ab; font-size: .78rem; }
+.sub-old { color: #e88; font-size: .78rem; text-decoration: line-through; text-decoration-color: rgba(238,136,136,.5); }
+.sub-line textarea { width: 100%; box-sizing: border-box; background: #111; color: #fff; border: 1px solid rgba(255,255,255,.15); border-radius: 8px; padding: 6px 8px; font: inherit; resize: vertical; }
+.sub-line p { margin: 0; }
+@media (max-width: 800px) { .sub-review-grid { grid-template-columns: 1fr; } .sub-preview { position: static; } .sub-row { flex-direction: column; align-items: flex-start; } }
+.sub-head { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; } .sub-head .up-tag { margin-left: 4px; }

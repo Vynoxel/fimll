@@ -421,3 +421,20 @@ async function countLines(env, msgs, n, fallback) {
   }
   return { lines: fallback.map((x) => String(x || "")), fallback: true };
 }
+
+// Nâng cấp phụ đề tiếng Việt có sẵn (vd file .srt dịch máy, không có lời gốc): biên tập lại cho tự nhiên, đúng xưng hô, giữ nguyên ý
+export async function studioUpgrade(env, { lines, before, after, bible, title }) {
+  needAi(env);
+  const n = lines.length;
+  const sys = `Bạn là biên tập viên phụ đề tiếng Việt hàng đầu. Bạn nhận ${n} dòng phụ đề tiếng Việt CÓ SẴN của một bộ phim — thường là bản dịch máy:
+câu cứng, sai ngữ pháp, xưng hô lộn xộn, dịch từng chữ. Hãy biên tập lại từng dòng thành phụ đề chuẩn rạp.
+- GIỮ NGUYÊN Ý của từng dòng (không có bản gốc để đối chiếu nên tuyệt đối không bịa thêm, không đổi nội dung, không bỏ ý).
+- Sửa: lỗi chính tả / ngữ pháp, câu dịch máy ("Tôi"/"Bạn" khắp nơi, trật tự từ kiểu tiếng Anh), xưng hô theo "Hồ sơ dịch", tên riêng thống nhất,
+  thành ngữ dịch sai nghĩa đen → cách nói Việt tương đương, dòng quá dài → gọn lại (≤ ~80 ký tự).
+- Dòng đã tốt thì giữ nguyên. Không chú thích.
+Chỉ trả về JSON: {"lines":["<dòng 1 đã biên tập>", …]} — ĐÚNG ${n} phần tử, cùng thứ tự.`;
+  const user = `Phim: ${title || "?"}\nHỒ SƠ DỊCH:\n${bible || "(chưa có)"}\n
+${before?.length ? `Các dòng ngay trước (đã biên tập):\n${before.join("\n")}\n` : ""}${after?.length ? `Các dòng ngay sau (để hiểu mạch):\n${after.join("\n")}\n` : ""}
+Biên tập ${n} dòng:\n${lines.map((l, i) => `${i + 1}. ${l}`).join("\n")}`;
+  return countLines(env, [{ role: "system", content: sys }, { role: "user", content: user }], n, lines);
+}

@@ -79,7 +79,7 @@ async function alter(env, sql) {
 let schemaReady = false, schemaRun = null;
 // Phiên bản cấu trúc cơ sở dữ liệu — TĂNG mỗi khi thêm bảng / cột bên dưới.
 // Máy chủ mới khởi động chỉ cần 1 câu lệnh đọc phiên bản (thay vì ~30 câu kiểm tra) nếu đã đúng phiên bản.
-const SCHEMA_V = "2026-10-20b";
+const SCHEMA_V = "2026-10-21a";
 async function db(env) {
   if (!env.DB) throw new HttpError(503, "Chưa gắn cơ sở dữ liệu D1 (binding DB). Xem README.");
   if (!schemaReady) {
@@ -111,6 +111,12 @@ async function migrate(env) {
         video TEXT, client TEXT, reason TEXT, n INTEGER NOT NULL DEFAULT 1)`),
       env.DB.prepare("CREATE INDEX IF NOT EXISTS dl_blocks_at ON dl_blocks (at)"),
       // Theo dõi bộ phim (series = '*' → mọi phim mới), đăng ký thông báo đẩy, lịch sử thông báo tập mới
+      // Kho sub: phụ đề AI đang làm (lưu từng bước — hết lượt AI làm tiếp được), chờ duyệt, đã duyệt (đăng cho mọi người)
+      env.DB.prepare(`CREATE TABLE IF NOT EXISTS subs (id TEXT PRIMARY KEY, video TEXT NOT NULL, kind TEXT NOT NULL, status TEXT NOT NULL, lang TEXT,
+        state TEXT, vtt TEXT, src TEXT, old TEXT, lines INTEGER, pct REAL, note TEXT, best INTEGER NOT NULL DEFAULT 1,
+        user_id TEXT, username TEXT, reviewer TEXT, reviewed INTEGER, created INTEGER NOT NULL, updated INTEGER NOT NULL)`),
+      env.DB.prepare(`CREATE INDEX IF NOT EXISTS subs_video ON subs (video)`),
+      env.DB.prepare(`CREATE TABLE IF NOT EXISTS sub_requests (video TEXT NOT NULL, user_id TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (video, user_id))`),
       env.DB.prepare(`CREATE TABLE IF NOT EXISTS cut_log (id TEXT PRIMARY KEY, video TEXT NOT NULL, title TEXT, at INTEGER NOT NULL, user_id TEXT, username TEXT,
         mode TEXT, cuts TEXT NOT NULL, orig TEXT, notes TEXT, dur_before REAL, dur_after REAL, size_before INTEGER, size_after INTEGER, restored_at INTEGER)`),
       env.DB.prepare(`CREATE INDEX IF NOT EXISTS cut_log_at ON cut_log (at)`),
@@ -1048,6 +1054,19 @@ async function handleApi(request, env, url) {
     return json({ ok: true });
   }
 
+  // Thành viên xin phụ đề cho phim chưa có (quản trị viên thấy ở Kho sub)
+  if (path === "/api/account/subreq" && method === "POST") {
+    const b = await readJson(request);
+    if (!ID_RE.test(String(b.video || ""))) throw new HttpError(400, "Phim không hợp lệ");
+    if (b.on === false) await d.prepare("DELETE FROM sub_requests WHERE video = ? AND user_id = ?").bind(b.video, user.id).run();
+    else await d.prepare("INSERT OR IGNORE INTO sub_requests (video, user_id, at) VALUES (?, ?, ?)").bind(b.video, user.id, Date.now()).run();
+    const n = await d.prepare("SELECT COUNT(*) AS n FROM sub_requests WHERE video = ?").bind(b.video).first();
+    return json({ ok: true, n: n?.n || 0 });
+  }
+  if (path === "/api/account/subreq" && method === "GET") {
+    return json((await d.prepare("SELECT video FROM sub_requests WHERE user_id = ?").bind(user.id).all()).results.map((r) => r.video));
+  }
+
   // ----- Theo dõi phim & thông báo đẩy -----
   if (path === "/api/account/follows" && method === "GET") {
     return json((await d.prepare("SELECT series FROM follows WHERE user_id = ?").bind(user.id).all()).results.map((r) => r.series));
@@ -1126,6 +1145,100 @@ async function handleApi(request, env, url) {
     const b = await readJson(request);
     return json(await ai.adScan(env, { image: b.image, count: b.count }).catch(asHttp));
   }
+  // ----- Kho sub (quản trị viên) -----
+  if (path === "/api/subs" && method === "GET") {
+    const [rows, reqs] = await Promise.all([
+      d.prepare(`SELECT s.id, s.video, s.kind, s.status, s.lang, s.lines, s.pct, s.note, s.best, s.username, s.reviewer, s.reviewed, s.created, s.updated,
+          v.title, v.series, v.episode, v.duration FROM subs s LEFT JOIN videos v ON v.id = s.video ORDER BY s.updated DESC LIMIT 500`).all(),
+      d.prepare(`SELECT r.video, COUNT(*) AS n, MAX(r.at) AS at, v.title, v.series, v.episode, v.subtitle IS NOT NULL AS has_sub
+          FROM sub_requests r JOIN videos v ON v.id = r.video AND v.status = 'ready' GROUP BY r.video ORDER BY n DESC, at DESC LIMIT 200`).all(),
+    ]);
+    const name = (r) => (r.series ? `${r.series} · Tập ${r.episode ?? "?"}` : r.title || "Phim đã xoá");
+    return json({
+      subs: rows.results.map((r) => ({ ...r, title: name(r) })),
+      requests: reqs.results.filter((r) => !r.has_sub).map((r) => ({ video: r.video, n: r.n, at: r.at, title: name(r) })),
+    });
+  }
+  if (path === "/api/subs" && method === "POST") {
+    const b = await readJson(request);
+    const kind = ["studio", "retr", "upgrade"].includes(b.kind) ? b.kind : "studio";
+    const v = ID_RE.test(String(b.video || "")) && await d.prepare("SELECT id FROM videos WHERE id = ? AND status = 'ready'").bind(b.video).first();
+    if (!v) throw new HttpError(404, "Không tìm thấy phim");
+    // Đang có bản làm dở cùng loại → làm tiếp bản đó (không mất phần đã dịch)
+    const open = await d.prepare("SELECT id, state, best FROM subs WHERE video = ? AND kind = ? AND status IN ('working', 'paused') ORDER BY updated DESC").bind(b.video, kind).first();
+    const now = Date.now();
+    if (open) {
+      await d.prepare("UPDATE subs SET status = 'working', note = NULL, updated = ? WHERE id = ?").bind(now, open.id).run();
+      return json({ id: open.id, state: open.state ? JSON.parse(open.state) : null, best: !!open.best, resumed: true });
+    }
+    const id = newId();
+    await d.prepare(`INSERT INTO subs (id, video, kind, status, best, pct, user_id, username, created, updated) VALUES (?, ?, ?, 'working', ?, 0, ?, ?, ?, ?)`)
+      .bind(id, b.video, kind, b.best === false ? 0 : 1, user.id, user.username, now, now).run();
+    return json({ id, state: null, best: b.best !== false });
+  }
+  const sbm = path.match(/^\/api\/subs\/([a-z0-9]{12})(?:\/(state|result|lines|approve|reject))?$/);
+  if (sbm) {
+    const sid = sbm[1], act = sbm[2];
+    const row = await d.prepare("SELECT * FROM subs WHERE id = ?").bind(sid).first();
+    if (!row) throw new HttpError(404, "Không tìm thấy bản phụ đề");
+    const now = Date.now();
+    if (!act && method === "GET") {
+      const v = await d.prepare("SELECT title, series, episode, subtitle IS NOT NULL AS has_sub, updated FROM videos WHERE id = ?").bind(row.video).first();
+      return json({ ...row, state: row.state ? JSON.parse(row.state) : null, title: v ? (v.series ? `${v.series} · Tập ${v.episode ?? "?"}` : v.title) : "Phim đã xoá",
+        video_updated: v?.updated || 0, has_sub: !!v?.has_sub });
+    }
+    if (!act && method === "DELETE") { await d.prepare("DELETE FROM subs WHERE id = ?").bind(sid).run(); return json({ ok: true }); }
+    const b = method === "POST" || method === "PUT" ? await readJson(request) : {};
+    // Lưu tiến độ sau mỗi bước (nghe xong một đoạn / dịch xong một lô) — hết lượt AI thì làm tiếp từ đây
+    if (act === "state" && method === "PUT") {
+      const st = JSON.stringify(b.state ?? null);
+      if (st.length > 3_000_000) throw new HttpError(413, "Dữ liệu tiến độ quá lớn");
+      const status = ["working", "paused"].includes(b.status) ? b.status : "working";
+      await d.prepare("UPDATE subs SET state = ?, pct = ?, status = ?, note = ?, lang = COALESCE(?, lang), updated = ? WHERE id = ?")
+        .bind(st, Math.max(0, Math.min(100, Number(b.pct) || 0)), status, b.note ? String(b.note).slice(0, 300) : null, b.lang ? String(b.lang).slice(0, 20) : null, now, sid).run();
+      return json({ ok: true });
+    }
+    const vttOf = (cues, key) => {
+      const list = (Array.isArray(cues) ? cues : []).filter((c) => Number.isFinite(c?.s) && Number.isFinite(c?.e) && typeof c[key] === "string" && c[key].trim())
+        .map((c) => ({ s: c.s, e: Math.max(c.e, c.s + 0.5), t: c[key].trim().slice(0, 400) })).sort((x, y) => x.s - y.s);
+      return list.length ? ai.toVtt(list) : null;
+    };
+    // Xong: bản dịch cuối vào Kho sub, chờ quản trị viên duyệt
+    if (act === "result" && method === "PUT") {
+      const vtt = vttOf(b.cues, "t");
+      if (!vtt) throw new HttpError(400, "Phụ đề trống");
+      const src = vttOf(b.cues, "src"), old = vttOf(b.cues, "old");
+      await d.prepare("UPDATE subs SET vtt = ?, src = ?, old = ?, lines = ?, lang = COALESCE(?, lang), status = 'pending', pct = 100, state = NULL, note = NULL, updated = ? WHERE id = ?")
+        .bind(vtt, src, old, b.cues.length, b.lang ? String(b.lang).slice(0, 20) : null, now, sid).run();
+      return json({ ok: true, lines: b.cues.length });
+    }
+    // Quản trị viên sửa từng câu khi duyệt
+    if (act === "lines" && method === "PUT") {
+      const vtt = vttOf(b.cues, "t");
+      if (!vtt) throw new HttpError(400, "Phụ đề trống");
+      await d.prepare("UPDATE subs SET vtt = ?, lines = ?, updated = ? WHERE id = ?").bind(vtt, b.cues.length, now, sid).run();
+      return json({ ok: true });
+    }
+    // Duyệt & đăng: thành phụ đề chính của phim (mọi tài khoản xem được) + phụ đề AI / lời gốc cho chế độ học
+    if (act === "approve" && method === "POST") {
+      if (!row.vtt) throw new HttpError(409, "Bản này chưa xong");
+      await d.batch([
+        d.prepare("UPDATE videos SET subtitle = ?, ai_sub = ?, ai_src = COALESCE(?, ai_src), ai_lang = COALESCE(?, ai_lang), updated = ? WHERE id = ?")
+          .bind(row.vtt, row.vtt, row.src, row.lang, now, row.video),
+        d.prepare("UPDATE subs SET status = 'replaced', updated = ? WHERE video = ? AND status = 'approved' AND id <> ?").bind(now, row.video, sid),
+        d.prepare("UPDATE subs SET status = 'approved', reviewer = ?, reviewed = ?, updated = ? WHERE id = ?").bind(user.username, now, now, sid),
+        d.prepare("DELETE FROM sub_requests WHERE video = ?").bind(row.video),
+      ]);
+      mediaVideo.clear();
+      return json({ ok: true });
+    }
+    if (act === "reject" && method === "POST") {
+      await d.prepare("UPDATE subs SET status = 'rejected', note = ?, reviewer = ?, reviewed = ?, updated = ? WHERE id = ?")
+        .bind(b.note ? String(b.note).slice(0, 300) : null, user.username, now, now, sid).run();
+      return json({ ok: true });
+    }
+    throw new HttpError(404, "Không tìm thấy");
+  }
   // Lịch sử cắt quảng cáo (quản trị viên): mọi lần cắt, kể cả đã khôi phục / bản gốc đã xoá
   if (path === "/api/cutlog" && method === "GET") {
     const rows = (await d.prepare(`SELECT l.*, v.title AS cur_title, v.series, v.episode, v.status AS v_status,
@@ -1176,6 +1289,7 @@ async function handleApi(request, env, url) {
     const lines = arr(b.lines, 40), bible = String(b.bible || "").slice(0, 3500), before = arr(b.before, 8), after = arr(b.after, 6);
     if (!lines.length) throw new HttpError(400, "Thiếu câu thoại");
     if (b.step === "polish") return json(await ai.studioPolish(env, { lines, draft: arr(b.draft, 40), before, bible, title, from }).catch(asHttp));
+    if (b.step === "upgrade") return json(await ai.studioUpgrade(env, { lines, before, after, bible, title }).catch(asHttp));
     return json(await ai.studioDraft(env, { lines, before, after, bible, title, from }).catch(asHttp));
   }
   // Dịch lại phụ đề AI sát nghĩa từ lời gốc đã có (không phải nghe lại): { id, lines, context, after, glossary, lang }
