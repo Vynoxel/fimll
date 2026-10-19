@@ -810,12 +810,13 @@ window.Cloud = (() => {
     } catch (e) {
       // Hết lượt AI / lỗi / huỷ: phần đã làm vẫn nằm trong Kho sub
       const paused = e.cancelled || job.cancelled;
-      if (job.subId && st) await save(true, { status: "paused", note: e.quota ? "Hết lượt AI — làm tiếp sau 7:00 sáng" : paused ? "Đã dừng" : String(e.message || "Lỗi").slice(0, 200) });
+      // Hết lượt: nói rõ hết lượt ở đâu (Workers AI / Gemini) theo thông báo của máy chủ
+      if (job.subId && st) await save(true, { status: "paused", note: e.quota ? String(e.message || "Hết lượt AI").slice(0, 200) : paused ? "Đã dừng" : String(e.message || "Lỗi").slice(0, 200) });
       if (paused) return remove();
       job.error = true;
-      job.state = (e.quota ? "Tạm dừng — hết lượt AI. Đã lưu " : "Lỗi — đã lưu ") + `${Math.round(job.pct || 0)}% vào Kho sub, bấm Làm tiếp ở đó${e.quota ? " sau 7:00 sáng" : ""}` + (e.quota ? "" : `: ${e.message}`);
+      job.state = (e.quota ? "Tạm dừng — hết lượt. Đã lưu " : "Lỗi — đã lưu ") + `${Math.round(job.pct || 0)}% vào Kho sub, bấm Làm tiếp ở đó: ${e.message}`;
       paintUploads();
-      if (e.quota) F().toast("Hết lượt AI hôm nay — phụ đề đang làm đã được lưu trong Kho sub, mai bấm Làm tiếp", { error: true });
+      if (e.quota) F().toast(e.message, { error: true });
     } finally { job.abort = null; keepAwake(); }
   }
   // Canh giờ kiểu phụ đề rạp: đủ thời gian đọc (~15 ký tự / giây, 1–7 giây), không chồng câu sau; câu dài ngắt 2 dòng ở chỗ tự nhiên

@@ -1184,8 +1184,11 @@ async function handleApi(request, env, url) {
     if (!v) throw new HttpError(404, "Không tìm thấy phim");
     const lang = /^[a-z]{2}$/.test(String(b.lang || "")) ? b.lang : null;
     const context = Array.isArray(b.context) ? b.context.slice(-3).map((x) => String(x).slice(0, 200)) : [];
+    // Có khoá Gemini → dùng làm dự phòng nghe lời thoại khi Workers AI hết lượt (dù dịch bằng model nào)
+    const gk = await geminiKey(env, d);
+    const hearWith = gk ? { ...ai.ENGINES["gemini-flash"], key: gk } : null;
     return json(await ai.transcribeChunk(env, { audio: b.audio, start: Number(b.start) || 0, lang, glossary: String(b.glossary || "").slice(0, 600), translate: b.translate !== false,
-      title: v.series ? `${v.series} (tập ${v.episode ?? "?"}: ${v.title})` : v.title, context }).catch(asHttp));
+      title: v.series ? `${v.series} (tập ${v.episode ?? "?"}: ${v.title})` : v.title, context, hearWith }).catch(asHttp));
   }
   // Dò quảng cáo: AI xem một ảnh lưới khung hình (chỉ quản trị viên)
   if (path === "/api/ai/adscan" && method === "POST") {

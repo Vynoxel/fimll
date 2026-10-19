@@ -87,7 +87,7 @@ async function claudeText(eng, messages, max) {
 const httpErr = (status, message) => Object.assign(new Error(message), { status });
 const needAi = (env) => { if (!env.AI?.run) throw httpErr(503, "Chưa bật Workers AI (binding AI trong wrangler.jsonc)"); };
 // Hết lượt Workers AI miễn phí trong ngày (lỗi 4006) → báo rõ một lần, trang dừng các việc dùng AI thay vì báo lỗi từng tập
-const QUOTA_MSG = "Hết lượt AI miễn phí hôm nay (Workers AI: 10.000 neuron/ngày, làm mới lúc 7:00 sáng giờ Việt Nam). Bật gói Workers Paid để dùng thêm, hoặc thử lại ngày mai.";
+const QUOTA_MSG = "Hết lượt AI miễn phí hôm nay (Workers AI: 10.000 neuron/ngày, làm mới lúc 7:00 sáng giờ Việt Nam). Thêm khoá Gemini (miễn phí) ở Cài đặt → Phụ đề studio để Gemini nghe thay khi Workers AI hết lượt, hoặc bật gói Workers Paid.";
 const isQuota = (e) => /\b4006\b|daily free allocation|neurons/i.test(e?.message || "");
 const quotaErr = () => Object.assign(httpErr(429, QUOTA_MSG), { quota: true });
 
@@ -174,14 +174,49 @@ Dịch ${lines.length} dòng sau:\n${lines.map((l, i) => `${i + 1}. ${l}`).join(
 }
 
 // Chép lời một đoạn tiếng (base64 WAV), dịch nếu không phải tiếng Việt. start: giây bắt đầu của đoạn trong phim.
-export async function transcribeChunk(env, { audio, start = 0, lang, title, context, glossary, translate: doTranslate = true }) {
-  needAi(env);
+// Gemini nghe thay Whisper (khi Workers AI hết lượt miễn phí / chưa bật): chép nguyên văn lời thoại kèm mốc giờ trong đoạn
+async function geminiHear(eng, { audio, lang, context }) {
+  const sys = `Bạn là người chép lời phụ đề. Nghe đoạn âm thanh phim (khoảng 30 giây) và chép NGUYÊN VĂN lời thoại bằng đúng ngôn ngữ đang nói (không dịch).
+Chia theo từng câu / lượt nói, mỗi câu kèm thời điểm bắt đầu và kết thúc (giây, tính từ đầu đoạn âm thanh, chính xác tới 0,1 giây).
+Bỏ qua nhạc nền, tiếng động, đoạn im lặng; không bịa lời khi không nghe rõ.${lang ? ` Ngôn ngữ dự kiến: ${lang}.` : ""}
+Chỉ trả về JSON: {"lang":"<mã ISO 639-1, vd en, ko, zh, ja>","segments":[{"start":0.0,"end":2.4,"text":"…"}]} — không có lời thoại thì segments rỗng.`;
+  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${eng.gemini}:generateContent`, {
+    method: "POST", headers: { "content-type": "application/json", "x-goog-api-key": eng.key },
+    body: JSON.stringify({
+      systemInstruction: { parts: [{ text: sys }] },
+      contents: [{ role: "user", parts: [
+        ...(context?.length ? [{ text: `Lời thoại ngay trước (để giữ cách viết tên riêng): ${context.join(" ").slice(-300)}` }] : []),
+        { inlineData: { mimeType: "audio/wav", data: audio } },
+      ] }],
+      safetySettings: ["HARM_CATEGORY_HARASSMENT", "HARM_CATEGORY_HATE_SPEECH", "HARM_CATEGORY_SEXUALLY_EXPLICIT", "HARM_CATEGORY_DANGEROUS_CONTENT"].map((category) => ({ category, threshold: "BLOCK_ONLY_HIGH" })),
+      generationConfig: { temperature: 0, responseMimeType: "application/json", maxOutputTokens: 8000 },
+    }),
+  }).catch(() => { throw httpErr(503, "Không kết nối được Gemini, thử lại sau"); });
+  const j = await res.json().catch(() => ({}));
+  if (res.status === 429) throw Object.assign(httpErr(429, "Workers AI và Gemini đều đã hết lượt miễn phí lúc này — tiến độ đã lưu, đợi một lúc rồi bấm Làm tiếp ở Kho sub"), { quota: true });
+  if (!res.ok) throw httpErr(res.status === 400 ? 400 : 503, "Gemini không nghe được đoạn này: " + String(j.error?.message || res.status).slice(0, 120));
+  const out = looseJson((j.candidates?.[0]?.content?.parts || []).map((x) => x.text || "").join("")) || {};
+  return {
+    transcription_info: { language: String(out.lang || lang || "").slice(0, 5).toLowerCase() },
+    segments: (Array.isArray(out.segments) ? out.segments : []).map((x) => ({ start: Number(x.start) || 0, end: Number(x.end) || Number(x.start) || 0, text: String(x.text || "") })),
+  };
+}
+
+export async function transcribeChunk(env, { audio, start = 0, lang, title, context, glossary, translate: doTranslate = true, hearWith = null }) {
   if (typeof audio !== "string" || audio.length < 1000) throw httpErr(400, "Thiếu dữ liệu âm thanh");
   if (audio.length > 4_000_000) throw httpErr(413, "Đoạn âm thanh quá dài");
   // Lời thoại ngay trước làm "gợi ý" cho Whisper → tên riêng, cách viết giữ nhất quán giữa các đoạn
   const prompt = !doTranslate && context?.length ? context.join(" ").slice(-220) : "";
-  const r = await env.AI.run(WHISPER, { audio, task: "transcribe", vad_filter: true, ...(lang ? { language: lang } : {}), ...(prompt ? { initial_prompt: prompt } : {}) })
-    .catch((e) => { throw isQuota(e) ? quotaErr() : httpErr(503, "Không nhận diện được giọng nói lúc này: " + (e?.message || "").slice(0, 80)); });
+  // Whisper (Workers AI) trước — mốc giờ chuẩn nhất; hết lượt / chưa bật Workers AI mà có khoá Gemini thì Gemini nghe thay
+  let r;
+  try {
+    needAi(env);
+    r = await env.AI.run(WHISPER, { audio, task: "transcribe", vad_filter: true, ...(lang ? { language: lang } : {}), ...(prompt ? { initial_prompt: prompt } : {}) })
+      .catch((e) => { throw isQuota(e) ? quotaErr() : httpErr(503, "Không nhận diện được giọng nói lúc này: " + (e?.message || "").slice(0, 80)); });
+  } catch (e) {
+    if (!hearWith?.gemini || !(e.quota || e.status === 503)) throw e;
+    r = await geminiHear(hearWith, { audio, lang, context });
+  }
   const detected = r?.transcription_info?.language || lang || "";
   const segs = (r?.segments || [])
     .filter((x) => x.text?.trim() && !JUNK.test(x.text) && !(x.no_speech_prob > 0.6 && x.avg_logprob < -0.8) && !(x.compression_ratio > 2.6))
