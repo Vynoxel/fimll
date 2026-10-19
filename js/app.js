@@ -2901,38 +2901,29 @@
     avatar.classList.toggle("pic", !!pic);
     document.body.classList.toggle("kids", P.isKids());
     const others = P.list().filter((p) => p.id !== a?.id);
-    // Menu tài khoản trên máy tính: đủ các mục như trang Tài khoản (điện thoại), chia nhóm, có biểu tượng
-    const authed = Cloud.authed(), kids = P.isKids(), admin = authed && !kids && Cloud.canEdit(), owner = !!Cloud.user()?.owner;
+    // Menu ảnh đại diện: gọn — hồ sơ, ô nhanh, quản trị, vài mục chính; mọi thứ khác ở trang Tài khoản
+    const authed = Cloud.authed(), kids = P.isKids(), admin = authed && !kids && Cloud.canEdit(), u = Cloud.user();
+    const tile = (href, ic, tone, label, extra = "") => `<a class="pm-tile" href="${href}" role="menuitem"><i class="ac-ic ${tone}">${icon(ic)}</i><span>${label}</span>${extra}</a>`;
     const it = (href, ic, label, extra = "") => `<a href="${href}" role="menuitem">${icon(ic)}<span>${label}</span>${extra}</a>`;
-    const grp = (title, items) => (items.trim() ? `<div class="pm-group"><small>${title}</small>${items}</div>` : "");
     $("#profile-menu").innerHTML = `
-      <a class="pm-head" href="#/account" role="menuitem">${a ? pfp(a, "pm-pic") : ""}<span><b>${esc(a?.name || Cloud.user()?.username || "Khách")}</b>
-        <small>${esc(Cloud.user()?.username || "")}${Cloud.chillx() ? ` · <em>ChillX</em>` : ""}</small></span></a>
+      <a class="pm-head" href="#/account" role="menuitem">${a ? pfp(a, "pm-pic") : ""}<span><b>${esc(a?.name || u?.username || "Khách")}</b>
+        <small>${esc(u?.username || "")}${Cloud.chillx() ? ` · <em>ChillX</em>` : ""}</small></span>${icon("right")}</a>
       ${others.length ? `<div class="pm-profiles">${others.map((p) => `<button data-switch-profile="${p.id}" title="Đổi sang ${esc(p.name)}">${pfp(p, "mini-avatar")}<span>${esc(p.name)}</span></button>`).join("")}</div>` : ""}
-      <div class="pm-cols">
-        ${grp("Của tôi", `
-          ${it("#/account", "user", "Tài khoản & tiện ích")}
-          ${it("#/history", "clock", "Đang xem")}
-          ${it("#/list", "list", "Danh sách phim của tôi")}
-          ${it("#/liked", "heart", "Yêu thích")}
-          ${kids ? "" : it("#/notices", "bell", "Thông báo")}
-          ${authed && !kids ? it("#/schedule", "clock", "Lịch chiếu") : ""}
-          ${kids ? "" : it("#/stats", "star", "Thống kê xem phim")}
-          ${authed && !kids ? it("#/notebook", "cc", "Sổ tay & từ điển") : ""}
-          ${Explore.available() && !kids ? it("#/explore/want", "film", "Muốn xem (tra cứu)") : ""}`)}
-        ${authed && !kids ? grp("ChillX & ví", `
-          ${it("#/chillx", "spark", Cloud.chillx() ? "ChillX của bạn" : "Nâng cấp ChillX")}
-          ${owner ? "" : it("#/wallet", "wallet", "Nạp Coin", `<em>${Number(Cloud.user()?.balance || 0).toLocaleString("vi-VN")} C</em>`)}
-          ${owner ? "" : it("#/giftcode", "gift", "Giftcode")}`) : ""}
-        ${admin ? grp("Quản trị", `
-          ${it("#/admin", "lock", "Trang quản trị", `<em class="rp-badge" data-rp-badge hidden></em>`)}`) : ""}
-        ${grp("Khác", `
-          ${it("#/account", "user", "Tài khoản")}
-          ${P.online() ? it("#/profiles", "edit", "Quản lý hồ sơ") : ""}
-          ${it("#/playback", "play", "Cài đặt phát")}
-          ${it("#/download", "download", "Tải ứng dụng")}
-          ${window.NETCHILL_CONFIG?.contactEmail ? it("mailto:" + esc(window.NETCHILL_CONFIG.contactEmail), "send", "Liên hệ & hỗ trợ") : ""}
-          ${authed ? `<button data-action="logout" role="menuitem">${icon("close")}<span>Đăng xuất</span></button>` : ""}`)}
+      <div class="pm-tiles">
+        ${tile("#/history", "clock", "red", "Đang xem")}
+        ${tile("#/list", "list", "blue", "Danh sách")}
+        ${tile("#/liked", "heart", "pink", "Yêu thích")}
+        ${kids ? tile("#/playback", "play", "teal", "Cài đặt phát") : tile("#/notices", "bell", "amber", "Thông báo")}
+        ${authed && !kids ? tile("#/schedule", "clock", "purple", "Lịch chiếu") : ""}
+        ${authed && !kids ? tile("#/chillx", "spark", "gold", Cloud.chillx() ? "ChillX" : "Nâng cấp") : ""}
+      </div>
+      ${admin ? `<a class="pm-admin" href="#/admin" role="menuitem">${icon("lock")}<span>Trang quản trị</span><em class="rp-badge" data-rp-badge hidden></em>${icon("right")}</a>` : ""}
+      <div class="pm-list">
+        ${it("#/account", "user", "Tài khoản & tất cả tiện ích")}
+        ${authed && !kids && !u?.owner ? it("#/wallet", "wallet", "Ví Coin", `<em>${Number(u?.balance || 0).toLocaleString("vi-VN")} C</em>`) : ""}
+        ${kids ? "" : it("#/playback", "play", "Cài đặt phát")}
+        ${it("#/download", "download", "Tải ứng dụng")}
+        ${authed ? `<button data-action="logout" role="menuitem">${icon("close")}<span>Đăng xuất</span></button>` : ""}
       </div>`;
     setTimeout(paintBadges, 0);
     if (P.isKids()) $("#profile-menu").insertAdjacentHTML("afterbegin", `<div class="menu-note">Đang dùng hồ sơ trẻ em</div>`);

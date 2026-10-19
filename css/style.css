@@ -2583,24 +2583,34 @@ a, button, summary, .acc-item, .chip, .btn { -webkit-tap-highlight-color: transp
 .pb-warn { color: #f5b301; font-size: .85rem; }
 
 /* Menu tài khoản (máy tính): đầu menu + đổi hồ sơ nhanh + các nhóm 2 cột */
-#profile-menu { width: min(560px, calc(100vw - 24px)); padding: 10px; border-radius: 16px; background: rgba(16,16,20,.97); border-color: rgba(255,255,255,.12);
-  box-shadow: 0 24px 60px rgba(0,0,0,.55); font-size: .9rem; max-height: calc(100vh - 90px); overflow: auto; }
-#profile-menu a, #profile-menu button { border-radius: 10px; padding: 9px 12px; }
+#profile-menu { width: min(360px, calc(100vw - 24px)); padding: 10px; border-radius: 18px; background: #121216; border-color: rgba(255,255,255,.12);
+  box-shadow: 0 24px 60px rgba(0,0,0,.6); font-size: .92rem; max-height: calc(100vh - 90px); overflow: auto; }
+#profile-menu a, #profile-menu button { border-radius: 12px; padding: 10px 12px; color: #e8e8ea; }
 #profile-menu a:hover, #profile-menu button:hover { background: rgba(255,255,255,.07); text-decoration: none; }
 #profile-menu svg.i { width: 18px; height: 18px; flex: none; color: #9a9aa2; }
 #profile-menu span { flex: 1; }
 #profile-menu em { font-style: normal; color: #f5b301; font-weight: 600; font-size: .82rem; }
-#profile-menu .pm-head { padding: 10px 12px; gap: 12px; }
-#profile-menu .pm-head b { display: block; font-size: 1.02rem; color: #fff; }
-#profile-menu .pm-head small { color: var(--muted); }
-#profile-menu .pm-pic { width: 44px; height: 44px; border-radius: 10px; flex: none; }
-#profile-menu .pm-profiles { display: flex; flex-wrap: wrap; gap: 4px; padding: 2px 4px 8px; border-bottom: 1px solid rgba(255,255,255,.08); margin-bottom: 6px; }
-#profile-menu .pm-profiles button { width: auto; padding: 6px 10px; background: rgba(255,255,255,.05); }
-#profile-menu .pm-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 10px; }
-#profile-menu .pm-group small { display: block; padding: 10px 12px 4px; font-size: .72rem; letter-spacing: .06em; text-transform: uppercase; color: #77777f; }
-@media (max-width: 600px) { #profile-menu .pm-cols { grid-template-columns: 1fr; } }
-#profile-menu .pm-pic { display: grid; place-items: center; font-weight: 800; font-size: 1.2rem; color: #fff; background-size: cover; background-position: center; }
+#profile-menu .pm-head { padding: 10px; gap: 12px; background: rgba(255,255,255,.04); }
+#profile-menu .pm-head b { display: block; font-size: 1.05rem; color: #fff; }
+#profile-menu .pm-head small { color: var(--muted); font-size: .82rem; }
+#profile-menu .pm-pic { width: 46px; height: 46px; border-radius: 12px; flex: none; display: grid; place-items: center; font-weight: 800; font-size: 1.2rem;
+  color: #fff; background-size: cover; background-position: center; }
+#profile-menu .pm-profiles { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 2px 2px; }
+#profile-menu .pm-profiles button { width: auto; padding: 5px 12px 5px 5px; border-radius: 999px; background: rgba(255,255,255,.05); font-size: .85rem; }
 #profile-menu .pm-profiles span { flex: none; white-space: nowrap; }
+#profile-menu .pm-tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 10px 0; }
+#profile-menu .pm-tile { flex-direction: column; justify-content: center; gap: 6px; padding: 12px 4px; text-align: center; background: rgba(255,255,255,.04);
+  font-size: .8rem; position: relative; }
+#profile-menu .pm-tile .ac-ic { width: 38px; height: 38px; }
+#profile-menu .pm-tile .ac-ic svg.i { width: 20px; height: 20px; color: inherit; }
+#profile-menu .pm-tile span { flex: none; white-space: nowrap; }
+#profile-menu .pm-admin { margin-bottom: 6px; background: linear-gradient(90deg, rgba(229,9,20,.22), rgba(229,9,20,.08)); border: 1px solid rgba(229,9,20,.35);
+  font-weight: 600; color: #fff; }
+#profile-menu .pm-admin svg.i:first-child { color: #ff5a63; }
+#profile-menu .pm-list { border-top: 1px solid rgba(255,255,255,.08); padding-top: 6px; }
+@media (max-width: 600px) {
+  #profile-menu { position: fixed; left: 12px; right: 12px; top: calc(var(--header-h, 56px) + 6px); width: auto; max-height: calc(100vh - var(--header-h, 56px) - 90px); }
+}
 
 /* Báo lỗi ứng dụng: ô nổi bật ở Tài khoản + trang riêng + huy hiệu */
 .acc-alert { display: flex; align-items: center; gap: 14px; padding: 16px 20px; margin-bottom: 18px; border-radius: 18px;
