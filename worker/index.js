@@ -1360,6 +1360,39 @@ async function handleApi(request, env, url) {
     await d.prepare("DELETE FROM cut_log WHERE id = ?").bind(clm[1]).run();
     return json({ ok: true });
   }
+  // Link chia sẻ xem không cần tài khoản — mọi thành viên tạo được cho phim mình xem được (tối đa 7 ngày, 10 link đang mở);
+  // quản trị viên tới 30 ngày, không giới hạn, xem / thu hồi được link của mọi người (?all=1)
+  if (path === "/api/account/shares") {
+    const admin = user.role === "admin", mine = user.username || user.id, now = Date.now();
+    if (method === "GET") {
+      const all = admin && url.searchParams.get("all") === "1";
+      const rows = (await d.prepare(`SELECT s.token, s.video, s.created, s.expires, s.views, s.by_user, v.title, v.series, v.episode
+          FROM shares s LEFT JOIN videos v ON v.id = s.video WHERE s.expires > ? ${all ? "" : "AND s.by_user = ?"} ORDER BY s.created DESC LIMIT 300`)
+        .bind(...(all ? [now] : [now, mine])).all()).results;
+      return json(rows.map((r) => ({ ...r, url: `${url.origin}/share.html?t=${r.token}` })));
+    }
+    if (method === "POST") {
+      const b = await readJson(request);
+      const id = String(b.video || "");
+      const v = ID_RE.test(id) && await d.prepare("SELECT id, hq_of, vip, vip_until, status, publish_at FROM videos WHERE id = ? AND status = 'ready'").bind(id).first();
+      if (!v || (adminOnly(v) && !admin)) throw new HttpError(404, "Không tìm thấy phim");
+      if (!admin) {
+        if (unreleased(v)) throw new HttpError(403, "Phim chưa tới giờ công chiếu");
+        if (v.hq_of || (v.vip && (!v.vip_until || v.vip_until > now))) throw new HttpError(403, "Phim độc quyền ChillX không chia sẻ ra ngoài được");
+        const n = await d.prepare("SELECT COUNT(*) AS n FROM shares WHERE by_user = ? AND expires > ?").bind(mine, now).first();
+        if ((n?.n || 0) >= 10) throw new HttpError(429, "Bạn đang có 10 link chia sẻ còn hạn — thu hồi bớt rồi tạo link mới");
+      }
+      const hours = Math.min(admin ? 24 * 30 : 24 * 7, Math.max(1, Number(b.hours) || 24));
+      const token = (newId() + newId()).slice(0, 20);
+      await d.prepare("INSERT INTO shares (token, video, created, expires, by_user) VALUES (?, ?, ?, ?, ?)").bind(token, id, now, now + hours * 3_600_000, mine).run();
+      return json({ token, url: `${url.origin}/share.html?t=${token}`, expires: now + hours * 3_600_000 });
+    }
+    if (method === "DELETE") {
+      const t = String(url.searchParams.get("t") || "");
+      await (admin ? d.prepare("DELETE FROM shares WHERE token = ?").bind(t) : d.prepare("DELETE FROM shares WHERE token = ? AND by_user = ?").bind(t, mine)).run();
+      return json({ ok: true });
+    }
+  }
   // Ứng dụng Android: link phát phim (thẳng từ kho lưu trữ nếu được) + phụ đề + mốc mở đầu / đoạn kết
   const apm = path.match(/^\/api\/account\/app\/play\/([a-z0-9]{12})$/);
   if (apm && method === "GET") {
@@ -2309,7 +2342,7 @@ async function handleApi(request, env, url) {
     return json({ ok: true });
   }
 
-  const vm = path.match(/^\/api\/videos\/([a-z0-9]{12})(?:\/(thumb|subtitle|vposter|hq|swap|aisub|replace|restore|backup|marks|publish|move|share|probe))?$/);
+  const vm = path.match(/^\/api\/videos\/([a-z0-9]{12})(?:\/(thumb|subtitle|vposter|hq|swap|aisub|replace|restore|backup|marks|publish|move|share|probe|nx))?$/);
   if (vm && ID_RE.test(vm[1])) {
     const [, id, sub] = vm;
     const v = await d.prepare("SELECT id, storage, ref FROM videos WHERE id = ?").bind(id).first();

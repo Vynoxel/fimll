@@ -3130,6 +3130,7 @@
           ${tile("#/new", "film", "Mới cập nhật", "Danh sách phim vừa đăng")}`)}
         ${sec("Thành viên & doanh thu", `
           ${tile("#/users", "users", "Quản lý tài khoản", "Tạo / khoá tài khoản, phân quyền, đặt lại mật khẩu")}
+          ${tile("#/shares", "link", "Link chia sẻ", "Link xem không cần tài khoản của mọi thành viên — thu hồi khi cần")}
           ${tile("#/chillx-admin", "spark", "ChillX & thanh toán", "Duyệt yêu cầu nâng cấp, lịch sử nạp Coin, SePay")}
           ${tile("#/giftcode-admin", "gift", "Quản lý Giftcode", "Tạo mã tặng Coin / ChillX")}`)}
         ${sec("Hệ thống", `
@@ -3142,6 +3143,84 @@
   }
 
   // ---------- Của tôi: mọi tiện ích của thành viên gom một chỗ (giống trang Quản trị) ----------
+  // Chia sẻ phim: link trang phim (người nhận cần tài khoản) hoặc link xem không cần tài khoản (tự hết hạn, thu hồi được)
+  function shareSheet(m, pageUrl) {
+    const eps = (m.show ? m.episodes : [m]).filter((x) => x.cloudId);
+    const admin = Cloud.canEdit();
+    const durs = [[3, "3 giờ"], [24, "1 ngày"], [72, "3 ngày"], [168, "7 ngày"], ...(admin ? [[720, "30 ngày"]] : [])];
+    const last = eps.find((x) => getProgress()[x.id]) || eps[0];
+    openModal(`<div class="form-pad" id="sh-sheet">
+      <h2>${icon("send")} Chia sẻ “${esc(m.title)}”</h2>
+      <button type="button" class="adm-tile" data-sh-page>${icon("link")}<span><b>Link trang phim</b><small>Cho người đã có tài khoản Net &amp; Chill</small></span>${icon("right")}</button>
+      <h3 class="sh-h">Link xem không cần tài khoản</h3>
+      <p class="muted small">Người nhận mở là xem được ngay đúng ${m.show ? "tập" : "phim"} này. Link tự khoá khi hết hạn, thu hồi được bất cứ lúc nào${admin ? "" : " · tối đa 10 link còn hạn"}.</p>
+      ${m.show ? `<label class="field"><span>Tập</span><select class="select" name="ep" style="width:100%">${eps.map((x) =>
+        `<option value="${esc(x.cloudId)}"${x === last ? " selected" : ""}>Tập ${esc(x.episode ?? "?")}${x.title && !/^Tập \d+$/.test(x.title) ? " · " + esc(x.title) : ""}</option>`).join("")}</select></label>` : ""}
+      <div class="field"><span>Hiệu lực</span><div class="chips">${durs.map(([h, l]) => `<button type="button" class="chip" data-sh-new="${h}">${l}</button>`).join("")}</div></div>
+      <div id="sh-out"></div>
+      <div class="btns"><a class="btn btn-gray btn-sm" href="#/shares" data-close>Link đã chia sẻ</a>
+        <button type="button" class="btn btn-gray btn-sm" data-close>Đóng</button></div></div>`, { narrow: true });
+    const box = document.getElementById("sh-sheet");
+    const vid = () => box.querySelector("[name=ep]")?.value || eps[0].cloudId;
+    const copy = (u, msg) => navigator.clipboard?.writeText(u).then(() => toast(msg), () => prompt("Sao chép liên kết:", u));
+    box.addEventListener("click", async (e) => {
+      if (e.target.closest("[data-sh-page]")) {
+        if (navigator.share && matchMedia("(pointer: coarse)").matches) navigator.share({ title: m.title, text: `Xem “${m.title}” trên Net & Chill`, url: pageUrl }).catch(() => {});
+        else copy(pageUrl, "Đã sao chép link trang phim");
+        return;
+      }
+      const nw = e.target.closest("[data-sh-new]");
+      const cp = e.target.closest("[data-sh-copy]"), sd = e.target.closest("[data-sh-send]");
+      if (cp) { copy(cp.dataset.shCopy, "Đã sao chép link"); return; }
+      if (sd) { navigator.share({ title: `Xem “${m.title}” trên Net & Chill`, url: sd.dataset.shSend }).catch(() => {}); return; }
+      if (!nw) return;
+      nw.disabled = true;
+      try {
+        const r = await Cloud.send("/api/account/shares", { video: vid(), hours: Number(nw.dataset.shNew) });
+        document.getElementById("sh-out").innerHTML = `<div class="share-row"><code class="share-url">${esc(r.url)}</code>
+          <small class="muted">Hết hạn ${new Date(r.expires).toLocaleString("vi-VN", { hour: "2-digit", minute: "2-digit", day: "2-digit", month: "2-digit" })}</small>
+          <div class="btns"><button type="button" class="btn btn-white btn-sm" data-sh-copy="${esc(r.url)}">${icon("link")} Sao chép</button>
+          ${navigator.share ? `<button type="button" class="btn btn-gray btn-sm" data-sh-send="${esc(r.url)}">Gửi…</button>` : ""}</div></div>`;
+        copy(r.url, "Đã tạo link và sao chép — dán gửi cho bạn bè");
+      } catch (err) { toast(err.message, { error: true }); }
+      nw.disabled = false;
+    });
+  }
+  // #/shares — link xem không cần tài khoản đang còn hạn (của tôi; quản trị viên xem được của mọi người)
+  async function renderShares() {
+    const admin = Cloud.canEdit(), all = admin && store.get("fimll:sharesAll", false);
+    app.innerHTML = `<div class="page"><div class="page-head"><h1>Link chia sẻ</h1></div><p class="empty">Đang tải…</p></div>`;
+    let rows = [];
+    try { rows = await Cloud.call("/api/account/shares" + (all ? "?all=1" : "")); }
+    catch (err) { app.innerHTML = `<div class="page"><div class="page-head"><h1>Link chia sẻ</h1></div><p class="empty">${esc(err.message)}</p></div>`; return; }
+    if (location.hash !== "#/shares") return;
+    const when = (t) => new Date(t).toLocaleString("vi-VN", { hour: "2-digit", minute: "2-digit", day: "2-digit", month: "2-digit" });
+    app.innerHTML = `<div class="page sh-page">
+      <div class="page-head"><h1>Link chia sẻ</h1>
+        ${admin ? `<div class="seg"><button aria-selected="${!all}" data-sh-all="0">Của tôi</button><button aria-selected="${all}" data-sh-all="1">Mọi tài khoản</button></div>` : ""}</div>
+      <p class="muted">Link xem không cần tài khoản đang còn hạn. Tạo link mới: mở phim → <b>Chia sẻ</b>.</p>
+      ${rows.length ? rows.map((r) => `<div class="share-row">
+        <b>${esc(r.series ? `${r.series} · Tập ${r.episode ?? "?"}` : r.title || "Phim đã xoá")}</b>
+        <code class="share-url">${esc(r.url)}</code>
+        <small class="muted">Hết hạn ${when(r.expires)} · ${r.views} lượt mở${all ? ` · tạo bởi ${esc(r.by_user || "?")}` : ""}</small>
+        <div class="btns"><button type="button" class="btn btn-white btn-sm" data-sh-copy="${esc(r.url)}">${icon("link")} Sao chép</button>
+          <button type="button" class="btn btn-gray btn-sm" data-sh-revoke="${esc(r.token)}">Thu hồi</button></div></div>`).join("")
+        : `<p class="empty">Chưa có link chia sẻ nào còn hạn.</p>`}</div>`;
+  }
+  document.addEventListener("click", async (e) => {
+    if (!e.target.closest?.(".sh-page")) return;
+    {
+      const a = e.target.closest("[data-sh-all]"), cp = e.target.closest("[data-sh-copy]"), rv = e.target.closest("[data-sh-revoke]");
+      if (a) { store.set("fimll:sharesAll", a.dataset.shAll === "1"); renderShares(); }
+      else if (cp) navigator.clipboard?.writeText(cp.dataset.shCopy).then(() => toast("Đã sao chép link"), () => prompt("Sao chép liên kết:", cp.dataset.shCopy));
+      else if (rv) {
+        if (!confirm("Thu hồi link này? Người đang giữ link sẽ không xem được nữa.")) return;
+        try { await Cloud.call("/api/account/shares?t=" + encodeURIComponent(rv.dataset.shRevoke), { method: "DELETE" }); toast("Đã thu hồi link"); renderShares(); }
+        catch (err) { toast(err.message, { error: true }); }
+      }
+    }
+  });
+
   function renderMember() {
     const authed = Cloud.authed(), kids = P.isKids(), owner = !!Cloud.user()?.owner, u = Cloud.user();
     const notices = (() => { const read = store.get(readKey(), 0); return noticeItems().filter((n) => n.always || n.t > read).length; })();
@@ -3184,6 +3263,7 @@
           ${kids ? "" : tile("#/notices", "bell", "Thông báo", "Tập mới, tin từ Net & Chill", notices ? ` <em class="rp-badge">${notices} mới</em>` : "")}
           ${P.online() ? tile("#/profiles", "edit", "Quản lý hồ sơ", "Thêm / sửa hồ sơ, ảnh đại diện, hồ sơ trẻ em") : ""}
           ${P.online() && P.list().length > 1 ? btn('data-switch-profile=""', "user", "Đổi hồ sơ", "Chuyển sang người xem khác") : ""}
+          ${authed && !kids ? tile("#/shares", "link", "Link chia sẻ", "Gửi phim cho bạn bè xem không cần tài khoản — xem / thu hồi link") : ""}
           ${tile("#/playback", "play", "Cài đặt phát", "Chất lượng, phụ đề, tự phát tập tiếp, chế độ đêm")}
           ${tile("#/download", "download", "Tải ứng dụng", "Android, Nintendo Switch, ứng dụng web")}
           ${authed ? btn('data-cloud="change-password"', "lock", "Đổi mật khẩu", "Đặt mật khẩu mới cho tài khoản") : ""}
@@ -4402,7 +4482,7 @@
     paintBottomNav(page || "home");
     paintBell();
     if (P.needsChoice() && page !== "profiles") { currentPage = "who"; renderWho(); return; }
-    if (P.isKids() && ["mine", "settings", "new", "users", "premiere", "subs", "explore", "t", "check", "chillx-admin", "giftcode-admin", "admin", "reports"].includes(page)) { location.replace("#/"); return; }
+    if (P.isKids() && ["mine", "settings", "new", "users", "premiere", "subs", "explore", "t", "check", "chillx-admin", "giftcode-admin", "admin", "reports", "shares"].includes(page)) { location.replace("#/"); return; }
     if (page === "login") Cloud.renderLoginPage(app, arg);
     else if (page === "playback") renderPlayback();
     else if (page === "account") renderAccount();
@@ -4450,6 +4530,7 @@
     else if (page === "reports") Cloud.renderReports(app);
     else if (page === "admin") renderAdmin();
     else if (page === "member") renderMember();
+    else if (page === "shares") { if (Cloud.authed()) renderShares(); else location.replace("#/login"); }
     else renderHome();
   }
 
@@ -4708,6 +4789,7 @@
     if (share) {
       const m = byId(share.dataset.share);
       const url = location.origin + location.pathname + "#/title/" + encodeURIComponent(m.id);
+      if (Cloud.authed() && !P.isKids() && (m.show ? m.episodes : [m]).some((x) => x.cloudId)) { shareSheet(m, url); return; }
       if (navigator.share) navigator.share({ title: m.title, text: `Xem “${m.title}” trên Net & Chill`, url }).catch(() => {});
       else navigator.clipboard?.writeText(url).then(() => toast("Đã sao chép liên kết"), () => prompt("Sao chép liên kết:", url));
       return;

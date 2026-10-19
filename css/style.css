@@ -2515,6 +2515,11 @@ a, button, summary, .acc-item, .chip, .btn { -webkit-tap-highlight-color: transp
 .share-list { display: grid; gap: 10px; margin: 12px 0; }
 .share-row { display: grid; gap: 6px; padding: 10px 12px; border-radius: 12px; background: rgba(255,255,255,.05); }
 .share-url { word-break: break-all; font-size: .82rem; color: #ddd; }
+#sh-sheet .adm-tile { width: 100%; margin: 6px 0 4px; text-align: left; color: inherit; font: inherit; cursor: pointer; }
+.sh-h { margin: 18px 0 4px; font-size: 1.02rem; }
+#sh-out .share-row { margin-top: 10px; }
+.sh-page .share-row { margin: 10px 0; max-width: 760px; }
+.sh-page .page-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .ai-eng-best.free { background: linear-gradient(90deg, #4e8bf5, #7fb2ff); color: #061633; }
 .ai-key-h { display: flex; align-items: center; gap: 8px; margin: 18px 0 6px; font-size: 1rem; }
 .sub-dl { align-items: center; margin-top: 10px; }
