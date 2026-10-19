@@ -79,7 +79,7 @@ async function alter(env, sql) {
 let schemaReady = false, schemaRun = null;
 // Phiên bản cấu trúc cơ sở dữ liệu — TĂNG mỗi khi thêm bảng / cột bên dưới.
 // Máy chủ mới khởi động chỉ cần 1 câu lệnh đọc phiên bản (thay vì ~30 câu kiểm tra) nếu đã đúng phiên bản.
-const SCHEMA_V = "2026-10-19f";
+const SCHEMA_V = "2026-10-20a";
 async function db(env) {
   if (!env.DB) throw new HttpError(503, "Chưa gắn cơ sở dữ liệu D1 (binding DB). Xem README.");
   if (!schemaReady) {
@@ -111,6 +111,11 @@ async function migrate(env) {
         video TEXT, client TEXT, reason TEXT, n INTEGER NOT NULL DEFAULT 1)`),
       env.DB.prepare("CREATE INDEX IF NOT EXISTS dl_blocks_at ON dl_blocks (at)"),
       // Theo dõi bộ phim (series = '*' → mọi phim mới), đăng ký thông báo đẩy, lịch sử thông báo tập mới
+      env.DB.prepare(`CREATE TABLE IF NOT EXISTS dict_words (lang TEXT NOT NULL, word TEXT NOT NULL, data TEXT NOT NULL, hits INTEGER NOT NULL DEFAULT 0,
+        created INTEGER NOT NULL, PRIMARY KEY (lang, word))`),
+      env.DB.prepare(`CREATE TABLE IF NOT EXISTS dict_ctx (k TEXT PRIMARY KEY, data TEXT NOT NULL, created INTEGER NOT NULL)`),
+      env.DB.prepare(`CREATE TABLE IF NOT EXISTS vocab (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, lang TEXT NOT NULL, word TEXT NOT NULL, data TEXT NOT NULL,
+        sentence TEXT, video TEXT, t REAL, created INTEGER NOT NULL, UNIQUE (user_id, lang, word))`),
       env.DB.prepare(`CREATE TABLE IF NOT EXISTS phrases (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, video TEXT NOT NULL, t REAL NOT NULL, e REAL NOT NULL,
         src TEXT NOT NULL, vi TEXT, lang TEXT, title TEXT, created INTEGER NOT NULL)`),
       env.DB.prepare(`CREATE INDEX IF NOT EXISTS phrases_user ON phrases (user_id, created)`),
@@ -970,6 +975,63 @@ async function handleApi(request, env, url) {
     return json(await ai.explainLine(env, { src, vi: String(b.vi || "").slice(0, 300), lang: String(b.lang || "").slice(0, 20), title: v ? v.series || v.title : "" }).catch(asHttp));
   }
 
+  // Từ điển (ChillX): tra một từ trong câu thoại. Mục từ lưu vào kho chung — mỗi từ chỉ soạn bằng AI một lần cho mọi người dùng
+  if (path === "/api/account/dict" && method === "POST") {
+    if (!user.chillx) throw new HttpError(403, "Từ điển khi xem phim dành cho tài khoản ChillX");
+    const b = await readJson(request);
+    const lang = /^[a-z]{2}$/.test(String(b.lang || "")) ? b.lang : "en";
+    let word = String(b.word || "").normalize("NFC").replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "").replace(/[’`]/g, "'").slice(0, 40);
+    if (/^[a-z]/i.test(word) || lang === "en") word = word.toLowerCase();
+    if (!word || /^\d+$/.test(word)) throw new HttpError(400, "Hãy chọn một từ");
+    const sentence = String(b.sentence || "").trim().slice(0, 300);
+    const row = await d.prepare("SELECT data FROM dict_words WHERE lang = ? AND word = ?").bind(lang, word).first();
+    let base = row ? JSON.parse(row.data) : null;
+    const hash = sentence ? [...new Uint8Array(await crypto.subtle.digest("SHA-1", new TextEncoder().encode(sentence.toLowerCase())))].slice(0, 8).map((x) => x.toString(16).padStart(2, "0")).join("") : "";
+    const ck = `${lang}|${word}|${hash}`;
+    const crow = base && sentence && await d.prepare("SELECT data FROM dict_ctx WHERE k = ?").bind(ck).first();
+    if (base && (!sentence || crow)) {
+      await d.prepare("UPDATE dict_words SET hits = hits + 1 WHERE lang = ? AND word = ?").bind(lang, word).run();
+      return json({ ...base, context: crow ? JSON.parse(crow.data) : null, cached: true });
+    }
+    const now = Date.now(), win = 6 * 3_600_000, lk = `dict|${user.id}`;
+    const n = await d.prepare(`INSERT INTO login_fail (key, count, first) VALUES (?, 1, ?) ON CONFLICT(key) DO UPDATE SET
+        count = CASE WHEN login_fail.first < ? THEN 1 ELSE login_fail.count + 1 END,
+        first = CASE WHEN login_fail.first < ? THEN excluded.first ELSE login_fail.first END RETURNING count`).bind(lk, now, now - win, now - win).first();
+    if ((n?.count || 0) > 300) throw new HttpError(429, "Bạn tra nhiều quá — thử lại sau vài giờ nhé (từ đã có trong kho vẫn tra được)");
+    const r = await ai.lookupWord(env, { word, lang, sentence, base }).catch(asHttp);
+    const ops = [];
+    if (!base) ops.push(d.prepare("INSERT OR IGNORE INTO dict_words (lang, word, data, hits, created) VALUES (?, ?, ?, 1, ?)").bind(lang, word, JSON.stringify(r.base), now));
+    if (r.context && sentence) ops.push(d.prepare("INSERT OR REPLACE INTO dict_ctx (k, data, created) VALUES (?, ?, ?)").bind(ck, JSON.stringify(r.context), now));
+    if (ops.length) await d.batch(ops);
+    base = r.base;
+    return json({ ...base, context: r.context });
+  }
+  if (path === "/api/account/vocab" && method === "GET") {
+    return json((await d.prepare("SELECT id, lang, word, data, sentence, video, t, created FROM vocab WHERE user_id = ? ORDER BY created DESC LIMIT 3000").bind(user.id).all())
+      .results.map((r) => ({ ...r, data: JSON.parse(r.data) })));
+  }
+  if (path === "/api/account/vocab" && method === "POST") {
+    if (!user.chillx) throw new HttpError(403, "Sổ từ vựng dành cho tài khoản ChillX");
+    const b = await readJson(request);
+    const lang = /^[a-z]{2}$/.test(String(b.lang || "")) ? b.lang : "en", word = String(b.word || "").slice(0, 40);
+    const row = word && await d.prepare("SELECT data FROM dict_words WHERE lang = ? AND word = ?").bind(lang, word).first();
+    if (!row) throw new HttpError(400, "Hãy tra từ trước khi lưu");
+    const data = JSON.parse(row.data);
+    if (b.context && typeof b.context === "object") data.context = { vi: String(b.context.vi || "").slice(0, 200), note: String(b.context.note || "").slice(0, 300), sense: Number(b.context.sense) || 0 };
+    if (((await d.prepare("SELECT COUNT(*) AS n FROM vocab WHERE user_id = ?").bind(user.id).first())?.n || 0) >= 3000) throw new HttpError(400, "Sổ từ vựng đầy (3.000 từ) — xoá bớt nhé");
+    const id = newId();
+    await d.prepare(`INSERT INTO vocab (id, user_id, lang, word, data, sentence, video, t, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT (user_id, lang, word) DO UPDATE SET data = excluded.data, sentence = COALESCE(excluded.sentence, vocab.sentence), video = COALESCE(excluded.video, vocab.video), t = COALESCE(excluded.t, vocab.t)`)
+      .bind(id, user.id, lang, word, JSON.stringify(data), String(b.sentence || "").slice(0, 300) || null, ID_RE.test(String(b.video || "")) ? b.video : null,
+        Number.isFinite(Number(b.t)) && b.t != null ? Number(b.t) : null, Date.now()).run();
+    return json({ ok: true });
+  }
+  const vcm = path.match(/^\/api\/account\/vocab\/([a-z0-9]{12})$/);
+  if (vcm && method === "DELETE") {
+    await d.prepare("DELETE FROM vocab WHERE id = ? AND user_id = ?").bind(vcm[1], user.id).run();
+    return json({ ok: true });
+  }
+
   // ----- Theo dõi phim & thông báo đẩy -----
   if (path === "/api/account/follows" && method === "GET") {
     return json((await d.prepare("SELECT series FROM follows WHERE user_id = ?").bind(user.id).all()).results.map((r) => r.series));
@@ -1040,13 +1102,24 @@ async function handleApi(request, env, url) {
     if (!v) throw new HttpError(404, "Không tìm thấy phim");
     const lang = /^[a-z]{2}$/.test(String(b.lang || "")) ? b.lang : null;
     const context = Array.isArray(b.context) ? b.context.slice(-3).map((x) => String(x).slice(0, 200)) : [];
-    return json(await ai.transcribeChunk(env, { audio: b.audio, start: Number(b.start) || 0, lang,
+    return json(await ai.transcribeChunk(env, { audio: b.audio, start: Number(b.start) || 0, lang, glossary: String(b.glossary || "").slice(0, 600),
       title: v.series ? `${v.series} (tập ${v.episode ?? "?"}: ${v.title})` : v.title, context }).catch(asHttp));
   }
   // Dò quảng cáo: AI xem một ảnh lưới khung hình (chỉ quản trị viên)
   if (path === "/api/ai/adscan" && method === "POST") {
     const b = await readJson(request);
     return json(await ai.adScan(env, { image: b.image, count: b.count }).catch(asHttp));
+  }
+  // Dịch lại phụ đề AI sát nghĩa từ lời gốc đã có (không phải nghe lại): { id, lines, context, after, glossary, lang }
+  if (path === "/api/ai/translate" && method === "POST") {
+    const b = await readJson(request);
+    const v = ID_RE.test(String(b.id || "")) && await d.prepare("SELECT title, series, episode FROM videos WHERE id = ?").bind(b.id).first();
+    if (!v) throw new HttpError(404, "Không tìm thấy phim");
+    const arr = (x, n) => (Array.isArray(x) ? x : []).slice(0, n).map((y) => String(y ?? "").slice(0, 300));
+    const lines = arr(b.lines, 40);
+    if (!lines.length) throw new HttpError(400, "Thiếu câu thoại");
+    return json(await ai.translateLines(env, lines, { from: String(b.lang || "").slice(0, 10), context: arr(b.context, 6).slice(-6), after: arr(b.after, 4),
+      glossary: String(b.glossary || "").slice(0, 600), title: v.series ? `${v.series} (tập ${v.episode ?? "?"}: ${v.title})` : v.title }).catch(asHttp));
   }
   if (path === "/api/ai/adverify" && method === "POST") {
     const b = await readJson(request);

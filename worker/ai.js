@@ -37,9 +37,9 @@ export function parseCues(text) {
   return out;
 }
 
-async function llm(env, messages, { max = 1200, json = false } = {}) {
+async function llm(env, messages, { max = 1200, json = false, models = LLMS } = {}) {
   let last;
-  for (const model of LLMS) {
+  for (const model of models) {
     try {
       const r = await env.AI.run(model, { messages, max_tokens: max, temperature: 0.2, ...(json ? { response_format: { type: "json_object" } } : {}) });
       const out = r?.response ?? r?.result?.response ?? r;
@@ -51,27 +51,41 @@ async function llm(env, messages, { max = 1200, json = false } = {}) {
   throw httpErr(503, "AI đang bận, thử lại sau ít phút" + (last?.message ? ` (${last.message.slice(0, 80)})` : ""));
 }
 
-// Dịch một nhóm câu thoại sang tiếng Việt, giữ đúng số dòng
-async function translate(env, lines, { from, title, context }) {
-  if (!lines.length) return [];
-  const sys = `Bạn là biên dịch viên phụ đề phim chuyên nghiệp. Dịch từng câu thoại sang tiếng Việt tự nhiên, ngắn gọn như phụ đề rạp, đúng ngữ cảnh,
-xưng hô phù hợp (anh/em, cậu/tớ, ông/cháu…), giữ nguyên tên riêng. Không thêm giải thích. Trả về JSON dạng {"lines": ["…", "…"]} với ĐÚNG ${lines.length} phần tử, cùng thứ tự.`;
-  const user = `Phim: ${title || "không rõ"}${context?.length ? `\nCâu thoại ngay trước (chỉ để hiểu ngữ cảnh, không dịch):\n${context.join("\n")}` : ""}
-Dịch ${lines.length} câu sau:\n${JSON.stringify(lines)}`;
-  try {
-    const out = await llm(env, [{ role: "system", content: sys }, { role: "user", content: user }], { max: 200 + lines.join(" ").length * 3, json: true });
-    const j = typeof out === "object" ? out : JSON.parse(String(out).match(/\{[\s\S]*\}/)?.[0] || "{}");
-    const arr = Array.isArray(j) ? j : j.lines;
-    if (Array.isArray(arr) && arr.length === lines.length && arr.every((x) => typeof x === "string" && x.trim())) return arr.map((x) => x.trim());
-  } catch (e) { console.warn("translate", e?.message); }
+// Dịch một nhóm câu thoại sang tiếng Việt SÁT NGHĨA, giữ đúng số dòng.
+// glossary: sổ tên riêng / xưng hô giữa các nhân vật, mang từ nhóm câu này sang nhóm sau để cả phim dịch nhất quán.
+const TR_SYS = (n) => `Bạn là biên dịch viên phụ đề phim hàng đầu Việt Nam. Dịch ${n} câu thoại được đánh số sang tiếng Việt.
+YÊU CẦU SÁT NGHĨA (quan trọng nhất):
+- Đủ ý từng câu: không bỏ ý, không thêm ý, không tóm tắt, không "làm mềm" câu chửi / câu gắt.
+- Giữ đúng: phủ định, thì (đã / đang / sẽ / vừa), số lượng, mức độ, câu hỏi hay câu khẳng định, sắc thái (mỉa mai, đùa, tức giận, lịch sự, tán tỉnh).
+- Thành ngữ, tiếng lóng, chơi chữ → dùng cách nói tương đương tự nhiên của người Việt, KHÔNG dịch word-by-word.
+- Xưng hô theo quan hệ nhân vật (anh/em, cậu/tớ, mày/tao, ông/cháu, sếp/tôi…) và GIỮ NHẤT QUÁN theo "Sổ xưng hô" nếu có.
+- Giữ nguyên tên riêng, tên địa danh; chức danh dịch chuẩn (Detective → thám tử, Your Majesty → bệ hạ…).
+- Một câu bị ngắt sang dòng sau thì dịch sao cho hai dòng nối liền mạch, mỗi dòng vẫn ứng đúng phần lời của nó.
+- Văn phong phụ đề: tự nhiên, gọn, đọc kịp; không chú thích, không ngoặc giải thích.
+Trả về JSON: {"lines":["<dịch dòng 1>", …] (ĐÚNG ${n} phần tử, cùng thứ tự), "glossary":"<sổ xưng hô cập nhật: tên nhân vật = cách gọi, ai xưng gì với ai; tối đa 400 ký tự>"}`;
+export async function translateLines(env, lines, { from, title, context, after, glossary } = {}) {
+  if (!lines.length) return { lines: [], glossary: glossary || "" };
+  const user = `Phim: ${title || "không rõ"}${from ? ` · ngôn ngữ gốc: ${from}` : ""}
+${glossary ? `Sổ xưng hô (đã thống nhất từ đầu phim): ${glossary}\n` : ""}${context?.length ? `Lời thoại ngay TRƯỚC (chỉ để hiểu ngữ cảnh, không dịch):\n${context.join("\n")}\n` : ""}${after?.length ? `Lời thoại ngay SAU (chỉ để hiểu ngữ cảnh, không dịch):\n${after.join("\n")}\n` : ""}
+Dịch ${lines.length} dòng sau:\n${lines.map((l, i) => `${i + 1}. ${l}`).join("\n")}`;
+  const msgs = [{ role: "system", content: TR_SYS(lines.length) }, { role: "user", content: user }];
+  // Mô hình lớn (dịch tốt hơn) trước, dự phòng mô hình nhanh
+  for (const models of [[LLMS[1]], [LLMS[0]]]) {
+    try {
+      const out = await llm(env, msgs, { max: 300 + lines.join(" ").length * 4, json: true, models });
+      const j = looseJson(out) || {};
+      const arr = (Array.isArray(j) ? j : j.lines || []).map((x) => String(typeof x === "object" ? x?.text ?? x?.t ?? "" : x).replace(/^\s*\d+[.)]\s*/, "").trim());
+      if (arr.length === lines.length && arr.every(Boolean)) return { lines: arr, glossary: String(j.glossary || glossary || "").slice(0, 600) };
+    } catch (e) { if (e.quota) throw e; console.warn("translate", e?.message); }
+  }
   // Dự phòng: dịch máy từng câu
   const src = from && from.length === 2 ? from : "en";
-  return Promise.all(lines.map((t) => env.AI.run(M2M, { text: t, source_lang: src, target_lang: "vi" })
-    .then((r) => r?.translated_text || t).catch(() => t)));
+  return { glossary: glossary || "", lines: await Promise.all(lines.map((t) => env.AI.run(M2M, { text: t, source_lang: src, target_lang: "vi" })
+    .then((r) => r?.translated_text || t).catch(() => t))) };
 }
 
 // Chép lời một đoạn tiếng (base64 WAV), dịch nếu không phải tiếng Việt. start: giây bắt đầu của đoạn trong phim.
-export async function transcribeChunk(env, { audio, start = 0, lang, title, context }) {
+export async function transcribeChunk(env, { audio, start = 0, lang, title, context, glossary }) {
   needAi(env);
   if (typeof audio !== "string" || audio.length < 1000) throw httpErr(400, "Thiếu dữ liệu âm thanh");
   if (audio.length > 4_000_000) throw httpErr(413, "Đoạn âm thanh quá dài");
@@ -91,10 +105,11 @@ export async function transcribeChunk(env, { audio, start = 0, lang, title, cont
   }
   const vi = detected === "vi" || detected === "vietnamese";
   if (!vi && cues.length) {
-    const tr = await translate(env, cues.map((c) => c.t), { from: detected, title, context });
-    cues.forEach((c, i) => { c.src = c.t; c.t = tr[i] || c.t; });
+    const tr = await translateLines(env, cues.map((c) => c.t), { from: detected, title, context, glossary });
+    cues.forEach((c, i) => { c.src = c.t; c.t = tr.lines[i] || c.t; });
+    glossary = tr.glossary;
   }
-  return { lang: detected, cues };
+  return { lang: detected, cues, glossary: glossary || "" };
 }
 
 // "Nãy giờ có gì?": tóm tắt lời thoại trong một khoảng, chỉ dựa trên phần đã xem
@@ -246,4 +261,66 @@ Tối đa 5 từ / cụm từ đáng học nhất (bỏ từ quá dễ). Không 
     meaning: s(j.meaning, 400), reading: s(j.reading, 400), note: s(j.note, 500),
     words: (Array.isArray(j.words) ? j.words : []).slice(0, 6).map((w) => ({ w: s(w?.w, 60), r: s(w?.r, 80), m: s(w?.m, 160) })).filter((w) => w.w && w.m),
   };
+}
+
+// ---------- Từ điển khi học qua phim ----------
+// Tiếng Anh: lấy phiên âm UK/US + file đọc + định nghĩa gốc từ Free Dictionary API (Wiktionary) làm "xương sống",
+// AI soạn mục từ tiếng Việt theo chuẩn từ điển học thuật (CEFR, collocation, từ đồng nghĩa để paraphrase IELTS, word family).
+async function freeDict(word) {
+  try {
+    const r = await fetch(`https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(word)}`, { signal: AbortSignal.timeout(4000), cf: { cacheTtl: 86400 } });
+    if (!r.ok) return null;
+    const list = await r.json();
+    if (!Array.isArray(list) || !list.length) return null;
+    const ph = list.flatMap((e) => e.phonetics || []);
+    const pick = (re) => ph.find((p) => p.audio && re.test(p.audio)) || null;
+    const uk = pick(/-uk\.mp3$/), us = pick(/-us\.mp3$/);
+    const anyText = ph.find((p) => p.text)?.text || list[0].phonetic || "";
+    return {
+      ipa: { uk: uk?.text || anyText, us: us?.text || anyText },
+      audio: { uk: uk?.audio || null, us: us?.audio || pick(/\.mp3$/)?.audio || null },
+      senses: list.flatMap((e) => e.meanings || []).slice(0, 5).map((m) => ({ pos: m.partOfSpeech,
+        defs: (m.definitions || []).slice(0, 3).map((d) => d.definition + (d.example ? ` (e.g. ${d.example})` : "")) })),
+    };
+  } catch { return null; }
+}
+const DICT_SYS = `Bạn là biên soạn viên từ điển Anh–Việt / ngoại ngữ–Việt chuẩn học thuật (theo phong cách Oxford Learner's, Cambridge), chuyên luyện thi IELTS.
+Soạn mục từ cho người Việt. Nghĩa tiếng Việt phải CHÍNH XÁC, sát nghĩa, đúng loại từ; ví dụ phải tự nhiên, đúng ngữ pháp. Không bịa nghĩa hiếm.
+Chỉ trả về JSON:
+{"lemma":"<dạng từ điển, vd running→run>","ipa":"<IPA nếu là tiếng Anh, chuẩn Anh-Anh>","reading":"<cách đọc nếu là tiếng Hàn/Nhật/Trung/Thái (romaja/romaji+kana/pinyin…)>",
+"level":"<tiếng Anh: CEFR A1–C2; tiếng Hàn: TOPIK 1–6; Nhật: JLPT N5–N1; Trung: HSK 1–6; không rõ thì để trống>",
+"senses":[{"pos":"<noun/verb/adj/adv/phrase…>","vi":"<nghĩa tiếng Việt ngắn gọn, chính xác>","en":"<định nghĩa tiếng Anh đơn giản>","ex":"<câu ví dụ>","exVi":"<dịch ví dụ>"}] (1–4 nghĩa phổ biến nhất),
+"collocations":["<cụm từ hay đi kèm, vd make a decision>"] (tối đa 5),"synonyms":["<từ đồng nghĩa dùng để paraphrase>"] (tối đa 5),"antonyms":[] (tối đa 3),
+"family":["<word family: noun/verb/adj/adv cùng gốc, vd decide (v) – decision (n) – decisive (adj)>"],
+"ielts":"<1–2 câu: dùng trong chủ đề IELTS nào, Speaking hay Writing, trang trọng hay thân mật, lỗi người Việt hay mắc; không phải tiếng Anh thì mẹo ghi nhớ>",
+"context":{"sense":<số thứ tự nghĩa (bắt đầu 1) đúng trong câu thoại>,"vi":"<nghĩa CHÍNH XÁC của từ trong câu thoại này>","note":"<vì sao, sắc thái / ngữ pháp trong câu; ngắn>"}}`;
+const CTX_SYS = `Bạn là giáo viên ngoại ngữ cho người Việt. Cho một từ và câu thoại chứa nó, cùng các nghĩa trong từ điển.
+Chỉ trả về JSON: {"sense":<số thứ tự nghĩa đúng nhất (bắt đầu 1), 0 nếu không nghĩa nào hợp>,"vi":"<nghĩa CHÍNH XÁC của từ trong câu này>","note":"<sắc thái / ngữ pháp trong câu; ngắn>"}`;
+const clip = (x, n) => String(x ?? "").trim().slice(0, n);
+const strs = (a, k, n) => (Array.isArray(a) ? a : []).map((x) => clip(typeof x === "object" ? Object.values(x || {}).join(" ") : x, n)).filter(Boolean).slice(0, k);
+const ctxOf = (c) => (c && typeof c === "object" ? { sense: Math.max(0, Math.round(Number(c.sense) || 0)), vi: clip(c.vi, 200), note: clip(c.note, 300) } : null);
+// base: mục từ đã có trong kho (không tốn AI soạn lại) → chỉ hỏi nghĩa trong câu
+export async function lookupWord(env, { word, lang, sentence, base }) {
+  needAi(env);
+  const en = !lang || /^en/.test(lang);
+  if (base) {
+    if (!sentence) return { base, context: null };
+    const list = base.senses.map((s, i) => `${i + 1}. (${s.pos}) ${s.vi} — ${s.en}`).join("\n");
+    const out = await llm(env, [{ role: "system", content: CTX_SYS }, { role: "user", content: `Từ: ${word}\nCâu thoại: ${sentence}\nCác nghĩa:\n${list}` }], { max: 300, json: true });
+    return { base, context: ctxOf(looseJson(out)) };
+  }
+  const fd = en ? await freeDict(word) : null;
+  const ref = fd?.senses?.length ? `\nĐịnh nghĩa tham khảo (Wiktionary):\n${fd.senses.map((s) => `[${s.pos}] ${s.defs.join(" | ")}`).join("\n").slice(0, 2500)}` : "";
+  const out = await llm(env, [{ role: "system", content: DICT_SYS },
+    { role: "user", content: `Ngôn ngữ: ${lang || "en"}\nTừ: ${word}${sentence ? `\nCâu thoại trong phim: ${sentence}` : ""}${ref}` }], { max: 1100, json: true });
+  const j = looseJson(out) || {};
+  const senses = (Array.isArray(j.senses) ? j.senses : []).slice(0, 4).map((x) => ({ pos: clip(x?.pos, 30), vi: clip(x?.vi, 200), en: clip(x?.en, 240), ex: clip(x?.ex, 240), exVi: clip(x?.exVi, 240) })).filter((x) => x.vi);
+  if (!senses.length) throw httpErr(404, "Không tra được từ này");
+  const base2 = {
+    word, lemma: clip(j.lemma || word, 60), lang: lang || "en", level: clip(j.level, 12), reading: clip(j.reading, 120),
+    ipa: { uk: clip(fd?.ipa?.uk || j.ipa, 80), us: clip(fd?.ipa?.us || j.ipa, 80) }, audio: fd?.audio || { uk: null, us: null },
+    senses, collocations: strs(j.collocations, 5, 80), synonyms: strs(j.synonyms, 5, 40), antonyms: strs(j.antonyms, 3, 40), family: strs(j.family, 5, 80),
+    ielts: clip(j.ielts, 400), source: fd ? "Wiktionary + AI" : "AI",
+  };
+  return { base: base2, context: sentence ? ctxOf(j.context) : null };
 }

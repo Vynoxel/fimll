@@ -179,6 +179,14 @@ Phim tải dở: chọn lại file (hoặc *Tải tiếp tất cả* nhiều fil
   phụ đề song ngữ (lời gốc + tiếng Việt), **Câu trước / Nghe lại / Chậm (0.6x) / Câu sau** (phím A / R / S / D), **Dừng mỗi câu**,
   **Giải nghĩa** (AI giải thích từ, cách đọc, ngữ pháp) và **Lưu** câu vào **Sổ tay ngoại ngữ** (Tài khoản → Sổ tay; có chế độ ôn tập che nghĩa,
   bấm ▶ để xem lại đúng câu). Phim tạo phụ đề AI trước bản này cần bấm **Tạo lại phụ đề AI** để có lời gốc.
+- **Từ điển khi xem phim** (ChillX): ở chế độ học, bấm vào **từ bất kỳ** trong lời gốc → mục từ chuẩn học thuật: phiên âm IPA Anh / Mỹ kèm
+  giọng đọc thật, cấp độ CEFR (TOPIK / JLPT / HSK với tiếng Hàn / Nhật / Trung), **nghĩa đúng trong câu đang xem**, các nghĩa phổ biến kèm ví dụ,
+  collocation, từ đồng nghĩa để paraphrase IELTS, họ từ, mẹo IELTS. Tiếng Anh lấy phiên âm + định nghĩa gốc từ Free Dictionary API (Wiktionary),
+  AI soạn phần tiếng Việt. Mục từ lưu vào **kho chung**: mỗi từ chỉ soạn bằng AI một lần cho mọi người. **Sổ tay** có tab Từ vựng (lọc theo
+  cấp độ A1 → C2, tra từ bất kỳ, ôn tập che nghĩa) và Câu thoại.
+- **Dịch sát nghĩa**: phụ đề AI dịch bằng mô hình lớn với yêu cầu giữ đủ ý / thì / phủ định / sắc thái, thành ngữ dịch theo cách nói Việt,
+  và một **sổ xưng hô** (tên nhân vật, ai xưng gì với ai) mang suốt cả phim cho nhất quán. Phim đã có phụ đề AI: bấm **Dịch lại sát nghĩa**
+  (trang phim, hoặc Chọn nhiều ở Phim của tôi) — dịch lại từ lời gốc, không phải nghe lại phim.
 - **Dò thông minh** (mặc định khi chọn ≥ 2 tập cùng bộ): so "dấu vân tay" hình 8 phút đầu/cuối mỗi tập để tìm đoạn lặp lại giữa
   các tập, AI chỉ xác nhận mỗi đoạn lặp 1 lần (cả bộ chỉ vài lượt AI). Đoạn lặp là quảng cáo → cắt; là nhạc mở đầu / đoạn kết →
   tự đánh dấu để trình phát hiện **Bỏ qua mở đầu** và mời **Tập tiếp theo** ngay khi vào đoạn kết. Hết lượt AI miễn phí

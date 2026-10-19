@@ -122,6 +122,49 @@
     all[id] = list.length ? { list, updated: Date.now() } : { deleted: true, updated: Date.now() };
     P.set("marks", all);
   }
+  // ---------- Từ điển học qua phim (ChillX) ----------
+  const SPEECH = { en: "en-GB", ko: "ko-KR", ja: "ja-JP", zh: "zh-CN", th: "th-TH", fr: "fr-FR", es: "es-ES", de: "de-DE", ru: "ru-RU", id: "id-ID" };
+  // Phát âm: file đọc thật (giọng Anh / Mỹ) nếu từ điển có, không thì giọng đọc của máy
+  function sayWord(d, accent = "uk") {
+    const speak = () => {
+      if (!window.speechSynthesis) return;
+      const u = new SpeechSynthesisUtterance(d.lemma && d.lemma !== d.word ? d.word : d.word);
+      u.lang = d.lang === "en" || !d.lang ? (accent === "us" ? "en-US" : "en-GB") : SPEECH[d.lang] || d.lang;
+      u.rate = 0.85;
+      speechSynthesis.cancel(); speechSynthesis.speak(u);
+    };
+    const url = d.audio?.[accent] || d.audio?.uk || d.audio?.us;
+    if (url) new Audio(url).play().catch(speak); else speak();
+  }
+  // Tách câu thành từ bấm được (Intl.Segmenter tách cả tiếng Nhật / Trung không có dấu cách)
+  function wordsHtml(text, lang) {
+    let seg = null;
+    try { seg = new Intl.Segmenter(lang || "en", { granularity: "word" }); } catch {}
+    const parts = seg ? [...seg.segment(text)].map((x) => [x.segment, x.isWordLike])
+      : String(text).split(/([\p{L}\p{N}'’-]+)/u).map((x, i) => [x, i % 2 === 1]);
+    return parts.map(([w, isWord]) => (isWord ? `<span class="lr-w" data-w="${esc(w)}">${esc(w)}</span>` : esc(w))).join("");
+  }
+  function dictCardHtml(d, { saved = false, close = true } = {}) {
+    const en = !d.lang || d.lang === "en";
+    const ctxI = (d.context?.sense || 0) - 1;
+    const list = (title, arr) => (arr?.length ? `<div class="dict-sec"><b>${title}</b><span>${arr.map((x) => `<i>${esc(x)}</i>`).join("")}</span></div>` : "");
+    return `<div class="dict" data-dict-word="${esc(d.word)}">
+      <div class="dict-head"><b class="dict-w">${esc(d.word)}</b>${d.lemma && d.lemma.toLowerCase() !== d.word.toLowerCase() ? `<small>← ${esc(d.lemma)}</small>` : ""}
+        ${d.level ? `<span class="dict-lv lv-${esc(d.level.replace(/\W/g, "").toLowerCase())}" title="Trình độ (ước lượng)">${esc(d.level)}</span>` : ""}
+        ${close ? `<button class="dict-x" data-dict-close aria-label="Đóng">${icon("close")}</button>` : ""}</div>
+      <div class="dict-ipa">${en
+        ? `${d.ipa?.uk ? `<button data-say="uk">🇬🇧 <span>${esc(d.ipa.uk)}</span> 🔊</button>` : `<button data-say="uk">🇬🇧 🔊</button>`}
+           ${d.ipa?.us && d.ipa.us !== d.ipa.uk ? `<button data-say="us">🇺🇸 <span>${esc(d.ipa.us)}</span> 🔊</button>` : `<button data-say="us">🇺🇸 🔊</button>`}`
+        : `<button data-say="uk">${d.reading ? `<span>${esc(d.reading)}</span> ` : ""}🔊</button>`}</div>
+      ${d.context?.vi ? `<div class="dict-ctx"><b>Trong câu này:</b> ${esc(d.context.vi)}${d.context.note ? `<small>${esc(d.context.note)}</small>` : ""}</div>` : ""}
+      <ol class="dict-senses">${(d.senses || []).map((x, i) => `<li class="${i === ctxI ? "on" : ""}"><i class="dict-pos">${esc(x.pos || "")}</i> <b>${esc(x.vi)}</b>
+        ${x.en ? `<span class="dict-en">${esc(x.en)}</span>` : ""}${x.ex ? `<span class="dict-ex">“${esc(x.ex)}”${x.exVi ? `<small>${esc(x.exVi)}</small>` : ""}</span>` : ""}</li>`).join("")}</ol>
+      ${list(en ? "Collocations" : "Cụm hay gặp", d.collocations)}${list(en ? "Đồng nghĩa · paraphrase" : "Đồng nghĩa", d.synonyms)}${list("Trái nghĩa", d.antonyms)}${list("Họ từ (word family)", d.family)}
+      ${d.ielts ? `<div class="dict-tip">${en ? "<b>IELTS</b> " : "💡 "}${esc(d.ielts)}</div>` : ""}
+      <div class="dict-foot"><small>${esc(d.source || "AI")} · cấp độ là ước lượng</small>
+        <button class="${saved ? "on" : ""}" data-dict-save>${icon("star")} ${saved ? "Đã lưu" : "Lưu từ"}</button></div>
+    </div>`;
+  }
   function momentsHtml(m) {
     const all = getMarks();
     const eps = m.show ? m.episodes : [m];
@@ -1695,7 +1738,7 @@
     // Phụ đề song ngữ (lời gốc + tiếng Việt), lùi / nghe lại / phát chậm từng câu, tự dừng sau mỗi câu, lưu câu vào sổ tay, AI giải nghĩa
     const learnBox = $p(".vp-learn");
     const LANGS = { en: "Tiếng Anh", ko: "Tiếng Hàn", ja: "Tiếng Nhật", zh: "Tiếng Trung", th: "Tiếng Thái", fr: "Tiếng Pháp", es: "Tiếng Tây Ban Nha", de: "Tiếng Đức", ru: "Tiếng Nga", id: "Tiếng Indonesia", english: "Tiếng Anh", korean: "Tiếng Hàn", japanese: "Tiếng Nhật", chinese: "Tiếng Trung" };
-    const learn = { on: false, src: [], vi: [], i: -1, pauseEach: store.get("fimll:learnPause", false), slowEnd: null, stopAt: null, saved: new Set(), subWas: null };
+    const learn = { on: false, src: [], vi: [], i: -1, pauseEach: store.get("fimll:learnPause", false), slowEnd: null, stopAt: null, saved: new Set(), words: new Set(), dict: null, dictAt: null, subWas: null };
     const parseVtt = (text) => {
       const sec = (x) => { const p = x.trim().replace(",", ".").split(":").map(Number); return p.length === 3 ? p[0] * 3600 + p[1] * 60 + p[2] : p[0] * 60 + p[1]; };
       return String(text || "").replace(/\r/g, "").split(/\n\n+/).map((b) => {
@@ -1720,7 +1763,7 @@
     const paintLearn = () => {
       if (!learn.on) return;
       const c = learn.src[learn.i];
-      learnBox.querySelector(".lr-src").textContent = c ? c.t : "";
+      learnBox.querySelector(".lr-src").innerHTML = c ? wordsHtml(c.t, m.aiSub.lang) : "";
       learnBox.querySelector(".lr-vi").textContent = c ? viFor(c) : "";
       learnBox.querySelector(".lr-lines").classList.toggle("empty", !c);
       learnBox.querySelector("[data-lr-save]").classList.toggle("on", !!c && learn.saved.has(Math.round(c.s * 10)));
@@ -1776,6 +1819,7 @@
         learn.src = parseVtt(a); learn.vi = parseVtt(b);
       } catch (err) { toastVp(err.message); return; }
       if (!learn.src.length) { toastVp("Phim này chưa có lời thoại để học"); return; }
+      Cloud.call("/api/account/vocab").then((list) => { for (const w of list || []) learn.words.add(w.word); }).catch(() => {});
       Cloud.call("/api/account/phrases").then((list) => { for (const p of list || []) if (p.video === m.cloudId) learn.saved.add(Math.round(p.t * 10)); paintLearn(); }).catch(() => {});
       learn.subWas = subNow();
       for (const t of video.textTracks) t.mode = "disabled"; // phụ đề song ngữ thay cho phụ đề thường
@@ -1798,7 +1842,7 @@
       learnBox.hidden = false; page.classList.add("learning");
       paintLearn();
       if (!video.paused) learnLoop();
-      toastVp("Chế độ học: phụ đề song ngữ — sổ tay ở Tài khoản › Sổ tay ngoại ngữ");
+      toastVp("Chế độ học: bấm vào từ bất kỳ để tra từ điển");
     };
     const curIdx = () => {
       if (learn.i >= 0) return learn.i;
@@ -1825,9 +1869,10 @@
         video.pause();
         box.hidden = false;
         box.innerHTML = `<div class="vp-recap-load"><i></i><i></i><i></i><span>AI đang giải nghĩa…</span></div>`;
+        learnBox.querySelectorAll(".lr-w.on").forEach((x) => x.classList.remove("on"));
         try {
           const r = await Cloud.send("/api/account/ai/explain", { video: m.cloudId, src: c.t, vi: viFor(c), lang: m.aiSub.lang });
-          box.innerHTML = `${r.reading ? `<p class="lr-read">${esc(r.reading)}</p>` : ""}${r.meaning ? `<p><b>Nghĩa:</b> ${esc(r.meaning)}</p>` : ""}
+          box.innerHTML = `<button class="dict-x" data-dict-close aria-label="Đóng">${icon("close")}</button>${r.reading ? `<p class="lr-read">${esc(r.reading)}</p>` : ""}${r.meaning ? `<p><b>Nghĩa:</b> ${esc(r.meaning)}</p>` : ""}
             ${r.words?.length ? `<ul>${r.words.map((w) => `<li><b>${esc(w.w)}</b>${w.r ? ` <i>${esc(w.r)}</i>` : ""} — ${esc(w.m)}</li>`).join("")}</ul>` : ""}
             ${r.note ? `<p class="lr-note">💡 ${esc(r.note)}</p>` : ""}`;
         } catch (err) { box.innerHTML = `<p class="vp-recap-err">${esc(err.message)}</p>`; }
@@ -1838,8 +1883,37 @@
       e.stopPropagation();
       const b = e.target.closest("[data-lr-prev],[data-lr-again],[data-lr-slow],[data-lr-next],[data-lr-pause],[data-lr-save],[data-lr-explain],[data-lr-off]");
       if (b) { lrAct[Object.keys(b.dataset).find((k) => k.startsWith("lr")).slice(2).toLowerCase()](); showUi(); }
-      else if (e.target.closest(".lr-explain")) learnBox.querySelector(".lr-explain").hidden = true;
+      else if (e.target.closest("[data-dict-close]")) learnBox.querySelector(".lr-explain").hidden = true;
+      else if (e.target.closest("[data-say]")) sayWord(learn.dict, e.target.closest("[data-say]").dataset.say);
+      else if (e.target.closest("[data-dict-save]")) saveWord();
+      else if (e.target.closest(".lr-w")) lookUp(e.target.closest(".lr-w").dataset.w);
+      else if (e.target.closest(".lr-explain") && !e.target.closest(".dict")) learnBox.querySelector(".lr-explain").hidden = true;
     });
+    // Bấm một từ trong lời gốc → tra từ điển (nghĩa trong câu, phiên âm, IELTS…)
+    const lookUp = async (w) => {
+      const c = learn.src[curIdx()], box = learnBox.querySelector(".lr-explain");
+      video.pause();
+      learnBox.querySelectorAll(".lr-w.on").forEach((x) => x.classList.remove("on"));
+      [...learnBox.querySelectorAll(".lr-w")].find((x) => x.dataset.w === w)?.classList.add("on");
+      box.hidden = false;
+      box.innerHTML = `<div class="vp-recap-load"><i></i><i></i><i></i><span>Đang tra “${esc(w)}”…</span></div>`;
+      try {
+        const d = await Cloud.send("/api/account/dict", { word: w, lang: m.aiSub.lang, sentence: c?.t || "" });
+        learn.dict = d; learn.dictAt = c;
+        box.innerHTML = dictCardHtml(d, { saved: learn.words.has(d.word) });
+        if (store.get("fimll:autoSay", true)) sayWord(d);
+      } catch (err) { box.innerHTML = `<p class="vp-recap-err">${esc(err.message)}</p>`; }
+    };
+    const saveWord = async () => {
+      const d = learn.dict, c = learn.dictAt;
+      if (!d) return;
+      try {
+        await Cloud.send("/api/account/vocab", { word: d.word, lang: d.lang, context: d.context, sentence: c?.t, video: m.cloudId, t: c?.s });
+        learn.words.add(d.word);
+        const b = learnBox.querySelector("[data-dict-save]"); if (b) { b.classList.add("on"); b.innerHTML = `${icon("star")} Đã lưu`; }
+        toastVp(`Đã lưu “${d.word}” vào sổ từ vựng ⭐`);
+      } catch (err) { toastVp(err.message); }
+    };
     ["touchstart", "pointerdown", "dblclick"].forEach((ev) => learnBox.addEventListener(ev, (e) => e.stopPropagation(), { passive: true }));
     $p("[data-vp-learn]")?.addEventListener("click", (e) => { e.stopPropagation(); closePanels(); if (learn.on) lrAct.off(); else startLearn(); });
 
@@ -2693,7 +2767,7 @@
               : !Cloud.chillx() && Cloud.user()?.chillxReq ? `<b class="acc-badge gold">Chờ duyệt</b>` : "") : ""}
           ${P.online() && P.list().length > 1 ? btnRow('data-switch-profile=""', "user", "Đổi hồ sơ") : ""}
           ${row("#/history", "clock", "Đang xem")}
-          ${authed && !P.isKids() ? row("#/notebook", "cc", "Sổ tay ngoại ngữ", `<b class="acc-badge gold">ChillX</b>`) : ""}
+          ${authed && !P.isKids() ? row("#/notebook", "cc", "Sổ tay & từ điển ngoại ngữ", `<b class="acc-badge gold">ChillX</b>`) : ""}
           ${authed && !P.isKids() ? row("#/schedule", "clock", "Lịch chiếu") : ""}
           ${P.isKids() ? "" : row("#/stats", "star", "Thống kê xem phim", `<b class="acc-badge gold">ChillX</b>`)}
           ${row("#/list", "list", "Danh sách phim của tôi")}
@@ -2918,39 +2992,108 @@
       if (due) { clearInterval(schedTick); setTimeout(() => Cloud.refresh().then(() => { sched.at = 0; rerender(); }).catch(() => {}), 4000); }
     }, 1000);
   }
-  // Sổ tay ngoại ngữ (ChillX): các câu thoại đã lưu khi học qua phim — bấm để xem lại đúng câu, chế độ ôn tập che nghĩa
+  // Sổ tay ngoại ngữ (ChillX): câu thoại & từ vựng đã lưu khi học qua phim, tra từ điển bất kỳ, chế độ ôn tập che nghĩa
+  let nbTab = "words", nbLevel = "all";
   async function renderNotebook() {
     if (!Cloud.authed()) { location.replace("#/login/" + encodeURIComponent("#/notebook")); return; }
     app.innerHTML = skeleton(3);
-    let list = [];
-    try { list = await Cloud.call("/api/account/phrases"); } catch (err) { if (currentPage === "notebook") app.innerHTML = `<div class="page"><p class="muted">${esc(err.message)}</p></div>`; return; }
+    let list = [], words = [];
+    try { [list, words] = await Promise.all([Cloud.call("/api/account/phrases"), Cloud.call("/api/account/vocab")]); }
+    catch (err) { if (currentPage === "notebook") app.innerHTML = `<div class="page"><p class="muted">${esc(err.message)}</p></div>`; return; }
     if (currentPage !== "notebook") return;
     const quiz = store.get("fimll:nbQuiz", false);
+    const band = (lv) => { const x = String(lv || "").toUpperCase(); return /^A/.test(x) ? "a" : /^B1/.test(x) ? "b1" : /^B2/.test(x) ? "b2" : /^C/.test(x) ? "c" : "x"; };
+    const LV = [["all", "Tất cả"], ["a", "A1–A2"], ["b1", "B1"], ["b2", "B2"], ["c", "C1–C2 · IELTS 7+"]];
+    const shown = () => words.filter((w) => nbLevel === "all" || band(w.data.level) === nbLevel);
+    const wordRow = (w) => `
+      <div class="nb-item nb-word" data-vid="${esc(w.id)}">
+        <button class="nb-say" data-say-id="${esc(w.id)}" aria-label="Nghe phát âm">🔊</button>
+        <div class="nb-text"><span class="nb-wline"><b lang="${esc(w.lang)}">${esc(w.word)}</b>
+          ${w.data.ipa?.uk ? `<small class="muted">${esc(w.data.ipa.uk)}</small>` : w.data.reading ? `<small class="muted">${esc(w.data.reading)}</small>` : ""}
+          ${w.data.level ? `<span class="dict-lv lv-${esc(String(w.data.level).replace(/\W/g, "").toLowerCase())}">${esc(w.data.level)}</span>` : ""}</span>
+          <span class="nb-vi">${esc(w.data.context?.vi || w.data.senses?.[0]?.vi || "")}</span>
+          ${w.sentence ? `<small class="muted nb-sent">“${esc(w.sentence)}”${w.video ? ` <a href="#/watch/u-${esc(w.video)}?t=${Math.max(0, Math.floor((w.t || 0) - 1))}">${icon("play")} xem câu này</a>` : ""}</small>` : ""}
+          <div class="nb-card" hidden></div></div>
+        <button class="moment-del" data-vocab-del="${esc(w.id)}" aria-label="Xoá từ">${icon("close")}</button>
+      </div>`;
     app.innerHTML = `
       <div class="page nb-page${quiz ? " quiz" : ""}">
         <div class="page-head"><h1>Sổ tay ngoại ngữ</h1>
-          ${list.length ? `<label class="toggle-row nb-quiz"><span>Ôn tập (che nghĩa)</span><input type="checkbox" data-nb-quiz ${quiz ? "checked" : ""} /></label>` : ""}</div>
-        <p class="muted" style="max-width:720px">Học ngoại ngữ qua phim <span class="chillx-pill">${icon("spark")}ChillX</span> — trong trình phát, mở <b>⋮ › Học ngoại ngữ qua phim</b>
-          để xem phụ đề song ngữ, nghe lại / phát chậm từng câu và bấm <b>Lưu</b>. Bấm ▶ để xem lại đúng câu đó trong phim.</p>
-        ${list.length ? `<div class="nb-list">${list.map((p) => `
+          <label class="toggle-row nb-quiz"><span>Ôn tập (che nghĩa)</span><input type="checkbox" data-nb-quiz ${quiz ? "checked" : ""} /></label></div>
+        <p class="muted" style="max-width:760px">Học ngoại ngữ qua phim <span class="chillx-pill">${icon("spark")}ChillX</span> — trong trình phát, mở <b>⋮ › Học ngoại ngữ qua phim</b>:
+          phụ đề song ngữ, bấm vào <b>từ bất kỳ</b> để tra từ điển (phiên âm Anh–Mỹ, nghĩa trong câu, collocation, từ đồng nghĩa để paraphrase IELTS), lưu từ & câu hay.</p>
+        <div class="seg nb-tabs">
+          <button data-nb-tab="words" aria-selected="${nbTab === "words"}">Từ vựng <small>${words.length}</small></button>
+          <button data-nb-tab="lines" aria-selected="${nbTab === "lines"}">Câu thoại <small>${list.length}</small></button>
+        </div>
+        ${nbTab === "words" ? `
+          <form class="nb-search" data-nb-search>
+            <input name="q" placeholder="Tra từ điển: nhập một từ tiếng Anh, Hàn, Nhật, Trung…" autocomplete="off" maxlength="40" />
+            <select name="lang">${[["en", "Anh"], ["ko", "Hàn"], ["ja", "Nhật"], ["zh", "Trung"], ["th", "Thái"], ["fr", "Pháp"]].map(([k, l]) => `<option value="${k}">${l}</option>`).join("")}</select>
+            <button class="btn btn-red btn-sm">Tra</button>
+          </form>
+          <div class="nb-result" hidden></div>
+          ${words.length ? `<div class="chips nb-levels">${LV.map(([k, l]) => `<button class="chip${nbLevel === k ? " active" : ""}" data-nb-level="${k}">${l}</button>`).join("")}</div>
+            <div class="nb-list">${shown().map(wordRow).join("") || `<p class="muted">Chưa có từ ở cấp độ này.</p>`}</div>`
+          : `<div class="nt-empty big">${icon("cc")}<b>Chưa có từ nào</b><small>Bấm vào một từ khi xem phim ở chế độ học, hoặc tra ở ô trên, rồi bấm “Lưu từ”.</small></div>`}`
+        : list.length ? `<div class="nb-list">${list.map((p) => `
           <div class="nb-item" data-nb="${esc(p.id)}">
             <a class="nb-play" href="#/watch/u-${esc(p.video)}?t=${Math.max(0, Math.floor(p.t - 1))}" aria-label="Xem lại câu này">${icon("play")}</a>
             <div class="nb-text"><b lang="${esc(p.lang || "")}">${esc(p.src)}</b>${p.vi ? `<span class="nb-vi">${esc(p.vi)}</span>` : ""}
               <small class="muted">${esc(p.title || "")} · ${fmtTime(p.t)}</small></div>
             <button class="moment-del" data-nb-del="${esc(p.id)}" aria-label="Xoá câu">${icon("close")}</button>
           </div>`).join("")}</div>`
-          : `<div class="nt-empty big">${icon("cc")}<b>Sổ tay còn trống</b><small>Lưu câu thoại hay khi xem phim ở chế độ học ngoại ngữ.</small></div>`}
+          : `<div class="nt-empty big">${icon("cc")}<b>Chưa có câu nào</b><small>Lưu câu thoại hay khi xem phim ở chế độ học ngoại ngữ.</small></div>`}
       </div>`;
     const pg = app.querySelector(".nb-page");
+    let found = null;
     pg.addEventListener("change", (e) => { if (e.target.matches("[data-nb-quiz]")) { store.set("fimll:nbQuiz", e.target.checked); pg.classList.toggle("quiz", e.target.checked); } });
+    pg.querySelector("[data-nb-search]")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const f = e.target, q = f.q.value.trim(), box = pg.querySelector(".nb-result");
+      if (!q) return;
+      box.hidden = false;
+      box.innerHTML = `<div class="vp-recap-load"><i></i><i></i><i></i><span>Đang tra “${esc(q)}”…</span></div>`;
+      try {
+        found = await Cloud.send("/api/account/dict", { word: q, lang: f.lang.value });
+        box.innerHTML = dictCardHtml(found, { saved: words.some((w) => w.word === found.word && w.lang === found.lang) });
+      } catch (err) { box.innerHTML = `<p class="vp-recap-err">${esc(err.message)}</p>`; }
+    });
     pg.addEventListener("click", async (e) => {
-      const del = e.target.closest("[data-nb-del]");
+      const t = e.target;
+      if (t.closest("[data-nb-tab]")) { nbTab = t.closest("[data-nb-tab]").dataset.nbTab; renderNotebook(); return; }
+      if (t.closest("[data-nb-level]")) { nbLevel = t.closest("[data-nb-level]").dataset.nbLevel; renderNotebook(); return; }
+      const del = t.closest("[data-nb-del], [data-vocab-del]");
       if (del) {
-        try { await Cloud.send(`/api/account/phrases/${del.dataset.nbDel}`, {}, "DELETE"); del.closest(".nb-item").remove(); } catch (err) { toast(err.message); }
+        const path = del.dataset.nbDel ? `/api/account/phrases/${del.dataset.nbDel}` : `/api/account/vocab/${del.dataset.vocabDel}`;
+        try { await Cloud.send(path, {}, "DELETE"); del.closest(".nb-item").remove(); } catch (err) { toast(err.message); }
         return;
       }
-      const vi = e.target.closest(".nb-vi");
-      if (vi && pg.classList.contains("quiz")) vi.classList.toggle("show");
+      const sayId = t.closest("[data-say-id]");
+      if (sayId) { const w = words.find((x) => x.id === sayId.dataset.sayId); if (w) sayWord({ ...w.data, word: w.word, lang: w.lang }); return; }
+      const say = t.closest("[data-say]");
+      if (say) {
+        const card = say.closest(".dict"), w = words.find((x) => x.word === card?.dataset.dictWord);
+        sayWord(card?.closest(".nb-result") ? found : w ? { ...w.data, word: w.word, lang: w.lang } : found, say.dataset.say);
+        return;
+      }
+      if (t.closest("[data-dict-close]")) { const c = t.closest(".nb-result, .nb-card"); c.hidden = true; return; }
+      if (t.closest("[data-dict-save]") && found) {
+        try {
+          await Cloud.send("/api/account/vocab", { word: found.word, lang: found.lang });
+          toast(`Đã lưu “${found.word}” vào sổ từ vựng`); renderNotebook();
+        } catch (err) { toast(err.message, { error: true }); }
+        return;
+      }
+      const vi = t.closest(".nb-vi");
+      if (vi && pg.classList.contains("quiz")) { vi.classList.toggle("show"); return; }
+      // Bấm vào từ đã lưu → mở mục từ đầy đủ
+      const row = t.closest(".nb-word");
+      if (row && !t.closest("a, .nb-card")) {
+        const w = words.find((x) => x.id === row.dataset.vid), card = row.querySelector(".nb-card");
+        if (card.hidden) card.innerHTML = dictCardHtml({ ...w.data, word: w.word, lang: w.lang }, { saved: true });
+        card.hidden = !card.hidden;
+      }
     });
   }
   async function renderSchedule() {

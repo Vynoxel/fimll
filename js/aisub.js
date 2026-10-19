@@ -52,6 +52,7 @@ export async function generate({ url, send, onProgress, signal, lang }) {
     let pcm = new Float32Array((CHUNK + LOOK) * RATE * 2), used = 0, pcmStart = null;
     const pending = new Set(), results = [];
     let detected = lang || null, sent = 0, doneSec = 0, err = null;
+    let glossary = ""; // sổ tên riêng / xưng hô do AI ghi lại, gửi kèm đoạn sau để cả phim dịch nhất quán
     const t0 = Date.now();
     const report = () => {
       const pct = total ? Math.min(99, (doneSec / total) * 100) : 0, spent = (Date.now() - t0) / 1000;
@@ -70,8 +71,9 @@ export async function generate({ url, send, onProgress, signal, lang }) {
       const p = (async () => {
         for (let attempt = 0; ; attempt++) {
           try {
-            const r = await send({ audio: b64(wav(samples)), start, lang: detected, context: ctx });
+            const r = await send({ audio: b64(wav(samples)), start, lang: detected, context: ctx, glossary });
             if (!detected && r.lang && r.cues.length) detected = r.lang; // giữ ngôn ngữ nhận được ở đoạn đầu có lời
+            if (r.glossary) glossary = r.glossary;
             results[n] = r;
             return;
           } catch (e2) {

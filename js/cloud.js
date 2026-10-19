@@ -461,6 +461,53 @@ window.Cloud = (() => {
     pump();
     return n;
   }
+  // Dịch lại phụ đề AI sát nghĩa từ lời gốc đã chép (không nghe lại phim → nhanh, ít tốn lượt AI)
+  function startRetranslate(ids) {
+    let n = 0;
+    for (const id of ids) {
+      const v = videos.find((x) => x.id === id);
+      if (!v?.aiSub?.src || queue.some((j) => j.ai && j.aiFor === id)) continue;
+      queue.push({ key: Math.random().toString(36).slice(2), ai: true, retr: true, aiFor: id, title: v.title, file: { name: v.title, size: 0 },
+        srcUrl: v.aiSub.src, lang: v.aiSub.lang, pct: 0, state: "Chờ dịch lại…" });
+      n++;
+    }
+    paintUploads();
+    pump();
+    return n;
+  }
+  const vttCues = (text) => String(text || "").replace(/\r/g, "").split(/\n\n+/).map((b) => {
+    const lines = b.split("\n"), k = lines.findIndex((l) => l.includes("-->"));
+    if (k < 0) return null;
+    const sec = (x) => { const p = x.trim().split(" ")[0].replace(",", ".").split(":").map(Number); return p.length === 3 ? p[0] * 3600 + p[1] * 60 + p[2] : p[0] * 60 + p[1]; };
+    const [a, z] = lines[k].split("-->"), t = lines.slice(k + 1).join(" ").trim();
+    return t ? { s: sec(a), e: sec(z), t } : null;
+  }).filter(Boolean);
+  async function runRetranslate(job) {
+    const r0 = await fetch(job.srcUrl, { credentials: "same-origin" });
+    if (!r0.ok) throw new Error("Không tải được lời gốc của phim");
+    const src = vttCues(await r0.text());
+    if (!src.length) throw new Error("Phim chưa có lời gốc");
+    const out = [], BATCH = 25;
+    let glossary = "";
+    for (let i = 0; i < src.length; i += BATCH) {
+      if (job.cancelled) throw Object.assign(new Error("Đã huỷ"), { cancelled: true });
+      const part = src.slice(i, i + BATCH);
+      let r;
+      for (let attempt = 0; ; attempt++) {
+        try {
+          r = await post("/api/ai/translate", { id: job.aiFor, lang: job.lang, glossary, lines: part.map((c) => c.t),
+            context: src.slice(Math.max(0, i - 6), i).map((c) => c.t), after: src.slice(i + BATCH, i + BATCH + 3).map((c) => c.t) });
+          break;
+        } catch (e) { if (e.quota || attempt >= 2 || e.status === 400 || e.status === 404) throw e; await new Promise((res) => setTimeout(res, 3000 * (attempt + 1))); }
+      }
+      glossary = r.glossary || glossary;
+      part.forEach((c, k) => out.push({ s: c.s, e: c.e, src: c.t, t: r.lines[k] || c.t }));
+      job.pct = Math.min(99, ((i + part.length) / src.length) * 100);
+      job.state = `Dịch lại sát nghĩa ${job.pct.toFixed(0)}% · ${i + part.length}/${src.length} câu`;
+      paintUploads();
+    }
+    return { cues: out, lang: job.lang };
+  }
   function pumpAi() {
     if (aiBusy) return;
     const job = queue.find((j) => (j.ai || j.adscan) && !j.error && !j.cancelled && !j.begun);
@@ -472,10 +519,10 @@ window.Cloud = (() => {
     keepAwake();
     const remove = () => { const i = queue.indexOf(job); if (i >= 0) queue.splice(i, 1); paintUploads(); keepAwake(); };
     try {
-      job.state = "Đang đọc tiếng phim…"; paintUploads();
-      const A = await import(new URL("js/aisub.js", document.baseURI).href);
+      job.state = job.retr ? "Đang đọc lời gốc…" : "Đang đọc tiếng phim…"; paintUploads();
+      const A = job.retr ? null : await import(new URL("js/aisub.js", document.baseURI).href);
       job.abort = new AbortController();
-      const r = await A.generate({
+      const r = job.retr ? await runRetranslate(job) : await A.generate({
         url: job.src, signal: job.abort.signal,
         send: (chunk) => post("/api/ai/transcribe", { id: job.aiFor, ...chunk }),
         onProgress: ({ pct, left }) => {
@@ -490,11 +537,11 @@ window.Cloud = (() => {
       remove();
       await loadVideos(); emit();
       const LANGS = { en: "tiếng Anh", ko: "tiếng Hàn", zh: "tiếng Trung", ja: "tiếng Nhật", th: "tiếng Thái", fr: "tiếng Pháp", es: "tiếng Tây Ban Nha", vi: "tiếng Việt" };
-      F().toast(`Đã tạo phụ đề AI cho “${job.title}” — ${saved.cues} câu${r.lang && r.lang !== "vi" ? `, dịch từ ${LANGS[r.lang] || r.lang}` : ""}`);
+      F().toast(job.retr ? `Đã dịch lại sát nghĩa “${job.title}” — ${saved.cues} câu` : `Đã tạo phụ đề AI cho “${job.title}” — ${saved.cues} câu${r.lang && r.lang !== "vi" ? `, dịch từ ${LANGS[r.lang] || r.lang}` : ""}`);
     } catch (e) {
       if (e.cancelled || job.cancelled) return remove();
       job.error = true;
-      job.state = "Lỗi phụ đề AI: " + e.message;
+      job.state = (job.retr ? "Lỗi dịch lại: " : "Lỗi phụ đề AI: ") + e.message;
       paintUploads();
     } finally { job.abort = null; keepAwake(); }
   }
@@ -1462,6 +1509,7 @@ window.Cloud = (() => {
           ${hasSeries ? `<button class="btn btn-gray btn-sm" data-cloud="unmerge">Tách thành phim lẻ</button>` : ""}
           <button class="btn btn-gray btn-sm" data-cloud="adscan-selected" ${vids.length ? "" : "disabled"}>${F().icon("search")} Dò quảng cáo</button>
           <button class="btn btn-gray btn-sm" data-cloud="ai-sub-selected" ${vids.length ? "" : "disabled"}>${F().icon("spark")} Phụ đề AI</button>
+          ${vids.some((v) => v.aiSub?.src) ? `<button class="btn btn-gray btn-sm" data-cloud="ai-retr-selected">${F().icon("spark")} Dịch lại sát nghĩa</button>` : ""}
           ${canSqueeze() ? `<button class="btn btn-gray btn-sm" data-cloud="squeeze-selected" ${vids.length ? "" : "disabled"}>${F().icon("film")} Nén phim</button>` : ""}
           <button class="btn btn-gray btn-sm" data-cloud="bulk-delete" ${vids.length ? "" : "disabled"}>${F().icon("trash")} Xoá</button>
           <button class="btn btn-gray btn-sm" data-cloud="select-mode">Huỷ</button>
@@ -2560,6 +2608,7 @@ window.Cloud = (() => {
             ${canSqueeze() && m.storageName !== "Liên kết" ? `<button class="btn btn-gray btn-sm" data-cloud="squeeze" data-id="${m.cloudId}">${F().icon("film")} Nén phim</button>` : ""}`}
         ${m.storageName !== "Liên kết" ? `<button class="btn btn-gray btn-sm" data-cloud="adscan" data-id="${m.cloudId}">${F().icon("search")} Dò quảng cáo</button>` : ""}
         ${m.storageName !== "Liên kết" ? `<button class="btn btn-gray btn-sm" data-cloud="ai-sub" data-id="${m.cloudId}">${F().icon("spark")} ${m.aiSub ? "Tạo lại phụ đề AI" : "Phụ đề AI"}</button>` : ""}
+        ${m.aiSub?.src ? `<button class="btn btn-gray btn-sm" data-cloud="ai-retr" data-id="${m.cloudId}" title="Dịch lại từ lời gốc đã có, không phải nghe lại phim">${F().icon("spark")} Dịch lại sát nghĩa</button>` : ""}
         ${m.aiSub ? `<button class="btn btn-gray btn-sm" data-cloud="ai-sub-del" data-id="${m.cloudId}">Bỏ phụ đề AI</button>` : ""}
         <button class="btn btn-gray btn-sm" data-cloud="delete" data-id="${m.cloudId}">${F().icon("trash")} Xoá</button>
       </div>
@@ -3066,6 +3115,11 @@ window.Cloud = (() => {
         const n = startAiSub(ids);
         if (action === "ai-sub-selected") { selected.clear(); selecting = false; }
         F().toast(n ? `Đang tạo phụ đề AI cho ${n} phim — xem tiến độ ở Phim của tôi (giữ trang mở)` : "Không có phim nào tạo được phụ đề AI", { error: !n });
+        if (n && !location.hash.startsWith("#/mine")) location.hash = "#/mine"; else F().rerender();
+      } else if (action === "ai-retr" || action === "ai-retr-selected") {
+        const n = startRetranslate(action === "ai-retr" ? [id] : selectedVideos().map((v) => v.cloudId));
+        if (action === "ai-retr-selected") { selected.clear(); selecting = false; }
+        F().toast(n ? "Đang dịch lại phụ đề AI sát nghĩa — xem tiến độ ở Phim của tôi" : "Phim này chưa có lời gốc — hãy tạo lại phụ đề AI", { error: !n });
         if (n && !location.hash.startsWith("#/mine")) location.hash = "#/mine"; else F().rerender();
       } else if (action === "ai-sub-del") {
         if (!confirm("Bỏ phụ đề AI của phim này?")) return;

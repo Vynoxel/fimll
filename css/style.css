@@ -2119,3 +2119,56 @@ body.watching, body.watching .player-page { overscroll-behavior: none; }
 .vp.learning .skip-intro, .vp.learning .up-next { bottom: 186px; }
 .vp.learning .lr-lines { margin-bottom: 2px; }
 @media (max-width: 700px) { .vp.learning .skip-intro, .vp.learning .up-next { bottom: 290px; } }
+/* Từ điển học qua phim */
+.lr-w { cursor: pointer; border-radius: 4px; transition: background .12s; }
+.lr-w:hover, .lr-w.on { background: rgba(245,179,1,.28); color: #fff; }
+.lr-explain { position: relative; }
+.dict-x { position: absolute; top: 8px; right: 8px; background: rgba(255,255,255,.08); border: 0; color: #ddd; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; cursor: pointer; }
+.dict-x svg.i { width: 15px; height: 15px; }
+.dict { position: relative; cursor: default; text-align: left; }
+.dict-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; padding-right: 34px; }
+.dict-w { font-size: 1.35rem; color: #ffd85a; }
+.dict-head small { color: #aaa; }
+.dict-head .dict-x { top: -2px; right: -6px; }
+.dict-lv { font-size: .7rem; font-weight: 800; padding: 2px 8px; border-radius: 999px; background: #555; color: #fff; letter-spacing: .03em; }
+.dict-lv.lv-a1, .dict-lv.lv-a2 { background: #2e7d32; } .dict-lv.lv-b1 { background: #1565c0; } .dict-lv.lv-b2 { background: #6a1b9a; }
+.dict-lv.lv-c1, .dict-lv.lv-c2 { background: #c62828; }
+.dict-ipa { display: flex; gap: 6px; flex-wrap: wrap; margin: 6px 0 4px; }
+.dict-ipa button, .nb-say { background: rgba(255,255,255,.08); border: 0; color: #eee; border-radius: 999px; padding: 4px 10px; font: inherit; font-size: .85rem; cursor: pointer; }
+.dict-ipa button span { font-family: "Lucida Sans Unicode", "Segoe UI", system-ui, sans-serif; }
+.dict-ctx { background: rgba(245,179,1,.12); border-left: 3px solid #f5b301; border-radius: 6px; padding: 6px 10px; margin: 8px 0; }
+.dict-ctx small { display: block; color: #bbb; margin-top: 2px; }
+.dict-senses { margin: 6px 0; padding-left: 20px; display: grid; gap: 6px; }
+.dict-senses li.on { color: #fff; }
+.dict-senses li.on::marker { color: #f5b301; font-weight: 800; }
+.dict-pos { color: #9ad; font-size: .8rem; }
+.dict-en, .dict-ex { display: block; color: #aaa; font-size: .82rem; }
+.dict-ex { font-style: italic; color: #ccc; }
+.dict-ex small { display: block; font-style: normal; color: #999; }
+.dict-sec { display: flex; gap: 8px; margin: 6px 0; font-size: .85rem; align-items: baseline; }
+.dict-sec > b { flex: none; color: #f5b301; font-size: .78rem; min-width: 92px; }
+.dict-sec span { display: flex; flex-wrap: wrap; gap: 4px; }
+.dict-sec i { font-style: normal; background: rgba(255,255,255,.07); border-radius: 6px; padding: 1px 7px; }
+.dict-tip { margin: 8px 0 4px; font-size: .85rem; color: #ddd; background: rgba(255,255,255,.05); border-radius: 8px; padding: 6px 10px; }
+.dict-tip b { background: #c62828; color: #fff; border-radius: 4px; padding: 0 5px; font-size: .72rem; margin-right: 4px; }
+.dict-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 8px; }
+.dict-foot small { color: #888; font-size: .72rem; }
+.dict-foot button { display: inline-flex; align-items: center; gap: 5px; background: #f5b301; color: #1a1300; border: 0; border-radius: 999px; padding: 6px 14px; font: inherit; font-weight: 700; font-size: .85rem; cursor: pointer; }
+.dict-foot button.on { background: rgba(245,179,1,.2); color: #ffd85a; }
+.dict-foot button svg.i { width: 15px; height: 15px; }
+.vp-learn .lr-explain { max-height: 46vh; }
+/* Sổ tay: tab, tra từ, từ vựng */
+.nb-tabs { margin: 14px 0 4px; display: inline-flex; }
+.nb-tabs small { opacity: .6; margin-left: 4px; font-size: .8em; }
+.nb-search { display: flex; gap: 8px; max-width: 860px; margin: 14px 0 8px; }
+.nb-search input { flex: 1; min-width: 0; }
+.nb-search input, .nb-search select { background: var(--surface-2); color: inherit; border: 1px solid rgba(255,255,255,.15); border-radius: 10px; padding: 10px 12px; font: inherit; }
+.nb-result, .nb-card { max-width: 860px; background: linear-gradient(160deg, #26231a, #18181a 60%); border: 1px solid rgba(245,179,1,.3); border-radius: 16px; padding: 12px 16px; margin: 8px 0; color: #eee; }
+.nb-card { margin: 8px 0 2px; }
+.nb-result[hidden], .nb-card[hidden] { display: none; }
+.nb-levels { margin: 14px 0 0; }
+.nb-word { cursor: pointer; align-items: flex-start; }
+.nb-wline { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.nb-say { flex: none; margin-top: 2px; }
+.nb-sent a { color: #f5b301; white-space: nowrap; }
+.nb-sent a svg.i { width: 12px; height: 12px; vertical-align: -1px; }
