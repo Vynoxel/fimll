@@ -2536,3 +2536,12 @@ a, button, summary, .acc-item, .chip, .btn { -webkit-tap-highlight-color: transp
   font-weight: 700; background: rgba(229,9,20,.15); color: #ff5a63; }
 .dl-steps li span { font-size: .9rem; line-height: 1.4; }
 @media (max-width: 600px) { .dl-card { padding: 22px 18px 18px; } .dl-steps { padding: 20px 16px; } }
+
+/* Kiểm tra định dạng phim */
+.pb-list { display: grid; gap: 10px; max-height: 55vh; overflow: auto; margin: 14px 0; }
+.pb-row { padding: 12px 14px; border-radius: 12px; background: rgba(255,255,255,.05); display: grid; gap: 4px; }
+.pb-v { display: flex; gap: 10px; align-items: baseline; font-size: .9rem; }
+.pb-v > span:first-child { width: 86px; flex: none; color: var(--muted); }
+.pb-ok { color: #46d369; font-weight: 700; }
+.pb-bad { color: #ff6b73; }
+.pb-warn { color: #f5b301; font-size: .85rem; }

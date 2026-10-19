@@ -252,13 +252,28 @@
     api("POST", "/api/account/app/crash", { text: text.slice(0, 4000), device: "Trình duyệt Switch · " + navigator.userAgent }, function () {});
   }
   // proxy: lần 1 phát link thẳng từ kho; lỗi → xin link đi qua máy chủ (?proxy=1), vẫn lỗi → báo lỗi + gửi chi tiết
-  function play(id, proxy, at) {
+  function play(id, proxy, at, force) {
     var v = null;
     for (var i = 0; i < boot.videos.length; i++) if (boot.videos[i].id === id) v = boot.videos[i];
     if (!v) { location.hash = "#/"; return; }
     if (!proxy) main.innerHTML = '<div class="empty">Đang mở phim…</div>';
-    api("GET", "/api/account/app/play/" + id + (proxy ? "?proxy=1" : ""), null, function (e, r) {
+    api("GET", "/api/account/app/play/" + id + "?codec=1" + (proxy ? "&proxy=1" : ""), null, function (e, r) {
       if (e) { main.innerHTML = '<div class="empty">' + esc(e.message) + '</div><div class="empty"><a class="btn gray" href="javascript:history.back()">Quay lại</a></div>'; return; }
+      // Định dạng Switch không phát được (MKV, HEVC, H.264 10-bit, tiếng AC-3…) → báo rõ thay vì lỗi 2800-2900 của máy
+      var cw = r.codec && r.codec.switchWeb;
+      if (cw && !cw.ok && !force) {
+        var t0 = titleOf(id);
+        if (t0) renderTitle(t0.key);
+        report("[Trình duyệt Switch không hỗ trợ định dạng] " + (v.series ? v.series + " · Tập " + v.episode : v.title) + " (" + v.id + ")\n" + r.codec.desc + "\nLý do: " + cw.why.join("; "));
+        var box = document.getElementById("perr");
+        box.innerHTML = "<b>Switch chưa phát được phim này</b><p>Định dạng: " + esc(r.codec.desc) + "<br>Cần sửa: " + esc(cw.why.join("; ")) +
+          "</p><p>Đã báo quản trị viên chuyển phim sang định dạng hợp với Switch. Bạn cũng có thể xem bằng bản LineageOS (Android).</p>" +
+          '<a class="btn gray" href="javascript:void 0" id="pforce">Vẫn thử phát</a><a class="btn" href="javascript:void 0" id="pback">Đóng</a>';
+        player.style.display = "block"; box.style.display = "block";
+        document.getElementById("pforce").onclick = function () { box.style.display = "none"; play(id, proxy, at, true); };
+        document.getElementById("pback").onclick = function () { box.style.display = "none"; player.style.display = "none"; if (t0) location.hash = "#/t/" + encodeURIComponent(t0.key); };
+        return;
+      }
       if (video) closePlayer();
       var t = titleOf(id);
       playing = v; lastSave = 0;
@@ -283,14 +298,14 @@
       video.addEventListener("ended", function () { saveProgress(true); var n = nextOf(v); if (n) location.hash = "#/play/" + n.id; });
       video.addEventListener("error", function () {
         var code = video && video.error ? video.error.code : 0, pos = video ? video.currentTime : 0;
-        if (!proxy) { play(id, true, pos); return; }
+        if (!proxy) { play(id, true, pos, force); return; }
         var msg = MEDIA_ERR[code] || "lỗi không rõ";
         report("[Lỗi phát phim — trình duyệt Switch] MediaError " + code + " (" + msg + ")\nPhim: " + (v.series ? v.series + " · Tập " + v.episode : v.title) + " (" + v.id + ")\nLink: " + String(r.url).split("?")[0].slice(0, 120) + (r.direct ? " (thẳng từ kho)" : " (qua máy chủ)"));
         var box = document.getElementById("perr");
         box.innerHTML = "<b>Không phát được phim</b><p>Lỗi: " + esc(msg) + " (mã " + code + "). Đã gửi báo lỗi cho quản trị viên.</p>" +
           '<a class="btn" href="javascript:void 0" id="pretry">Thử lại</a>';
         box.style.display = "block";
-        document.getElementById("pretry").onclick = function () { play(id, true, pos); };
+        document.getElementById("pretry").onclick = function () { play(id, true, pos, force); };
       });
       player.insertBefore(video, player.firstChild);
       player.style.display = "block";

@@ -12,6 +12,7 @@ import { moderateImage } from "./moderate.js";
 import * as chillx from "./chillx.js";
 import * as auth from "./auth.js";
 import * as ai from "./ai.js";
+import * as probe from "./probe.js";
 import * as push from "./push.js";
 
 // Mỗi phần 20 MiB: bội số của 256 KiB (Google Drive), ≥ 5 MB (S3), < 100 MB/request của Workers.
@@ -79,7 +80,7 @@ async function alter(env, sql) {
 let schemaReady = false, schemaRun = null;
 // Phiên bản cấu trúc cơ sở dữ liệu — TĂNG mỗi khi thêm bảng / cột bên dưới.
 // Máy chủ mới khởi động chỉ cần 1 câu lệnh đọc phiên bản (thay vì ~30 câu kiểm tra) nếu đã đúng phiên bản.
-const SCHEMA_V = "2026-10-24a";
+const SCHEMA_V = "2026-10-25a";
 async function db(env) {
   if (!env.DB) throw new HttpError(503, "Chưa gắn cơ sở dữ liệu D1 (binding DB). Xem README.");
   if (!schemaReady) {
@@ -135,6 +136,8 @@ async function migrate(env) {
       env.DB.prepare(`CREATE INDEX IF NOT EXISTS phrases_user ON phrases (user_id, created)`),
       env.DB.prepare(`CREATE TABLE IF NOT EXISTS follows (user_id TEXT NOT NULL, series TEXT NOT NULL, created INTEGER NOT NULL, PRIMARY KEY (user_id, series))`),
       env.DB.prepare(`CREATE TABLE IF NOT EXISTS push_subs (endpoint TEXT PRIMARY KEY, user_id TEXT NOT NULL, created INTEGER NOT NULL)`),
+      // Định dạng file phim đã đọc (biết máy nào phát được), gắn với lần sửa file (updated)
+      env.DB.prepare(`CREATE TABLE IF NOT EXISTS media_probe (id TEXT PRIMARY KEY, updated INTEGER NOT NULL, info TEXT NOT NULL)`),
       // Xem chung: phòng (trạng thái phát chung), người trong phòng, tin nhắn / thả cảm xúc
       env.DB.prepare(`CREATE TABLE IF NOT EXISTS parties (id TEXT PRIMARY KEY, host TEXT NOT NULL, video TEXT NOT NULL, playing INTEGER NOT NULL DEFAULT 0,
         pos REAL NOT NULL DEFAULT 0, at INTEGER NOT NULL, rate REAL NOT NULL DEFAULT 1, seq INTEGER NOT NULL DEFAULT 0, by_name TEXT,
@@ -1346,21 +1349,23 @@ async function handleApi(request, env, url) {
   const apm = path.match(/^\/api\/account\/app\/play\/([a-z0-9]{12})$/);
   if (apm && method === "GET") {
     const id = apm[1];
-    const v = await d.prepare("SELECT id, storage, ref, url, type, hq_of, vip, vip_until, status, publish_at FROM videos WHERE id = ? AND status = 'ready'").bind(id).first();
+    const v = await d.prepare("SELECT id, storage, ref, url, type, hq_of, vip, vip_until, status, publish_at, updated FROM videos WHERE id = ? AND status = 'ready'").bind(id).first();
     if (!v) throw new HttpError(404, "Không tìm thấy phim");
     if (unreleased(v) && user.role !== "admin") throw new HttpError(403, "Phim chưa tới giờ công chiếu");
     if (adminOnly(v) && user.role !== "admin") throw new HttpError(404, "Không tìm thấy phim");
     if ((v.hq_of || (v.vip && (!v.vip_until || v.vip_until > Date.now()))) && !user.chillx) throw new HttpError(403, v.hq_of ? "Bản chất lượng cao chỉ dành cho tài khoản ChillX" : "Phim độc quyền ChillX");
     const type = /^(video|audio)\//.test(v.type || "") ? v.type : "video/mp4";
-    if (v.storage === "link") return json({ url: v.url, direct: true, type });
+    // ?codec=1: kèm định dạng phim (trang Switch báo rõ "Switch không phát được định dạng này" thay vì lỗi 2800-2900)
+    const codec = url.searchParams.get("codec") === "1" ? await probeVideo(env, d, v).catch(() => null) : undefined;
+    if (v.storage === "link") return json({ url: v.url, direct: true, type, codec });
     const st = await loadStorage(d, v.storage);
     const prov = providerFor(st.kind, env);
     // ?proxy=1: máy không phát được link thẳng của kho (Switch, mạng chặn tên miền kho…) → phát qua máy chủ kèm vé
     if (prov.presign && url.searchParams.get("proxy") !== "1") {
-      try { return json({ url: await prov.presign(st.config, v.ref, APP_TTL / 1000), direct: true, type, expires: Date.now() + APP_TTL }); }
+      try { return json({ url: await prov.presign(st.config, v.ref, APP_TTL / 1000), direct: true, type, codec, expires: Date.now() + APP_TTL }); }
       catch (e) { console.warn("presign", e?.message); }
     }
-    return json({ url: `${url.origin}/media/${id}/video?pt=${await playTicket(env, d, id, user)}`, direct: false, type, expires: Date.now() + APP_TTL });
+    return json({ url: `${url.origin}/media/${id}/video?pt=${await playTicket(env, d, id, user)}`, direct: false, type, codec, expires: Date.now() + APP_TTL });
   }
   // Phụ đề studio: hồ sơ phim (nhân vật, xưng hô, thuật ngữ) → dịch nháp theo lô → biên tập soát lại
   if ((path === "/api/ai/bible" || path === "/api/ai/studio") && method === "POST") {
@@ -2276,12 +2281,19 @@ async function handleApi(request, env, url) {
     return json({ ok: true });
   }
 
-  const vm = path.match(/^\/api\/videos\/([a-z0-9]{12})(?:\/(thumb|subtitle|vposter|hq|swap|aisub|replace|restore|backup|marks|publish|move|share))?$/);
+  const vm = path.match(/^\/api\/videos\/([a-z0-9]{12})(?:\/(thumb|subtitle|vposter|hq|swap|aisub|replace|restore|backup|marks|publish|move|share|probe))?$/);
   if (vm && ID_RE.test(vm[1])) {
     const [, id, sub] = vm;
     const v = await d.prepare("SELECT id, storage, ref FROM videos WHERE id = ?").bind(id).first();
     if (!v) throw new HttpError(404, "Không tìm thấy phim");
     const touch = (sql, ...args) => d.prepare(sql).bind(...args, Date.now(), id).run();
+
+    // Định dạng file phim + máy nào phát được (trình duyệt Switch, Android / LineageOS)
+    if (sub === "probe" && method === "GET") {
+      const full = await d.prepare("SELECT id, storage, ref, updated FROM videos WHERE id = ?").bind(id).first();
+      if (url.searchParams.get("fresh")) await d.prepare("DELETE FROM media_probe WHERE id = ?").bind(id).run();
+      return json(await probeVideo(env, d, full));
+    }
 
     // Gắn phim này làm bản chất lượng cao (4K) của phim khác: { of: id phim gốc } — { of: null } để gỡ
     if (sub === "hq" && method === "PUT") {
@@ -2712,6 +2724,31 @@ async function checkTicket(env, d, id, t) {
   const m = /^([a-z0-9_-]{1,40})\.(\d{13})\.([01])\.([a-f0-9]{32})$/.exec(String(t || ""));
   if (!m || Number(m[2]) < Date.now()) return null;
   return auth.timingSafeEqual(m[4], await playSig(env, d, `${id}.${m[1]}.${m[2]}.${m[3]}`)) ? { user: m[1], chillx: m[3] === "1" } : null;
+}
+
+// Đọc định dạng file phim: 512 KB đầu (MKV / MP4 có moov ở đầu), không thấy thì 4 MB cuối (MP4 moov ở cuối). Nhớ kết quả theo lần sửa file.
+async function probeVideo(env, d, v) {
+  const hit = await d.prepare("SELECT updated, info FROM media_probe WHERE id = ?").bind(v.id).first();
+  if (hit && hit.updated === v.updated) return JSON.parse(hit.info);
+  if (v.storage === "link") return null;
+  const st = await loadStorage(d, v.storage);
+  const prov = providerFor(st.kind, env);
+  const get = async (range) => {
+    const r = await prov.serve(st.config, v.ref, new Request("https://probe.invalid/", { headers: { range } }));
+    if (!r.ok) throw new HttpError(502, `Nguồn lưu trả về lỗi ${r.status}`);
+    const total = Number(/\/(\d+)$/.exec(r.headers.get("content-range") || "")?.[1] || r.headers.get("content-length") || 0);
+    return { b: new Uint8Array(await r.arrayBuffer()), total };
+  };
+  const head = await get("bytes=0-524287");
+  let info = probe.parseMedia(head.b);
+  if (info.container === "mp4" && !info.moov && head.total > head.b.length) {
+    const tail = await get(`bytes=${Math.max(head.b.length, head.total - 4_194_304)}-${head.total - 1}`);
+    info = { ...info, ...probe.parseMedia(tail.b), container: "mp4", faststart: false };
+  }
+  const out = probe.verdict(info);
+  await d.prepare("INSERT INTO media_probe (id, updated, info) VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET updated = excluded.updated, info = excluded.info")
+    .bind(v.id, v.updated, JSON.stringify(out)).run();
+  return out;
 }
 
 async function streamVideo(request, env, d, id, { enc = false } = {}) {

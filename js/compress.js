@@ -42,6 +42,66 @@ const why = {
   no_encodable_target_codec: "trình duyệt không nén được (thiếu bộ mã hoá H.264 / AAC)",
 };
 
+// MP4 ghi thẳng ra đĩa có mục lục (moov) ở CUỐI file → chép sang file mới với moov lên ĐẦU (như qt-faststart), sửa vị trí dữ liệu
+// trong stco / co64. Trình phát đọc theo luồng (trình duyệt Nintendo Switch, TV đời cũ) cần moov ở đầu mới mở được phim.
+// Trả tên file mới (đã xoá file cũ) hoặc null nếu không cần / không làm được (giữ nguyên file cũ).
+async function faststart(root, name) {
+  const file = await (await root.getFileHandle(name)).getFile();
+  const tag = (dv, p) => String.fromCharCode(dv.getUint8(p), dv.getUint8(p + 1), dv.getUint8(p + 2), dv.getUint8(p + 3));
+  const boxes = [];
+  for (let pos = 0; pos + 8 <= file.size;) {
+    const dv = new DataView(await file.slice(pos, pos + 16).arrayBuffer());
+    let size = dv.getUint32(0);
+    if (size === 1) size = Number(dv.getBigUint64(8)); else if (size === 0) size = file.size - pos;
+    if (size < 8) return null;
+    boxes.push({ type: tag(dv, 4), pos, size });
+    pos += size;
+  }
+  const moov = boxes.find((b) => b.type === "moov"), mdat = boxes.find((b) => b.type === "mdat");
+  if (!moov || !mdat || moov.pos < mdat.pos || moov.size > 256 * 1024 * 1024) return null;
+  const m = new Uint8Array(await file.slice(moov.pos, moov.pos + moov.size).arrayBuffer());
+  const dv = new DataView(m.buffer);
+  const shift = moov.size, CONT = new Set(["moov", "trak", "mdia", "minf", "stbl", "edts", "dinf"]);
+  let ok = true;
+  const walk = (start, end) => {
+    for (let p = start; p + 8 <= end;) {
+      let size = dv.getUint32(p), hdr = 8;
+      if (size === 1) { size = Number(dv.getBigUint64(p + 8)); hdr = 16; } else if (size === 0) size = end - p;
+      if (size < 8) { ok = false; return; }
+      const t = tag(dv, p + 4);
+      if (CONT.has(t)) walk(p + hdr, p + size);
+      else if (t === "stco") {
+        for (let i = 0, n = dv.getUint32(p + 12); i < n; i++) {
+          const o = dv.getUint32(p + 16 + 4 * i) + shift;
+          if (o > 0xffffffff) { ok = false; return; }               // vượt 4 GB → giữ nguyên file cũ
+          dv.setUint32(p + 16 + 4 * i, o);
+        }
+      } else if (t === "co64") {
+        for (let i = 0, n = dv.getUint32(p + 12); i < n; i++) dv.setBigUint64(p + 16 + 8 * i, dv.getBigUint64(p + 16 + 8 * i) + BigInt(shift));
+      }
+      p += size;
+    }
+  };
+  walk(8, m.length);
+  if (!ok) return null;
+  const outName = name.replace(/\.mp4$/, "") + "-fs.mp4";
+  const w = await (await root.getFileHandle(outName, { create: true })).createWritable();
+  try {
+    for (const b of boxes) {
+      if (b.type === "moov") continue;
+      if (b === mdat) await w.write(m);
+      for (let p = b.pos; p < b.pos + b.size; p += 8 * 1024 * 1024) await w.write(file.slice(p, Math.min(p + 8 * 1024 * 1024, b.pos + b.size)));
+    }
+    await w.close();
+  } catch {
+    await w.abort?.().catch(() => {});
+    await root.removeEntry(outName).catch(() => {});
+    return null;
+  }
+  await root.removeEntry(name).catch(() => {});
+  return outName;
+}
+
 // source: File (máy) hoặc { url, size } (phim đã có trên web, đọc từng đoạn). → { file, height, cleanup }
 // Ném lỗi { skip: true } khi phim đã đủ nhẹ, nén cũng không nhỏ hơn đáng kể.
 export async function compress(source, { preset = 720, name = "phim", onProgress, signal, force = false } = {}) {
@@ -102,6 +162,7 @@ export async function compress(source, { preset = 720, name = "phim", onProgress
     signal?.addEventListener("abort", stop, { once: true });
     try { await conversion.execute(); } finally { signal?.removeEventListener("abort", stop); }
     if (signal?.aborted) throw Object.assign(new Error("Đã huỷ"), { cancelled: true });
+    if (root) fileName = (await faststart(root, fileName)) || fileName;
     const out = root ? await (await root.getFileHandle(fileName)).getFile() : new Blob([target.buffer], { type: "video/mp4" });
     if (out.size < 1024) throw new Error("Bản nén bị rỗng");
     return {

@@ -552,7 +552,7 @@ window.Cloud = (() => {
       job.abort = new AbortController();
       const t0 = Date.now();
       const r = await C.compress(job.parent ? job.src : job.file, {
-        preset: job.squeeze.preset, name: job.file.name, signal: job.abort.signal,
+        preset: job.squeeze.preset, name: job.file.name, signal: job.abort.signal, force: !!job.squeeze.force,
         onProgress: ({ pct, speed, left }) => {
           job.pct = pct = Math.max(job.pct || 0, pct);
           job.state = `Đang nén ${label} · ${pct.toFixed(0)}%` + (speed ? ` · nhanh gấp ${speed.toFixed(1)} lần thời lượng phim` : "") +
@@ -1875,6 +1875,7 @@ window.Cloud = (() => {
           ${vids.some((v) => v.aiSub?.src) ? `<button class="btn btn-gray btn-sm" data-cloud="ai-retr-selected">${F().icon("spark")} Dịch lại sát nghĩa</button>` : ""}
           ${vids.some((v) => v.subtitle || v.aiSub) ? `<button class="btn btn-gray btn-sm" data-cloud="sub-upgrade-selected">${F().icon("spark")} Nâng cấp phụ đề</button>` : ""}
           ${canSqueeze() ? `<button class="btn btn-gray btn-sm" data-cloud="squeeze-selected" ${vids.length ? "" : "disabled"}>${F().icon("film")} Nén phim</button>` : ""}
+          <button class="btn btn-gray btn-sm" data-cloud="probe-selected" ${vids.length ? "" : "disabled"}>${F().icon("search")} Kiểm tra định dạng</button>
           <button class="btn btn-gray btn-sm" data-cloud="bulk-delete" ${vids.length ? "" : "disabled"}>${F().icon("trash")} Xoá</button>
           <button class="btn btn-gray btn-sm" data-cloud="select-mode">Huỷ</button>
         </div>
@@ -3482,7 +3483,7 @@ window.Cloud = (() => {
       const mode = form.elements.sq.value;
       if (mode === "only" && !confirm(`Xoá bản gốc sau khi nén ${ids.length} phim? Không lấy lại được.`)) return;
       F().closeModal();
-      startSqueeze(ids, { mode, preset: Number(form.elements.sqPreset.value) || 720 });
+      startSqueeze(ids, { mode, preset: Number(form.elements.sqPreset.value) || 720, force: form.dataset.force === "1" });
       selected.clear(); selecting = false;
       F().toast(`Đang nén ${ids.length} phim — xem tiến độ ở Phim của tôi. Giữ trang mở trong lúc nén.`);
       if (!location.hash.startsWith("#/mine")) location.hash = "#/mine"; else F().rerender();
@@ -3888,6 +3889,12 @@ window.Cloud = (() => {
         squeezeDialog([id]);
       } else if (action === "squeeze-selected") {
         squeezeDialog(selectedVideos().map((v) => v.cloudId));
+      } else if (action === "probe-selected") {
+        probeDialog(selectedVideos().map((v) => v.cloudId));
+      } else if (action === "probe-fix") {
+        const ids = btn.dataset.ids.split(",").filter(Boolean);
+        F().closeModal();
+        squeezeDialog(ids, { force: true, note: "Nén lại sang <b>MP4 · H.264 · AAC</b> (mục lục ở đầu file) để trình duyệt Nintendo Switch và máy đời cũ phát được. Phim đã nhẹ cũng nén lại." });
       } else if (action === "hq-unlink") {
         await post(`/api/videos/${id}/hq`, { of: null }, "PUT");
         await afterChange("Đã gỡ bản 4K — file đó trở lại thành phim riêng");
@@ -4682,17 +4689,48 @@ window.Cloud = (() => {
     if (form.id === "adscan-form" || form.id === "sched-form" || form.id === "subx-form") return;
     if (form.elements.sq) paintSqueezeEstimate(form, form._sqItems).catch(() => {});
   }
-  function squeezeDialog(ids) {
+  // Kiểm tra định dạng từng phim (máy chủ đọc đầu / cuối file): trình duyệt Switch, Android / LineageOS có phát được không
+  async function probeDialog(ids) {
+    const vids = ids.map((id) => videos.find((v) => v.id === id)).filter(Boolean);
+    const name = (v) => (v.series ? `${v.series} · Tập ${v.episode ?? "?"}` : v.title);
+    const mark = (r) => (r.ok ? `<span class="pb-ok">✓</span>` : `<span class="pb-bad" title="${esc(r.why.join("; "))}">✗ ${esc(r.why.join("; "))}</span>`);
+    F().openModal(`<div class="form-pad"><h2>Kiểm tra định dạng phim</h2>
+      <p class="muted">Máy chủ đọc phần đầu / cuối file để biết định dạng — không tải cả phim. <b>Switch</b> = trình duyệt gốc của Nintendo Switch
+        (Atmosphère), chỉ phát MP4 · H.264 · AAC. <b>LineageOS</b> = ứng dụng Android trên Switch.</p>
+      <div class="pb-list" id="pb-list">${vids.map((v) => `<div class="pb-row" data-pb="${v.id}"><b>${esc(name(v))}</b><small class="muted">Đang đọc…</small></div>`).join("")}</div>
+      <div class="btns" id="pb-btns"><button type="button" class="btn btn-gray btn-sm" data-close>Đóng</button></div></div>`);
+    const bad = [];
+    for (const v of vids) {
+      const row = document.querySelector(`[data-pb="${v.id}"]`);
+      if (!row) return;                                  // đã đóng hộp
+      try {
+        const r = await api(`/api/videos/${v.id}/probe`);
+        if (!r) { row.querySelector("small").textContent = "Liên kết ngoài — không đọc được"; continue; }
+        if (!r.switchWeb.ok && v.storage !== "link") bad.push(v.id);
+        row.innerHTML = `<b>${esc(name(v))}</b><small class="muted">${esc(r.desc || "không rõ định dạng")}</small>
+          <div class="pb-v"><span>Switch</span>${mark(r.switchWeb)}</div>
+          <div class="pb-v"><span>LineageOS</span>${mark(r.lineage)}${r.lineage.warn ? ` <span class="pb-warn">${esc(r.lineage.warn)}</span>` : ""}</div>`;
+      } catch (e) { row.querySelector("small").textContent = "Lỗi: " + e.message; }
+    }
+    const btns = document.getElementById("pb-btns");
+    if (btns && bad.length && canSqueeze()) btns.insertAdjacentHTML("afterbegin",
+      `<button type="button" class="btn btn-red btn-sm" data-cloud="probe-fix" data-ids="${bad.join(",")}">${F().icon("film")} Chuyển ${bad.length} phim sang định dạng Switch</button>`);
+    else if (btns && !bad.length) btns.insertAdjacentHTML("afterbegin", `<span class="muted">Tất cả phim đã hợp với Switch.</span>`);
+  }
+
+  // force: nén cả phim đã nhẹ (đổi định dạng cho máy không phát được: Switch…); note: dòng giải thích thêm
+  function squeezeDialog(ids, { force = false, note = "" } = {}) {
     const pick = !ids;
     const vids = pick ? videos.slice() : ids.map((id) => videos.find((v) => v.id === id)).filter(Boolean);
     const ok = vids.filter(squeezable);
     const skip = vids.length - ok.length;
     const pref = squeezePref();
     F().openModal(`
-      <form class="form-pad" id="squeeze-form" data-ids="${ok.map((v) => v.id).join(",")}">
+      <form class="form-pad" id="squeeze-form" data-ids="${ok.map((v) => v.id).join(",")}"${force ? ' data-force="1"' : ""}>
         <h2>${pick ? "Nén phim" : `Nén ${ok.length > 1 ? `${ok.length} phim` : `“${esc(ok[0]?.title || "")}”`}`}</h2>
         <p class="muted">Phim được đọc từ nguồn lưu, nén ngay trên máy bạn rồi tải bản nén lên thay thế. Tên, số tập, tiến độ xem,
           bình luận… giữ nguyên.</p>
+        ${note ? `<p class="muted small">${note}</p>` : ""}
         ${skip ? `<p class="muted small">Bỏ qua ${skip} phim (liên kết ngoài, đã có bản chất lượng cao hoặc đang nén).</p>` : ""}
         ${pick && ok.length ? squeezePickHtml(ok) : ""}
         ${ok.length ? squeezeHtml({ mode: pref.mode === "only" ? "only" : "keep", preset: pref.preset }, { modes: SQ_MODES.slice(1) })
