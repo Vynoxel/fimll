@@ -342,7 +342,10 @@ Mã nguồn ở `android/` (Kotlin + Jetpack Compose + Media3 ExoPlayer). File c
   quản lý phim (tên, bộ, tập, mô tả, độc quyền ChillX, hẹn giờ công chiếu, ảnh bìa, file phụ đề, xoá); **Kho sub** (duyệt, sửa từng câu, đăng / từ chối,
   **làm phụ đề studio ngay trên điện thoại** — giải mã tiếng bằng MediaCodec, cùng quy trình & cùng điểm lưu với web; dịch lại; nâng cấp; làm tiếp khi hết lượt AI);
   lịch sử cắt quảng cáo (khôi phục / xoá bản gốc); tài khoản (tạo, quyền, khoá, ChillX, Coin, mật khẩu, xoá); ChillX (duyệt đơn nạp, tạo / tắt giftcode); báo tập mới ngay.
-  Nén phim, dò & cắt quảng cáo, nguồn lưu vẫn làm trên trang web (ứng dụng mở đúng trang).
+- **1.4.0 — đủ công cụ quản trị**: **nén phim** ngay trên điện thoại (Media3 Transformer, mã hoá phần cứng H.264 480/720/1080p → tải lên → đổi file,
+  bản gốc thành bản chất lượng cao hoặc xoá); **dò quảng cáo** (khung hình khắp phim → lưới 3×3 → AI đọc chữ quảng cáo → gom đoạn) và **cắt**
+  (xem & sửa giờ từng đoạn, thêm đoạn thủ công → ghép phần giữ lại → thay file, bản gốc giữ 7 ngày, ghi Lịch sử cắt); **nguồn lưu** (dung lượng,
+  thêm R2 / B2 / Wasabi / S3 / Google Drive, kiểm tra, đặt mặc định, sửa, xoá). Địa chỉ máy chủ cố định trong ứng dụng (không đổi được).
 - **Chỉ có trên ứng dụng (1.1.0)**:
   - **Tải về xem offline** (ChillX): Media3 DownloadManager, lưu trong bộ nhớ riêng của ứng dụng (ứng dụng khác không mở được), tải kèm phụ đề;
     mở ứng dụng không có mạng → vào thẳng mục **Tải xuống**. Phải mở có mạng với ChillX còn hạn ít nhất 30 ngày / lần. Link tải hết hạn giữa chừng → tự xin link mới, tải tiếp.

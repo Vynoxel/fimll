@@ -1,3 +1,5 @@
+@file:androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+
 package app.netchill
 
 import android.content.Intent
@@ -68,7 +70,7 @@ fun AdminScreen(state: AppState) {
         PageHead(state, "Quản trị")
         Section("Phim") {
             NavRow(Icons.Filled.Upload, "Tải phim lên từ điện thoại", "Tự lấy thời lượng, độ phân giải, ảnh bìa; tải từng phần, song song") { pick.launch("video/*") }
-            NavRow(Icons.Filled.VideoLibrary, "Quản lý phim", "Sửa tên / bộ / tập / mô tả, ChillX, hẹn giờ công chiếu, ảnh bìa, phụ đề, xoá") { state.go(Screen.AdminVideos) }
+            NavRow(Icons.Filled.VideoLibrary, "Quản lý phim", "Sửa thông tin, ảnh bìa, phụ đề · nén phim · dò & cắt quảng cáo · xoá") { state.go(Screen.AdminVideos) }
             NavRow(Icons.Filled.ContentCut, "Lịch sử cắt quảng cáo", "Xem các lần cắt, khôi phục bản gốc") { state.go(Screen.AdminCuts) }
             NavRow(Icons.Filled.Campaign, "Báo tập mới ngay", "Gửi thông báo cho người theo dõi (không chờ 5 phút)") {
                 scope.launch { runCatching { JSONObject(state.api.post("/api/push/run")) }.onSuccess { say(ctx, "Đã báo ${it.optInt("groups")} nhóm, gửi ${it.optInt("sent")} thiết bị") }.onFailure { say(ctx, it.message) } }
@@ -81,15 +83,14 @@ fun AdminScreen(state: AppState) {
             NavRow(Icons.Filled.People, "Tài khoản", "Tạo, đổi quyền, khoá, ChillX, Coin, đặt lại mật khẩu") { state.go(Screen.AdminUsers) }
             NavRow(Icons.Filled.Payments, "ChillX: đơn nạp & giftcode", "Duyệt đơn chuyển khoản, tạo giftcode / phiếu trải nghiệm") { state.go(Screen.AdminPay) }
         }
-        Section("Trên trang web") {
-            NavRow(Icons.Filled.OpenInBrowser, "Nén phim, dò & cắt quảng cáo, nguồn lưu, cài đặt", "Các công cụ xử lý video trực tiếp trong trình duyệt") {
-                ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(state.api.server + "/#/mine")))
-            }
+        Section("Nguồn lưu") {
+            NavRow(Icons.Filled.Storage, "Nguồn lưu", "Dung lượng, thêm R2 / Backblaze / S3 / Google Drive, đặt mặc định, kiểm tra") { state.go(Screen.AdminStorage) }
         }
         if (AdminJobs.list.isNotEmpty()) Section("Việc đang chạy") {
             for (j in AdminJobs.list) Column(Modifier.fillMaxWidth().padding(12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(j.title, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    if (j.done && j.kind == "adscan" && j.segments.isNotEmpty() && j.videoId != null) TextButton(onClick = { state.go(Screen.AdminCut(j.videoId)) }) { Text("Xem & cắt") }
                     if (!j.done && j.error == null) TextButton(onClick = { j.job?.cancel() }) { Text("Huỷ") }
                     else TextButton(onClick = { AdminJobs.list.remove(j) }) { Text("Ẩn") }
                 }
@@ -219,6 +220,24 @@ fun AdminVideoScreen(state: AppState, id: String) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = { img.launch("image/*") }) { Text("Đổi ảnh bìa") }
                 OutlinedButton(onClick = { subFile.launch("*/*") }) { Text(if (v.subtitle != null) "Đổi phụ đề (.srt/.vtt)" else "Thêm phụ đề (.srt/.vtt)") }
+            }
+            Text("Xử lý video (ngay trên điện thoại)", color = Gold, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 18.dp))
+            var compressing by remember { mutableStateOf(false) }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { AdminJobs.adScan(ctx, v); say(ctx, "Đang dò quảng cáo — xong bấm “Xem & cắt” ở Quản trị") }) { Text("Dò quảng cáo") }
+                OutlinedButton(onClick = { state.go(Screen.AdminCut(id)) }) { Text("Cắt thủ công") }
+                OutlinedButton(enabled = v.hqId == null, onClick = { compressing = true }) { Text(if (v.hqId == null) "Nén phim" else "Đã có bản gốc") }
+            }
+            if (compressing) {
+                var h by remember { mutableIntStateOf(720) }
+                var drop by remember { mutableStateOf(false) }
+                AlertDialog(onDismissRequest = { compressing = false }, title = { Text("Nén phim") }, text = { Column {
+                    Text("Điện thoại nén bằng bộ mã hoá phần cứng (H.264), rồi tải bản nén lên và đổi file. Phim giữ nguyên tiến độ xem, bình luận…", fontSize = 13.sp, color = Color.LightGray)
+                    Row(Modifier.padding(top = 8.dp)) { for (x in listOf(480, 720, 1080)) { FilterChip(h == x, { h = x }, { Text("${x}p") }); Spacer(Modifier.width(6.dp)) } }
+                    Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(drop, { drop = it }); Text("Xoá bản gốc (không giữ làm bản chất lượng cao)", fontSize = 13.sp) }
+                    Text("Giữ ứng dụng mở trong lúc nén; phim dài có thể mất vài chục phút.", fontSize = 12.sp, color = Color.Gray)
+                } }, confirmButton = { TextButton(onClick = { compressing = false; AdminJobs.compress(ctx, v, h, drop); say(ctx, "Đang nén — xem tiến độ ở Quản trị") }) { Text("Nén") } },
+                    dismissButton = { TextButton(onClick = { compressing = false }) { Text("Huỷ") } })
             }
             Text("Phụ đề AI (vào Kho sub chờ duyệt)", color = Gold, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 18.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -514,5 +533,129 @@ fun AdminCutsScreen(state: AppState) {
                 }
             }
         }
+    }
+}
+
+
+// ---------- Xem & cắt quảng cáo ----------
+@Composable
+fun AdminCutScreen(state: AppState, id: String) {
+    val ctx = LocalContext.current
+    val v = state.library?.video(id) ?: run { state.back(); return }
+    // Lấy kết quả dò gần nhất của phim này (nếu có); "Cắt thủ công" thì bắt đầu trống
+    val job = remember(id) { AdminJobs.list.firstOrNull { it.kind == "adscan" && it.videoId == id && it.done } }
+    val segs = remember(id) { mutableStateListOf<AdSeg>().apply { job?.segments?.let { addAll(it) } } }
+    val parse = { s: String -> s.trim().split(":").mapNotNull { it.toDoubleOrNull() }.let { p -> when (p.size) { 3 -> p[0] * 3600 + p[1] * 60 + p[2]; 2 -> p[0] * 60 + p[1]; 1 -> p[0]; else -> null } } }
+    Column(Modifier.fillMaxSize()) {
+        PageHead(state, "Cắt quảng cáo")
+        Text(v.title + " · " + fmtTime(v.duration), color = Color.Gray, modifier = Modifier.padding(horizontal = 16.dp))
+        Text("Bấm ▶ để xem thử từ 3 giây trước đoạn. Sửa giờ dạng phút:giây. Bản gốc được giữ 7 ngày để khôi phục nếu cắt nhầm.",
+            color = Color.Gray, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (segs.isEmpty()) item { Text(if (job != null) "Không thấy quảng cáo. Có thể thêm đoạn thủ công." else "Chưa có đoạn nào — bấm “Thêm đoạn”.", color = Color.Gray) }
+            items(segs.size) { i ->
+                val sg = segs[i]
+                var a by remember(sg) { mutableStateOf(fmtTime(sg.a)) }
+                var b by remember(sg) { mutableStateOf(fmtTime(sg.b)) }
+                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Card).padding(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(sg.on, { sg.on = it })
+                        OutlinedTextField(a, { a = it; parse(it)?.let { x -> sg.a = x } }, label = { Text("Từ") }, singleLine = true, modifier = Modifier.weight(1f))
+                        Spacer(Modifier.width(6.dp))
+                        OutlinedTextField(b, { b = it; parse(it)?.let { x -> sg.b = x } }, label = { Text("Đến") }, singleLine = true, modifier = Modifier.weight(1f))
+                        IconButton(onClick = { ctx.startActivity(Intent(ctx, PlayerActivity::class.java).putExtra("id", id).putExtra("t", maxOf(0.0, sg.a - 3))) }) { Icon(Icons.Filled.PlayArrow, "Xem thử", tint = Gold) }
+                        IconButton(onClick = { segs.remove(sg) }) { Icon(Icons.Filled.Close, "Bỏ", tint = Color.Gray) }
+                    }
+                    if (sg.text.isNotEmpty()) Text("AI đọc được: “${sg.text}”", color = Color(0xFFFF8A80), fontSize = 12.sp)
+                }
+            }
+        }
+        val chosen = segs.filter { it.on && it.b > it.a }
+        Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = { segs.add(AdSeg(0.0, minOf(v.duration, 15.0), "")) }) { Text("+ Thêm đoạn") }
+            Button(enabled = chosen.isNotEmpty(), modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = Red), onClick = {
+                AdminJobs.cut(ctx, v, chosen.map { it.a to it.b }, if (job != null) "review" else "manual", chosen.map { it.text })
+                say(ctx, "Đang cắt — xem tiến độ ở Quản trị"); state.back()
+            }) { Text("Cắt ${chosen.size} đoạn (${fmtTime(chosen.sumOf { it.b - it.a })})") }
+        }
+    }
+}
+
+// ---------- Nguồn lưu ----------
+private val S3_PRESETS = listOf(
+    Triple("r2", "Cloudflare R2", "https://<ACCOUNT_ID>.r2.cloudflarestorage.com"),
+    Triple("b2", "Backblaze B2", "https://s3.<region>.backblazeb2.com"),
+    Triple("wasabi", "Wasabi", "https://s3.<region>.wasabisys.com"),
+    Triple("other", "S3 khác (MinIO, iDrive e2…)", "https://"),
+)
+
+@Composable
+fun AdminStorageScreen(state: AppState) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var list by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var adding by remember { mutableStateOf<String?>(null) } // "s3" | "gdrive"
+    var edit by remember { mutableStateOf<JSONObject?>(null) }
+    suspend fun load() { list = runCatching { state.api.getArr("/api/storages").objs() }.getOrDefault(emptyList()) }
+    LaunchedEffect(Unit) { load() }
+    val gb = { b: Long -> "%.1f GB".format(b / 1e9) }
+    Column(Modifier.fillMaxSize()) {
+        PageHead(state, "Nguồn lưu")
+        LazyColumn(contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(list, key = { it.optString("id") }) { st ->
+                val u = st.optJSONObject("usage") ?: JSONObject()
+                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Card).padding(12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(st.optString("name"), fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                        if (st.optBoolean("isDefault")) Text("Mặc định", color = Color.Black, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clip(RoundedCornerShape(4.dp)).background(Gold).padding(horizontal = 6.dp, vertical = 1.dp))
+                    }
+                    val used = u.optLong("used"); val lim = u.optLong("limit")
+                    Text(if (lim > 0) "${gb(used)} / ${gb(lim)}" else gb(used) + if (u.optInt("active") > 0) " · đang tải ${u.optInt("active")} phim" else "", color = Color.Gray, fontSize = 13.sp)
+                    if (lim > 0) LinearProgressIndicator(progress = { (used.toFloat() / lim).coerceIn(0f, 1f) }, Modifier.fillMaxWidth().padding(vertical = 6.dp), color = if (used > lim * 0.9) Color(0xFFE87C03) else Red, trackColor = Color(0x33FFFFFF))
+                    Row {
+                        TextButton(onClick = { scope.launch { runCatching { JSONObject(state.api.post("/api/storages/${st.optString("id")}/test")) }.onSuccess { say(ctx, it.optString("message", "Kết nối tốt")) }.onFailure { say(ctx, it.message) } } }) { Text("Kiểm tra") }
+                        if (!st.optBoolean("isDefault")) TextButton(onClick = { scope.launch { runCatching { state.api.post("/api/storages/${st.optString("id")}/default") }; load() } }) { Text("Đặt mặc định") }
+                        TextButton(onClick = { edit = st }) { Text("Sửa") }
+                        if (st.optString("kind") != "r2b") TextButton(onClick = { scope.launch { runCatching { state.api.delete("/api/storages/${st.optString("id")}") }.onSuccess { say(ctx, "Đã xoá"); load() }.onFailure { say(ctx, it.message) } } }) { Text("Xoá", color = Color.Gray) }
+                    }
+                }
+            }
+            item {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { adding = "s3" }, colors = ButtonDefaults.buttonColors(containerColor = Red)) { Text("+ R2 / B2 / S3") }
+                    OutlinedButton(onClick = { adding = "gdrive" }) { Text("+ Google Drive") }
+                }
+                Text("Khoá bí mật chỉ gửi lên máy chủ của bạn, không hiện lại sau khi lưu.", color = Color.Gray, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
+            }
+        }
+    }
+    val kind = adding ?: edit?.optString("kind")
+    if (kind != null) {
+        val old = edit?.optJSONObject("config") ?: JSONObject()
+        var name by remember(kind, edit) { mutableStateOf(edit?.optString("name") ?: "") }
+        val fields = when (kind) {
+            "s3" -> listOf("preset" to "Loại", "endpoint" to "Endpoint", "region" to "Region (R2: auto)", "bucket" to "Bucket", "accessKeyId" to "Access key ID", "secretAccessKey" to "Secret access key", "prefix" to "Thư mục (không bắt buộc)", "limitGb" to "Giới hạn GB (không bắt buộc)")
+            "gdrive" -> listOf("clientId" to "OAuth Client ID", "clientSecret" to "Client secret", "refreshToken" to "Refresh token", "folderId" to "ID thư mục (không bắt buộc)")
+            else -> listOf("limitGb" to "Giới hạn GB")
+        }
+        val values = remember(kind, edit) { mutableStateMapOf<String, String>().apply { for ((k, _) in fields) put(k, old.optString(k).takeIf { it != "null" } ?: if (k == "preset") "r2" else "") } }
+        AlertDialog(onDismissRequest = { adding = null; edit = null }, title = { Text(if (edit != null) "Sửa nguồn lưu" else if (kind == "gdrive") "Thêm Google Drive" else "Thêm nguồn S3") }, text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                OutlinedTextField(name, { name = it }, label = { Text("Tên hiển thị") }, singleLine = true)
+                for ((k, label) in fields) {
+                    if (k == "preset") Row(Modifier.padding(vertical = 4.dp)) {
+                        for ((pk, pl, ep) in S3_PRESETS) FilterChip(values["preset"] == pk, { values["preset"] = pk; if (values["endpoint"].isNullOrBlank() || values["endpoint"]!!.contains("<")) values["endpoint"] = ep; if (pk == "r2") values["region"] = "auto" },
+                            { Text(pl.substringBefore(" ("), fontSize = 11.sp) }, modifier = Modifier.padding(end = 4.dp))
+                    } else OutlinedTextField(values[k] ?: "", { values[k] = it }, label = { Text(label) }, singleLine = true,
+                        placeholder = { if (edit != null && k in listOf("secretAccessKey", "clientSecret", "refreshToken")) Text("(để trống = giữ nguyên)") })
+                }
+            }
+        }, confirmButton = { TextButton(onClick = { scope.launch {
+            val cfg = JSONObject().apply { for ((k, v) in values) if (v.isNotBlank()) put(k, v.trim()) }
+            runCatching {
+                if (edit != null) JSONObject(state.api.put("/api/storages/${edit!!.optString("id")}", JSONObject().put("name", name).put("config", cfg)))
+                else JSONObject(state.api.post("/api/storages", JSONObject().put("kind", kind).put("name", name).put("config", cfg)))
+            }.onSuccess { say(ctx, it.optString("message").ifEmpty { "Đã lưu" }); adding = null; edit = null; load() }.onFailure { say(ctx, it.message) }
+        } }) { Text("Kiểm tra & lưu") } }, dismissButton = { TextButton(onClick = { adding = null; edit = null }) { Text("Huỷ") } })
     }
 }

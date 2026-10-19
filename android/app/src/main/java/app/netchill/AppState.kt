@@ -41,6 +41,8 @@ sealed interface Screen {
     data object AdminUsers : Screen
     data object AdminPay : Screen
     data object AdminCuts : Screen
+    data class AdminCut(val id: String) : Screen
+    data object AdminStorage : Screen
     data class Detail(val key: String) : Screen
 }
 

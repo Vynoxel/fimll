@@ -83,6 +83,8 @@ fun NetChillApp(state: AppState) {
                 Screen.AdminUsers -> AdminUsersScreen(state)
                 Screen.AdminPay -> AdminPayScreen(state)
                 Screen.AdminCuts -> AdminCutsScreen(state)
+                is Screen.AdminCut -> AdminCutScreen(state, s.id)
+                Screen.AdminStorage -> AdminStorageScreen(state)
                 else -> MainTabs(state)
             }
         }
@@ -101,15 +103,12 @@ fun Logo() {
 
 // ---------- Đăng nhập ----------
 // Nền: tường poster phim trong kho (nghiêng, trôi chậm) + ánh đỏ chuyển động; thẻ kính mờ ở giữa.
-// Đổi máy chủ (ít khi cần): nhấn giữ logo.
-@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun LoginScreen(state: AppState) {
     val scope = rememberCoroutineScope()
     var user by remember { mutableStateOf("") }
     var pass by remember { mutableStateOf("") }
     var showPass by remember { mutableStateOf(false) }
-    var serverDialog by remember { mutableStateOf(false) }
     var posters by remember { mutableStateOf<List<String>>(emptyList()) }
     LaunchedEffect(state.api.server) {
         posters = runCatching {
@@ -149,7 +148,7 @@ fun LoginScreen(state: AppState) {
         Column(Modifier.fillMaxSize().systemBarsPadding().imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
             Spacer(Modifier.height(48.dp))
-            Image(painterResource(R.drawable.ic_mark), "Net & Chill", Modifier.size(88.dp).combinedClickable(onClick = {}, onLongClick = { serverDialog = true }))
+            Image(painterResource(R.drawable.ic_mark), "Net & Chill", Modifier.size(88.dp))
             Row(verticalAlignment = Alignment.Bottom) {
                 Text("NET", fontWeight = FontWeight.Black, fontSize = 30.sp, color = Color.White, letterSpacing = 2.sp)
                 Text(" & ", fontWeight = FontWeight.Light, fontSize = 26.sp, color = Color(0xFFFF4D57))
@@ -202,13 +201,6 @@ fun LoginScreen(state: AppState) {
                     }
             }
         }
-    }
-    if (serverDialog) {
-        var server by remember { mutableStateOf(state.api.server) }
-        AlertDialog(onDismissRequest = { serverDialog = false }, title = { Text("Địa chỉ máy chủ") },
-            text = { OutlinedTextField(server, { server = it }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri)) },
-            confirmButton = { TextButton(onClick = { state.api.server = server; serverDialog = false }) { Text("Lưu") } },
-            dismissButton = { TextButton(onClick = { serverDialog = false }) { Text("Huỷ") } })
     }
 }
 

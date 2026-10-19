@@ -60,9 +60,8 @@ class Api(val ctx: Context) {
         .addInterceptor { chain -> chain.proceed(chain.request().newBuilder().header("x-fimll-app", "android").build()) }
         .build()
 
-    var server: String
-        get() = prefs.getString("server", BuildConfig.DEFAULT_SERVER)!!.trimEnd('/')
-        set(v) { prefs.edit().putString("server", v.trim().trimEnd('/')).apply() }
+    /** Địa chỉ máy chủ cố định (đóng gói sẵn trong ứng dụng, người dùng không đổi được) */
+    val server: String = BuildConfig.DEFAULT_SERVER.trimEnd('/')
     var profileId: String?
         get() = prefs.getString("profile", null)
         set(v) { prefs.edit().putString("profile", v).apply() }

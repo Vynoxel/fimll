@@ -1,3 +1,5 @@
+@file:androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+
 package app.netchill
 
 import android.content.Context
@@ -37,7 +39,9 @@ import kotlin.math.max
 import kotlin.math.min
 
 /** Một việc quản trị đang chạy (tải phim lên / làm phụ đề) — hiện ở mục Quản trị với thanh tiến độ */
-class AdminJob(val title: String, val kind: String) {
+class AdminJob(val title: String, val kind: String, val videoId: String? = null) {
+    /** Kết quả dò quảng cáo: các đoạn nghi là quảng cáo (giây) để quản trị viên xem lại & cắt */
+    val segments = mutableStateListOf<AdSeg>()
     var pct by mutableStateOf(0f)
     var state by mutableStateOf("Đang chờ…")
     var done by mutableStateOf(false)
@@ -134,6 +138,156 @@ object AdminJobs {
             api.patch("/api/videos/$vid", JSONObject().put("title", info.title).put("series", info.series ?: "").put("episode", info.episode ?: JSONObject.NULL).put("description", info.description))
         }
         j.state = "Đã tải lên — phim đã có trong thư viện"
+    }
+
+    // ======================= Gửi một file lên nguồn lưu (dùng chung: bản nén / bản đã cắt) =======================
+    private suspend fun sendFile(ctx: Context, j: AdminJob, file: java.io.File, body: JSONObject, label: String): String {
+        val api = Net.api(ctx)
+        val size = file.length()
+        val start = JSONObject(api.post("/api/upload/start", body.put("ext", "mp4").put("size", size).put("type", "video/mp4")))
+        val uploadId = start.getString("uploadId"); val chunk = start.getLong("chunkSize")
+        val total = ((size + chunk - 1) / chunk).toInt()
+        val sem = Semaphore(if (start.optBoolean("parallel")) 3 else 1)
+        var sent = 0L
+        java.io.RandomAccessFile(file, "r").use { raf ->
+            kotlinx.coroutines.coroutineScope {
+                (1..total).map { n -> async { sem.withPermit {
+                    val off = (n - 1) * chunk; val len = min(chunk, size - off).toInt(); val buf = ByteArray(len)
+                    synchronized(raf) { raf.seek(off); raf.readFully(buf) }
+                    for (attempt in 0..3) {
+                        try { api.putBytes("/api/upload/$uploadId/part?n=$n", buf, "application/octet-stream"); break }
+                        catch (e: ApiError) { if (e.status in 400..499 || attempt == 3) throw e; delay(2000L * (attempt + 1)) }
+                        catch (e: java.io.IOException) { if (attempt == 3) throw e; delay(2000L * (attempt + 1)) }
+                    }
+                    synchronized(j) { sent += len }
+                    j.pct = 70f + sent * 28f / size; j.state = "$label ${(sent * 100 / size)}%"
+                } } }.awaitAll()
+            }
+        }
+        api.post("/api/upload/$uploadId/complete")
+        return start.getString("id")
+    }
+
+    /** Chạy Media3 Transformer (phải ở luồng chính), trả về khi xong; tiến độ 0–70% */
+    private suspend fun transform(ctx: Context, j: AdminJob, item: Any, out: java.io.File, height: Int?, bitrate: Int?, label: String) =
+        withContext(Dispatchers.Main) {
+            val enc = androidx.media3.transformer.DefaultEncoderFactory.Builder(ctx).apply {
+                if (bitrate != null) setRequestedVideoEncoderSettings(androidx.media3.transformer.VideoEncoderSettings.Builder().setBitrate(bitrate).build())
+            }.build()
+            kotlinx.coroutines.suspendCancellableCoroutine<Unit> { cont ->
+                val t = androidx.media3.transformer.Transformer.Builder(ctx)
+                    .setVideoMimeType(androidx.media3.common.MimeTypes.VIDEO_H264).setAudioMimeType(androidx.media3.common.MimeTypes.AUDIO_AAC)
+                    .setEncoderFactory(enc)
+                    .addListener(object : androidx.media3.transformer.Transformer.Listener {
+                        override fun onCompleted(c: androidx.media3.transformer.Composition, r: androidx.media3.transformer.ExportResult) { if (cont.isActive) cont.resumeWith(Result.success(Unit)) }
+                        override fun onError(c: androidx.media3.transformer.Composition, r: androidx.media3.transformer.ExportResult, e: androidx.media3.transformer.ExportException) {
+                            if (cont.isActive) cont.resumeWith(Result.failure(Exception("Xử lý video lỗi: ${e.errorCodeName}")))
+                        }
+                    }).build()
+                when (item) {
+                    is androidx.media3.transformer.Composition -> t.start(item, out.absolutePath)
+                    is androidx.media3.common.MediaItem -> t.start(androidx.media3.transformer.EditedMediaItem.Builder(item).apply {
+                        if (height != null) setEffects(androidx.media3.transformer.Effects(emptyList(), listOf(androidx.media3.effect.Presentation.createForHeight(height))))
+                    }.build(), out.absolutePath)
+                }
+                cont.invokeOnCancellation { t.cancel() }
+                val ph = androidx.media3.transformer.ProgressHolder()
+                val ui = android.os.Handler(android.os.Looper.getMainLooper())
+                ui.post(object : Runnable { override fun run() {
+                    if (!cont.isActive) return
+                    if (t.getProgress(ph) == androidx.media3.transformer.Transformer.PROGRESS_STATE_AVAILABLE) { j.pct = ph.progress * 0.7f; j.state = "$label ${ph.progress}%" }
+                    ui.postDelayed(this, 500)
+                } })
+            }
+        }
+
+    // ======================= Nén phim (ngay trên điện thoại) =======================
+    /** Nén về H.264 (720p mặc định) → tải bản nén lên → đổi file: phim phát bản nén; bản gốc thành bản chất lượng cao (hoặc xoá) */
+    fun compress(ctx: Context, v: Video, height: Int, dropOriginal: Boolean) = run(ctx, AdminJob("Nén ${height}p · ${v.title}", "compress", v.id)) { j ->
+        val api = Net.api(ctx)
+        val url = api.play(v.id).getString("url")
+        val out = java.io.File(ctx.cacheDir, "nen-${v.id}.mp4")
+        try {
+            val bitrate = when { height >= 1080 -> 4_500_000; height >= 720 -> 2_200_000; else -> 1_100_000 }
+            transform(ctx, j, androidx.media3.common.MediaItem.fromUri(url), out, height, bitrate, "Đang nén")
+            if (v.duration > 0 && out.length() > 0) j.state = "Bản nén ${"%.0f".format(out.length() / 1e6)} MB"
+            val newId = sendFile(ctx, j, out, JSONObject().put("title", v.title + " (bản nén)").put("hqOf", v.id).put("duration", v.duration).put("res", height).put("filename", "nen.mp4"), "Đang tải bản nén lên")
+            api.post("/api/videos/${v.id}/swap", JSONObject().put("with", newId).put("dropOriginal", dropOriginal))
+            j.state = "Đã nén — phim phát bản ${height}p" + if (dropOriginal) ", bản gốc đã xoá" else ", bản gốc thành bản chất lượng cao (ChillX)"
+        } finally { out.delete() }
+    }
+
+    // ======================= Dò quảng cáo (ngay trên điện thoại) =======================
+    /** Lấy khung hình khắp phim (mỗi ~20 giây), ghép lưới 3×3 có đánh số → AI đọc chữ quảng cáo → gom thành đoạn để xem lại & cắt */
+    fun adScan(ctx: Context, v: Video) = run(ctx, AdminJob("Dò quảng cáo · ${v.title}", "adscan", v.id)) { j ->
+        val api = Net.api(ctx)
+        val url = api.play(v.id).getString("url")
+        val dur = if (v.duration > 0) v.duration else 0.0
+        if (dur <= 0) error("Không rõ thời lượng phim")
+        val step = when { dur > 5400 -> 30.0; dur > 1800 -> 20.0; else -> 10.0 }
+        val times = generateSequence(min(3.0, dur / 2)) { it + step }.takeWhile { it < dur - 1 }.toList()
+        val flagged = mutableListOf<Pair<Double, String>>()
+        val mr = MediaMetadataRetriever()
+        try {
+            mr.setDataSource(url, HashMap())
+            for ((gi, group) in times.chunked(9).withIndex()) {
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                j.state = "Đọc khung hình ${min((gi + 1) * 9, times.size)}/${times.size}"; j.pct = gi * 9f * 100f / times.size
+                val frames = group.map { t -> frameAt(mr, t) }
+                val grid = Bitmap.createBitmap(960, 540, Bitmap.Config.ARGB_8888)
+                val cv = android.graphics.Canvas(grid); cv.drawColor(android.graphics.Color.BLACK)
+                val paint = android.graphics.Paint().apply { color = android.graphics.Color.YELLOW; textSize = 34f; isFakeBoldText = true; setShadowLayer(4f, 0f, 0f, android.graphics.Color.BLACK) }
+                frames.forEachIndexed { k, f -> if (f != null) {
+                    val x = (k % 3) * 320f; val y = (k / 3) * 180f
+                    cv.drawBitmap(f, null, android.graphics.RectF(x, y, x + 320, y + 180), null); cv.drawText("${k + 1}", x + 8, y + 36, paint)
+                } }
+                val jpg = ByteArrayOutputStream().also { grid.compress(Bitmap.CompressFormat.JPEG, 80, it) }.toByteArray()
+                val r = JSONObject(api.post("/api/ai/adscan", JSONObject().put("image", Base64.encodeToString(jpg, Base64.NO_WRAP)).put("count", group.size)))
+                r.optJSONArray("ads")?.let { a -> for (i in 0 until a.length()) a.getJSONObject(i).let { ad -> group.getOrNull(ad.optInt("tile") - 1)?.let { flagged += it to ad.optString("text") } } }
+            }
+        } finally { mr.release() }
+        // Gom các khung liền nhau thành đoạn, nới thêm biên để cắt trọn
+        val segs = mutableListOf<AdSeg>()
+        for ((t, text) in flagged.sortedBy { it.first }) {
+            val last = segs.lastOrNull()
+            if (last != null && t - last.b <= step * 1.6) { last.b = min(dur, t + step * 0.6); if (last.text.isEmpty()) last.text = text }
+            else segs += AdSeg(max(0.0, t - step * 0.6), min(dur, t + step * 0.6), text)
+        }
+        j.segments.addAll(segs)
+        j.state = if (segs.isEmpty()) "Không thấy quảng cáo" else "Tìm thấy ${segs.size} đoạn nghi là quảng cáo — bấm Xem & cắt"
+    }
+
+    private fun frameAt(mr: MediaMetadataRetriever, t: Double): Bitmap? = runCatching {
+        val us = (t * 1_000_000).toLong()
+        if (android.os.Build.VERSION.SDK_INT >= 27) mr.getScaledFrameAtTime(us, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 320, 180)
+        else mr.getFrameAtTime(us, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)?.let { Bitmap.createScaledBitmap(it, 320, 180, true) }
+    }.getOrNull()
+
+    // ======================= Cắt quảng cáo =======================
+    /** Ghép các đoạn GIỮ LẠI thành phim mới → tải lên → thay file (bản gốc giữ 7 ngày, ghi vào Lịch sử cắt) */
+    fun cut(ctx: Context, v: Video, cuts: List<Pair<Double, Double>>, mode: String, notes: List<String>) = run(ctx, AdminJob("Cắt quảng cáo · ${v.title}", "cut", v.id)) { j ->
+        val api = Net.api(ctx)
+        val url = api.play(v.id).getString("url")
+        val sorted = cuts.sortedBy { it.first }
+        val keep = mutableListOf<Pair<Double, Double>>()
+        var at = 0.0
+        for ((a, b) in sorted) { if (a > at + 0.3) keep += at to a; at = max(at, b) }
+        if (v.duration - at > 0.3) keep += at to v.duration
+        if (keep.isEmpty()) error("Không còn đoạn nào để giữ lại")
+        val items = keep.map { (a, b) ->
+            androidx.media3.transformer.EditedMediaItem.Builder(androidx.media3.common.MediaItem.Builder().setUri(url).setClippingConfiguration(
+                androidx.media3.common.MediaItem.ClippingConfiguration.Builder().setStartPositionMs((a * 1000).toLong()).setEndPositionMs((b * 1000).toLong()).build()).build()).build()
+        }
+        val comp = androidx.media3.transformer.Composition.Builder(androidx.media3.transformer.EditedMediaItemSequence(items)).build()
+        val out = java.io.File(ctx.cacheDir, "cat-${v.id}.mp4")
+        try {
+            transform(ctx, j, comp, out, null, null, "Đang cắt & ghép")
+            val newDur = keep.sumOf { it.second - it.first }
+            val newId = sendFile(ctx, j, out, JSONObject().put("title", v.title + " (đã cắt quảng cáo)").put("hqOf", v.id).put("replace", true).put("duration", newDur).put("filename", "cat.mp4"), "Đang tải bản đã cắt lên")
+            api.post("/api/videos/${v.id}/replace", JSONObject().put("with", newId).put("duration", newDur).put("mode", mode)
+                .put("cuts", JSONArray(sorted.map { JSONArray(listOf(it.first, it.second)) })).put("notes", JSONArray(notes)))
+            j.state = "Đã cắt ${sorted.size} đoạn (bớt ${fmtTime(v.duration - newDur)}) — bản gốc giữ 7 ngày để khôi phục"
+        } finally { out.delete() }
     }
 
     // ======================= Phụ đề studio (Kho sub) =======================
@@ -348,4 +502,12 @@ object AdminJobs {
         for (s in x) bb.putShort((max(-1f, min(1f, s * g)) * 32767).toInt().toShort())
         return bb.array()
     }
+}
+
+
+/** Một đoạn nghi là quảng cáo (giây) */
+class AdSeg(a: Double, b: Double, var text: String) {
+    var a by mutableStateOf(a)
+    var b by mutableStateOf(b)
+    var on by mutableStateOf(true)
 }
