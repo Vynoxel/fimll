@@ -175,6 +175,10 @@ Phim tải dở: chọn lại file (hoặc *Tải tiếp tất cả* nhiều fil
   (giữ nguyên chất lượng), phụ đề tự dời giờ; có thể cắt cả bản chất lượng cao. Chữ quảng cáo đè lên hình suốt phim thì không cắt được (chỉ báo).
   Bật **Tự cắt liên tục** để dò xong tập nào tự cắt luôn đoạn chắc chắn (đoạn có thể nhầm vẫn chờ duyệt). Bản gốc được giữ 7 ngày:
   Phim của tôi → **Đã cắt quảng cáo** để phát lại đúng đoạn đã cắt, **Khôi phục bản gốc** nếu cắt nhầm, hoặc **Xoá bản gốc** cho nhẹ.
+- **Học ngoại ngữ qua phim** (ChillX, độc quyền): phim đã có phụ đề AI từ tiếng nước ngoài → trình phát ⋮ → **Học ngoại ngữ qua phim**:
+  phụ đề song ngữ (lời gốc + tiếng Việt), **Câu trước / Nghe lại / Chậm (0.6x) / Câu sau** (phím A / R / S / D), **Dừng mỗi câu**,
+  **Giải nghĩa** (AI giải thích từ, cách đọc, ngữ pháp) và **Lưu** câu vào **Sổ tay ngoại ngữ** (Tài khoản → Sổ tay; có chế độ ôn tập che nghĩa,
+  bấm ▶ để xem lại đúng câu). Phim tạo phụ đề AI trước bản này cần bấm **Tạo lại phụ đề AI** để có lời gốc.
 - **Dò thông minh** (mặc định khi chọn ≥ 2 tập cùng bộ): so "dấu vân tay" hình 8 phút đầu/cuối mỗi tập để tìm đoạn lặp lại giữa
   các tập, AI chỉ xác nhận mỗi đoạn lặp 1 lần (cả bộ chỉ vài lượt AI). Đoạn lặp là quảng cáo → cắt; là nhạc mở đầu / đoạn kết →
   tự đánh dấu để trình phát hiện **Bỏ qua mở đầu** và mời **Tập tiếp theo** ngay khi vào đoạn kết. Hết lượt AI miễn phí

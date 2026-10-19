@@ -79,7 +79,7 @@ async function alter(env, sql) {
 let schemaReady = false, schemaRun = null;
 // Phiên bản cấu trúc cơ sở dữ liệu — TĂNG mỗi khi thêm bảng / cột bên dưới.
 // Máy chủ mới khởi động chỉ cần 1 câu lệnh đọc phiên bản (thay vì ~30 câu kiểm tra) nếu đã đúng phiên bản.
-const SCHEMA_V = "2026-10-19e";
+const SCHEMA_V = "2026-10-19f";
 async function db(env) {
   if (!env.DB) throw new HttpError(503, "Chưa gắn cơ sở dữ liệu D1 (binding DB). Xem README.");
   if (!schemaReady) {
@@ -111,6 +111,9 @@ async function migrate(env) {
         video TEXT, client TEXT, reason TEXT, n INTEGER NOT NULL DEFAULT 1)`),
       env.DB.prepare("CREATE INDEX IF NOT EXISTS dl_blocks_at ON dl_blocks (at)"),
       // Theo dõi bộ phim (series = '*' → mọi phim mới), đăng ký thông báo đẩy, lịch sử thông báo tập mới
+      env.DB.prepare(`CREATE TABLE IF NOT EXISTS phrases (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, video TEXT NOT NULL, t REAL NOT NULL, e REAL NOT NULL,
+        src TEXT NOT NULL, vi TEXT, lang TEXT, title TEXT, created INTEGER NOT NULL)`),
+      env.DB.prepare(`CREATE INDEX IF NOT EXISTS phrases_user ON phrases (user_id, created)`),
       env.DB.prepare(`CREATE TABLE IF NOT EXISTS follows (user_id TEXT NOT NULL, series TEXT NOT NULL, created INTEGER NOT NULL, PRIMARY KEY (user_id, series))`),
       env.DB.prepare(`CREATE TABLE IF NOT EXISTS push_subs (endpoint TEXT PRIMARY KEY, user_id TEXT NOT NULL, created INTEGER NOT NULL)`),
       // Xem chung: phòng (trạng thái phát chung), người trong phòng, tin nhắn / thả cảm xúc
@@ -182,6 +185,7 @@ async function migrate(env) {
     if (!cols.includes("res")) await alter(env, "ALTER TABLE videos ADD COLUMN res INTEGER"); // chiều cao khung hình (720, 1080, 2160…)
     if (!cols.includes("ai_sub")) await alter(env, "ALTER TABLE videos ADD COLUMN ai_sub TEXT"); // phụ đề AI tiếng Việt (VTT) — ChillX
     if (!cols.includes("ai_lang")) await alter(env, "ALTER TABLE videos ADD COLUMN ai_lang TEXT"); // ngôn ngữ gốc AI nghe được
+    if (!cols.includes("ai_src")) await alter(env, "ALTER TABLE videos ADD COLUMN ai_src TEXT"); // lời gốc (VTT) — học ngoại ngữ, ChillX
     if (!cols.includes("backup_of")) await alter(env, "ALTER TABLE videos ADD COLUMN backup_of TEXT"); // bản gốc trước khi cắt quảng cáo (status 'backup')
     if (!cols.includes("cuts")) await alter(env, "ALTER TABLE videos ADD COLUMN cuts TEXT"); // các đoạn đã cắt (giây, theo bản gốc) — JSON
     if (!cols.includes("intro")) await alter(env, "ALTER TABLE videos ADD COLUMN intro TEXT"); // đoạn mở đầu [a, b] (giây) — tự nhận
@@ -671,8 +675,8 @@ async function restoreBackup(d, env, id) {
   ]);
   if (!a || !bu) return false;
   await d.batch([
-    d.prepare("UPDATE videos SET storage = ?, ref = ?, url = ?, type = ?, size = ?, duration = ?, res = COALESCE(?, res), subtitle = ?, ai_sub = ?, intro = ?, credits = ?, updated = ? WHERE id = ?")
-      .bind(bu.storage, bu.ref, bu.url, bu.type, bu.size, bu.duration, bu.res, bu.subtitle, bu.ai_sub, bu.intro, bu.credits, Date.now(), id),
+    d.prepare("UPDATE videos SET storage = ?, ref = ?, url = ?, type = ?, size = ?, duration = ?, res = COALESCE(?, res), subtitle = ?, ai_sub = ?, ai_src = ?, intro = ?, credits = ?, updated = ? WHERE id = ?")
+      .bind(bu.storage, bu.ref, bu.url, bu.type, bu.size, bu.duration, bu.res, bu.subtitle, bu.ai_sub, bu.ai_src, bu.intro, bu.credits, Date.now(), id),
     d.prepare("DELETE FROM videos WHERE id = ?").bind(bu.id),
   ]);
   if (a.storage !== "link" && a.ref && a.ref !== bu.ref) {
@@ -693,7 +697,7 @@ function composeCuts(prev, next) {
 
 const videoRows = async (d) => (await d.prepare(`SELECT id, title, duration, size, type, storage, created, updated,
     series, episode, description, meta, source, hq_of, res, vip, vip_until, publish_at, intro, credits, poster_v IS NOT NULL AS has_vposter,
-    thumb IS NOT NULL AS has_thumb, subtitle IS NOT NULL AS has_sub, ai_sub IS NOT NULL AS has_ai, ai_lang
+    thumb IS NOT NULL AS has_thumb, subtitle IS NOT NULL AS has_sub, ai_sub IS NOT NULL AS has_ai, ai_src IS NOT NULL AS has_src, ai_lang
     FROM videos WHERE status = 'ready' ORDER BY created DESC`).all()).results;
 
 // Danh sách phim cho người đã đăng nhập (đọc phim và tên nguồn lưu song song)
@@ -758,7 +762,7 @@ function publicVideo(v, storageNames) {
     thumb: v.has_thumb ? `/media/${v.id}/thumb.jpg?v=${v.updated}` : null,
     subtitle: v.has_sub ? `/media/${v.id}/sub.vtt?v=${v.updated}` : null,
     // Phụ đề AI: chỉ ChillX tải được (máy chủ kiểm tra); lang = ngôn ngữ gốc của phim
-    aiSub: v.has_ai ? { url: `/media/${v.id}/ai.vtt?v=${v.updated}`, lang: v.ai_lang || null } : null,
+    aiSub: v.has_ai ? { url: `/media/${v.id}/ai.vtt?v=${v.updated}`, lang: v.ai_lang || null, src: v.has_src ? `/media/${v.id}/src.vtt?v=${v.updated}` : null } : null,
     intro: parseCutsJson(v.intro)[0] != null ? parseCutsJson(v.intro) : null, credits: v.credits || null,
   };
 }
@@ -925,6 +929,45 @@ async function handleApi(request, env, url) {
       return json({ ok: true });
     }
     throw new HttpError(404, "Không tìm thấy");
+  }
+
+  // ----- Học ngoại ngữ qua phim (ChillX): sổ tay câu thoại + AI giải nghĩa -----
+  if (path === "/api/account/phrases" && method === "GET") {
+    return json((await d.prepare("SELECT id, video, t, e, src, vi, lang, title, created FROM phrases WHERE user_id = ? ORDER BY created DESC LIMIT 1000").bind(user.id).all()).results);
+  }
+  if (path === "/api/account/phrases" && method === "POST") {
+    if (!user.chillx) throw new HttpError(403, "Sổ tay học ngoại ngữ dành cho tài khoản ChillX");
+    const b = await readJson(request);
+    const t = Number(b.t), e = Number(b.e), src = String(b.src || "").trim().slice(0, 300);
+    if (!ID_RE.test(String(b.video || "")) || !Number.isFinite(t) || !src) throw new HttpError(400, "Câu thoại không hợp lệ");
+    const v = await d.prepare("SELECT title, series, episode FROM videos WHERE id = ? AND status = 'ready'").bind(b.video).first();
+    if (!v) throw new HttpError(404, "Không tìm thấy phim");
+    const dup = await d.prepare("SELECT id FROM phrases WHERE user_id = ? AND video = ? AND ABS(t - ?) < 0.3").bind(user.id, b.video, t).first();
+    if (dup) return json({ ok: true, id: dup.id, dup: true });
+    if (((await d.prepare("SELECT COUNT(*) AS n FROM phrases WHERE user_id = ?").bind(user.id).first())?.n || 0) >= 1000) throw new HttpError(400, "Sổ tay đầy (1.000 câu) — xoá bớt câu cũ nhé");
+    const id = newId();
+    await d.prepare("INSERT INTO phrases (id, user_id, video, t, e, src, vi, lang, title, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .bind(id, user.id, b.video, t, Number.isFinite(e) && e > t ? e : t + 3, src, String(b.vi || "").trim().slice(0, 300) || null,
+        String(b.lang || "").slice(0, 20) || null, v.series ? `${v.series} · Tập ${v.episode ?? "?"}` : v.title, Date.now()).run();
+    return json({ ok: true, id });
+  }
+  const phm = path.match(/^\/api\/account\/phrases\/([a-z0-9]{12})$/);
+  if (phm && method === "DELETE") {
+    await d.prepare("DELETE FROM phrases WHERE id = ? AND user_id = ?").bind(phm[1], user.id).run();
+    return json({ ok: true });
+  }
+  if (path === "/api/account/ai/explain" && method === "POST") {
+    if (!user.chillx) throw new HttpError(403, "Giải nghĩa câu thoại dành cho tài khoản ChillX");
+    const b = await readJson(request);
+    const src = String(b.src || "").trim().slice(0, 300);
+    if (!src) throw new HttpError(400, "Thiếu câu thoại");
+    const now = Date.now(), win = 6 * 3_600_000, lk = `explain|${user.id}`;
+    const n = await d.prepare(`INSERT INTO login_fail (key, count, first) VALUES (?, 1, ?) ON CONFLICT(key) DO UPDATE SET
+        count = CASE WHEN login_fail.first < ? THEN 1 ELSE login_fail.count + 1 END,
+        first = CASE WHEN login_fail.first < ? THEN excluded.first ELSE login_fail.first END RETURNING count`).bind(lk, now, now - win, now - win).first();
+    if ((n?.count || 0) > 80) throw new HttpError(429, "Bạn hỏi nhiều quá — thử lại sau vài giờ nhé");
+    const v = ID_RE.test(String(b.video || "")) && await d.prepare("SELECT title, series FROM videos WHERE id = ?").bind(b.video).first();
+    return json(await ai.explainLine(env, { src, vi: String(b.vi || "").slice(0, 300), lang: String(b.lang || "").slice(0, 20), title: v ? v.series || v.title : "" }).catch(asHttp));
   }
 
   // ----- Theo dõi phim & thông báo đẩy -----
@@ -1802,7 +1845,7 @@ async function handleApi(request, env, url) {
     if (sub === "replace" && method === "POST") {
       const b = await readJson(request);
       const [a, c] = await Promise.all([
-        d.prepare("SELECT id, title, storage, ref, url, type, size, duration, res, subtitle, ai_sub, intro, credits FROM videos WHERE id = ? AND status = 'ready'").bind(id).first(),
+        d.prepare("SELECT id, title, storage, ref, url, type, size, duration, res, subtitle, ai_sub, ai_src, intro, credits FROM videos WHERE id = ? AND status = 'ready'").bind(id).first(),
         ID_RE.test(String(b.with || "")) && d.prepare("SELECT id, storage, ref, url, type, size, hq_of FROM videos WHERE id = ? AND status = 'ready'").bind(b.with).first(),
       ]);
       if (!a || !c || c.hq_of !== id) throw new HttpError(400, "File thay thế không thuộc phim này");
@@ -1814,9 +1857,9 @@ async function handleApi(request, env, url) {
       const now0 = Date.now();
       const backupSql = !keep ? [] : old
         ? [d.prepare("UPDATE videos SET cuts = ? WHERE id = ?").bind(JSON.stringify(composeCuts(parseCutsJson(old.cuts), cuts)), old.id)]
-        : [d.prepare(`INSERT INTO videos (id, title, duration, size, type, storage, ref, url, status, created, updated, subtitle, ai_sub, res, backup_of, cuts, intro, credits)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'backup', ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-            .bind(newId(), a.title, a.duration, a.size, a.type, a.storage, a.ref, a.url, now0, now0, a.subtitle, a.ai_sub, a.res, id, JSON.stringify(cuts), a.intro, a.credits)];
+        : [d.prepare(`INSERT INTO videos (id, title, duration, size, type, storage, ref, url, status, created, updated, subtitle, ai_sub, ai_src, res, backup_of, cuts, intro, credits)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'backup', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+            .bind(newId(), a.title, a.duration, a.size, a.type, a.storage, a.ref, a.url, now0, now0, a.subtitle, a.ai_sub, a.ai_src, a.res, id, JSON.stringify(cuts), a.intro, a.credits)];
       // Dời mốc mở đầu / đoạn kết theo các đoạn đã cắt
       const shiftT = (t) => { let n = t; for (const [x, y] of cuts) { if (t >= y) n -= y - x; else if (t > x) n -= t - x; } return Math.max(0, n); };
       const oi = parseCutsJson(a.intro);
@@ -1827,7 +1870,7 @@ async function handleApi(request, env, url) {
         d.prepare(`UPDATE videos SET storage = ?, ref = ?, url = ?, type = ?, size = ?, duration = COALESCE(?, duration), subtitle = ?, ai_sub = ?, updated = ? WHERE id = ?`)
           .bind(c.storage, c.ref, c.url, c.type, c.size, Number.isFinite(dur) && dur > 0 ? dur : null,
             cuts.length ? ai.cutVtt(a.subtitle, cuts) : a.subtitle, cuts.length ? ai.cutVtt(a.ai_sub, cuts) : a.ai_sub, Date.now(), id),
-        d.prepare("UPDATE videos SET intro = ?, credits = ? WHERE id = ?").bind(newIntro, newCredits, id),
+        d.prepare("UPDATE videos SET intro = ?, credits = ?, ai_src = ? WHERE id = ?").bind(newIntro, newCredits, cuts.length ? ai.cutVtt(a.ai_src, cuts) : a.ai_src, id),
         d.prepare("DELETE FROM videos WHERE id = ?").bind(c.id), // chỉ xoá dòng tạm — file của nó giờ thuộc phim này
         d.prepare("DELETE FROM uploads WHERE video = ?").bind(c.id),
       ]);
@@ -1871,12 +1914,16 @@ async function handleApi(request, env, url) {
         .map((c) => ({ s: c.s, e: Math.max(c.e, c.s + 0.5), t: c.t.trim().slice(0, 300) })).sort((a, b2) => a.s - b2.s);
       if (!cues.length) throw new HttpError(400, "Không nghe được lời thoại nào trong phim");
       const vtt = ai.toVtt(cues);
-      if (vtt.length > 1_500_000) throw new HttpError(413, "Phụ đề quá lớn");
-      await touch("UPDATE videos SET ai_sub = ?, ai_lang = ?, updated = ? WHERE id = ?", vtt, String(b.lang || "").slice(0, 20) || null);
+      // Lời gốc (tiếng nước ngoài) cùng mốc giờ — cho chế độ học ngoại ngữ (phụ đề song ngữ)
+      const raw = (Array.isArray(b.cues) ? b.cues : []).filter((c) => Number.isFinite(c?.s) && Number.isFinite(c?.e) && typeof c.src === "string" && c.src.trim())
+        .map((c) => ({ s: c.s, e: Math.max(c.e, c.s + 0.5), t: c.src.trim().slice(0, 300) })).sort((a, b2) => a.s - b2.s);
+      const srcVtt = raw.length >= cues.length / 2 ? ai.toVtt(raw) : null;
+      if (vtt.length + (srcVtt?.length || 0) > 2_500_000) throw new HttpError(413, "Phụ đề quá lớn");
+      await touch("UPDATE videos SET ai_sub = ?, ai_src = ?, ai_lang = ?, updated = ? WHERE id = ?", vtt, srcVtt, String(b.lang || "").slice(0, 20) || null);
       return json({ ok: true, cues: cues.length });
     }
     if (sub === "aisub" && method === "DELETE") {
-      await touch("UPDATE videos SET ai_sub = NULL, ai_lang = NULL, updated = ? WHERE id = ?");
+      await touch("UPDATE videos SET ai_sub = NULL, ai_src = NULL, ai_lang = NULL, updated = ? WHERE id = ?");
       return json({ ok: true });
     }
   }
@@ -1912,7 +1959,7 @@ async function handleMedia(request, env, url) {
       headers: { "content-type": imageType(row.img), "cache-control": "private, max-age=86400" },
     });
   }
-  const m = url.pathname.match(/^\/media\/([a-z0-9]{12})\/(video|enc|thumb\.jpg|vposter\.jpg|sub\.vtt|ai\.vtt)$/);
+  const m = url.pathname.match(/^\/media\/([a-z0-9]{12})\/(video|enc|thumb\.jpg|vposter\.jpg|sub\.vtt|ai\.vtt|src\.vtt)$/);
   if (!m) throw new HttpError(404, "Không tìm thấy");
   const [, id, what] = m;
   const d = await db(env);
@@ -1934,6 +1981,11 @@ async function handleMedia(request, env, url) {
     if (!(await auth.currentUser(request, env, d))?.chillx) throw new HttpError(403, "Phụ đề AI dành cho tài khoản ChillX");
     if (!v.ai_sub) throw new HttpError(404, "Chưa có phụ đề AI");
     return new Response(v.ai_sub, { headers: { "content-type": "text/vtt; charset=utf-8", "cache-control": "private, max-age=3600" } });
+  }
+  if (what === "src.vtt") {
+    if (!(await auth.currentUser(request, env, d))?.chillx) throw new HttpError(403, "Học ngoại ngữ qua phim dành cho tài khoản ChillX");
+    if (!v.ai_src) throw new HttpError(404, "Chưa có lời gốc");
+    return new Response(v.ai_src, { headers: { "content-type": "text/vtt; charset=utf-8", "cache-control": "private, max-age=3600" } });
   }
   if (what === "sub.vtt") {
     if (!v.subtitle) throw new HttpError(404, "Chưa có phụ đề");

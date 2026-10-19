@@ -2067,3 +2067,55 @@ body.watching, body.watching .player-page { overscroll-behavior: none; }
 .ai-pick-info p { margin: 2px 0 4px; line-height: 1.45; font-size: .92rem; }
 .ai-pick-info .btns { margin: 0; }
 @media (max-width: 499px) { .btn-ai-pick span { display: none; } }
+
+/* Học ngoại ngữ qua phim (ChillX): phụ đề song ngữ + thanh học từng câu */
+.vp-learn { position: absolute; left: 50%; transform: translateX(-50%); bottom: 118px; z-index: 6; width: min(920px, calc(100% - 24px));
+  display: flex; flex-direction: column; align-items: center; gap: 8px; pointer-events: none; transition: bottom .2s; }
+.vp-learn[hidden] { display: none; }
+.player-page.idle .vp-learn { bottom: 28px; }
+.lr-lines { text-align: center; pointer-events: auto; max-width: 100%; }
+.lr-lines.empty { visibility: hidden; }
+.lr-lines p { margin: 0 auto; width: fit-content; max-width: 100%; padding: 3px 12px; background: rgba(0,0,0,.62); border-radius: 8px; line-height: 1.35; text-wrap: balance; }
+.lr-src { color: #ffd85a; font-weight: 700; font-size: clamp(1.05rem, 2.5vw, 1.75rem); user-select: text; }
+.lr-vi { color: #fff; font-size: clamp(.9rem, 2vw, 1.3rem); margin-top: 4px !important; }
+.lr-vi:empty { display: none; }
+.lr-bar { pointer-events: auto; display: flex; align-items: center; gap: 4px; flex-wrap: wrap; justify-content: center; padding: 5px; border-radius: 999px;
+  background: rgba(20,20,22,.82); border: 1px solid rgba(245,179,1,.35); backdrop-filter: blur(6px); transition: opacity .2s; }
+.player-page.idle .lr-bar { opacity: 0; pointer-events: none; }
+.lr-bar button { display: inline-flex; align-items: center; gap: 5px; background: transparent; color: #eee; border: 0; border-radius: 999px; padding: 7px 11px; font: inherit; font-size: .82rem; cursor: pointer; }
+.lr-bar button:hover { background: rgba(255,255,255,.1); }
+.lr-bar button.on { background: rgba(245,179,1,.2); color: #ffd85a; }
+.lr-bar button svg.i { width: 17px; height: 17px; }
+.lr-bar [data-lr-off] { padding: 7px; }
+.lr-tag { display: inline-flex; align-items: center; gap: 5px; color: #f5b301; font-size: .75rem; font-weight: 700; padding: 0 8px 0 6px; }
+.lr-tag svg.i { width: 16px; height: 16px; }
+.lr-explain { pointer-events: auto; width: min(560px, 100%); max-height: 38vh; overflow: auto; background: linear-gradient(160deg, #26231a, #18181a 60%); color: #eee;
+  border: 1px solid rgba(245,179,1,.35); border-radius: 16px; padding: 10px 16px; font-size: .9rem; line-height: 1.5; cursor: pointer; animation: fade .15s; }
+.lr-explain[hidden] { display: none; }
+.lr-explain p { margin: 4px 0; }
+.lr-explain ul { margin: 6px 0; padding-left: 18px; display: grid; gap: 3px; }
+.lr-explain li::marker { color: #f5b301; }
+.lr-explain i { color: #bbb; }
+.lr-read { color: #ffd85a; font-style: italic; }
+.lr-note { color: #ccc; }
+@media (max-width: 700px) {
+  .vp-learn { bottom: 104px; }
+  .lr-bar button span { display: none; }
+  .lr-bar button { padding: 8px 9px; }
+  .lr-tag { display: none; }
+}
+/* Sổ tay ngoại ngữ */
+.nb-page .page-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.nb-quiz { margin: 0; gap: 10px; }
+.nb-list { display: grid; gap: 10px; margin-top: 16px; max-width: 860px; }
+.nb-item { display: flex; align-items: center; gap: 14px; padding: 12px 14px; background: var(--surface-2); border-radius: 14px; }
+.nb-play { flex: none; width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; background: #f5b301; color: #1a1300; }
+.nb-play svg.i { width: 18px; height: 18px; }
+.nb-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.nb-text b { font-size: 1.05rem; line-height: 1.4; }
+.nb-vi { color: #ccc; }
+.nb-page.quiz .nb-vi { filter: blur(6px); cursor: pointer; user-select: none; transition: filter .2s; }
+.nb-page.quiz .nb-vi.show { filter: none; }
+.vp.learning .skip-intro, .vp.learning .up-next { bottom: 186px; }
+.vp.learning .lr-lines { margin-bottom: 2px; }
+@media (max-width: 700px) { .vp.learning .skip-intro, .vp.learning .up-next { bottom: 290px; } }

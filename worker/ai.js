@@ -230,3 +230,20 @@ Chỉ trả về JSON: {"picks":[{"n":<số #>,"reason":"..."}]}`;
   const seen = new Set();
   return picks.filter((p) => !seen.has(p.i) && seen.add(p.i)).slice(0, 3).map((p) => ({ ...items[p.i], reason: p.reason }));
 }
+
+// Học ngoại ngữ qua phim: giải nghĩa một câu thoại (từ / cụm từ đáng học, ngữ pháp, cách đọc) bằng tiếng Việt
+export async function explainLine(env, { src, vi, lang, title }) {
+  needAi(env);
+  const sys = `Bạn là giáo viên ngoại ngữ cho người Việt, dạy qua câu thoại trong phim. Giải thích NGẮN GỌN bằng tiếng Việt cho câu thoại được đưa.
+Chỉ trả về JSON: {"meaning":"<nghĩa tự nhiên của cả câu>","reading":"<phiên âm / cách đọc nếu là tiếng Hàn, Nhật, Trung, Thái… (romaja / romaji / pinyin…), tiếng Anh thì để trống>",
+"words":[{"w":"<từ hoặc cụm từ trong câu, nguyên văn>","r":"<cách đọc nếu cần>","m":"<nghĩa tiếng Việt>"}],"note":"<1–2 câu về ngữ pháp / sắc thái / cách dùng đáng nhớ>"}
+Tối đa 5 từ / cụm từ đáng học nhất (bỏ từ quá dễ). Không bịa nội dung phim.`;
+  const user = `Phim: ${title || "?"}\nNgôn ngữ: ${lang || "?"}\nCâu thoại: ${src}${vi ? `\nBản dịch máy (có thể chưa chuẩn): ${vi}` : ""}`;
+  const out = await llm(env, [{ role: "system", content: sys }, { role: "user", content: user }], { max: 600, json: true });
+  const j = looseJson(out) || {};
+  const s = (x, n) => String(x ?? "").trim().slice(0, n);
+  return {
+    meaning: s(j.meaning, 400), reading: s(j.reading, 400), note: s(j.note, 500),
+    words: (Array.isArray(j.words) ? j.words : []).slice(0, 6).map((w) => ({ w: s(w?.w, 60), r: s(w?.r, 80), m: s(w?.m, 160) })).filter((w) => w.w && w.m),
+  };
+}

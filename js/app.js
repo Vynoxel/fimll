@@ -17,6 +17,7 @@
     down: '<path d="m12 15.6-7-7L6.4 7.2l5.6 5.6 5.6-5.6L19 8.6z"/>',
     pause: '<path d="M6 4h4v16H6zm8 0h4v16h-4z"/>',
     rew: '<path d="M11 6.5v11L3 12zm9 0v11L12 12z"/>',
+    replay: '<path d="M12 5V2L7 6l5 4V7a5 5 0 1 1-5 5H5a7 7 0 1 0 7-7z"/>',
     fwd: '<path d="M13 6.5v11L21 12zm-9 0v11L12 12z"/>',
     prevEp: '<path d="M6 5h2v14H6zm3 7 10-7v14z"/>',
     nextEp: '<path d="M16 5h2v14h-2zM5 5l10 7-10 7z"/>',
@@ -1486,10 +1487,12 @@
           ${m.subtitle || m.aiSub ? `<button data-vp-subs>${icon("cc")}<span>Phụ đề<b data-sub-label></b></span></button>` : ""}
           ${Cloud.authed() ? `<button data-vp-party>${icon("users")}<span>Xem chung với bạn bè${Cloud.chillx() || party.code ? "" : ` <b class="vp-cx">ChillX</b>`}</span></button>` : ""}
           ${Cloud.authed() ? `<button data-vp-recap>${icon("spark")}<span>Nãy giờ có gì? <small>AI tóm tắt</small>${Cloud.chillx() ? "" : ` <b class="vp-cx">ChillX</b>`}</span></button>` : ""}
+          ${m.aiSub && m.aiSub.lang !== "vi" && Cloud.authed() ? `<button data-vp-learn>${icon("cc")}<span>Học ngoại ngữ qua phim <small>song ngữ</small>${Cloud.chillx() ? "" : ` <b class="vp-cx">ChillX</b>`}</span></button>` : ""}
           <button data-vp-moment>${icon("star")}<span>Lưu khoảnh khắc này${Cloud.chillx() ? "" : ` <b class="vp-cx">ChillX</b>`}</span></button>
           ${canIntro ? `<button data-mark-intro>${icon("skip")}<span>Đặt mốc hết phần mở đầu tại đây</span></button>` : ""}
         </div>
         <div class="vp-sheet" hidden role="menu"></div>
+        <div class="vp-learn" hidden></div>
         <div class="vp-recap-wrap" hidden><div class="vp-recap" role="dialog" aria-label="Nãy giờ có gì?"></div></div>
         <div class="vp-dialog-wrap" hidden>
           <div class="vp-dialog" role="dialog" aria-label="Tùy chỉnh các cử chỉ">
@@ -1687,6 +1690,158 @@
         flash(v === "off" ? "Đã tắt phụ đề" : `Phụ đề: ${SUB_NAMES[v]}`);
       });
     });
+
+    // ---------- Học ngoại ngữ qua phim (ChillX) ----------
+    // Phụ đề song ngữ (lời gốc + tiếng Việt), lùi / nghe lại / phát chậm từng câu, tự dừng sau mỗi câu, lưu câu vào sổ tay, AI giải nghĩa
+    const learnBox = $p(".vp-learn");
+    const LANGS = { en: "Tiếng Anh", ko: "Tiếng Hàn", ja: "Tiếng Nhật", zh: "Tiếng Trung", th: "Tiếng Thái", fr: "Tiếng Pháp", es: "Tiếng Tây Ban Nha", de: "Tiếng Đức", ru: "Tiếng Nga", id: "Tiếng Indonesia", english: "Tiếng Anh", korean: "Tiếng Hàn", japanese: "Tiếng Nhật", chinese: "Tiếng Trung" };
+    const learn = { on: false, src: [], vi: [], i: -1, pauseEach: store.get("fimll:learnPause", false), slowEnd: null, stopAt: null, saved: new Set(), subWas: null };
+    const parseVtt = (text) => {
+      const sec = (x) => { const p = x.trim().replace(",", ".").split(":").map(Number); return p.length === 3 ? p[0] * 3600 + p[1] * 60 + p[2] : p[0] * 60 + p[1]; };
+      return String(text || "").replace(/\r/g, "").split(/\n\n+/).map((b) => {
+        const lines = b.split("\n"), k = lines.findIndex((l) => l.includes("-->"));
+        if (k < 0) return null;
+        const [a, z] = lines[k].split("-->");
+        const t = lines.slice(k + 1).join(" ").replace(/<[^>]+>/g, "").trim();
+        return t ? { s: sec(a), e: sec(z.split(" ").filter(Boolean)[0]), t } : null;
+      }).filter(Boolean).sort((x, y) => x.s - y.s);
+    };
+    // Câu đang nói (hoặc câu vừa nói xong, trong 1,5 giây) ở thời điểm t
+    const cueAt = (list, t) => {
+      let lo = 0, hi = list.length - 1, best = -1;
+      while (lo <= hi) { const mid = (lo + hi) >> 1; if (list[mid].s <= t + 0.05) { best = mid; lo = mid + 1; } else hi = mid - 1; }
+      return best >= 0 && t <= list[best].e + 1.5 ? best : -1;
+    };
+    const viFor = (c) => { // bản dịch trùng giờ nhiều nhất
+      let bestT = "", bestO = 0;
+      for (const v of learn.vi) { if (v.s > c.e) break; const o = Math.min(v.e, c.e) - Math.max(v.s, c.s); if (o > bestO) { bestO = o; bestT = v.t; } }
+      return bestT;
+    };
+    const paintLearn = () => {
+      if (!learn.on) return;
+      const c = learn.src[learn.i];
+      learnBox.querySelector(".lr-src").textContent = c ? c.t : "";
+      learnBox.querySelector(".lr-vi").textContent = c ? viFor(c) : "";
+      learnBox.querySelector(".lr-lines").classList.toggle("empty", !c);
+      learnBox.querySelector("[data-lr-save]").classList.toggle("on", !!c && learn.saved.has(Math.round(c.s * 10)));
+      learnBox.querySelector("[data-lr-pause]").classList.toggle("on", learn.pauseEach);
+      learnBox.querySelector(".lr-explain").hidden = true;
+    };
+    const playCue = (i, rate = null) => {
+      const c = learn.src[i];
+      if (!c) return;
+      learn.i = i;
+      learn.stopAt = c.e;
+      if (rate) { learn.slowEnd = learn.slowEnd ?? video.playbackRate; video.playbackRate = rate; }
+      video.currentTime = Math.max(0, c.s - 0.15);
+      video.play().catch(() => {});
+      paintLearn();
+    };
+    let learnTick = 0;
+    const learnLoop = () => {
+      learnTick = 0;
+      if (!learn.on) return;
+      const t = video.currentTime;
+      // Hết câu đang nghe lại / phát chậm → trả tốc độ, dừng nếu bật "dừng sau mỗi câu"
+      if (learn.stopAt != null && t >= learn.stopAt) {
+        const wasSlow = learn.slowEnd != null;
+        if (wasSlow) { video.playbackRate = learn.slowEnd; learn.slowEnd = null; }
+        learn.stopAt = null;
+        if (learn.pauseEach || wasSlow) video.pause();
+      }
+      const i = cueAt(learn.src, t);
+      if (i !== learn.i && learn.stopAt == null) {
+        // Dừng sau mỗi câu: tới câu mới mà câu trước chưa dừng → dừng ở cuối câu trước
+        if (learn.pauseEach && learn.i >= 0 && i > learn.i && !video.paused) { const prev = learn.src[learn.i]; if (t >= prev.e) { video.pause(); video.currentTime = prev.e; return; } }
+        if (i >= 0 || t > (learn.src[learn.i]?.e ?? 0) + 1.5) { learn.i = i; paintLearn(); }
+      }
+      if (learn.pauseEach && learn.i >= 0 && learn.stopAt == null && !video.paused) learn.stopAt = learn.src[learn.i].e;
+      if (!video.paused) learnTick = setTimeout(learnLoop, 80);
+    };
+    video.addEventListener("play", () => { if (learn.on && !learnTick) learnLoop(); });
+    video.addEventListener("seeked", () => { if (learn.on && learn.stopAt == null) { learn.i = cueAt(learn.src, video.currentTime); paintLearn(); } });
+    const stopLearn = () => {
+      learn.on = false; clearTimeout(learnTick); learnTick = 0;
+      if (learn.slowEnd != null) { video.playbackRate = learn.slowEnd; learn.slowEnd = null; }
+      learnBox.hidden = true; page.classList.remove("learning");
+      if (learn.subWas) setSub(learn.subWas);
+    };
+    const startLearn = async () => {
+      if (!Cloud.chillx()) { toastVp("Học ngoại ngữ qua phim là tính năng ChillX — nâng cấp trong Tài khoản"); return; }
+      if (!m.aiSub?.src) { toastVp("Phim này chưa có lời gốc — quản trị viên bấm “Tạo lại phụ đề AI” để bật chế độ học"); return; }
+      toastVp("Đang tải phụ đề song ngữ…");
+      try {
+        const get = (u) => fetch(u, { credentials: "same-origin" }).then((r) => { if (!r.ok) throw new Error(r.status === 403 ? "Dành cho tài khoản ChillX" : "Không tải được phụ đề"); return r.text(); });
+        const [a, b] = await Promise.all([get(m.aiSub.src), get(m.aiSub.url)]);
+        learn.src = parseVtt(a); learn.vi = parseVtt(b);
+      } catch (err) { toastVp(err.message); return; }
+      if (!learn.src.length) { toastVp("Phim này chưa có lời thoại để học"); return; }
+      Cloud.call("/api/account/phrases").then((list) => { for (const p of list || []) if (p.video === m.cloudId) learn.saved.add(Math.round(p.t * 10)); paintLearn(); }).catch(() => {});
+      learn.subWas = subNow();
+      for (const t of video.textTracks) t.mode = "disabled"; // phụ đề song ngữ thay cho phụ đề thường
+      learn.on = true; learn.i = cueAt(learn.src, video.currentTime);
+      const lname = LANGS[String(m.aiSub.lang || "").toLowerCase()] || "Lời gốc";
+      learnBox.innerHTML = `
+        <div class="lr-lines"><p class="lr-src" lang="${esc(m.aiSub.lang || "")}"></p><p class="lr-vi"></p></div>
+        <div class="lr-explain" hidden></div>
+        <div class="lr-bar">
+          <span class="lr-tag">${icon("cc")} ${esc(lname)} · Việt</span>
+          <button data-lr-prev title="Câu trước (phím A)">${icon("rew")}<span>Câu trước</span></button>
+          <button data-lr-again title="Nghe lại câu (phím R)">${icon("replay")}<span>Nghe lại</span></button>
+          <button data-lr-slow title="Phát chậm câu này (phím S)">🐢<span>Chậm</span></button>
+          <button data-lr-next title="Câu sau (phím D)">${icon("fwd")}<span>Câu sau</span></button>
+          <button data-lr-pause title="Tự dừng sau mỗi câu">${icon("pause")}<span>Dừng mỗi câu</span></button>
+          <button data-lr-save title="Lưu câu vào sổ tay">${icon("star")}<span>Lưu</span></button>
+          <button data-lr-explain title="AI giải nghĩa câu này">${icon("spark")}<span>Giải nghĩa</span></button>
+          <button data-lr-off aria-label="Tắt chế độ học">${icon("close")}</button>
+        </div>`;
+      learnBox.hidden = false; page.classList.add("learning");
+      paintLearn();
+      if (!video.paused) learnLoop();
+      toastVp("Chế độ học: phụ đề song ngữ — sổ tay ở Tài khoản › Sổ tay ngoại ngữ");
+    };
+    const curIdx = () => {
+      if (learn.i >= 0) return learn.i;
+      const k = learn.src.findIndex((c) => c.s > video.currentTime);
+      return k < 0 ? learn.src.length - 1 : Math.max(0, k - 1);
+    };
+    const lrAct = {
+      prev: () => playCue(Math.max(0, (learn.i >= 0 && video.currentTime - learn.src[learn.i].s < 1.2 ? learn.i - 1 : curIdx()))),
+      again: () => playCue(curIdx()),
+      slow: () => { playCue(curIdx(), 0.6); flash("🐢 0.6x"); },
+      next: () => { const i = learn.src.findIndex((c) => c.s > video.currentTime + 0.2); if (i >= 0) playCue(i); },
+      pause: () => { learn.pauseEach = !learn.pauseEach; store.set("fimll:learnPause", learn.pauseEach); if (!learn.pauseEach) learn.stopAt = null; paintLearn(); toastVp(learn.pauseEach ? "Tự dừng sau mỗi câu: bật" : "Tự dừng sau mỗi câu: tắt"); },
+      save: async () => {
+        const c = learn.src[curIdx()];
+        if (!c) return;
+        try {
+          await Cloud.send("/api/account/phrases", { video: m.cloudId, t: c.s, e: c.e, src: c.t, vi: viFor(c), lang: m.aiSub.lang });
+          learn.saved.add(Math.round(c.s * 10)); paintLearn(); toastVp("Đã lưu câu vào sổ tay ⭐");
+        } catch (err) { toastVp(err.message); }
+      },
+      explain: async () => {
+        const c = learn.src[curIdx()], box = learnBox.querySelector(".lr-explain");
+        if (!c) return;
+        video.pause();
+        box.hidden = false;
+        box.innerHTML = `<div class="vp-recap-load"><i></i><i></i><i></i><span>AI đang giải nghĩa…</span></div>`;
+        try {
+          const r = await Cloud.send("/api/account/ai/explain", { video: m.cloudId, src: c.t, vi: viFor(c), lang: m.aiSub.lang });
+          box.innerHTML = `${r.reading ? `<p class="lr-read">${esc(r.reading)}</p>` : ""}${r.meaning ? `<p><b>Nghĩa:</b> ${esc(r.meaning)}</p>` : ""}
+            ${r.words?.length ? `<ul>${r.words.map((w) => `<li><b>${esc(w.w)}</b>${w.r ? ` <i>${esc(w.r)}</i>` : ""} — ${esc(w.m)}</li>`).join("")}</ul>` : ""}
+            ${r.note ? `<p class="lr-note">💡 ${esc(r.note)}</p>` : ""}`;
+        } catch (err) { box.innerHTML = `<p class="vp-recap-err">${esc(err.message)}</p>`; }
+      },
+      off: () => { stopLearn(); toastVp("Đã tắt chế độ học"); },
+    };
+    learnBox.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const b = e.target.closest("[data-lr-prev],[data-lr-again],[data-lr-slow],[data-lr-next],[data-lr-pause],[data-lr-save],[data-lr-explain],[data-lr-off]");
+      if (b) { lrAct[Object.keys(b.dataset).find((k) => k.startsWith("lr")).slice(2).toLowerCase()](); showUi(); }
+      else if (e.target.closest(".lr-explain")) learnBox.querySelector(".lr-explain").hidden = true;
+    });
+    ["touchstart", "pointerdown", "dblclick"].forEach((ev) => learnBox.addEventListener(ev, (e) => e.stopPropagation(), { passive: true }));
+    $p("[data-vp-learn]")?.addEventListener("click", (e) => { e.stopPropagation(); closePanels(); if (learn.on) lrAct.off(); else startLearn(); });
 
     // "Nãy giờ có gì?" (ChillX): AI tóm tắt đoạn vừa xem / tập trước, chỉ dựa trên phần đã xem — không spoil
     const recapWrap = $p(".vp-recap-wrap"), recapBox = $p(".vp-recap");
@@ -1913,7 +2068,7 @@
     }
 
     // ---------- Tự động phát ----------
-    const saved = getProgress()[m.id];
+    const saved = startAt ? null : getProgress()[m.id]; // mở đúng giây (?t=) thì không "xem tiếp"
     const unmuteBtn = $p("[data-unmute]");
     const userMuted = video.muted; // người xem tự tắt tiếng từ lần trước → không hiện nút bật tiếng
     let started = false;
@@ -2205,6 +2360,8 @@
         e: toggleDrawer,
         p: () => { if (pip) togglePip(); },
         z: () => $p("[data-fit]").click(),
+        r: () => (learn.on ? lrAct.again() : false), s: () => (learn.on ? lrAct.slow() : false),
+        a: () => (learn.on ? lrAct.prev() : false), d: () => (learn.on ? lrAct.next() : false),
         escape: () => { if (openPanel()) closePanels(); else return false; },
         ">": () => flash(`Tốc độ ${stepSpeed(1)}x`), ".": () => flash(`Tốc độ ${stepSpeed(1)}x`),
         "<": () => flash(`Tốc độ ${stepSpeed(-1)}x`), ",": () => flash(`Tốc độ ${stepSpeed(-1)}x`),
@@ -2219,7 +2376,7 @@
 
     // stay = sang tập / phim khác ngay trong trình phát: giữ toàn màn hình và hướng xoay
     leaveWatch = (stay = false) => {
-      cancelAnimationFrame(raf); clearTimeout(spinT);
+      cancelAnimationFrame(raf); clearTimeout(spinT); clearTimeout(learnTick); learn.on = false;
       if (ms) {
         ms.metadata = null;
         for (const k of ["play", "pause", "seekbackward", "seekforward", "seekto", "previoustrack", "nexttrack"]) { try { ms.setActionHandler(k, null); } catch {} }
@@ -2536,6 +2693,7 @@
               : !Cloud.chillx() && Cloud.user()?.chillxReq ? `<b class="acc-badge gold">Chờ duyệt</b>` : "") : ""}
           ${P.online() && P.list().length > 1 ? btnRow('data-switch-profile=""', "user", "Đổi hồ sơ") : ""}
           ${row("#/history", "clock", "Đang xem")}
+          ${authed && !P.isKids() ? row("#/notebook", "cc", "Sổ tay ngoại ngữ", `<b class="acc-badge gold">ChillX</b>`) : ""}
           ${authed && !P.isKids() ? row("#/schedule", "clock", "Lịch chiếu") : ""}
           ${P.isKids() ? "" : row("#/stats", "star", "Thống kê xem phim", `<b class="acc-badge gold">ChillX</b>`)}
           ${row("#/list", "list", "Danh sách phim của tôi")}
@@ -2760,6 +2918,41 @@
       if (due) { clearInterval(schedTick); setTimeout(() => Cloud.refresh().then(() => { sched.at = 0; rerender(); }).catch(() => {}), 4000); }
     }, 1000);
   }
+  // Sổ tay ngoại ngữ (ChillX): các câu thoại đã lưu khi học qua phim — bấm để xem lại đúng câu, chế độ ôn tập che nghĩa
+  async function renderNotebook() {
+    if (!Cloud.authed()) { location.replace("#/login/" + encodeURIComponent("#/notebook")); return; }
+    app.innerHTML = skeleton(3);
+    let list = [];
+    try { list = await Cloud.call("/api/account/phrases"); } catch (err) { if (currentPage === "notebook") app.innerHTML = `<div class="page"><p class="muted">${esc(err.message)}</p></div>`; return; }
+    if (currentPage !== "notebook") return;
+    const quiz = store.get("fimll:nbQuiz", false);
+    app.innerHTML = `
+      <div class="page nb-page${quiz ? " quiz" : ""}">
+        <div class="page-head"><h1>Sổ tay ngoại ngữ</h1>
+          ${list.length ? `<label class="toggle-row nb-quiz"><span>Ôn tập (che nghĩa)</span><input type="checkbox" data-nb-quiz ${quiz ? "checked" : ""} /></label>` : ""}</div>
+        <p class="muted" style="max-width:720px">Học ngoại ngữ qua phim <span class="chillx-pill">${icon("spark")}ChillX</span> — trong trình phát, mở <b>⋮ › Học ngoại ngữ qua phim</b>
+          để xem phụ đề song ngữ, nghe lại / phát chậm từng câu và bấm <b>Lưu</b>. Bấm ▶ để xem lại đúng câu đó trong phim.</p>
+        ${list.length ? `<div class="nb-list">${list.map((p) => `
+          <div class="nb-item" data-nb="${esc(p.id)}">
+            <a class="nb-play" href="#/watch/u-${esc(p.video)}?t=${Math.max(0, Math.floor(p.t - 1))}" aria-label="Xem lại câu này">${icon("play")}</a>
+            <div class="nb-text"><b lang="${esc(p.lang || "")}">${esc(p.src)}</b>${p.vi ? `<span class="nb-vi">${esc(p.vi)}</span>` : ""}
+              <small class="muted">${esc(p.title || "")} · ${fmtTime(p.t)}</small></div>
+            <button class="moment-del" data-nb-del="${esc(p.id)}" aria-label="Xoá câu">${icon("close")}</button>
+          </div>`).join("")}</div>`
+          : `<div class="nt-empty big">${icon("cc")}<b>Sổ tay còn trống</b><small>Lưu câu thoại hay khi xem phim ở chế độ học ngoại ngữ.</small></div>`}
+      </div>`;
+    const pg = app.querySelector(".nb-page");
+    pg.addEventListener("change", (e) => { if (e.target.matches("[data-nb-quiz]")) { store.set("fimll:nbQuiz", e.target.checked); pg.classList.toggle("quiz", e.target.checked); } });
+    pg.addEventListener("click", async (e) => {
+      const del = e.target.closest("[data-nb-del]");
+      if (del) {
+        try { await Cloud.send(`/api/account/phrases/${del.dataset.nbDel}`, {}, "DELETE"); del.closest(".nb-item").remove(); } catch (err) { toast(err.message); }
+        return;
+      }
+      const vi = e.target.closest(".nb-vi");
+      if (vi && pg.classList.contains("quiz")) vi.classList.toggle("show");
+    });
+  }
   async function renderSchedule() {
     if (!Cloud.authed()) { location.replace("#/login/" + encodeURIComponent("#/schedule")); return; }
     if (!sched.list) app.innerHTML = skeleton(4);
@@ -2816,6 +3009,7 @@
   const PERKS = [
     ["spark", "Nãy giờ có gì? — AI tóm tắt", "Lỡ ngủ gật hay lướt điện thoại? Bấm một nút, AI kể lại 5 / 10 phút vừa qua hoặc tóm tắt tập trước — tuyệt đối không spoil phần sau. Chỉ có ở Net & Chill."],
     ["users", "Xem chung với bạn bè", "Tạo phòng, gửi liên kết: cả phòng phát / dừng / tua đồng bộ, chat và thả cảm xúc bay trên màn hình. Bạn bè vào xem miễn phí."],
+    ["cc", "Học ngoại ngữ qua phim", "Phụ đề song ngữ (tiếng gốc + tiếng Việt), nghe lại / phát chậm từng câu, tự dừng sau mỗi câu, AI giải nghĩa từ & ngữ pháp, lưu câu hay vào sổ tay để ôn. Chỉ có ở Net & Chill."],
     ["cc", "Phụ đề AI tiếng Việt", "Phim chưa có phụ đề? AI tự nghe lời thoại và dịch sang tiếng Việt (Hàn, Trung, Anh, Nhật…)."],
     ["lock", "Phim & tập độc quyền", "Xem phim độc quyền ChillX và xem sớm tập mới trước mọi người."],
     ["chat", "Huy hiệu trong bình luận", "Tên vàng và huy hiệu ChillX bên cạnh mọi bình luận của bạn."],
@@ -3505,6 +3699,7 @@
     else if (page === "history") renderHistory();
     else if (page === "notices") { renderNotices(); paintPushCard(); }
     else if (page === "schedule") renderSchedule();
+    else if (page === "notebook") renderNotebook();
     else if (page === "party") partyJoin(arg);
     else if (page === "stats") renderStats();
     else if (page === "liked") renderLiked();
