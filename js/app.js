@@ -3194,14 +3194,20 @@
         <ul>${feats.map((f) => `<li>${icon("check")}<span>${f}</span></li>`).join("")}</ul>
         ${action}
       </article>`;
-    const apk = (file, label = "Tải APK") => `<a class="btn btn-red dl-btn" href="app/${file}" download>${icon("download")} ${label}<small data-dl-size="${file}">${appInfo?.size?.[file] ? ` · ${appInfo.size[file]}` : ""}</small></a>`;
+    // Phiên bản + giờ cập nhật của từng file (app/version.json: updated = mốc ms lúc đưa file lên)
+    const when = (ms) => { const d = new Date(ms), p2 = (n) => String(n).padStart(2, "0"); return `${p2(d.getHours())}:${p2(d.getMinutes())} · ${p2(d.getDate())}/${p2(d.getMonth() + 1)}/${d.getFullYear()}`; };
+    const fileMeta = (file) => {
+      const ver = file.endsWith(".nro") ? appInfo?.nro?.version : appInfo?.version, at = appInfo?.updated?.[file];
+      return ver || at ? `<p class="dl-meta">${ver ? `Bản <b>${ver}</b>` : ""}${ver && at ? " · " : ""}${at ? `cập nhật ${when(at)}` : ""}</p>` : "";
+    };
+    const apk = (file, label = "Tải APK") => `<a class="btn btn-red dl-btn" href="app/${file}" download>${icon("download")} ${label}<small data-dl-size="${file}">${appInfo?.size?.[file] ? ` · ${appInfo.size[file]}` : ""}</small></a>${fileMeta(file)}`;
     app.innerHTML = `
       <div class="page dl-page">
         <section class="dl-hero">
           <img src="icons/icon-192.png" alt="" width="84" height="84" />
           <h1>Net & Chill trên mọi màn hình</h1>
           <p class="muted">Xem phim mượt hơn, toàn màn hình, nhận thông báo tập mới — chọn bản hợp với máy của bạn.</p>
-          <span class="dl-ver"${appInfo ? "" : " hidden"}>Phiên bản ${appInfo?.version || ""}</span>
+          <span class="dl-ver"${appInfo ? "" : " hidden"}>Ứng dụng Android ${appInfo?.version || ""} · Switch ${appInfo?.nro?.version || ""}</span>
         </section>
         <div class="dl-grid">
           ${card("android", "phone", "Android", "Điện thoại · máy tính bảng · TV box", [
@@ -3212,8 +3218,8 @@
             "Nhẹ RAM, tối đa 1080p — mát máy, ít giật", "Văng app tự gửi báo lỗi để sửa nhanh"],
             apk("NetChill-Switch.apk") + `<button class="dl-link" data-dl-copy="app/NetChill-Switch.apk">${icon("link")} Sao chép link mở trên Switch</button>`)}
           ${card("nro", "gamepad", "Switch · Atmosphère", "Hệ điều hành gốc của Switch · Homebrew Menu", [
-            "Màn hình chính riêng: Xem tiếp, Tìm kiếm, Danh sách, Lịch chiếu…", "Mở phim toàn màn hình bằng trình duyệt của Switch, cần trái di con trỏ",
-            "Không cần cài Android, không cần khoá Nintendo", "Tự cập nhật ngay trong app (nút Y) — chỉ chép file lần đầu",
+            "Giao diện kiểu TV với poster thật: Xem tiếp, Mới cập nhật, Phim bộ, Phim lẻ", "Đăng nhập một lần trong app, mở phim không phải gõ lại",
+            "Không cần cài Android, không cần khoá Nintendo", "Tự cập nhật ngay trong app (nút +) — chỉ chép file lần đầu",
             "Chép vào thẻ nhớ: <b>/switch/NetChill.nro</b>",
             "Mở Homebrew Menu bằng cách <b>giữ R khi mở một game</b> (trình duyệt cần chế độ này)"], apk("NetChill.nro", "Tải .nro"))}
           ${card("web", "expand", "Ứng dụng web", "iPhone · iPad · máy tính · mọi trình duyệt", [

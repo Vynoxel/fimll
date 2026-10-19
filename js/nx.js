@@ -284,6 +284,10 @@
   };
   window.addEventListener("hashchange", route);
 
+  // Ứng dụng NetChill.nro mở trang kèm ?p=<hồ sơ> (hồ sơ đang chọn trong ứng dụng) → dùng luôn, không hỏi lại
+  var qp = /[?&]p=([\w-]+)/.exec(location.search);
+  if (qp) { store("nx:profile", qp[1]); store("nx:profile:chosen", "1"); }
+
   function start() {
     main.innerHTML = '<div class="empty">Đang tải…</div>';
     api("GET", "/api/status?boot=1", null, function (e, j) {

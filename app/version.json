@@ -10,12 +10,22 @@
  "bytes": {
   "NetChill.apk": 3014026,
   "NetChill-Switch.apk": 3014030,
-  "NetChill.nro": 9701535
+  "NetChill.nro": 9757263
  },
  "nro": {
-  "version": "1.3.0",
-  "code": 4,
-  "bytes": 9701535,
-  "notes": "• Sửa lỗi phông chữ tiếng Việt và trang không tải được\n• Giao diện riêng cho trình duyệt Switch: nhẹ, nhanh, phát phim ổn định\n• Ô lối tắt mới: Phim bộ, Phim lẻ"
+  "version": "1.4.0",
+  "code": 5,
+  "bytes": 9757263,
+  "notes": "• Giao diện mới kiểu TV: poster thật, Xem tiếp, Mới cập nhật, Phim bộ, Phim lẻ\n• Đăng nhập một lần trong app, mở phim không phải gõ lại\n• Sửa lỗi cập nhật \"Không thay được file cũ\""
+ },
+ "updated": {
+  "NetChill-Switch.apk": 1792415473000,
+  "NetChill.apk": 1792415473000,
+  "NetChill.nro": 1792418360226
+ },
+ "sha256": {
+  "NetChill-Switch.apk": "2955e461542bc6f4dff5f93f4369b8b13971af0cca41975ecf9904750bdec04e",
+  "NetChill.apk": "789beebb817e3e6903ceb7fa7ce7ab14eac0462e62eabe4c95c596da89ea59dc",
+  "NetChill.nro": "e614c289ea461cfeba0d40df35db6c68c1ef8676287a1078a92fa30948524af4"
  }
 }

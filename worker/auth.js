@@ -52,6 +52,8 @@ export const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS sessions (
     id TEXT PRIMARY KEY, user_id TEXT NOT NULL, created INTEGER NOT NULL, expires INTEGER NOT NULL, agent TEXT)`,
   `CREATE TABLE IF NOT EXISTS login_fail (key TEXT PRIMARY KEY, count INTEGER NOT NULL, first INTEGER NOT NULL)`,
+  // Chuyển phiên: ứng dụng Switch (đã đăng nhập) mở trình duyệt của máy mà không bắt gõ lại mật khẩu
+  `CREATE TABLE IF NOT EXISTS handoffs (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires INTEGER NOT NULL)`,
 ];
 
 // Người dùng của request (lưu tạm theo request để không truy vấn lại).
@@ -139,6 +141,25 @@ export async function login(request, env, d, url, body) {
   await d.prepare("DELETE FROM login_fail WHERE key = ?").bind(key).run();
   const cookies = await createSession(d, request, url, user.id);
   return { user: { username: user.username, role: user.role, owner: !!user.owner, chillx: !!user.chillx, chillxLife: !!user.chillxLife, chillxUntil: user.chillxUntil || null, chillxReq: user.chillxReq || null, balance: user.balance || 0 }, cookies };
+}
+
+// Mã chuyển phiên dùng một lần, sống 2 phút: ứng dụng xin mã bằng phiên của nó → trình duyệt mở /api/handoff?t=… nhận phiên mới
+export async function createHandoff(d, user) {
+  const token = hex(crypto.getRandomValues(new Uint8Array(24)));
+  const now = Date.now();
+  await d.batch([
+    d.prepare("DELETE FROM handoffs WHERE expires < ?").bind(now),
+    d.prepare("INSERT INTO handoffs (id, user_id, expires) VALUES (?, ?, ?)").bind(await sha256(token), user.id, now + 120_000),
+  ]);
+  return token;
+}
+export async function useHandoff(request, env, d, url, token) {
+  if (!/^[a-f0-9]{48}$/.test(String(token || ""))) return null;
+  const row = await d.prepare("DELETE FROM handoffs WHERE id = ? RETURNING user_id, expires").bind(await sha256(token)).first();
+  if (!row || row.expires < Date.now()) return null;
+  if (row.user_id === OWNER.id ? !env.FIMLL_PASSWORD
+    : !(await d.prepare("SELECT 1 FROM users WHERE id = ? AND disabled = 0").bind(row.user_id).first())) return null;
+  return createSession(d, request, url, row.user_id);
 }
 
 export async function logout(request, d, url, { all = false, user = null } = {}) {

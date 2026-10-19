@@ -79,7 +79,7 @@ async function alter(env, sql) {
 let schemaReady = false, schemaRun = null;
 // Phiên bản cấu trúc cơ sở dữ liệu — TĂNG mỗi khi thêm bảng / cột bên dưới.
 // Máy chủ mới khởi động chỉ cần 1 câu lệnh đọc phiên bản (thay vì ~30 câu kiểm tra) nếu đã đúng phiên bản.
-const SCHEMA_V = "2026-10-23a";
+const SCHEMA_V = "2026-10-24a";
 async function db(env) {
   if (!env.DB) throw new HttpError(503, "Chưa gắn cơ sở dữ liệu D1 (binding DB). Xem README.");
   if (!schemaReady) {
@@ -895,6 +895,14 @@ async function handleApi(request, env, url) {
     const r = await auth.login(request, env, d, url, await readJson(request)).catch(asHttp);
     return withCookies(json({ ok: true, user: r.user }), r.cookies);
   }
+  // Ứng dụng Switch mở trình duyệt: đổi mã chuyển phiên (một lần, 2 phút) lấy phiên đăng nhập rồi vào trang Switch
+  if (path === "/api/handoff" && method === "GET") {
+    const d = await db(env);
+    const cookies = await auth.useHandoff(request, env, d, url, url.searchParams.get("t")).catch(() => null);
+    const next = url.searchParams.get("next") || "";
+    const to = /^\/nx\.html(\?p=[\w-]{1,48})?(#\/[\w\-\/%.]*)?$/.test(next) ? next : "/nx.html";
+    return withCookies(new Response(null, { status: 302, headers: { location: to, "cache-control": "no-store" } }), cookies || []);
+  }
   if (path === "/api/logout" && method === "POST") {
     const d = await db(env);
     mediaAuth.clear(); mediaChillx.clear(); auth.clearSessionMemo();
@@ -913,6 +921,8 @@ async function handleApi(request, env, url) {
     path.startsWith("/api/profiles") || path.startsWith("/api/account/") || path.startsWith("/api/comments") ||
     path === "/api/reactions";
   if (user.role !== "admin" && !viewerOk) throw new HttpError(403, "Tài khoản của bạn chỉ có quyền xem, không sửa được.");
+
+  if (path === "/api/account/handoff" && method === "POST") return json({ token: await auth.createHandoff(d, user) });
 
   // ----- Xem chung (Watch Party) -----
   // Mọi người trong phòng cùng điều khiển (phát / dừng / tua / đổi tập); máy hỏi trạng thái mỗi ~1,5 giây.

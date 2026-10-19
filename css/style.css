@@ -2520,6 +2520,8 @@ a, button, summary, .acc-item, .chip, .btn { -webkit-tap-highlight-color: transp
 .dl-card li { display: flex; gap: 10px; align-items: flex-start; font-size: .95rem; color: var(--text-2); line-height: 1.4; }
 .dl-card li svg.i { width: 18px; height: 18px; flex: 0 0 auto; margin-top: 1px; color: #46d369; }
 .dl-btn { width: 100%; justify-content: center; padding: 14px 18px; font-size: 1.02rem; border-radius: 14px; }
+.dl-meta { margin: 10px 0 0; text-align: center; font-size: .82rem; color: var(--muted); }
+.dl-meta b { color: var(--text-2); font-weight: 600; }
 .dl-btn small { font-weight: 400; opacity: .8; font-size: .85rem; }
 .dl-link { margin-top: 12px; display: flex; text-align: center; align-items: center; justify-content: center; gap: 6px; background: none;
   border: 0; color: var(--muted); font-size: .85rem; cursor: pointer; }
