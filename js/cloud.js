@@ -12,7 +12,7 @@ window.Cloud = (() => {
   const FREE_HINT = "Khi đạt mức này, Net & Chill ngừng nhận phim mới vào nguồn này để không phát sinh phí.";
   const PRESETS = {
     r2b: {
-      kind: "r2b", label: "Cloudflare R2 (tích hợp)", logo: "R2", color: "#f38020",
+      icon: "cloudflare", kind: "r2b", label: "Cloudflare R2 (tích hợp)", logo: "R2", color: "#f38020",
       free: "10 GB miễn phí", note: "Bucket gắn sẵn vào Worker, không cần khoá API.",
       fields: ["limitGb"], labels: { limitGb: "Giới hạn dung lượng (GB)" }, placeholders: {},
       defaults: { limitGb: "10" },
@@ -20,8 +20,8 @@ window.Cloud = (() => {
       steps: [],
     },
     r2: {
-      kind: "s3", label: "Cloudflare R2", logo: "R2", color: "#f38020",
-      free: "10 GB miễn phí", note: "Xem phim không tính phí băng thông. Cloudflare yêu cầu thêm thẻ khi bật R2.",
+      icon: "cloudflare", kind: "s3", label: "Cloudflare R2", logo: "R2", color: "#f38020",
+      free: "10 GB miễn phí", note: "Dán 1 API token là tự cài. Xem phim không tính phí băng thông (cần thẻ khi bật R2).",
       fields: ["endpoint", "bucket", "accessKeyId", "secretAccessKey", "limitGb"],
       labels: { endpoint: "S3 API endpoint", accessKeyId: "Access Key ID", secretAccessKey: "Secret Access Key",
         limitGb: "Giới hạn dung lượng (GB)" },
@@ -35,8 +35,8 @@ window.Cloud = (() => {
       ],
     },
     b2: {
-      kind: "s3", label: "Backblaze B2", logo: "B2", color: "#e21e29",
-      free: "10 GB miễn phí", note: "Không cần thẻ. Băng thông miễn phí tới 3 lần dung lượng đang lưu mỗi tháng.",
+      icon: "backblaze", kind: "s3", label: "Backblaze B2", logo: "B2", color: "#e21e29",
+      free: "10 GB miễn phí", note: "Dán khoá chính là tự cài, không cần thẻ. Băng thông miễn phí tới 3 lần dung lượng lưu.",
       fields: ["endpoint", "bucket", "accessKeyId", "secretAccessKey", "limitGb"],
       labels: { endpoint: "Endpoint", accessKeyId: "keyID", secretAccessKey: "applicationKey", limitGb: "Giới hạn dung lượng (GB)" },
       placeholders: { endpoint: "s3.us-west-004.backblazeb2.com" },
@@ -48,7 +48,7 @@ window.Cloud = (() => {
       ],
     },
     idrive: {
-      kind: "s3", label: "IDrive e2", logo: "e2", color: "#0f6fde",
+      icon: "s3", kind: "s3", label: "IDrive e2", logo: "e2", color: "#0f6fde",
       free: "10 GB miễn phí", note: "Đăng ký bằng email, tương thích S3, không tính phí băng thông.",
       fields: ["endpoint", "bucket", "accessKeyId", "secretAccessKey", "limitGb"],
       labels: { endpoint: "Endpoint", accessKeyId: "Access Key ID", secretAccessKey: "Secret Access Key", limitGb: "Giới hạn dung lượng (GB)" },
@@ -62,7 +62,7 @@ window.Cloud = (() => {
       ],
     },
     c2: {
-      kind: "s3", label: "Synology C2", logo: "C2", color: "#4a5a6a",
+      icon: "c2", kind: "s3", label: "Synology C2", logo: "C2", color: "#4a5a6a",
       free: "15 GB miễn phí", note: "Tài khoản Synology miễn phí, không cần thiết bị NAS.",
       fields: ["endpoint", "bucket", "accessKeyId", "secretAccessKey", "limitGb"],
       labels: { endpoint: "Endpoint", accessKeyId: "Access Key", secretAccessKey: "Secret Key", limitGb: "Giới hạn dung lượng (GB)" },
@@ -75,7 +75,7 @@ window.Cloud = (() => {
       ],
     },
     tigris: {
-      kind: "s3", label: "Tigris", logo: "Ti", color: "#1a9e5b",
+      icon: "tigris", kind: "s3", label: "Tigris", logo: "Ti", color: "#1a9e5b",
       free: "5 GB miễn phí", note: "Không tính phí băng thông, máy chủ toàn cầu (gần người xem).",
       fields: ["bucket", "accessKeyId", "secretAccessKey", "limitGb"],
       labels: { accessKeyId: "Access Key ID", secretAccessKey: "Secret Access Key", limitGb: "Giới hạn dung lượng (GB)" },
@@ -88,8 +88,8 @@ window.Cloud = (() => {
       ],
     },
     gdrive: {
-      kind: "gdrive", label: "Google Drive", logo: "GD", color: "#1fa463",
-      free: "15 GB miễn phí", note: "Dùng chung dung lượng với Gmail. Cần tạo OAuth client một lần.",
+      icon: "googledrive", kind: "gdrive", label: "Google Drive", logo: "GD", color: "#1fa463",
+      free: "15 GB miễn phí", note: "Đăng nhập Google là tự cài. Dùng chung dung lượng với Gmail.",
       fields: ["clientId", "clientSecret", "refreshToken", "folderId"],
       labels: { clientId: "Client ID", clientSecret: "Client Secret", refreshToken: "Refresh token", folderId: "ID thư mục (không bắt buộc)" },
       placeholders: { folderId: "Để trống để lưu ở thư mục gốc" },
@@ -102,7 +102,7 @@ window.Cloud = (() => {
       ],
     },
     s3: {
-      kind: "s3", label: "S3 khác", logo: "S3", color: "#6b7280",
+      icon: "s3", kind: "s3", label: "S3 khác", logo: "S3", color: "#6b7280",
       free: "Tuỳ nhà cung cấp", note: "MinIO, Wasabi, AWS S3… bất kỳ dịch vụ tương thích S3.",
       fields: ["endpoint", "region", "bucket", "accessKeyId", "secretAccessKey", "prefix"],
       labels: { endpoint: "Endpoint", region: "Region", accessKeyId: "Access Key ID", secretAccessKey: "Secret Access Key", prefix: "Thư mục trong bucket" },
@@ -112,7 +112,13 @@ window.Cloud = (() => {
   };
   const FIELD_LABELS = { bucket: "Tên bucket" };
   // Các nguồn lưu miễn phí cho thêm từ Cài đặt (xếp theo dễ cài đặt); "S3 khác" cho dịch vụ tương thích S3 bất kỳ
-  const ADDABLE = ["r2", "b2", "idrive", "c2", "tigris", "gdrive", "s3"];
+  // (IDrive e2 vẫn đọc được nguồn đã thêm trước đó, nhưng không cho thêm mới)
+  const ADDABLE = ["gdrive", "r2", "b2", "tigris", "c2", "s3"];
+  // Ô logo của nguồn lưu: logo thật của dịch vụ (js/storage-logos.js), dự phòng chữ viết tắt
+  const logoHtml = (p, cls = "") => {
+    const svg = window.STORAGE_LOGOS?.[p.icon];
+    return svg ? `<span class="storage-logo img ${cls}">${svg}</span>` : `<span class="storage-logo ${cls}" style="background:${p.color}">${p.logo}</span>`;
+  };
   const SECRET_FIELDS = ["secretAccessKey", "clientSecret", "refreshToken"];
   const presetOf = (s) => (s.kind === "gdrive" ? "gdrive" : s.kind === "r2b" ? "r2b"
     : PRESETS[s.config.preset] ? s.config.preset : "s3");
@@ -2352,7 +2358,7 @@ window.Cloud = (() => {
     return `
       <div class="usage" title="${esc(s.name)}">
         <div class="usage-head">
-          <span class="storage-logo sm" style="background:${p.color}">${p.logo}</span>
+          ${logoHtml(p, "sm")}
           <b>${esc(s.name)}</b>
           <span class="muted">${u.limit ? `${gb(u.used)} / ${gb(u.limit)} GB` : u.used ? gb(u.used) + " GB" : ""}</span>
         </div>
@@ -2370,7 +2376,7 @@ window.Cloud = (() => {
     return `
       <div class="storage-card">
         <div class="storage-head">
-          <span class="storage-logo" style="background:${p.color}">${p.logo}</span>
+          ${logoHtml(p)}
           <div><b>${esc(s.name)}</b><small>${p.label}</small></div>
         </div>
         <div class="storage-detail">${esc(detail)}${s.kind === "gdrive" ? " · dung lượng dùng chung với Gmail" : ""}</div>
@@ -2486,7 +2492,7 @@ window.Cloud = (() => {
         <div class="providers">
           ${ADDABLE.map((key) => [key, PRESETS[key]]).map(([key, p]) => `
             <button class="provider" data-cloud="add-storage" data-preset="${key}">
-              <span class="storage-head"><span class="storage-logo" style="background:${p.color}">${p.logo}</span><b>${p.label}</b></span>
+              <span class="storage-head">${logoHtml(p)}<b>${p.label}</b></span>
               <span class="free">${p.free}</span>
               <small>${p.note}</small>
             </button>`).join("")}
@@ -2519,7 +2525,7 @@ window.Cloud = (() => {
     const copy = (t) => `<button type="button" class="chip gd-copy" data-copy="${esc(t)}">${F().icon("link")} Sao chép</button>`;
     F().openModal(`
       <form class="form-pad" id="gdrive-form">
-        <h2><span class="storage-logo" style="background:#1fa463">GD</span> Google Drive</h2>
+        <h2>${logoHtml(PRESETS.gdrive)} Google Drive</h2>
         ${g.ready ? `<p class="muted">Bấm nút dưới, chọn tài khoản Google và bấm <b>Cho phép</b>. Net & Chill tự tạo thư mục
             <b>“Net & Chill — phim”</b> trong Drive và thêm nguồn lưu — không cần chép mã nào.</p>
           <p class="muted small">Muốn thêm nhiều tài khoản Google (mỗi tài khoản 15 GB)? Làm lại bước này với tài khoản khác.</p>`
@@ -2547,6 +2553,67 @@ window.Cloud = (() => {
       </form>`, { narrow: true });
   }
   const GOOGLE_G = `<svg class="g-logo" viewBox="0 0 48 48" width="18" height="18" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="m6.3 14.7 6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>`;
+
+  // Tự cài nguồn lưu: dán 1 khoá, máy chủ tự tạo bucket (+ khoá riêng), kiểm tra rồi thêm. Các hãng này không có
+  // "đăng nhập bằng tài khoản" cho web bên ngoài như Google, nên đây là cách ít bước nhất.
+  const AUTO = {
+    r2: {
+      intro: "Dán một API token của Cloudflare — Net & Chill tự tạo bucket R2 và khoá truy cập.",
+      warn: "Dùng <b>tài khoản Cloudflare khác</b> với tài khoản đang chạy web thì mới có thêm 10 GB miễn phí (cùng tài khoản thì dùng chung 10 GB với R2 tích hợp).",
+      steps: [
+        `Đăng nhập <a href="https://dash.cloudflare.com" target="_blank" rel="noopener">dash.cloudflare.com</a> → <b>R2</b> → bật R2 (Cloudflare yêu cầu thêm thẻ, gói miễn phí không trừ tiền).`,
+        `Mở <a href="https://dash.cloudflare.com/profile/api-tokens" target="_blank" rel="noopener">API Tokens</a> → <b>Create Token</b> → <b>Create Custom Token</b>: quyền <b>Account · Workers R2 Storage · Edit</b> → Continue → Create.`,
+        "Chép token dán vào ô dưới.",
+      ],
+      fields: [["token", "API token Cloudflare", "password"]],
+    },
+    b2: {
+      intro: "Dán khoá chính của Backblaze — Net & Chill tự tạo bucket riêng tư và một khoá chỉ dùng cho bucket đó (khoá chính không được lưu).",
+      steps: [
+        `Đăng ký miễn phí tại <a href="https://www.backblaze.com/sign-up/cloud-storage" target="_blank" rel="noopener">backblaze.com</a> (không cần thẻ), chọn vùng <b>US West</b> hoặc <b>EU Central</b>.`,
+        `Vào <a href="https://secure.backblaze.com/app_keys.htm" target="_blank" rel="noopener">Application Keys</a> → <b>Generate New Master Application Key</b>.`,
+        "Chép <b>keyID</b> và <b>applicationKey</b> vào 2 ô dưới.",
+      ],
+      fields: [["keyId", "keyID"], ["key", "applicationKey", "password"]],
+    },
+    tigris: {
+      intro: "Dán khoá truy cập của Tigris — Net & Chill tự tạo bucket.",
+      steps: [
+        `Đăng ký tại <a href="https://console.tigris.dev" target="_blank" rel="noopener">console.tigris.dev</a> (đăng nhập bằng Google / GitHub).`,
+        "<b>Access Keys → Create New Access Key</b>, vai trò <b>Admin</b> (để tạo được bucket).",
+        "Chép Access Key ID và Secret Access Key vào 2 ô dưới.",
+      ],
+      fields: [["accessKeyId", "Access Key ID"], ["secretAccessKey", "Secret Access Key", "password"]],
+    },
+    c2: {
+      intro: "Dán khoá truy cập của Synology C2 — Net & Chill tự tạo bucket.",
+      steps: [
+        `Tạo tài khoản Synology tại <a href="https://c2.synology.com/object-storage" target="_blank" rel="noopener">c2.synology.com</a> → <b>C2 Object Storage</b> → chọn gói miễn phí.`,
+        "Chọn <b>vùng</b> (giống vùng chọn ở dưới) → <b>Access keys → Create access key</b>, quyền đọc &amp; ghi mọi bucket.",
+        "Chép Access Key và Secret Key vào 2 ô dưới.",
+      ],
+      fields: [["region", "Vùng", "select", [["us-001", "Bắc Mỹ (us-001)"], ["eu-001", "Châu Âu (eu-001)"], ["eu-002", "Châu Âu (eu-002)"], ["tw-001", "Châu Á — Đài Loan (tw-001)"]]],
+        ["accessKeyId", "Access Key"], ["secretAccessKey", "Secret Key", "password"]],
+    },
+  };
+  function autoForm(presetKey) {
+    const p = PRESETS[presetKey], a = AUTO[presetKey];
+    const field = ([n, label, type, opts]) => type === "select"
+      ? `<label class="field"><span>${label}</span><select name="${n}" class="select">${opts.map(([v, l]) => `<option value="${v}">${l}</option>`).join("")}</select></label>`
+      : `<label class="field"><span>${label}</span><input name="${n}" ${type === "password" ? 'type="password"' : ""} autocomplete="off" required /></label>`;
+    F().openModal(`
+      <form class="form-pad" id="auto-storage-form" data-preset="${presetKey}">
+        <h2 class="auto-head">${logoHtml(p)} ${p.label} <small class="free">${p.free}</small></h2>
+        <p class="muted">${a.intro}</p>
+        <ol class="steps">${a.steps.map((x) => `<li>${x}</li>`).join("")}</ol>
+        ${a.warn ? `<p class="muted small">⚠ ${a.warn}</p>` : ""}
+        ${a.fields.map(field).join("")}
+        <p class="form-error" id="auto-storage-error"></p>
+        <div class="btns"><button class="btn btn-red btn-sm">${F().icon("spark")} Tự cài đặt</button>
+          <button type="button" class="btn btn-gray btn-sm" data-close>Huỷ</button></div>
+        <p class="muted small" style="margin-top:12px">Đã có bucket và khoá sẵn? <a href="#" data-cloud="storage-manual" data-preset="${presetKey}">Nhập tay</a></p>
+      </form>`, { narrow: true });
+  }
 
   function storageForm(presetKey, existing) {
     const p = PRESETS[presetKey];
@@ -3095,6 +3162,19 @@ window.Cloud = (() => {
       } catch (e2) { err.textContent = e2.message; }
       return;
     }
+    if (form.id === "auto-storage-form") {
+      e.preventDefault();
+      const btn = form.querySelector("button.btn-red"), err = document.getElementById("auto-storage-error");
+      const body = { preset: form.dataset.preset };
+      for (const el of form.elements) if (el.name) body[el.name] = el.value.trim();
+      btn.disabled = true; btn.textContent = "Đang tạo bucket & kiểm tra…"; err.textContent = "";
+      try {
+        const r = await post("/api/storages/auto", body);
+        F().closeModal(); F().toast(r.message || "Đã thêm nguồn lưu");
+        await loadStorages(); F().rerender();
+      } catch (e2) { err.textContent = e2.message; btn.disabled = false; btn.innerHTML = `${F().icon("spark")} Tự cài đặt`; }
+      return;
+    }
     if (form.id === "gdrive-form") {
       e.preventDefault();
       const pick = (n) => [...form.querySelectorAll(`[name="${n}"]`)].map((i) => i.value.trim()).find(Boolean) || "";
@@ -3433,7 +3513,8 @@ window.Cloud = (() => {
         F().closeModal();
         await afterDelete(res.ids || ids, res.count < ids.length
           ? `Đã xoá ${res.count}/${ids.length} tập của “${show.title}”` : `Đã xoá bộ “${show.title}”`);
-      } else if (action === "add-storage") (btn.dataset.preset === "gdrive" ? gdriveForm() : storageForm(btn.dataset.preset));
+      } else if (action === "add-storage") (btn.dataset.preset === "gdrive" ? gdriveForm() : AUTO[btn.dataset.preset] ? autoForm(btn.dataset.preset) : storageForm(btn.dataset.preset));
+      else if (action === "storage-manual") { e.preventDefault(); storageForm(btn.dataset.preset); }
       else if (action === "gdrive-manual") storageForm("gdrive");
       else if (action === "edit") {
         const s = storages.find((x) => x.id === id);

@@ -66,6 +66,23 @@ async function ensureOk(res, what) {
   throw new Error(`${what} thất bại (${res.status} ${code}) ${msg}`.trim());
 }
 
+// Tạo bucket mới (tự cài nguồn lưu): 200 = tạo xong, 409 BucketAlreadyOwnedByYou = đã có sẵn của mình → coi như xong
+export async function createBucket(c) {
+  const region = c.region || "auto";
+  const body = ["auto", "us-east-1"].includes(region) ? undefined
+    : `<CreateBucketConfiguration xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><LocationConstraint>${xmlEsc(region)}</LocationConstraint></CreateBucketConfiguration>`;
+  const res = await s3fetch(c, "PUT", "", { body, headers: body ? { "content-type": "application/xml" } : {} })
+    .catch(() => { throw new Error(`Không kết nối được tới ${new URL(c.endpoint).host}`); });
+  if (res.ok) return;
+  const text = await res.text().catch(() => "");
+  const code = xmlTag(text, "Code") || "";
+  if (code === "BucketAlreadyOwnedByYou") return;
+  if (/InvalidAccessKeyId|SignatureDoesNotMatch|InvalidToken/i.test(code)) throw new Error("Sai Access Key hoặc Secret Key — chép lại cả hai rồi thử lại");
+  if (code === "BucketAlreadyExists") throw new Error("Tên bucket đã có người dùng — thử lại để tạo tên khác");
+  if (res.status === 403) throw new Error("Khoá không có quyền tạo bucket — tạo khoá quyền quản trị (Admin / toàn quyền) rồi thử lại");
+  throw new Error(`Tạo bucket thất bại (${res.status} ${xmlTag(text, "Code") || ""}) ${xmlTag(text, "Message") || ""}`.trim());
+}
+
 // Link tải có chữ ký (query string, SigV4) — ứng dụng Android phát thẳng từ kho lưu trữ, không đi qua Worker
 export async function presignS3({ url, accessKeyId, secretAccessKey, region, expires = 21600 }) {
   const u = new URL(url);

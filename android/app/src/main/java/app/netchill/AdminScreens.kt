@@ -528,7 +528,6 @@ fun AdminCutScreen(state: AppState, id: String) {
 private val S3_PRESETS = listOf(
     Triple("r2", "Cloudflare R2", "https://<ACCOUNT_ID>.r2.cloudflarestorage.com"),
     Triple("b2", "Backblaze B2", "https://s3.<region>.backblazeb2.com"),
-    Triple("idrive", "IDrive e2 (10 GB)", "https://<mã>.<vùng>.idrivee2-<số>.com"),
     Triple("c2", "Synology C2 (15 GB)", "https://us-001.s3.synologyc2.net"),
     Triple("tigris", "Tigris (5 GB)", "https://t3.storage.dev"),
     Triple("wasabi", "Wasabi", "https://s3.<region>.wasabisys.com"),

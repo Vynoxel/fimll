@@ -2,7 +2,7 @@
 // Trang tĩnh do Workers Static Assets phục vụ; Worker chỉ chạy cho /api/* và /media/* (xem wrangler.jsonc).
 // Thư viện phim và cấu hình nguồn lưu nằm trong D1; file phim nằm ở nguồn lưu người dùng chọn.
 
-import { s3 } from "./s3.js";
+import { s3, createBucket } from "./s3.js";
 import { gdrive } from "./gdrive.js";
 import { r2binding, importLegacy, R2B_ID } from "./r2binding.js";
 import { tmdb } from "./tmdb.js";
@@ -1573,6 +1573,78 @@ async function handleApi(request, env, url) {
       .bind(id, "gdrive", pend.name || `Google Drive${email ? ` (${email})` : ""}`, JSON.stringify(config), Date.now()).run();
     if (!(await getSetting(d, "default_storage"))) await setSetting(d, "default_storage", id);
     return back(message, true);
+  }
+  // ----- Tự cài nguồn lưu: dán 1 khoá → máy chủ tự tạo bucket (+ khoá riêng cho bucket), kiểm tra rồi thêm -----
+  if (path === "/api/storages/auto" && method === "POST") {
+    const b = await readJson(request);
+    const str = (x) => String(x || "").trim();
+    const bucketName = () => "netchill-" + newId().slice(0, 10);
+    const limitGb = str(b.limitGb);
+    let cfg, name;
+    if (b.preset === "r2") {
+      // Cloudflare API token (quyền R2 Edit): khoá S3 của R2 = id của token + SHA-256 của token
+      const token = str(b.token);
+      if (!token) throw new HttpError(400, "Dán API token của Cloudflare");
+      const cf = async (p, init = {}) => {
+        const r = await fetch("https://api.cloudflare.com/client/v4" + p, { ...init, headers: { authorization: "Bearer " + token, "content-type": "application/json", ...(init.headers || {}) } });
+        const j = await r.json().catch(() => ({}));
+        if (!j.success) throw new HttpError(400, [6003, 6111, 1000, 9109].includes(j.errors?.[0]?.code) || r.status === 401
+          ? "API token Cloudflare không đúng hoặc đã bị xoá — tạo token mới rồi dán lại" : "Cloudflare: " + (j.errors?.[0]?.message || r.status));
+        return j.result;
+      };
+      const ver = await cf("/user/tokens/verify");
+      const accounts = await cf("/accounts?per_page=5");
+      if (!accounts?.length) throw new HttpError(400, "Token chưa được cấp quyền cho tài khoản Cloudflare nào");
+      const acc = accounts[0].id, bucket = str(b.bucket) || bucketName();
+      if (!str(b.bucket)) await cf(`/accounts/${acc}/r2/buckets`, { method: "POST", body: JSON.stringify({ name: bucket }) })
+        .catch((e) => { throw new HttpError(400, /not enabled|10042/i.test(e.message) ? "Tài khoản Cloudflare này chưa bật R2 — vào Dashboard → R2 → bật (cần thêm thẻ) rồi thử lại" : e.message); });
+      const secret = [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token)))].map((x) => x.toString(16).padStart(2, "0")).join("");
+      cfg = { preset: "r2", endpoint: `https://${acc}.r2.cloudflarestorage.com`, region: "auto", bucket, accessKeyId: ver.id, secretAccessKey: secret, limitGb: limitGb || "10" };
+      name = `Cloudflare R2 (${accounts[0].name || "tài khoản khác"})`;
+    } else if (b.preset === "b2") {
+      // Khoá chính Backblaze → tạo bucket riêng tư + khoá chỉ dùng được cho bucket đó (khoá chính không lưu lại)
+      const keyId = str(b.keyId), key = str(b.key);
+      if (!keyId || !key) throw new HttpError(400, "Dán keyID và applicationKey (Master Application Key)");
+      const auth = await (await fetch("https://api.backblazeb2.com/b2api/v3/b2_authorize_account", { headers: { authorization: "Basic " + btoa(`${keyId}:${key}`) } })).json().catch(() => ({}));
+      if (!auth.authorizationToken) throw new HttpError(400, "Backblaze: " + (auth.message || "sai keyID / applicationKey"));
+      const api = auth.apiInfo?.storageApi?.apiUrl, s3url = auth.apiInfo?.storageApi?.s3ApiUrl;
+      const b2 = async (fn, body) => {
+        const r = await fetch(`${api}/b2api/v3/${fn}`, { method: "POST", headers: { authorization: auth.authorizationToken }, body: JSON.stringify(body) });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) throw new HttpError(400, "Backblaze: " + (j.code === "unauthorized" ? "cần Master Application Key (khoá chính) để tự tạo bucket" : j.message || r.status));
+        return j;
+      };
+      const bucket = bucketName();
+      const bk = await b2("b2_create_bucket", { accountId: auth.accountId, bucketName: bucket, bucketType: "allPrivate" });
+      const k = await b2("b2_create_key", { accountId: auth.accountId, keyName: bucket, bucketIds: [bk.bucketId],
+        capabilities: ["listBuckets", "listFiles", "readFiles", "shareFiles", "writeFiles", "deleteFiles"] }).catch(() =>
+        b2("b2_create_key", { accountId: auth.accountId, keyName: bucket, bucketId: bk.bucketId, capabilities: ["listBuckets", "listFiles", "readFiles", "shareFiles", "writeFiles", "deleteFiles"] }));
+      cfg = { preset: "b2", endpoint: s3url, region: (s3url.match(/s3\.([a-z0-9-]+)\.backblazeb2/i) || [])[1] || "us-west-004", bucket,
+        accessKeyId: k.applicationKeyId, secretAccessKey: k.applicationKey, limitGb: limitGb || "10" };
+      name = "Backblaze B2";
+    } else if (b.preset === "tigris" || b.preset === "c2") {
+      const accessKeyId = str(b.accessKeyId), secretAccessKey = str(b.secretAccessKey);
+      if (!accessKeyId || !secretAccessKey) throw new HttpError(400, "Dán Access Key và Secret Key");
+      const region = b.preset === "tigris" ? "auto" : (/^[a-z]{2}-\d{3}$/.test(str(b.region)) ? str(b.region) : "us-001");
+      cfg = b.preset === "tigris"
+        ? { preset: "tigris", endpoint: "https://t3.storage.dev", region, style: "vhost", bucket: str(b.bucket) || bucketName(), accessKeyId, secretAccessKey, limitGb: limitGb || "5" }
+        : { preset: "c2", endpoint: `https://${region}.s3.synologyc2.net`, region, bucket: str(b.bucket) || bucketName(), accessKeyId, secretAccessKey, limitGb: limitGb || "15" };
+      if (!str(b.bucket)) await createBucket(cfg).catch((e) => { throw new HttpError(400, e.message); });
+      name = b.preset === "tigris" ? "Tigris" : `Synology C2 (${region})`;
+    } else throw new HttpError(400, "Nguồn lưu này chưa hỗ trợ tự cài");
+    const provider = providerFor("s3", env);
+    const config = cleanConfig(provider, cfg);
+    // Khoá / bucket mới tạo có thể cần vài giây mới dùng được → thử lại vài lần
+    let message;
+    for (let i = 0; ; i++) {
+      try { message = await provider.test(config); break; }
+      catch (e) { if (i >= 4) throw new HttpError(400, e.message); await new Promise((r) => setTimeout(r, 2000)); }
+    }
+    const id = newId();
+    await d.prepare("INSERT INTO storages (id, kind, name, config, created) VALUES (?, ?, ?, ?, ?)")
+      .bind(id, "s3", str(b.name).slice(0, 80) || name, JSON.stringify(config), Date.now()).run();
+    if (!(await getSetting(d, "default_storage"))) await setSetting(d, "default_storage", id);
+    return json({ id, message: `Đã tự cài ${name}: ${message}` });
   }
   if (path === "/api/storages" && method === "POST") {
     const body = await readJson(request);
