@@ -1838,8 +1838,7 @@ async function handleApi(request, env, url) {
       d.prepare("DELETE FROM upload_parts WHERE upload NOT IN (SELECT id FROM uploads)"),
     ]);
 
-    // Tự chia phim vào các nguồn: ưu tiên nguồn đang không bận tải phim khác (để các nguồn
-    // chạy song song), sau đó nguồn còn trống nhiều nhất; bỏ qua nguồn không đủ chỗ.
+    // Tự chọn nguồn: nguồn còn trống nhiều nhất (bằng nhau thì nguồn đang rảnh); bỏ qua nguồn không đủ chỗ.
     let storageId = body.storage;
     if (!storageId) {
       const rows = (await d.prepare("SELECT * FROM storages ORDER BY created").all()).results
@@ -1850,7 +1849,8 @@ async function handleApi(request, env, url) {
       if (!fits.length) {
         throw new HttpError(507, `Các nguồn lưu không còn đủ chỗ cho file ${(size / 1e9).toFixed(2)} GB. Hãy xoá bớt phim hoặc thêm nguồn lưu.`);
       }
-      fits.sort((a, b) => a.active - b.active || (b.free === a.free ? 0 : b.free > a.free ? 1 : -1));
+      // Ưu tiên kho còn trống nhiều nhất; bằng nhau thì chọn kho đang không bận tải phim khác
+      fits.sort((a, b) => (b.free === a.free ? a.active - b.active : b.free > a.free ? 1 : -1));
       storageId = fits[0].id;
     }
     const storage = await loadStorage(d, storageId);
