@@ -2015,3 +2015,55 @@ body.watching, body.watching .player-page { overscroll-behavior: none; }
 .push-head > div { flex: 1; min-width: 180px; display: grid; gap: 2px; }
 .push-follows { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .act.on svg.i { color: #f5b301; }
+
+/* Xem chung */
+.party { position: absolute; z-index: 14; top: 0; right: 0; bottom: 0; width: min(340px, 42vw); display: none; flex-direction: column;
+  background: rgba(16,16,18,.94); border-left: 1px solid rgba(255,255,255,.08); backdrop-filter: blur(6px); color: #eee; }
+.party.open { display: flex; }
+.vp.party-open .vp-ui, .vp.party-open video { right: min(340px, 42vw); width: auto; }
+.vp.party-open video { position: absolute; inset: 0 min(340px, 42vw) 0 0; height: 100%; width: calc(100% - min(340px, 42vw)); }
+.party-head { display: flex; align-items: center; gap: 8px; padding: 12px 10px 6px 14px; }
+.party-head b { display: inline-flex; gap: 6px; align-items: center; white-space: nowrap; }
+.party-head b svg.i { width: 18px; height: 18px; color: #f5b301; }
+.party-members { flex: 1; font-size: .78rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.party-invite { padding: 0 14px 8px; display: grid; gap: 6px; border-bottom: 1px solid rgba(255,255,255,.08); }
+.party-invite-btns { display: flex; flex-wrap: wrap; gap: 6px; }
+.party-invite-btns .chip { font-size: .78rem; padding: 4px 10px; display: inline-flex; gap: 4px; align-items: center; }
+.party-invite-btns svg.i { width: 13px; height: 13px; }
+.party-msgs { flex: 1; overflow-y: auto; padding: 10px 14px; display: grid; align-content: start; gap: 6px; font-size: .88rem; line-height: 1.4; }
+.party-msg b { color: #f5b301; margin-right: 4px; }
+.party-msg.me b { color: #46d369; }
+.party-msg.sys { color: #999; font-size: .78rem; font-style: italic; }
+.party-react { display: flex; justify-content: space-around; padding: 6px 8px; border-top: 1px solid rgba(255,255,255,.08); }
+.party-react button { background: none; border: 0; font-size: 1.35rem; cursor: pointer; padding: 4px; border-radius: 10px; transition: transform .1s; }
+.party-react button:active { transform: scale(1.3); }
+.party-form { display: flex; gap: 6px; padding: 8px 10px 12px; }
+.party-form input { flex: 1; min-width: 0; padding: 10px 12px; border-radius: 999px; border: 1px solid rgba(255,255,255,.18); background: #222; color: #fff; font: inherit; }
+.party-btn { position: relative; }
+.party-btn b { position: absolute; top: 2px; right: 0; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 999px; background: #e50914; font-size: .65rem;
+  line-height: 16px; text-align: center; }
+.party-float { position: absolute; z-index: 13; left: 0; bottom: 70px; width: 60%; height: 60%; pointer-events: none; overflow: hidden; }
+.party-float span { position: absolute; bottom: 0; font-size: 2.2rem; animation: partyUp 3s ease-out forwards; filter: drop-shadow(0 2px 4px rgba(0,0,0,.5)); }
+@keyframes partyUp { 0% { transform: translateY(0) scale(.6); opacity: 0; } 10% { opacity: 1; transform: translateY(-20px) scale(1.1); }
+  100% { transform: translateY(-260px) scale(1); opacity: 0; } }
+/* Điện thoại dọc: khung chat thành nửa dưới màn hình */
+@media (orientation: portrait) and (max-width: 700px) {
+  .party { top: auto; left: 0; width: auto; height: 46%; border-left: 0; border-top: 1px solid rgba(255,255,255,.1); }
+  .vp.party-open video { inset: 0 0 46% 0; width: 100%; height: 54%; }
+  .vp.party-open .vp-ui { right: 0; bottom: 46%; }
+}
+
+/* Tối nay xem gì? */
+.ai-pick h2 { display: flex; align-items: center; gap: 8px; }
+.ai-pick h2 svg.i { color: #f5b301; }
+.ai-pick-row { display: flex; gap: 8px; margin: 10px 0; }
+.ai-pick-row input { flex: 1; min-width: 0; padding: 10px 12px; border-radius: 10px; border: 1px solid rgba(255,255,255,.2); background: #111; color: #fff; font: inherit; }
+.ai-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+.ai-pick-out { display: grid; gap: 10px; }
+.ai-pick-item { display: grid; grid-template-columns: 84px 1fr; gap: 12px; padding: 10px; border-radius: 14px; background: rgba(255,255,255,.05); }
+.ai-pick-poster { aspect-ratio: 2 / 3; border-radius: 8px; background: var(--surface-3) center / cover no-repeat; }
+.ai-pick-poster.noimg[data-hue] { background-image: linear-gradient(135deg, hsl(var(--hue) 55% 22%), hsl(calc(var(--hue) + 40) 60% 42%)); }
+.ai-pick-info { display: grid; gap: 4px; align-content: start; min-width: 0; }
+.ai-pick-info p { margin: 2px 0 4px; line-height: 1.45; font-size: .92rem; }
+.ai-pick-info .btns { margin: 0; }
+@media (max-width: 499px) { .btn-ai-pick span { display: none; } }

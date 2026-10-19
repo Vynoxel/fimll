@@ -184,6 +184,14 @@ Phim tải dở: chọn lại file (hoặc *Tải tiếp tất cả* nhiều fil
   service worker của trang giải mã rồi đưa cho trình phát — tua, đổi chất lượng như cũ. Bộ tải bắt đường truyền (Cốc Cốc, IDM…) chỉ có
   dữ liệu mã hoá; khi máy đang bật mã hoá, đường lấy file thô bị khoá. Máy không hỗ trợ (vd iPhone cũ) tự quay về cách phát thường.
   Bật / tắt theo từng máy ở Cài đặt → Chặn tải phim. Khoá bí mật tự tạo và lưu trong cơ sở dữ liệu (hoặc đặt secret `ENC_SECRET`).
+- **Xem chung (Watch Party)**: trình phát → ⋮ → *Xem chung với bạn bè* (tạo phòng: ChillX) → gửi liên kết `#/party/<mã>`. Cả phòng
+  phát / dừng / tua / đổi tập đồng bộ (ai cũng điều khiển được), chat, thả cảm xúc bay trên màn hình. Phòng tự hết hạn sau 24 giờ.
+- **Theo dõi & thông báo đẩy**: nút *Theo dõi* ở trang bộ phim; trang Thông báo bật / tắt / gửi thử thông báo về máy, tuỳ chọn báo mọi
+  phim mới. Web Push chuẩn VAPID (khoá tự tạo, không cần dịch vụ ngoài); iPhone cần cài ứng dụng (iOS 16.4+).
+- **Lịch chiếu & công chiếu hẹn giờ**: form sửa phim → *Công chiếu lúc*. Trước giờ đó người xem không thấy / không phát được; trang
+  *Lịch chiếu* đếm ngược, nút *Nhắc tôi*; trang chủ có hàng *Sắp chiếu*. Cron 5 phút (`triggers.crons` trong wrangler.jsonc) báo tập
+  mới / phim tới giờ cho người theo dõi.
+- **Tối nay xem gì?**: nút ở đầu trang chủ / Tài khoản — nói tâm trạng, AI chọn 3 phim trong kho kèm lý do (15 lượt / 6 giờ, ChillX 60).
 - **Ứng dụng toàn màn hình**: cài web như ứng dụng (Android: Chrome → ⋮ → *Cài đặt ứng dụng*; iPhone: Safari → Chia sẻ →
   *Thêm vào MH chính*; hoặc Tài khoản → *Cài ứng dụng*). Mở từ biểu tượng đó: toàn màn hình, xem phim tự xoay ngang, không còn dòng
   "vuốt xuống để thoát chế độ toàn màn hình" (trình duyệt luôn hiện dòng này khi trang trong tab xin toàn màn hình). iPhone trong Safari

@@ -59,6 +59,8 @@
     gift: '<path d="M20 7h-2.2A3 3 0 0 0 12 3.8 3 3 0 0 0 6.2 7H4a2 2 0 0 0-2 2v2a1 1 0 0 0 1 1h8V7h2v5h8a1 1 0 0 0 1-1V9a2 2 0 0 0-2-2zM9 7a1 1 0 1 1 1-1v1zm6 0h-1V6a1 1 0 1 1 1 1zM4 13v6a2 2 0 0 0 2 2h5v-8zm9 8h5a2 2 0 0 0 2-2v-6h-7z"/>',
     spark: '<path d="M10 3l1.9 5.1L17 10l-5.1 1.9L10 17l-1.9-5.1L3 10l5.1-1.9zm8 10 .9 2.1L21 16l-2.1.9L18 19l-.9-2.1L15 16l2.1-.9zM18 2l.7 1.3L20 4l-1.3.7L18 6l-.7-1.3L16 4l1.3-.7z"/>',
     home: '<path d="M12 3 2 12h3v8h5v-6h4v6h5v-8h3z"/>',
+    users: '<path d="M16 11a3 3 0 1 0-3-3 3 3 0 0 0 3 3zm-8 0a3 3 0 1 0-3-3 3 3 0 0 0 3 3zm0 2c-2.3 0-7 1.2-7 3.5V19h14v-2.5C15 14.2 10.3 13 8 13zm8 0c-.3 0-.6 0-1 .1 1.2.8 2 2 2 3.4V19h6v-2.5c0-2.3-4.7-3.5-7-3.5z"/>',
+    logout: '<path d="M10 17l1.4-1.4-2.6-2.6H20v-2H8.8l2.6-2.6L10 7l-5 5zm-6 4h8v-2H4V5h8V3H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2z"/>',
     sun: '<path d="M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10zM11 1h2v3h-2zm0 19h2v3h-2zM1 11h3v2H1zm19 0h3v2h-3zM4.2 5.6l1.4-1.4 2.1 2.1-1.4 1.4zm12.1 12.1 1.4-1.4 2.1 2.1-1.4 1.4zM4.2 18.4l2.1-2.1 1.4 1.4-2.1 2.1zM16.3 6.3l2.1-2.1 1.4 1.4-2.1 2.1z"/>',
     download: '<path d="M11 3h2v9.2l3.3-3.3 1.4 1.4L12 16l-5.7-5.7 1.4-1.4 3.3 3.3zM5 18h14v2H5z"/>',
     share: '<path d="M12 2l4 4-1.4 1.4L13 5.8V15h-2V5.8L9.4 7.4 8 6zM5 10h3v2H6v8h12v-8h-2v-2h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V11a1 1 0 0 1 1-1z"/>',
@@ -423,6 +425,7 @@
               <a class="btn btn-white" href="${playHref(hero)}">${icon("play")} Phát</a>
               <button class="btn btn-gray" data-info="${hero.id}">${icon("info")} Thông tin khác</button>
               <button class="btn btn-gray btn-random" data-random title="Chọn giúp một phim bạn chưa xem">${icon("dice")}<span>Ngẫu nhiên</span></button>
+              ${Cloud.authed() ? `<button class="btn btn-gray btn-ai-pick" data-ai-pick title="Nói tâm trạng — AI chọn phim trong kho cho bạn">${icon("spark")}<span>Tối nay xem gì?</span></button>` : ""}
             </div>
           </div>
           <div class="billboard-badge">${hero.genres[0] ? esc(hero.genres[0]) : ""}</div>
@@ -1239,6 +1242,146 @@
   }
 
   // ---------- Trình phát ----------
+  // ---------- Xem chung (Watch Party) ----------
+  // Cả phòng phát / dừng / tua / đổi tập đồng bộ (ai cũng điều khiển được), chat và thả cảm xúc bay trên màn hình.
+  // Tạo phòng: đặc quyền ChillX; vào phòng bằng liên kết #/party/<mã>: mọi tài khoản.
+  const ss = { get: (k) => { try { return sessionStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { v == null ? sessionStorage.removeItem(k) : sessionStorage.setItem(k, v); } catch {} } };
+  const party = { code: ss.get("fimll:party"), since: 0, seq: 0, offset: 0, follow: null, open: true };
+  const PARTY_EMOJI = ["😂", "❤️", "😮", "😢", "👏", "🔥", "😱", "🤣"];
+  const partyName = () => P.active()?.name || Cloud.user()?.username || "Bạn";
+  const partyLink = (code) => `${location.origin}${location.pathname}#/party/${code}`;
+  function partySet(code) { Object.assign(party, { code, since: 0, seq: 0, follow: null }); ss.set("fimll:party", code); }
+  async function partyJoin(code) {
+    code = String(code || "").toUpperCase();
+    if (!Cloud.authed()) { location.replace(loginHref("#/party/" + code)); return; }
+    app.innerHTML = skeleton();
+    try {
+      const r = await Cloud.call(`/api/account/party/${code}?name=${encodeURIComponent(partyName())}`);
+      partySet(code);
+      party.follow = r.video; party.seq = r.state.seq;
+      location.replace(`#/watch/u-${r.video}`);
+    } catch (e) {
+      app.innerHTML = `<div class="page"><div class="nt-empty big">${icon("users")}<b>Không vào được phòng xem chung</b><small>${esc(e.message)}</small>
+        <a class="btn btn-red" href="#/">Về trang chủ</a></div></div>`;
+    }
+  }
+  // Gắn phòng xem chung vào trình phát đang mở; trả về hàm gỡ (gọi khi rời trang xem)
+  function partyAttach({ page, video, m, flash, showUi }) {
+    if (!party.code) return () => {};
+    const code = party.code;
+    page.insertAdjacentHTML("beforeend", `
+      <aside class="party${party.open ? " open" : ""}" aria-label="Xem chung">
+        <div class="party-head"><b>${icon("users")} Xem chung</b><span class="party-members muted"></span>
+          <button class="vp-ic" data-party-hide aria-label="Thu gọn">${icon("close")}</button></div>
+        <div class="party-invite"><small class="muted">Mời bạn: gửi liên kết hoặc mã <b>${code}</b></small>
+          <div class="party-invite-btns"><button class="chip" data-party-copy>${icon("link")} Sao chép liên kết</button>
+            ${navigator.share ? `<button class="chip" data-party-share>${icon("send")} Gửi</button>` : ""}
+            <button class="chip" data-party-leave>${icon("logout")} Rời phòng</button></div></div>
+        <div class="party-msgs" aria-live="polite"></div>
+        <div class="party-react">${PARTY_EMOJI.map((e) => `<button data-party-react="${e}" aria-label="Thả ${e}">${e}</button>`).join("")}</div>
+        <form class="party-form"><input name="text" maxlength="200" placeholder="Nhắn cho cả phòng…" autocomplete="off" />
+          <button class="vp-ic" aria-label="Gửi">${icon("send")}</button></form>
+      </aside>
+      <div class="party-float" aria-hidden="true"></div>`);
+    const top = page.querySelector(".vp-top [data-vp-menu]");
+    top?.insertAdjacentHTML("beforebegin", `<button class="vp-ic party-btn" data-party-toggle aria-label="Xem chung">${icon("users")}<b class="party-n">1</b></button>`);
+    const panel = page.querySelector(".party"), list = panel.querySelector(".party-msgs"), floatBox = page.querySelector(".party-float");
+    const setOpen = (o) => { party.open = o; panel.classList.toggle("open", o); page.classList.toggle("party-open", o); };
+    setOpen(party.open);
+    let applying = true, lastSent = 0, stopped = false, timer, first = true, sendT;
+    const expected = (st) => (st.playing ? st.pos + ((Date.now() + party.offset - st.at) / 1000) * st.rate : st.pos);
+    const floatEmoji = (e) => {
+      const el = document.createElement("span");
+      el.textContent = e; el.style.left = 8 + Math.random() * 30 + "%";
+      floatBox.append(el); setTimeout(() => el.remove(), 3200);
+    };
+    const addMsg = (x) => {
+      if (x.kind === "react") { floatEmoji(x.text); if (!x.me) return; }
+      const row = document.createElement("div");
+      row.className = "party-msg " + x.kind + (x.me ? " me" : "");
+      row.innerHTML = x.kind === "sys" ? esc(x.text) : x.kind === "react" ? `<b>${esc(x.name)}</b> ${esc(x.text)}` : `<b>${esc(x.name)}</b> ${esc(x.text)}`;
+      list.append(row);
+      while (list.children.length > 80) list.firstElementChild.remove();
+      list.scrollTop = list.scrollHeight;
+      if (!party.open && !x.me && x.kind === "chat") flash(`💬 ${x.name}: ${x.text}`);
+    };
+    const apply = (st) => {
+      if (Date.now() - lastSent < 1500) return; // vừa tự điều khiển — đợi máy chủ nhận
+      const want = expected(st);
+      applying = true;
+      if (Math.abs(video.currentTime - want) > 2 && Number.isFinite(want)) video.currentTime = want;
+      if (st.rate && video.playbackRate !== st.rate) video.playbackRate = st.rate;
+      if (st.playing && video.paused) video.play().catch(() => {});
+      else if (!st.playing && !video.paused) video.pause();
+      setTimeout(() => { applying = false; }, 600);
+    };
+    const sendState = () => {
+      clearTimeout(sendT);
+      sendT = setTimeout(() => {
+        lastSent = Date.now();
+        Cloud.send(`/api/account/party/${code}/state`, { video: m.cloudId, playing: !video.paused, pos: video.currentTime, rate: video.playbackRate, name: partyName() })
+          .then((r) => { party.seq = r.seq; }).catch(() => {});
+      }, 200);
+    };
+    const onUser = () => { if (!applying && !stopped) sendState(); };
+    const evs = ["play", "pause", "seeked", "ratechange"];
+    evs.forEach((ev) => video.addEventListener(ev, onUser));
+    const poll = async () => {
+      if (stopped) return;
+      try {
+        const r = await Cloud.call(`/api/account/party/${code}?since=${party.since}&name=${encodeURIComponent(partyName())}`);
+        if (stopped) return;
+        party.offset = r.now - Date.now();
+        r.msgs.forEach(addMsg);
+        if (r.msgs.length) party.since = r.msgs[r.msgs.length - 1].id;
+        page.querySelector(".party-n").textContent = r.members.length;
+        panel.querySelector(".party-members").textContent = r.members.map((x) => x.name + (x.host ? " 👑" : "")).join(", ");
+        if (r.video !== m.cloudId) {
+          if (first && party.follow !== m.cloudId) { first = false; applying = false; sendState(); } // mình vừa đổi tập → báo cả phòng
+          else if (r.state.seq !== party.seq || first) { party.seq = r.state.seq; party.follow = r.video; flash(`${r.state.by || "Ai đó"} đã chuyển tập`); location.hash = `#/watch/u-${r.video}`; return; }
+        } else {
+          if (first || r.state.seq !== party.seq || !r.state.playing !== video.paused) apply(r.state);
+          party.seq = r.state.seq;
+          if (first) { first = false; party.follow = null; }
+        }
+      } catch (e) {
+        if (e.status === 404) { flash(e.message); partySet(null); detach(); return; }
+      }
+      timer = setTimeout(poll, document.hidden ? 4000 : 1500);
+    };
+    panel.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      const t = e.target;
+      if (t.closest("[data-party-hide]")) setOpen(false);
+      else if (t.closest("[data-party-copy]")) { await navigator.clipboard?.writeText(partyLink(code)).catch(() => {}); flash("Đã sao chép liên kết phòng"); }
+      else if (t.closest("[data-party-share]")) navigator.share({ title: "Xem chung trên Net & Chill", text: `Vào xem “${m.label || m.title}” cùng mình — mã phòng ${code}`, url: partyLink(code) }).catch(() => {});
+      else if (t.closest("[data-party-leave]")) {
+        Cloud.send(`/api/account/party/${code}/leave`, { name: partyName() }).catch(() => {});
+        partySet(null); detach(); flash("Đã rời phòng xem chung");
+      } else if (t.closest("[data-party-react]")) {
+        const em = t.closest("[data-party-react]").dataset.partyReact;
+        floatEmoji(em);
+        Cloud.send(`/api/account/party/${code}/msg`, { kind: "react", text: em, name: partyName() }).catch((er) => flash(er.message));
+      }
+    });
+    panel.querySelector(".party-form").addEventListener("submit", (e) => {
+      e.preventDefault(); e.stopPropagation();
+      const inp = e.target.elements.text, text = inp.value.trim();
+      if (!text) return;
+      inp.value = "";
+      Cloud.send(`/api/account/party/${code}/msg`, { kind: "chat", text, name: partyName() }).then(() => { clearTimeout(timer); poll(); }).catch((er) => flash(er.message));
+    });
+    ["keydown", "touchstart", "pointerdown"].forEach((ev) => panel.addEventListener(ev, (e) => e.stopPropagation(), { passive: ev !== "keydown" }));
+    page.querySelector("[data-party-toggle]")?.addEventListener("click", (e) => { e.stopPropagation(); setOpen(!party.open); showUi?.(); });
+    poll();
+    const detach = () => {
+      stopped = true; clearTimeout(timer); clearTimeout(sendT);
+      evs.forEach((ev) => video.removeEventListener(ev, onUser));
+      panel.remove(); floatBox.remove(); page.querySelector("[data-party-toggle]")?.remove(); page.classList.remove("party-open");
+    };
+    return detach;
+  }
+
   let leaveWatch = null;
   function renderWatch(id) {
     // #/watch/<id>?t=<giây>: mở đúng thời điểm (liên kết chia sẻ, khoảnh khắc đã lưu)
@@ -1339,6 +1482,7 @@
           <button data-vp-gestures>${icon("gesture")}<span>Tùy chỉnh các cử chỉ</span></button>
           <button data-vp-share>${icon("link")}<span>Chia sẻ đúng thời điểm này</span></button>
           ${m.subtitle || m.aiSub ? `<button data-vp-subs>${icon("cc")}<span>Phụ đề<b data-sub-label></b></span></button>` : ""}
+          ${Cloud.authed() ? `<button data-vp-party>${icon("users")}<span>Xem chung với bạn bè${Cloud.chillx() || party.code ? "" : ` <b class="vp-cx">ChillX</b>`}</span></button>` : ""}
           ${Cloud.authed() ? `<button data-vp-recap>${icon("spark")}<span>Nãy giờ có gì? <small>AI tóm tắt</small>${Cloud.chillx() ? "" : ` <b class="vp-cx">ChillX</b>`}</span></button>` : ""}
           <button data-vp-moment>${icon("star")}<span>Lưu khoảnh khắc này${Cloud.chillx() ? "" : ` <b class="vp-cx">ChillX</b>`}</span></button>
           ${canIntro ? `<button data-mark-intro>${icon("skip")}<span>Đặt mốc hết phần mở đầu tại đây</span></button>` : ""}
@@ -1575,6 +1719,18 @@
         else if (e.target.closest("[data-recap-rewind]")) { closeRecap(); video.currentTime = Math.max(0, at - Number(kind) * 60); video.play().catch(() => {}); }
       };
     };
+    let partyDetach = partyAttach({ page, video, m, flash, showUi });
+    $p("[data-vp-party]")?.addEventListener("click", async (e) => {
+      e.stopPropagation(); closePanels();
+      if (party.code) { page.querySelector("[data-party-toggle]")?.click(); return; }
+      if (!Cloud.chillx()) { flash("Tạo phòng xem chung là đặc quyền ChillX — vào phòng do bạn bè mời thì miễn phí"); return; }
+      try {
+        const r = await Cloud.send("/api/account/party", { video: m.cloudId, pos: video.currentTime, playing: !video.paused, name: partyName() });
+        partySet(r.code); party.open = true;
+        partyDetach = partyAttach({ page, video, m, flash, showUi });
+        flash(`Đã tạo phòng ${r.code} — gửi liên kết cho bạn bè`);
+      } catch (er) { flash(er.message); }
+    });
     $p("[data-vp-recap]")?.addEventListener("click", (e) => {
       e.stopPropagation();
       if (!Cloud.chillx()) { closePanels(); flash("“Nãy giờ có gì?” dành cho tài khoản ChillX — nâng cấp trong Tài khoản"); return; }
@@ -2066,6 +2222,7 @@
         try { screen.orientation?.unlock?.(); } catch {}
       }
       window.removeEventListener("keydown", onKey, true);
+      partyDetach?.();
       clearTimeout(osdTimer);
       clearInterval(countdown);
       clearTimeout(idleTimer);
@@ -2376,6 +2533,7 @@
           ${row("#/liked", "heart", "Yêu thích")}
           ${Explore.available() && !P.isKids() ? row("#/explore/want", "film", "Muốn xem (tra cứu)") : ""}
           ${btnRow("data-random", "dice", "Xem ngẫu nhiên")}
+          ${authed ? btnRow("data-ai-pick", "spark", "Tối nay xem gì? (AI gợi ý)") : ""}
           ${appInstalled() ? "" : btnRow("data-install-app", "download", "Cài ứng dụng (xem toàn màn hình)")}
         </nav>
         <nav class="acc-list">
@@ -2466,6 +2624,44 @@
     });
     setTimeout(() => tip.remove(), 15000);
   }
+
+  // ---------- "Tối nay xem gì?" — AI chọn phim trong kho ----------
+  const PICK_CHIPS = ["Vui vẻ, nhẹ nhàng", "Gay cấn, hồi hộp", "Xem cùng gia đình", "Lãng mạn", "Trinh thám phá án", "Khóc cạn nước mắt", "Ngắn, xem nhanh", "Phim Hàn hay"];
+  function aiPickDialog() {
+    openModal(`
+      <form class="form-pad ai-pick" id="ai-pick-form">
+        <h2>${icon("spark")} Tối nay xem gì?</h2>
+        <p class="muted small">Nói tâm trạng hoặc điều bạn muốn — AI chọn 3 phim hợp nhất trong kho Net & Chill.</p>
+        <div class="ai-pick-row"><input name="q" maxlength="300" placeholder="vd: muốn xem gì vui vui, không quá dài" autocomplete="off" />
+          <button class="btn btn-red btn-sm">${icon("search")} Chọn</button></div>
+        <div class="ai-chips">${PICK_CHIPS.map((c) => `<button type="button" class="chip" data-pick-chip="${esc(c)}">${esc(c)}</button>`).join("")}</div>
+        <div class="ai-pick-out" aria-live="polite"></div>
+      </form>`, { narrow: true });
+    setTimeout(() => document.querySelector("#ai-pick-form input")?.focus(), 50);
+  }
+  async function runAiPick(q) {
+    const out = document.querySelector(".ai-pick-out");
+    if (!out) return;
+    out.innerHTML = `<div class="vp-recap-load"><i></i><i></i><i></i><span>AI đang lục kho phim…</span></div>`;
+    try {
+      const r = await Cloud.send("/api/account/ai/pick", { q, kids: P.isKids() });
+      const picks = r.picks.map((p) => ({ ...p, m: p.series ? catalog().find((x) => x.show && x.title.toLowerCase() === p.series.toLowerCase()) : byId("u-" + p.id) })).filter((p) => p.m);
+      out.innerHTML = picks.length ? picks.map(({ m, reason }) => `
+        <div class="ai-pick-item">
+          <div ${bgAttr({ ...m, poster: m.vposter || m.poster }, "ai-pick-poster")}></div>
+          <div class="ai-pick-info"><b>${esc(m.title)}</b><small class="muted">${[m.year, m.genres?.filter((g) => !NEUTRAL.includes(g)).slice(0, 2).join(", ")].filter(Boolean).join(" · ")}</small>
+            <p>${esc(reason)}</p>
+            <div class="btns"><a class="btn btn-white btn-sm" href="${playHref(m)}" data-close>${icon("play")} Xem</a>
+              <a class="btn btn-gray btn-sm" href="#/title/${encodeURIComponent(m.id)}" data-close>${icon("info")} Thông tin</a></div></div>
+        </div>`).join("") : `<p class="muted">Chưa tìm được phim hợp — thử nói khác đi nhé.</p>`;
+    } catch (e) { out.innerHTML = `<p class="form-error">${esc(e.message)}</p>`; }
+  }
+  document.addEventListener("submit", (e) => {
+    if (e.target.id !== "ai-pick-form") return;
+    e.preventDefault();
+    const q = e.target.elements.q.value.trim();
+    if (q) runAiPick(q);
+  });
 
   // ---------- Theo dõi phim & thông báo đẩy ----------
   let follows = null; // Set (chữ thường): tên bộ phim, "*" = mọi phim mới, "v:<id>" = phim lẻ sắp chiếu
@@ -2610,6 +2806,7 @@
 
   const PERKS = [
     ["spark", "Nãy giờ có gì? — AI tóm tắt", "Lỡ ngủ gật hay lướt điện thoại? Bấm một nút, AI kể lại 5 / 10 phút vừa qua hoặc tóm tắt tập trước — tuyệt đối không spoil phần sau. Chỉ có ở Net & Chill."],
+    ["users", "Xem chung với bạn bè", "Tạo phòng, gửi liên kết: cả phòng phát / dừng / tua đồng bộ, chat và thả cảm xúc bay trên màn hình. Bạn bè vào xem miễn phí."],
     ["cc", "Phụ đề AI tiếng Việt", "Phim chưa có phụ đề? AI tự nghe lời thoại và dịch sang tiếng Việt (Hàn, Trung, Anh, Nhật…)."],
     ["lock", "Phim & tập độc quyền", "Xem phim độc quyền ChillX và xem sớm tập mới trước mọi người."],
     ["chat", "Huy hiệu trong bình luận", "Tên vàng và huy hiệu ChillX bên cạnh mọi bình luận của bạn."],
@@ -2749,7 +2946,7 @@
     cxFetch("info").then(() => { if (currentPage === "giftcode" && !typing()) { cxInfo = withMe(cxCached("info")); paintRedeem(); } }).catch(() => {});
   }
   // Tính năng ChillX để dùng thử bằng phiếu trải nghiệm
-  const TRIAL_PERKS = [["spark", "Nãy giờ có gì? — AI tóm tắt đoạn vừa xem"], ["cc", "Phụ đề AI tiếng Việt"], ["lock", "Phim độc quyền & xem sớm tập mới"], ["star", "Lưu khoảnh khắc & thống kê xem phim"],
+  const TRIAL_PERKS = [["users", "Xem chung với bạn bè (chat, cảm xúc)"], ["spark", "Nãy giờ có gì? — AI tóm tắt đoạn vừa xem"], ["cc", "Phụ đề AI tiếng Việt"], ["lock", "Phim độc quyền & xem sớm tập mới"], ["star", "Lưu khoảnh khắc & thống kê xem phim"],
     ["speed", "Tốc độ phát tới 3x"], ["chat", "Huy hiệu vàng trong bình luận"], ["image", "Màu giao diện riêng"]];
   let giftHistory = null;
   function paintRedeem() {
@@ -3299,6 +3496,7 @@
     else if (page === "history") renderHistory();
     else if (page === "notices") { renderNotices(); paintPushCard(); }
     else if (page === "schedule") renderSchedule();
+    else if (page === "party") partyJoin(arg);
     else if (page === "stats") renderStats();
     else if (page === "liked") renderLiked();
     else if (page === "users") Cloud.renderUsers(app);
@@ -3447,6 +3645,9 @@
     if (info) { openInfo(info.dataset.info || info.dataset.cardOpen); return; }
     if (t.closest("[data-random]")) { playRandom(); return; }
     if (t.closest("[data-install-app]")) { installApp(); return; }
+    if (t.closest("[data-ai-pick]")) { aiPickDialog(); return; }
+    const chip = t.closest("[data-pick-chip]");
+    if (chip) { const inp = document.querySelector("#ai-pick-form input"); if (inp) inp.value = chip.dataset.pickChip; runAiPick(chip.dataset.pickChip); return; }
     const fol = t.closest("[data-follow]");
     if (fol) {
       fol.disabled = true;

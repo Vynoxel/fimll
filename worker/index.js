@@ -79,7 +79,7 @@ async function alter(env, sql) {
 let schemaReady = false, schemaRun = null;
 // Phiên bản cấu trúc cơ sở dữ liệu — TĂNG mỗi khi thêm bảng / cột bên dưới.
 // Máy chủ mới khởi động chỉ cần 1 câu lệnh đọc phiên bản (thay vì ~30 câu kiểm tra) nếu đã đúng phiên bản.
-const SCHEMA_V = "2026-10-19c";
+const SCHEMA_V = "2026-10-19d";
 async function db(env) {
   if (!env.DB) throw new HttpError(503, "Chưa gắn cơ sở dữ liệu D1 (binding DB). Xem README.");
   if (!schemaReady) {
@@ -113,6 +113,15 @@ async function migrate(env) {
       // Theo dõi bộ phim (series = '*' → mọi phim mới), đăng ký thông báo đẩy, lịch sử thông báo tập mới
       env.DB.prepare(`CREATE TABLE IF NOT EXISTS follows (user_id TEXT NOT NULL, series TEXT NOT NULL, created INTEGER NOT NULL, PRIMARY KEY (user_id, series))`),
       env.DB.prepare(`CREATE TABLE IF NOT EXISTS push_subs (endpoint TEXT PRIMARY KEY, user_id TEXT NOT NULL, created INTEGER NOT NULL)`),
+      // Xem chung: phòng (trạng thái phát chung), người trong phòng, tin nhắn / thả cảm xúc
+      env.DB.prepare(`CREATE TABLE IF NOT EXISTS parties (id TEXT PRIMARY KEY, host TEXT NOT NULL, video TEXT NOT NULL, playing INTEGER NOT NULL DEFAULT 0,
+        pos REAL NOT NULL DEFAULT 0, at INTEGER NOT NULL, rate REAL NOT NULL DEFAULT 1, seq INTEGER NOT NULL DEFAULT 0, by_name TEXT,
+        created INTEGER NOT NULL, ended INTEGER)`),
+      env.DB.prepare(`CREATE TABLE IF NOT EXISTS party_members (party TEXT NOT NULL, user_id TEXT NOT NULL, name TEXT NOT NULL, seen INTEGER NOT NULL,
+        PRIMARY KEY (party, user_id))`),
+      env.DB.prepare(`CREATE TABLE IF NOT EXISTS party_msgs (id INTEGER PRIMARY KEY AUTOINCREMENT, party TEXT NOT NULL, user_id TEXT, name TEXT,
+        kind TEXT NOT NULL, text TEXT NOT NULL, at INTEGER NOT NULL)`),
+      env.DB.prepare("CREATE INDEX IF NOT EXISTS party_msgs_p ON party_msgs (party, id)"),
       env.DB.prepare(`CREATE TABLE IF NOT EXISTS announces (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, series TEXT,
         title TEXT NOT NULL, video TEXT, count INTEGER NOT NULL DEFAULT 1)`),
       // Mỗi phần đã tải một dòng riêng: nhiều phần có thể tải cùng lúc (tải dưới nền) mà không ghi đè nhau
@@ -834,6 +843,87 @@ async function handleApi(request, env, url) {
     path === "/api/reactions";
   if (user.role !== "admin" && !viewerOk) throw new HttpError(403, "Tài khoản của bạn chỉ có quyền xem, không sửa được.");
 
+  // ----- Xem chung (Watch Party) -----
+  // Mọi người trong phòng cùng điều khiển (phát / dừng / tua / đổi tập); máy hỏi trạng thái mỗi ~1,5 giây.
+  // Tạo phòng: đặc quyền ChillX. Vào phòng bằng mã / liên kết: mọi tài khoản.
+  const partyM = path.match(/^\/api\/account\/party(?:\/([A-Z0-9]{6}))?(?:\/(state|msg|leave))?$/);
+  if (partyM) {
+    const [, code, act] = partyM;
+    const now = Date.now();
+    const nameOf = (x) => String(x || user.username).trim().slice(0, 24) || user.username;
+    if (!code && method === "POST") {
+      if (!user.chillx) throw new HttpError(403, "Tạo phòng xem chung là đặc quyền ChillX — bạn vẫn vào được phòng do người khác mời");
+      const b = await readJson(request);
+      if (!ID_RE.test(String(b.video || ""))) throw new HttpError(400, "Phim không hợp lệ");
+      await d.batch([
+        d.prepare("DELETE FROM party_msgs WHERE party IN (SELECT id FROM parties WHERE created < ?)").bind(now - 86_400_000),
+        d.prepare("DELETE FROM party_members WHERE party IN (SELECT id FROM parties WHERE created < ?)").bind(now - 86_400_000),
+        d.prepare("DELETE FROM parties WHERE created < ?").bind(now - 86_400_000),
+      ]);
+      const id = Array.from(crypto.getRandomValues(new Uint8Array(6)), (x) => "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"[x % 32]).join("");
+      const name = nameOf(b.name);
+      await d.batch([
+        d.prepare("INSERT INTO parties (id, host, video, playing, pos, at, rate, seq, by_name, created) VALUES (?, ?, ?, ?, ?, ?, 1, 1, ?, ?)")
+          .bind(id, user.id, b.video, b.playing ? 1 : 0, Math.max(0, Number(b.pos) || 0), now, name, now),
+        d.prepare("INSERT INTO party_members (party, user_id, name, seen) VALUES (?, ?, ?, ?)").bind(id, user.id, name, now),
+        d.prepare("INSERT INTO party_msgs (party, user_id, name, kind, text, at) VALUES (?, ?, ?, 'sys', ?, ?)").bind(id, user.id, name, `${name} đã tạo phòng`, now),
+      ]);
+      return json({ code: id });
+    }
+    const p = code && await d.prepare("SELECT * FROM parties WHERE id = ?").bind(code).first();
+    if (!p || p.ended || p.created < now - 86_400_000) throw new HttpError(404, p?.ended ? "Chủ phòng đã đóng phòng xem chung" : "Không tìm thấy phòng xem chung (mã sai hoặc đã hết hạn)");
+    const name = nameOf(url.searchParams.get("name"));
+    if (!act && method === "GET") {
+      const since = Math.max(0, Number(url.searchParams.get("since")) || 0);
+      const was = await d.prepare("SELECT seen FROM party_members WHERE party = ? AND user_id = ?").bind(code, user.id).first();
+      const ops = [d.prepare(`INSERT INTO party_members (party, user_id, name, seen) VALUES (?, ?, ?, ?)
+        ON CONFLICT(party, user_id) DO UPDATE SET seen = excluded.seen, name = excluded.name`).bind(code, user.id, name, now)];
+      if (!was || was.seen < now - 60_000) ops.push(d.prepare("INSERT INTO party_msgs (party, user_id, name, kind, text, at) VALUES (?, ?, ?, 'sys', ?, ?)").bind(code, user.id, name, `${name} đã vào phòng`, now));
+      await d.batch(ops);
+      const [members, msgs] = await Promise.all([
+        d.prepare("SELECT user_id, name FROM party_members WHERE party = ? AND seen > ? ORDER BY seen").bind(code, now - 20_000).all(),
+        d.prepare("SELECT id, user_id, name, kind, text, at FROM party_msgs WHERE party = ? AND id > ? ORDER BY id DESC LIMIT 60").bind(code, since).all(),
+      ]);
+      return json({
+        code, now, host: p.host === user.id, video: p.video,
+        state: { playing: !!p.playing, pos: p.pos, at: p.at, rate: p.rate, seq: p.seq, by: p.by_name },
+        members: members.results.map((r) => ({ name: r.name, me: r.user_id === user.id, host: r.user_id === p.host })),
+        msgs: msgs.results.reverse().map((r) => ({ id: r.id, name: r.name, me: r.user_id === user.id, kind: r.kind, text: r.text, at: r.at })),
+      });
+    }
+    if (act === "state" && method === "POST") {
+      const b = await readJson(request);
+      const video = ID_RE.test(String(b.video || "")) ? b.video : p.video;
+      const rate = Math.min(3, Math.max(0.25, Number(b.rate) || 1));
+      const row = await d.prepare("UPDATE parties SET video = ?, playing = ?, pos = ?, at = ?, rate = ?, seq = seq + 1, by_name = ? WHERE id = ? RETURNING seq")
+        .bind(video, b.playing ? 1 : 0, Math.max(0, Number(b.pos) || 0), now, rate, nameOf(b.name), code).first();
+      if (video !== p.video) await d.prepare("INSERT INTO party_msgs (party, user_id, name, kind, text, at) VALUES (?, ?, ?, 'sys', ?, ?)")
+        .bind(code, user.id, nameOf(b.name), `${nameOf(b.name)} đã chuyển phim / tập`, now).run();
+      return json({ seq: row?.seq, at: now });
+    }
+    if (act === "msg" && method === "POST") {
+      const b = await readJson(request);
+      const kind = b.kind === "react" ? "react" : "chat";
+      const text = kind === "react" ? (["😂", "❤️", "😮", "😢", "👏", "🔥", "😱", "🤣"].includes(b.text) ? b.text : null) : String(b.text || "").trim().slice(0, 200);
+      if (!text) throw new HttpError(400, "Tin nhắn trống");
+      // Chống spam: tối đa 30 tin / phút / người
+      const n = await d.prepare("SELECT COUNT(*) AS n FROM party_msgs WHERE party = ? AND user_id = ? AND at > ?").bind(code, user.id, now - 60_000).first();
+      if ((n?.n || 0) >= 30) throw new HttpError(429, "Gửi chậm lại một chút nhé");
+      await d.prepare("INSERT INTO party_msgs (party, user_id, name, kind, text, at) VALUES (?, ?, ?, ?, ?, ?)").bind(code, user.id, nameOf(b.name), kind, text, now).run();
+      return json({ ok: true });
+    }
+    if (act === "leave" && method === "POST") {
+      const b = await readJson(request).catch(() => ({}));
+      const ops = [d.prepare("DELETE FROM party_members WHERE party = ? AND user_id = ?").bind(code, user.id),
+        d.prepare("INSERT INTO party_msgs (party, user_id, name, kind, text, at) VALUES (?, ?, ?, 'sys', ?, ?)").bind(code, user.id, nameOf(b.name),
+          p.host === user.id ? `${nameOf(b.name)} (chủ phòng) đã đóng phòng` : `${nameOf(b.name)} đã rời phòng`, now)];
+      if (p.host === user.id) ops.push(d.prepare("UPDATE parties SET ended = ? WHERE id = ?").bind(now, code));
+      await d.batch(ops);
+      return json({ ok: true });
+    }
+    throw new HttpError(404, "Không tìm thấy");
+  }
+
   // ----- Theo dõi phim & thông báo đẩy -----
   if (path === "/api/account/follows" && method === "GET") {
     return json((await d.prepare("SELECT series FROM follows WHERE user_id = ?").bind(user.id).all()).results.map((r) => r.series));
@@ -915,6 +1005,35 @@ async function handleApi(request, env, url) {
   if (path === "/api/ai/adverify" && method === "POST") {
     const b = await readJson(request);
     return json(await ai.adVerify(env, { image: b.image }).catch(asHttp));
+  }
+  // "Tối nay xem gì?" — AI chọn 3 phim trong kho theo yêu cầu. { q, kids }
+  if (path === "/api/account/ai/pick" && method === "POST") {
+    const b = await readJson(request);
+    const q = String(b.q || "").trim().slice(0, 300);
+    if (q.length < 2) throw new HttpError(400, "Hãy nói bạn muốn xem gì");
+    const now = Date.now(), win = 6 * 3_600_000, lk = `pick|${user.id}`;
+    const n = await d.prepare(`INSERT INTO login_fail (key, count, first) VALUES (?, 1, ?) ON CONFLICT(key) DO UPDATE SET
+        count = CASE WHEN login_fail.first < ? THEN 1 ELSE login_fail.count + 1 END,
+        first = CASE WHEN login_fail.first < ? THEN excluded.first ELSE login_fail.first END RETURNING count`).bind(lk, now, now - win, now - win).first();
+    if ((n?.count || 0) > (user.chillx ? 60 : 15)) throw new HttpError(429, user.chillx ? "Bạn hỏi nhiều quá — thử lại sau vài giờ nhé" : "Hết lượt gợi ý — thử lại sau vài giờ, hoặc nâng cấp ChillX để hỏi nhiều hơn");
+    const rows = (await videoRows(d)).filter((v) => !v.hq_of && !unreleased(v));
+    const meta = (v) => parseMeta(v.meta) || {};
+    const kidsOk = (m) => !b.kids || (Number(m.age) || 0) <= 13 || (m.genres || []).some((g) => /hoạt hình|gia đình|animation|family/i.test(g));
+    // Gom tập thành bộ: mỗi bộ một dòng
+    const items = [], seen = new Set();
+    for (const v of rows) {
+      const m = meta(v);
+      if (!kidsOk(m)) continue;
+      if (v.series) {
+        const k = v.series.toLowerCase();
+        if (seen.has(k)) continue;
+        seen.add(k);
+        items.push({ series: v.series, title: v.series, id: v.id, genres: (m.genres || []).slice(0, 4).join(", "), year: m.year, rating: m.imdbRating || m.rating, desc: String(v.description || m.overview || "").slice(0, 140) });
+      } else items.push({ id: v.id, title: v.title, genres: (m.genres || []).slice(0, 4).join(", "), year: m.year, rating: m.imdbRating || m.rating, desc: String(v.description || m.overview || "").slice(0, 140) });
+    }
+    if (!items.length) throw new HttpError(404, "Kho phim chưa có phim nào để gợi ý");
+    const picks = await ai.pickMovies(env, { q, items }).catch(asHttp);
+    return json({ picks: picks.map((p) => ({ id: p.id, series: p.series || null, title: p.title, reason: p.reason })) });
   }
   // Khoá giải mã phim cho service worker của trang (theo phiên đăng nhập + phim)
   if (path === "/api/account/play-key" && method === "GET") {

@@ -207,3 +207,19 @@ export function cutVtt(text, cuts) {
     .filter((c) => c.e - c.s > 0.2);
   return kept.length ? toVtt(kept) : null;
 }
+
+// "Tối nay xem gì?": AI chọn 3 phim trong kho hợp với tâm trạng / yêu cầu của người xem
+export async function pickMovies(env, { q, items }) {
+  needAi(env);
+  const list = items.slice(0, 220).map((x, i) => `#${i + 1} | ${x.title}${x.series ? " (phim bộ)" : ""} | ${x.genres || "?"} | ${x.year || "?"}${x.rating ? ` | ★${x.rating}` : ""}${x.desc ? ` | ${x.desc}` : ""}`).join("\n");
+  const sys = `Bạn là trợ lý chọn phim của Net & Chill. Chỉ được chọn phim CÓ TRONG DANH SÁCH (theo số #). Chọn đúng 3 phim hợp nhất với yêu cầu,
+khác nhau, mỗi phim kèm 1 câu lý do ngắn (tiếng Việt, tối đa 25 chữ, nói vì sao hợp yêu cầu, không spoil). Nếu không phim nào hợp hẳn thì chọn gần nhất.
+Chỉ trả về JSON: {"picks":[{"n":<số #>,"reason":"..."}]}`;
+  const out = await llm(env, [{ role: "system", content: sys }, { role: "user", content: `Yêu cầu: ${q}\n\nDanh sách phim:\n${list}` }], { max: 500, json: true });
+  const j = looseJson(out) || {};
+  const picks = (Array.isArray(j) ? j : Array.isArray(j.picks) ? j.picks : [])
+    .map((p) => ({ i: Math.round(Number(p.n ?? p.id ?? p.index)) - 1, reason: String(p.reason || "").slice(0, 160) }))
+    .filter((p) => p.i >= 0 && p.i < Math.min(items.length, 220));
+  const seen = new Set();
+  return picks.filter((p) => !seen.has(p.i) && seen.add(p.i)).slice(0, 3).map((p) => ({ ...items[p.i], reason: p.reason }));
+}
