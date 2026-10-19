@@ -175,6 +175,10 @@ Phim tải dở: chọn lại file (hoặc *Tải tiếp tất cả* nhiều fil
   (giữ nguyên chất lượng), phụ đề tự dời giờ; có thể cắt cả bản chất lượng cao. Chữ quảng cáo đè lên hình suốt phim thì không cắt được (chỉ báo).
   Bật **Tự cắt liên tục** để dò xong tập nào tự cắt luôn đoạn chắc chắn (đoạn có thể nhầm vẫn chờ duyệt). Bản gốc được giữ 7 ngày:
   Phim của tôi → **Đã cắt quảng cáo** để phát lại đúng đoạn đã cắt, **Khôi phục bản gốc** nếu cắt nhầm, hoặc **Xoá bản gốc** cho nhẹ.
+- **Dò thông minh** (mặc định khi chọn ≥ 2 tập cùng bộ): so "dấu vân tay" hình 8 phút đầu/cuối mỗi tập để tìm đoạn lặp lại giữa
+  các tập, AI chỉ xác nhận mỗi đoạn lặp 1 lần (cả bộ chỉ vài lượt AI). Đoạn lặp là quảng cáo → cắt; là nhạc mở đầu / đoạn kết →
+  tự đánh dấu để trình phát hiện **Bỏ qua mở đầu** và mời **Tập tiếp theo** ngay khi vào đoạn kết. Hết lượt AI miễn phí
+  (Workers AI 10.000 neuron/ngày, làm mới 7:00 sáng giờ VN) thì báo rõ, các đoạn lặp được liệt kê để tự xem và cắt.
 - **Chống tải phim**: file phim chỉ trả về cho trình phát của trang (máy chủ kiểm tra nhãn Sec-Fetch của trình duyệt). Mở link phim trong
   tab, nhấn giữ → Tải video, trang khác nhúng phim, phần mềm tải (IDM…) đều bị chặn; công cụ quản trị (nén, dò quảng cáo, phụ đề AI) vẫn
   đọc được (kèm mã `x-fimll-tool`, chỉ tài khoản quản trị). Nút Tải của Cốc Cốc (Savior) gửi lại link phim bằng bộ tải riêng → bị chặn

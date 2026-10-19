@@ -79,7 +79,7 @@ async function alter(env, sql) {
 let schemaReady = false, schemaRun = null;
 // Phiên bản cấu trúc cơ sở dữ liệu — TĂNG mỗi khi thêm bảng / cột bên dưới.
 // Máy chủ mới khởi động chỉ cần 1 câu lệnh đọc phiên bản (thay vì ~30 câu kiểm tra) nếu đã đúng phiên bản.
-const SCHEMA_V = "2026-10-19d";
+const SCHEMA_V = "2026-10-19e";
 async function db(env) {
   if (!env.DB) throw new HttpError(503, "Chưa gắn cơ sở dữ liệu D1 (binding DB). Xem README.");
   if (!schemaReady) {
@@ -184,6 +184,8 @@ async function migrate(env) {
     if (!cols.includes("ai_lang")) await alter(env, "ALTER TABLE videos ADD COLUMN ai_lang TEXT"); // ngôn ngữ gốc AI nghe được
     if (!cols.includes("backup_of")) await alter(env, "ALTER TABLE videos ADD COLUMN backup_of TEXT"); // bản gốc trước khi cắt quảng cáo (status 'backup')
     if (!cols.includes("cuts")) await alter(env, "ALTER TABLE videos ADD COLUMN cuts TEXT"); // các đoạn đã cắt (giây, theo bản gốc) — JSON
+    if (!cols.includes("intro")) await alter(env, "ALTER TABLE videos ADD COLUMN intro TEXT"); // đoạn mở đầu [a, b] (giây) — tự nhận
+    if (!cols.includes("credits")) await alter(env, "ALTER TABLE videos ADD COLUMN credits REAL"); // giây bắt đầu đoạn kết — tự nhận
     if (!cols.includes("publish_at")) await alter(env, "ALTER TABLE videos ADD COLUMN publish_at INTEGER"); // công chiếu lúc (null = đã chiếu)
     if (!cols.includes("announced")) await alter(env, "ALTER TABLE videos ADD COLUMN announced INTEGER NOT NULL DEFAULT 1"); // 0 = chưa báo người theo dõi
     if (!ucols.includes("chillx_req")) await alter(env, "ALTER TABLE users ADD COLUMN chillx_req INTEGER"); // lúc gửi yêu cầu nâng cấp
@@ -545,7 +547,7 @@ function vipFields(body) {
   }
   return [0, null];
 }
-const asHttp = (e) => { throw new HttpError(e.status || 500, e.message); };
+const asHttp = (e) => { throw Object.assign(new HttpError(e.status || 500, e.message), e.quota ? { quota: true } : {}); };
 function withCookies(res, cookies) {
   for (const c of cookies) res.headers.append("set-cookie", c);
   return res;
@@ -669,8 +671,8 @@ async function restoreBackup(d, env, id) {
   ]);
   if (!a || !bu) return false;
   await d.batch([
-    d.prepare("UPDATE videos SET storage = ?, ref = ?, url = ?, type = ?, size = ?, duration = ?, res = COALESCE(?, res), subtitle = ?, ai_sub = ?, updated = ? WHERE id = ?")
-      .bind(bu.storage, bu.ref, bu.url, bu.type, bu.size, bu.duration, bu.res, bu.subtitle, bu.ai_sub, Date.now(), id),
+    d.prepare("UPDATE videos SET storage = ?, ref = ?, url = ?, type = ?, size = ?, duration = ?, res = COALESCE(?, res), subtitle = ?, ai_sub = ?, intro = ?, credits = ?, updated = ? WHERE id = ?")
+      .bind(bu.storage, bu.ref, bu.url, bu.type, bu.size, bu.duration, bu.res, bu.subtitle, bu.ai_sub, bu.intro, bu.credits, Date.now(), id),
     d.prepare("DELETE FROM videos WHERE id = ?").bind(bu.id),
   ]);
   if (a.storage !== "link" && a.ref && a.ref !== bu.ref) {
@@ -690,7 +692,7 @@ function composeCuts(prev, next) {
 }
 
 const videoRows = async (d) => (await d.prepare(`SELECT id, title, duration, size, type, storage, created, updated,
-    series, episode, description, meta, source, hq_of, res, vip, vip_until, publish_at, poster_v IS NOT NULL AS has_vposter,
+    series, episode, description, meta, source, hq_of, res, vip, vip_until, publish_at, intro, credits, poster_v IS NOT NULL AS has_vposter,
     thumb IS NOT NULL AS has_thumb, subtitle IS NOT NULL AS has_sub, ai_sub IS NOT NULL AS has_ai, ai_lang
     FROM videos WHERE status = 'ready' ORDER BY created DESC`).all()).results;
 
@@ -757,6 +759,7 @@ function publicVideo(v, storageNames) {
     subtitle: v.has_sub ? `/media/${v.id}/sub.vtt?v=${v.updated}` : null,
     // Phụ đề AI: chỉ ChillX tải được (máy chủ kiểm tra); lang = ngôn ngữ gốc của phim
     aiSub: v.has_ai ? { url: `/media/${v.id}/ai.vtt?v=${v.updated}`, lang: v.ai_lang || null } : null,
+    intro: parseCutsJson(v.intro)[0] != null ? parseCutsJson(v.intro) : null, credits: v.credits || null,
   };
 }
 
@@ -1700,7 +1703,7 @@ async function handleApi(request, env, url) {
     return json({ ok: true });
   }
 
-  const vm = path.match(/^\/api\/videos\/([a-z0-9]{12})(?:\/(thumb|subtitle|vposter|hq|swap|aisub|replace|restore|backup))?$/);
+  const vm = path.match(/^\/api\/videos\/([a-z0-9]{12})(?:\/(thumb|subtitle|vposter|hq|swap|aisub|replace|restore|backup|marks))?$/);
   if (vm && ID_RE.test(vm[1])) {
     const [, id, sub] = vm;
     const v = await d.prepare("SELECT id, storage, ref FROM videos WHERE id = ?").bind(id).first();
@@ -1799,7 +1802,7 @@ async function handleApi(request, env, url) {
     if (sub === "replace" && method === "POST") {
       const b = await readJson(request);
       const [a, c] = await Promise.all([
-        d.prepare("SELECT id, title, storage, ref, url, type, size, duration, res, subtitle, ai_sub FROM videos WHERE id = ? AND status = 'ready'").bind(id).first(),
+        d.prepare("SELECT id, title, storage, ref, url, type, size, duration, res, subtitle, ai_sub, intro, credits FROM videos WHERE id = ? AND status = 'ready'").bind(id).first(),
         ID_RE.test(String(b.with || "")) && d.prepare("SELECT id, storage, ref, url, type, size, hq_of FROM videos WHERE id = ? AND status = 'ready'").bind(b.with).first(),
       ]);
       if (!a || !c || c.hq_of !== id) throw new HttpError(400, "File thay thế không thuộc phim này");
@@ -1811,14 +1814,20 @@ async function handleApi(request, env, url) {
       const now0 = Date.now();
       const backupSql = !keep ? [] : old
         ? [d.prepare("UPDATE videos SET cuts = ? WHERE id = ?").bind(JSON.stringify(composeCuts(parseCutsJson(old.cuts), cuts)), old.id)]
-        : [d.prepare(`INSERT INTO videos (id, title, duration, size, type, storage, ref, url, status, created, updated, subtitle, ai_sub, res, backup_of, cuts)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'backup', ?, ?, ?, ?, ?, ?, ?)`)
-            .bind(newId(), a.title, a.duration, a.size, a.type, a.storage, a.ref, a.url, now0, now0, a.subtitle, a.ai_sub, a.res, id, JSON.stringify(cuts))];
+        : [d.prepare(`INSERT INTO videos (id, title, duration, size, type, storage, ref, url, status, created, updated, subtitle, ai_sub, res, backup_of, cuts, intro, credits)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'backup', ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+            .bind(newId(), a.title, a.duration, a.size, a.type, a.storage, a.ref, a.url, now0, now0, a.subtitle, a.ai_sub, a.res, id, JSON.stringify(cuts), a.intro, a.credits)];
+      // Dời mốc mở đầu / đoạn kết theo các đoạn đã cắt
+      const shiftT = (t) => { let n = t; for (const [x, y] of cuts) { if (t >= y) n -= y - x; else if (t > x) n -= t - x; } return Math.max(0, n); };
+      const oi = parseCutsJson(a.intro);
+      const newIntro = oi.length === 2 ? JSON.stringify([shiftT(oi[0]), shiftT(oi[1])]) : null;
+      const newCredits = a.credits ? shiftT(a.credits) : null;
       await d.batch([
         ...backupSql,
         d.prepare(`UPDATE videos SET storage = ?, ref = ?, url = ?, type = ?, size = ?, duration = COALESCE(?, duration), subtitle = ?, ai_sub = ?, updated = ? WHERE id = ?`)
           .bind(c.storage, c.ref, c.url, c.type, c.size, Number.isFinite(dur) && dur > 0 ? dur : null,
             cuts.length ? ai.cutVtt(a.subtitle, cuts) : a.subtitle, cuts.length ? ai.cutVtt(a.ai_sub, cuts) : a.ai_sub, Date.now(), id),
+        d.prepare("UPDATE videos SET intro = ?, credits = ? WHERE id = ?").bind(newIntro, newCredits, id),
         d.prepare("DELETE FROM videos WHERE id = ?").bind(c.id), // chỉ xoá dòng tạm — file của nó giờ thuộc phim này
         d.prepare("DELETE FROM uploads WHERE video = ?").bind(c.id),
       ]);
@@ -1828,6 +1837,14 @@ async function handleApi(request, env, url) {
         const st = await loadStorage(d, a.storage).catch(() => null);
         if (st) await providerFor(st.kind, env).remove(st.config, a.ref).catch(() => {});
       }
+      return json({ ok: true });
+    }
+    // Mốc tự nhận từ vân tay các tập: { intro: [a, b] | null, credits: giây | null }
+    if (sub === "marks" && method === "POST") {
+      const b = await readJson(request);
+      const intro = Array.isArray(b.intro) && b.intro.length === 2 && b.intro.every(Number.isFinite) && b.intro[1] > b.intro[0] ? JSON.stringify(b.intro.map((x) => Math.round(x * 100) / 100)) : null;
+      const credits = Number.isFinite(b.credits) && b.credits > 0 ? b.credits : null;
+      await touch("UPDATE videos SET intro = ?, credits = ?, updated = ? WHERE id = ?", intro, credits);
       return json({ ok: true });
     }
     // Khôi phục bản gốc (trước khi cắt quảng cáo): file + phụ đề trở lại như cũ, bản đã cắt bị xoá
@@ -2121,7 +2138,7 @@ export default {
       if (url.pathname.startsWith("/media/")) return await handleMedia(request, env, url);
       return env.ASSETS.fetch(request);
     } catch (e) {
-      if (e instanceof HttpError) return err(e.status, e.message);
+      if (e instanceof HttpError) return e.quota ? json({ error: e.message, quota: true }, e.status) : err(e.status, e.message);
       return err(500, "Lỗi máy chủ: " + (e?.message || e));
     }
   },

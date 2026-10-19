@@ -6,6 +6,10 @@ const M2M = "@cf/meta/m2m100-1.2b";
 
 const httpErr = (status, message) => Object.assign(new Error(message), { status });
 const needAi = (env) => { if (!env.AI?.run) throw httpErr(503, "Chưa bật Workers AI (binding AI trong wrangler.jsonc)"); };
+// Hết lượt Workers AI miễn phí trong ngày (lỗi 4006) → báo rõ một lần, trang dừng các việc dùng AI thay vì báo lỗi từng tập
+const QUOTA_MSG = "Hết lượt AI miễn phí hôm nay (Workers AI: 10.000 neuron/ngày, làm mới lúc 7:00 sáng giờ Việt Nam). Bật gói Workers Paid để dùng thêm, hoặc thử lại ngày mai.";
+const isQuota = (e) => /\b4006\b|daily free allocation|neurons/i.test(e?.message || "");
+const quotaErr = () => Object.assign(httpErr(429, QUOTA_MSG), { quota: true });
 
 // Câu Whisper hay "bịa" ra ở đoạn không có lời (nhạc nền, im lặng)
 const JUNK = /(subscribe|đăng ký kênh|đăng kí kênh|cảm ơn các bạn đã (theo dõi|xem)|hẹn gặp lại các bạn|thank(s| you) for watching|subtitles? by|ghiền mì gõ|amara\.org|字幕|請不吝點贊|ご視聴ありがとう)/i;
@@ -42,7 +46,7 @@ async function llm(env, messages, { max = 1200, json = false } = {}) {
       if (out && typeof out === "object") return out;
       const text = String(out ?? "").trim();
       if (text) return text;
-    } catch (e) { last = e; console.warn("ai", model, e?.message); }
+    } catch (e) { if (isQuota(e)) throw quotaErr(); last = e; console.warn("ai", model, e?.message); }
   }
   throw httpErr(503, "AI đang bận, thử lại sau ít phút" + (last?.message ? ` (${last.message.slice(0, 80)})` : ""));
 }
@@ -72,7 +76,7 @@ export async function transcribeChunk(env, { audio, start = 0, lang, title, cont
   if (typeof audio !== "string" || audio.length < 1000) throw httpErr(400, "Thiếu dữ liệu âm thanh");
   if (audio.length > 4_000_000) throw httpErr(413, "Đoạn âm thanh quá dài");
   const r = await env.AI.run(WHISPER, { audio, task: "transcribe", vad_filter: true, ...(lang ? { language: lang } : {}) })
-    .catch((e) => { throw httpErr(503, "Không nhận diện được giọng nói lúc này: " + (e?.message || "").slice(0, 80)); });
+    .catch((e) => { throw isQuota(e) ? quotaErr() : httpErr(503, "Không nhận diện được giọng nói lúc này: " + (e?.message || "").slice(0, 80)); });
   const detected = r?.transcription_info?.language || lang || "";
   const segs = (r?.segments || [])
     .filter((x) => x.text?.trim() && !JUNK.test(x.text) && !(x.no_speech_prob > 0.6 && x.avg_logprob < -0.8) && !(x.compression_ratio > 2.6))
@@ -165,7 +169,10 @@ async function vision(env, prompt, image, max = 400) {
       const raw = String(out ?? "").trim();
       if (raw) return { _raw: raw }; // trả lời không phải JSON — để hàm gọi tự đọc
       errs.push(`${model.split("/").pop()}: trả lời rỗng`);
-    } catch (e) { errs.push(`${model.split("/").pop()}: ${(e?.message || "lỗi").slice(0, 70)}`); console.warn("vision", model, e?.message); }
+    } catch (e) {
+      if (isQuota(e)) throw quotaErr(); // hết lượt chung cho cả tài khoản — thử mô hình khác cũng vô ích
+      errs.push(`${model.split("/").pop()}: ${(e?.message || "lỗi").slice(0, 70)}`); console.warn("vision", model, e?.message);
+    }
   }
   throw httpErr(503, "AI chưa xem được ảnh lúc này, thử lại sau (" + errs.join(" · ") + ")");
 }

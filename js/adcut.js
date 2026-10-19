@@ -250,3 +250,134 @@ export async function cut({ url, ranges, name = "phim", onProgress, signal }) {
 }
 
 export { fmt as fmtClock };
+
+// ---------- Vân tay hình ảnh & đoạn lặp giữa các tập (miễn phí, không cần AI) ----------
+// Lấy các khung chính (keyframe — thường nằm đúng chỗ chuyển cảnh) trong `edge` giây đầu và cuối mỗi tập, băm dHash 64 bit.
+// Cùng một clip (quảng cáo chèn vào, nhạc mở đầu, đoạn kết) xuất hiện ở nhiều tập → các khung trùng nhau → tìm ra đoạn lặp.
+const popcnt = (x) => { x -= (x >>> 1) & 0x55555555; x = (x & 0x33333333) + ((x >>> 2) & 0x33333333); return (((x + (x >>> 4)) & 0x0f0f0f0f) * 0x01010101) >>> 24; };
+const hdist = (a, b) => popcnt(a[0] ^ b[0]) + popcnt(a[1] ^ b[1]);
+const fpCanvas = Object.assign(document.createElement("canvas"), { width: 16, height: 9 });
+const fpCtx = fpCanvas.getContext("2d", { willReadFrequently: true });
+function frameHash(canvas) {
+  const bits = dhash(canvas);
+  let hi = 0, lo = 0;
+  for (let i = 0; i < 32; i++) { hi = (hi << 1) | bits[i]; lo = (lo << 1) | bits[32 + i]; }
+  // Khung gần như một màu (đen, trắng, màn hình chờ) → không dùng để so (khớp với mọi thứ)
+  fpCtx.drawImage(canvas, 0, 0, 16, 9);
+  const d = fpCtx.getImageData(0, 0, 16, 9).data;
+  let sum = 0, sq = 0;
+  for (let i = 0; i < d.length; i += 4) { const g = d[i] * 0.3 + d[i + 1] * 0.59 + d[i + 2] * 0.11; sum += g; sq += g * g; }
+  const n = d.length / 4, std = Math.sqrt(Math.max(0, sq / n - (sum / n) ** 2));
+  return { h: [hi >>> 0, lo >>> 0], flat: std < 10 };
+}
+
+export async function fingerprint({ url, edge = 480, onProgress, signal }) {
+  const MB = await import(LIB);
+  const input = await openInput(MB, url);
+  try {
+    const track = await input.getPrimaryVideoTrack();
+    if (!track) throw new Error("File không có hình");
+    if (!(await track.canDecode())) throw new Error("Trình duyệt không đọc được hình của phim này (thử Chrome / Edge bản mới)");
+    const total = await input.computeDuration();
+    const packets = new MB.EncodedPacketSink(track);
+    // Danh sách khung chính trong 2 vùng đầu / cuối (đọc chỉ mục, không tải dữ liệu)
+    const keys = [];
+    const inZone = (t) => t <= edge || t >= total - edge;
+    let k = await packets.getFirstKeyPacket({ metadataOnly: true });
+    while (k) {
+      if (signal?.aborted) throw cancelled();
+      if (inZone(k.timestamp) && (!keys.length || k.timestamp - keys[keys.length - 1] >= 0.4)) keys.push(k.timestamp);
+      // Bỏ qua phần giữa phim: nhảy thẳng tới vùng cuối
+      if (k.timestamp > edge && k.timestamp < total - edge) {
+        k = await packets.getKeyPacket(total - edge, { metadataOnly: true });
+        if (k && k.timestamp < total - edge) k = await packets.getNextKeyPacket(k, { metadataOnly: true });
+        continue;
+      }
+      k = await packets.getNextKeyPacket(k, { metadataOnly: true });
+    }
+    const sink = new MB.CanvasSink(track, { width: 64, height: 36, fit: "fill", poolSize: 0 });
+    const frames = [];
+    for await (const wc of sink.canvasesAtTimestamps(keys)) {
+      if (signal?.aborted) throw cancelled();
+      if (!wc) continue;
+      frames.push({ t: wc.timestamp, ...frameHash(wc.canvas) });
+      if (frames.length % 10 === 0) onProgress?.({ pct: (frames.length / keys.length) * 100 });
+    }
+    onProgress?.({ pct: 100 });
+    return { total, frames };
+  } finally { input.dispose?.(); }
+}
+
+// eps: [{ id, total, frames }] → { clusters: [{ id, eps, len, occ: [{ ep, a, b }] }] }
+export const hashDist = hdist;
+export function findRepeats(eps, { maxDist = 6 } = {}) {
+  const index = new Map(); // dải 16 bit → [ [ep, i] ]
+  const bands = (h) => [h[0] >>> 16, h[0] & 0xffff, h[1] >>> 16, h[1] & 0xffff].map((v, b) => b * 65536 + v);
+  eps.forEach((e, ei) => e.frames.forEach((f, i) => { if (!f.flat) for (const key of bands(f.h)) { if (!index.has(key)) index.set(key, []); index.get(key).push([ei, i]); } }));
+  // Khung nào trùng với khung ở tập khác
+  const links = eps.map((e) => e.frames.map(() => []));
+  eps.forEach((e, ei) => e.frames.forEach((f, i) => {
+    if (f.flat) return;
+    const seen = new Set();
+    for (const key of bands(f.h)) for (const [ej, j] of index.get(key) || []) {
+      if (ej === ei || seen.has(ej * 1e6 + j)) continue;
+      seen.add(ej * 1e6 + j);
+      if (hdist(f.h, eps[ej].frames[j].h) <= maxDist) links[ei][i].push([ej, j]);
+    }
+  }));
+  // Đoạn lặp trong từng tập: các khung trùng liền nhau (khung phẳng ở giữa vẫn tính, cách nhau ≤ 15 giây)
+  const runs = [];
+  eps.forEach((e, ei) => {
+    let cur = null;
+    e.frames.forEach((f, i) => {
+      const hit = links[ei][i].length > 0;
+      if (hit) {
+        if (cur && f.t - e.frames[cur.last].t <= 15) cur.last = i;
+        else { if (cur) runs.push(cur); cur = { ep: ei, first: i, last: i }; }
+      } else if (cur && !f.flat) { runs.push(cur); cur = null; }
+    });
+    if (cur) runs.push(cur);
+  });
+  const runOf = new Map();
+  runs.forEach((r, ri) => { for (let i = r.first; i <= r.last; i++) runOf.set(r.ep * 1e6 + i, ri); });
+  // Gom đoạn lặp giữa các tập thành cụm (union-find)
+  const par = runs.map((_, i) => i);
+  const find = (x) => (par[x] === x ? x : (par[x] = find(par[x])));
+  runs.forEach((r, ri) => { for (let i = r.first; i <= r.last; i++) for (const [ej, j] of links[r.ep][i]) { const rj = runOf.get(ej * 1e6 + j); if (rj != null) par[find(ri)] = find(rj); } });
+  const groups = new Map();
+  runs.forEach((r, ri) => {
+    const e = eps[r.ep], fr = e.frames;
+    const a = fr[r.first].t;
+    // Kết thúc đoạn = khung chính kế tiếp (chỗ chuyển sang cảnh khác)
+    const b = fr[r.last + 1] ? fr[r.last + 1].t : Math.min(e.total, fr[r.last].t + 3);
+    if (b - a < 2) return;
+    const g = find(ri);
+    if (!groups.has(g)) groups.set(g, []);
+    groups.get(g).push({ ep: r.ep, a, b });
+  });
+  const clusters = [...groups.values()].map((occ, id) => ({
+    id, occ, eps: new Set(occ.map((o) => o.ep)).size,
+    len: occ.map((o) => o.b - o.a).sort((x, y) => x - y)[Math.floor(occ.length / 2)],
+  })).filter((c) => c.eps >= 2).sort((x, y) => y.eps - x.eps || x.occ[0].a - y.occ[0].a);
+  return { clusters };
+}
+
+// Ảnh lưới 4 khung (480×270) trong một đoạn — để AI xác nhận cụm đoạn lặp (1 lượt AI cho cả cụm)
+export async function segmentGrid({ url, a, b }) {
+  const MB = await import(LIB);
+  const input = await openInput(MB, url);
+  try {
+    const track = await input.getPrimaryVideoTrack();
+    const sink = new MB.CanvasSink(track, { width: 480, height: 270, fit: "fill", poolSize: 0 });
+    const big = Object.assign(document.createElement("canvas"), { width: 960, height: 540 }), g = big.getContext("2d");
+    let i = 0, thumb = null;
+    for await (const wc of sink.canvasesAtTimestamps([0.15, 0.4, 0.65, 0.9].map((k) => a + (b - a) * k))) {
+      if (wc) {
+        g.drawImage(wc.canvas, (i % 2) * 480, Math.floor(i / 2) * 270, 480, 270);
+        if (i === 1) thumb = copyCanvas(wc.canvas).toDataURL("image/jpeg", 0.7);
+      }
+      i++;
+    }
+    return { image: big.toDataURL("image/jpeg", 0.82).split(",")[1], thumb };
+  } finally { input.dispose?.(); }
+}

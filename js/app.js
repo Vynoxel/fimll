@@ -1425,6 +1425,8 @@
     // Nhãn chất lượng theo độ phân giải thật (phim nén: 720p thường / 1080p gốc…); phim cũ chưa có thông tin: HD / 4K
     const resName = (r) => (r >= 2000 ? "4K" : r >= 1400 ? "2K" : r >= 1000 ? "1080p" : r ? r + "p" : "");
     const qStd = resName(m.res) || "HD", qHq = resName(m.hq?.res) || "4K";
+    // Đoạn mở đầu: tự nhận riêng từng tập (so vân tay các tập) hoặc mốc chung của bộ do quản trị viên đặt
+    const introRange = m.intro?.length === 2 ? m.intro : show?.introEnd ? [0, show.introEnd] : null;
     // Phụ đề: bản tải lên ("sub") hoặc phụ đề AI tiếng Việt ("ai", ChillX); nhớ lựa chọn trên máy này
     const aiOk = !!(m.aiSub && Cloud.chillx());
     const subPick = store.get("fimll:subPick", "");
@@ -1498,7 +1500,7 @@
           </div>
         </div>
         <div class="osd" hidden></div>
-        ${show?.introEnd ? `<button class="btn btn-white skip-intro" data-skip-intro hidden>${icon("skip")} Bỏ qua phần mở đầu</button>` : ""}
+        ${introRange ? `<button class="btn btn-white skip-intro" data-skip-intro hidden>${icon("skip")} Bỏ qua phần mở đầu</button>` : ""}
         <div class="player-msg" hidden></div>
         <div class="up-next" hidden></div>
         <button class="btn btn-white unmute-btn" data-unmute hidden>🔇 Bấm để bật tiếng</button>
@@ -1896,16 +1898,16 @@
     const skipBtn = $p("[data-skip-intro]");
     if (skipBtn) {
       video.addEventListener("timeupdate", () => {
-        skipBtn.hidden = !(video.currentTime > 1 && video.currentTime < show.introEnd - 1);
+        skipBtn.hidden = !(video.currentTime >= Math.max(1, introRange[0]) && video.currentTime < introRange[1] - 1);
       });
-      skipBtn.addEventListener("click", () => { video.currentTime = show.introEnd; skipBtn.hidden = true; flash("⏭ Đã bỏ qua"); });
+      skipBtn.addEventListener("click", () => { video.currentTime = introRange[1]; skipBtn.hidden = true; flash("⏭ Đã bỏ qua"); });
     }
-    if (show?.introEnd && prefs.autoSkipIntro) {
+    if (introRange && prefs.autoSkipIntro) {
       let skipped = false;
       video.addEventListener("timeupdate", () => {
-        if (skipped || !(video.currentTime > 1 && video.currentTime < show.introEnd - 1)) return;
+        if (skipped || !(video.currentTime >= Math.max(1, introRange[0]) && video.currentTime < introRange[1] - 1)) return;
         skipped = true;
-        video.currentTime = show.introEnd;
+        video.currentTime = introRange[1];
         flash("⏭ Đã tự bỏ qua phần mở đầu");
       });
     }
@@ -1991,9 +1993,10 @@
     });
 
     // ---------- Hết phim → gợi ý phim tiếp theo ----------
-    let countdown;
-    video.addEventListener("ended", () => {
-      saveProgress(m.id, video.duration, video.duration);
+    let countdown, creditsShown = false;
+    // atCredits: vào đoạn kết (đã tự nhận ra) → mời xem tập tiếp theo ngay, không chờ hết phim
+    const showUpNext = (atCredits = false) => {
+      saveProgress(m.id, atCredits ? video.currentTime : video.duration, video.duration);
       markWatched(m.id);
       const next = show ? nextEp : catalog().find((x) => x.id !== m.id && !x.show && !getProgress()[x.id] &&
         x.genres.some((g) => m.genres.includes(g))) || catalog().find((x) => x.id !== m.id && !x.show);
@@ -2009,7 +2012,7 @@
             <b>${esc(next.label || next.title)}</b>
             <div class="btns">
               <a class="btn btn-white btn-sm" href="#/watch/${next.id}">${icon("play")} Phát ngay</a>
-              <button class="btn btn-gray btn-sm" data-cancel-next>Huỷ</button>
+              <button class="btn btn-gray btn-sm" data-cancel-next>${atCredits ? "Xem đoạn kết" : "Huỷ"}</button>
             </div>
           </div>`;
       };
@@ -2019,13 +2022,19 @@
         if (e.target.closest("[data-cancel-next]")) { clearInterval(countdown); box.hidden = true; }
       };
       // Xem lại / tua lùi sau khi hết phim: huỷ đếm ngược chuyển tập
-      video.addEventListener("play", () => { clearInterval(countdown); box.hidden = true; }, { once: true });
+      if (!atCredits) video.addEventListener("play", () => { clearInterval(countdown); box.hidden = true; }, { once: true });
       if (!prefs.autoNext) return;
       clearInterval(countdown);
       countdown = setInterval(() => {
         left--;
         if (left <= 0) { clearInterval(countdown); location.hash = "#/watch/" + next.id; } else paint();
       }, 1000);
+    };
+    video.addEventListener("ended", () => { clearInterval(countdown); showUpNext(); });
+    if (m.credits && show && nextEp) video.addEventListener("timeupdate", () => {
+      if (creditsShown || video.currentTime < m.credits || video.currentTime > m.credits + 30 || video.paused) return;
+      creditsShown = true;
+      showUpNext(true);
     });
 
     // ---------- Chạm / chuột trên vùng phim ----------
