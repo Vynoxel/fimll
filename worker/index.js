@@ -80,7 +80,7 @@ async function alter(env, sql) {
 let schemaReady = false, schemaRun = null;
 // Phiên bản cấu trúc cơ sở dữ liệu — TĂNG mỗi khi thêm bảng / cột bên dưới.
 // Máy chủ mới khởi động chỉ cần 1 câu lệnh đọc phiên bản (thay vì ~30 câu kiểm tra) nếu đã đúng phiên bản.
-const SCHEMA_V = "2026-10-25a";
+const SCHEMA_V = "2026-10-26a";
 async function db(env) {
   if (!env.DB) throw new HttpError(503, "Chưa gắn cơ sở dữ liệu D1 (binding DB). Xem README.");
   if (!schemaReady) {
@@ -204,6 +204,7 @@ async function migrate(env) {
     if (!cols.includes("vip")) await alter(env, "ALTER TABLE videos ADD COLUMN vip INTEGER"); // 1 = độc quyền ChillX
     if (!cols.includes("vip_until")) await alter(env, "ALTER TABLE videos ADD COLUMN vip_until INTEGER"); // xem sớm: mở cho mọi người từ lúc này
     if (!cols.includes("hq_of")) await alter(env, "ALTER TABLE videos ADD COLUMN hq_of TEXT"); // bản chất lượng cao (4K) của phim nào
+    if (!cols.includes("nx_of")) await alter(env, "ALTER TABLE videos ADD COLUMN nx_of TEXT"); // bản 720p riêng cho Switch của phim nào (status 'nx')
     if (!cols.includes("res")) await alter(env, "ALTER TABLE videos ADD COLUMN res INTEGER"); // chiều cao khung hình (720, 1080, 2160…)
     if (!cols.includes("ai_sub")) await alter(env, "ALTER TABLE videos ADD COLUMN ai_sub TEXT"); // phụ đề AI tiếng Việt (VTT) — ChillX
     if (!cols.includes("ai_lang")) await alter(env, "ALTER TABLE videos ADD COLUMN ai_lang TEXT"); // ngôn ngữ gốc AI nghe được
@@ -683,6 +684,7 @@ async function deleteVideos(d, env, ids, { strict = false } = {}) {
   // Xoá phim gốc: bản 4K đi kèm trở lại thành phim riêng (không mất file); bản gốc trước khi cắt quảng cáo thì xoá theo
   for (const id of removed) await d.prepare("UPDATE videos SET hq_of = NULL WHERE hq_of = ?").bind(id).run();
   if (removed.length) await purgeBackups(d, env, { ids: removed }).catch(() => {});
+  if (removed.length) await purgeNx(d, env, removed).catch(() => {});
   if (removed.length) mediaVideo.clear();
   for (const name of seriesTouched) {
     const left = await d.prepare("SELECT 1 FROM videos WHERE LOWER(series) = LOWER(?) LIMIT 1").bind(name).first();
@@ -712,6 +714,19 @@ async function purgeBackups(d, env, { ids = null } = {}) {
       if (st) await providerFor(st.kind, env).remove(st.config, r.ref).catch(() => {});
     }
     await d.prepare("DELETE FROM videos WHERE id = ?").bind(r.id).run();
+  }
+  return rows.length;
+}
+// Bản Switch 720p (status 'nx'): xoá theo phim gốc — khi xoá phim, đổi file (cắt quảng cáo / nén lại) hoặc tải bản Switch mới
+async function purgeNx(d, env, ids) {
+  if (!ids.length) return 0;
+  const rows = (await d.prepare(`SELECT id, storage, ref FROM videos WHERE status = 'nx' AND nx_of IN (${ids.map(() => "?").join(",")})`).bind(...ids).all()).results;
+  for (const r of rows) {
+    if (r.storage !== "link" && r.ref) {
+      const st = await loadStorage(d, r.storage).catch(() => null);
+      if (st) await providerFor(st.kind, env).remove(st.config, r.ref).catch(() => {});
+    }
+    await d.batch([d.prepare("DELETE FROM videos WHERE id = ?").bind(r.id), d.prepare("DELETE FROM media_probe WHERE id = ?").bind(r.id)]);
   }
   return rows.length;
 }
@@ -1354,6 +1369,12 @@ async function handleApi(request, env, url) {
     if (unreleased(v) && user.role !== "admin") throw new HttpError(403, "Phim chưa tới giờ công chiếu");
     if (adminOnly(v) && user.role !== "admin") throw new HttpError(404, "Không tìm thấy phim");
     if ((v.hq_of || (v.vip && (!v.vip_until || v.vip_until > Date.now()))) && !user.chillx) throw new HttpError(403, v.hq_of ? "Bản chất lượng cao chỉ dành cho tài khoản ChillX" : "Phim độc quyền ChillX");
+    // Trang Switch (?codec=1): có bản 720p riêng thì phát bản đó
+    let nxv = null;
+    if (url.searchParams.get("codec") === "1") {
+      nxv = await d.prepare("SELECT id, storage, ref, url, type, updated FROM videos WHERE nx_of = ? AND status = 'nx' ORDER BY updated DESC LIMIT 1").bind(id).first();
+      if (nxv) Object.assign(v, { id: nxv.id, storage: nxv.storage, ref: nxv.ref, url: nxv.url, type: nxv.type, updated: nxv.updated });
+    }
     const type = /^(video|audio)\//.test(v.type || "") ? v.type : "video/mp4";
     // ?codec=1: kèm định dạng phim (trang Switch báo rõ "Switch không phát được định dạng này" thay vì lỗi 2800-2900)
     const codec = url.searchParams.get("codec") === "1" ? await probeVideo(env, d, v).catch(() => null) : undefined;
@@ -1363,10 +1384,10 @@ async function handleApi(request, env, url) {
     // ?proxy=1: máy không phát được link thẳng của kho (Switch, mạng chặn tên miền kho…) → phát qua máy chủ kèm vé
     const fs = codec?.container === "mp4" && codec?.faststart === false && !!env.MEDIA;
     if (prov.presign && url.searchParams.get("proxy") !== "1" && !fs) {
-      try { return json({ url: await prov.presign(st.config, v.ref, APP_TTL / 1000), direct: true, type, codec, expires: Date.now() + APP_TTL }); }
+      try { return json({ url: await prov.presign(st.config, v.ref, APP_TTL / 1000), direct: true, type, codec, nx: !!nxv, expires: Date.now() + APP_TTL }); }
       catch (e) { console.warn("presign", e?.message); }
     }
-    return json({ url: `${url.origin}/media/${id}/video?pt=${await playTicket(env, d, id, user)}${fs ? "&fs=1" : ""}`, direct: false, type, codec, expires: Date.now() + APP_TTL });
+    return json({ url: `${url.origin}/media/${v.id}/video?pt=${await playTicket(env, d, v.id, user)}${fs ? "&fs=1" : ""}`, direct: false, type, codec, nx: !!nxv, expires: Date.now() + APP_TTL });
   }
   // Phụ đề studio: hồ sơ phim (nhân vật, xưng hô, thuật ngữ) → dịch nháp theo lô → biên tập soát lại
   if ((path === "/api/ai/bible" || path === "/api/ai/studio") && method === "POST") {
@@ -1944,6 +1965,9 @@ async function handleApi(request, env, url) {
       // replace: file thay thế (vd đã cắt quảng cáo) — chỉ tạm gắn vào phim đó cho tới khi đổi file
       if (!body.replace && await d.prepare("SELECT 1 FROM videos WHERE hq_of = ? AND status = 'ready'").bind(hqOf).first()) throw new HttpError(409, "Phim này đã có bản chất lượng cao");
     }
+    // Bản riêng cho Switch (trình duyệt Switch chỉ phát tới 720p): ẩn hẳn, chỉ trang Switch dùng
+    const nxOf = !hqOf && body.nxOf ? String(body.nxOf) : null;
+    if (nxOf && !(ID_RE.test(nxOf) && await d.prepare("SELECT 1 FROM videos WHERE id = ? AND status = 'ready'").bind(nxOf).first())) throw new HttpError(404, "Không tìm thấy phim gốc để gắn bản Switch");
     const res = Math.round(Number(body.res)) || null;
     const id = newId(), uploadId = newId(), now = Date.now();
     // Đăng phim hẹn giờ công chiếu: phim ẩn với người xem tới đúng giờ này (cron tự công bố và gửi thông báo)
@@ -1952,11 +1976,11 @@ async function handleApi(request, env, url) {
     const state = await provider.start(storage.config, { key, type, size })
       .catch((e) => { throw new HttpError(502, e.message); });
     await d.batch([
-      d.prepare(`INSERT INTO videos (id, title, duration, size, type, storage, ref, status, created, updated, series, episode, source, hq_of, res, publish_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, 'uploading', ?, ?, ?, ?, ?, ?, ?, ?)`)
+      d.prepare(`INSERT INTO videos (id, title, duration, size, type, storage, ref, status, created, updated, series, episode, source, hq_of, nx_of, res, publish_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, 'uploading', ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
         .bind(id, title, Number(body.duration) || null, size, type, storageId, key, now, now,
-          ...Object.values(hqOf ? { series: null, episode: null } : seriesFields(body)), String(body.filename || "").slice(0, 300) || null,
-          hqOf, res > 0 && res < 10000 ? res : null, publishAt),
+          ...Object.values(hqOf || nxOf ? { series: null, episode: null } : seriesFields(body)), String(body.filename || "").slice(0, 300) || null,
+          hqOf, nxOf, res > 0 && res < 10000 ? res : null, nxOf ? null : publishAt),
       d.prepare("INSERT INTO uploads (id, video, state, created) VALUES (?, ?, ?, ?)")
         .bind(uploadId, id, JSON.stringify({ ...state, size, storage: storageId, chunk: CHUNK }), now),
     ]);
@@ -2111,8 +2135,11 @@ async function handleApi(request, env, url) {
         state.parts = [...byN.values()];
       }
       const ref = await provider.complete(storage.config, state).catch((e) => { throw new HttpError(502, e.message); });
+      // Bản Switch mới thay bản Switch cũ của cùng phim
+      const nx = await d.prepare("SELECT nx_of FROM videos WHERE id = ?").bind(up.video).first();
+      if (nx?.nx_of) await purgeNx(d, env, [nx.nx_of]).catch(() => {});
       await d.batch([
-        d.prepare("UPDATE videos SET ref = ?, status = 'ready', announced = CASE WHEN hq_of IS NULL THEN 0 ELSE 1 END, updated = ? WHERE id = ?").bind(ref, Date.now(), up.video),
+        d.prepare("UPDATE videos SET ref = ?, status = CASE WHEN nx_of IS NULL THEN 'ready' ELSE 'nx' END, announced = CASE WHEN hq_of IS NULL AND nx_of IS NULL THEN 0 ELSE 1 END, updated = ? WHERE id = ?").bind(ref, Date.now(), up.video),
         d.prepare("DELETE FROM uploads WHERE id = ?").bind(uploadId),
         d.prepare("DELETE FROM upload_parts WHERE upload = ?").bind(uploadId),
       ]);
@@ -2293,7 +2320,13 @@ async function handleApi(request, env, url) {
     if (sub === "probe" && method === "GET") {
       const full = await d.prepare("SELECT id, storage, ref, updated FROM videos WHERE id = ?").bind(id).first();
       if (url.searchParams.get("fresh")) await d.prepare("DELETE FROM media_probe WHERE id = ?").bind(id).run();
-      return json(await probeVideo(env, d, full));
+      const out = await probeVideo(env, d, full);
+      const nx = await d.prepare("SELECT id, size, res, updated FROM videos WHERE nx_of = ? AND status = 'nx' ORDER BY updated DESC LIMIT 1").bind(id).first();
+      return json(out && { ...out, nx: nx || null });
+    }
+    // Gỡ bản Switch 720p của phim này
+    if (sub === "nx" && method === "DELETE") {
+      return json({ removed: await purgeNx(d, env, [id]) });
     }
 
     // Gắn phim này làm bản chất lượng cao (4K) của phim khác: { of: id phim gốc } — { of: null } để gỡ
@@ -2494,6 +2527,7 @@ async function handleApi(request, env, url) {
         const st = await loadStorage(d, a.storage).catch(() => null);
         if (st) await providerFor(st.kind, env).remove(st.config, a.ref).catch(() => {});
       }
+      if (!a.hq_of) await purgeNx(d, env, [id]).catch(() => {}); // bản Switch còn quảng cáo → bỏ, tạo lại sau
       return json({ ok: true });
     }
     // Mốc tự nhận từ vân tay các tập: { intro: [a, b] | null, credits: giây | null }
@@ -2741,7 +2775,7 @@ async function checkTicket(env, d, id, t) {
   return auth.timingSafeEqual(m[4], await playSig(env, d, `${id}.${m[1]}.${m[2]}.${m[3]}`)) ? { user: m[1], chillx: m[3] === "1" } : null;
 }
 
-const PROBE_V = 3;   // tăng khi đổi cách kết luận → đọc lại
+const PROBE_V = 4;   // tăng khi đổi cách kết luận → đọc lại
 
 // "Faststart ảo" cho MP4 có mục lục (moov) ở cuối: máy chủ đọc moov, cộng lại vị trí dữ liệu, cất vào R2 (MEDIA) rồi khi phát
 // ghép luồng [0, P) + moov' + [P, moovPos) + [moovPos + moovSize, total) — tổng dung lượng không đổi, file gốc giữ nguyên.
@@ -2848,7 +2882,7 @@ async function streamVideo(request, env, d, id, { enc = false } = {}) {
   // Chỉ lấy vài cột cần thiết (không kéo theo ảnh bìa / phụ đề) và nhớ ngắn hạn
   let v = mediaVideo.get(id);
   if (!v) {
-    v = await d.prepare("SELECT id, storage, ref, url, type, hq_of, vip, vip_until, status, publish_at, updated FROM videos WHERE id = ? AND status IN ('ready', 'backup')").bind(id).first();
+    v = await d.prepare("SELECT id, storage, ref, url, type, hq_of, vip, vip_until, status, publish_at, updated FROM videos WHERE id = ? AND status IN ('ready', 'backup', 'nx')").bind(id).first();
     if (!v) throw new HttpError(404, "Không tìm thấy phim");
     mediaVideo.set(id, v);
   }

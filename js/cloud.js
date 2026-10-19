@@ -552,7 +552,7 @@ window.Cloud = (() => {
       const label = C.PRESETS[job.squeeze.preset]?.label || "";
       job.abort = new AbortController();
       const t0 = Date.now();
-      const r = await C.compress(job.parent ? job.src : job.file, {
+      const r = await C.compress(job.src || job.file, {
         preset: job.squeeze.preset, name: job.file.name, signal: job.abort.signal, force: !!job.squeeze.force,
         onProgress: ({ pct, speed, left }) => {
           job.pct = pct = Math.max(job.pct || 0, pct);
@@ -568,7 +568,7 @@ window.Cloud = (() => {
       job.res = r.height;
       // MKV… trình duyệt không mở được để lấy ảnh bìa / độ dài → lấy từ bản nén (MP4)
       const src = job.probe || {};
-      if (!job.parent && (!src.thumb || !src.duration)) {
+      if (!job.parent && !job.nxOf && (!src.thumb || !src.duration)) {
         const p2 = await probe(r.file);
         job.probe = { thumb: src.thumb || p2.thumb, duration: src.duration || p2.duration || r.seconds || null, height: src.height };
       }
@@ -578,7 +578,7 @@ window.Cloud = (() => {
       job.state = `Đã nén ${fmtSize(job.orig.size)} → ${fmtSize(r.file.size)} · chờ tải lên…`;
     } catch (e) {
       if (e.cancelled || job.cancelled) return;
-      if (job.parent) { // phim đã có trên web: không nén / cắt được thì thôi, phim vẫn giữ nguyên
+      if (job.parent || job.nxOf) { // phim đã có trên web: không nén / cắt được thì thôi, phim vẫn giữ nguyên
         job.error = true;
         job.state = (e.skip ? "Bỏ qua: " : job.squeeze.cut ? "Không cắt được: " : "Không nén được: ") + e.message;
         paintUploads();
@@ -1273,11 +1273,11 @@ window.Cloud = (() => {
       job.error = false;
       job.state = "Đang chuẩn bị…"; paintUploads();
       const { thumb: thumb0, duration, height } = job.probe || (job.probe = await probe(file));
-      const thumb = job.hqOf || job.parent ? null : thumb0; // bản gắn kèm không cần ảnh bìa riêng
+      const thumb = job.hqOf || job.parent || job.nxOf ? null : thumb0; // bản gắn kèm không cần ảnh bìa riêng
       if (job.cancelled) return remove();
       const ext = ((file.name.match(/\.([a-z0-9]{1,5})$/i) || [])[1] || "mp4").toLowerCase();
       let title = job.resume?.title || job.title || fileTitle(file.name);
-      const attach = job.hqOf || job.parent || null; // tải lên để gắn vào một phim có sẵn (ẩn khỏi danh sách)
+      const attach = job.hqOf || job.parent || job.nxOf || null; // tải lên để gắn vào một phim có sẵn (ẩn khỏi danh sách)
       if (job.resume) { // tải tiếp lượt tải dở: dùng lại phiên cũ, bỏ qua các phần đã xong
         job.start ||= { id: job.resume.id, uploadId: job.resume.uploadId, chunkSize: job.resume.chunkSize, storageName: job.resume.storageName };
         job.done ||= new Set(job.resume.done);
@@ -1297,8 +1297,8 @@ window.Cloud = (() => {
         // Tên file bị Android đổi thành số (1000187335.mp4) mà đã vào một bộ → đặt tên "Tập N" thay cho dãy số
         if (numericName(file) && series && episode) title = `Tập ${episode}`;
         job.start = await post("/api/upload/start", {
-          title: job.parent ? `${title} (${job.cutInfo ? "đã cắt quảng cáo" : "bản nén"})` : title, series, episode, ext, type: file.type || "video/" + ext, size: file.size, duration,
-          filename: file.name, res: job.res || height || null, hqOf: attach, replace: !!job.cutInfo, publishAt: attach ? null : job.publishAt || null,
+          title: job.nxOf ? `${title} (bản Switch)` : job.parent ? `${title} (${job.cutInfo ? "đã cắt quảng cáo" : "bản nén"})` : title, series, episode, ext, type: file.type || "video/" + ext, size: file.size, duration,
+          filename: file.name, res: job.res || height || null, hqOf: job.nxOf ? null : attach, nxOf: job.nxOf || null, replace: !!job.cutInfo, publishAt: attach ? null : job.publishAt || null,
         }).finally(() => { job.onStarted?.(); job.onStarted = null; });
       }
       job.onStarted?.(); job.onStarted = null;
@@ -1401,7 +1401,9 @@ window.Cloud = (() => {
         pending = pending.filter((p) => p.uploadId !== uploadId);
         await Promise.all([loadVideos(), loadStorages()]);
         emit();
-        F().toast(job.cutInfo
+        F().toast(job.nxOf
+          ? `Đã tạo bản Switch ${resLabel(job.res)} cho “${title}” (${fmtSize(file.size)}) — trình duyệt Switch tự phát bản này, máy khác vẫn xem bản gốc`
+          : job.cutInfo
           ? `Đã cắt ${job.cutInfo.cuts.length} đoạn quảng cáo khỏi “${title}” (bớt ${fmtDur(job.cutInfo.cuts.reduce((n, [a, b]) => n + b - a, 0)) || "vài giây"})`
           : job.parent
           ? `Đã nén “${title}”: ${fmtSize(job.orig.size)} → ${fmtSize(file.size)}${job.squeeze.mode === "only" ? " (đã xoá bản gốc)" : " · bản gốc thành bản chất lượng cao cho ChillX"}`
@@ -1744,7 +1746,7 @@ window.Cloud = (() => {
       Nếu bị gián đoạn, phim sẽ nằm ở mục “Phim tải dở” để tải tiếp — không mất phần đã tải.</p>` : "") + queue.map((j) => `
       <div class="upload-item ${j.error ? "failed" : ""}" data-up="${j.key}">
         <div class="upload-name">${esc(j.parent || j.ai || j.adscan || j.move ? j.title : j.file.name)} ${j.ai || j.adscan ? "" : `<span class="muted">· ${fmtSize(j.file.size)}</span>`}
-          ${j.move ? `<span class="up-tag">Chuyển kho → ${esc(j.move.toName)}</span>` : j.adscan ? `<span class="up-tag red">Dò quảng cáo</span>` : j.squeeze?.cut ? `<span class="up-tag red">Cắt quảng cáo</span>` : j.ai ? `<span class="up-tag gold">Phụ đề AI</span>` : j.hqOf ? `<span class="up-tag gold">Bản gốc · ChillX</span>` : j.publishAt ? `<span class="up-tag">Công chiếu ${premWhen(j.publishAt)}</span>` : j.squeeze && !j.squeezeSkipped ? `<span class="up-tag">Nén ${j.squeeze.preset}p</span>` : ""}</div>
+          ${j.move ? `<span class="up-tag">Chuyển kho → ${esc(j.move.toName)}</span>` : j.adscan ? `<span class="up-tag red">Dò quảng cáo</span>` : j.squeeze?.cut ? `<span class="up-tag red">Cắt quảng cáo</span>` : j.nxOf ? `<span class="up-tag">Bản Switch 720p</span>` : j.ai ? `<span class="up-tag gold">Phụ đề AI</span>` : j.hqOf ? `<span class="up-tag gold">Bản gốc · ChillX</span>` : j.publishAt ? `<span class="up-tag">Công chiếu ${premWhen(j.publishAt)}</span>` : j.squeeze && !j.squeezeSkipped ? `<span class="up-tag">Nén ${j.squeeze.preset}p</span>` : ""}</div>
         <span class="pending-btns">
           ${j.error && j.resumable && j.file.slice ? `<button class="btn btn-red btn-sm" data-cloud="retry" data-job="${j.key}">Tải tiếp</button>` : ""}
           ${j.review ? `<button class="btn btn-red btn-sm" data-cloud="ad-review" data-job="${j.key}">Xem &amp; cắt</button>` : ""}
@@ -3969,6 +3971,13 @@ window.Cloud = (() => {
         squeezeDialog(selectedVideos().map((v) => v.cloudId));
       } else if (action === "probe-selected") {
         probeDialog(selectedVideos().map((v) => v.cloudId));
+      } else if (action === "nx-make") {
+        F().closeModal();
+        startNx(btn.dataset.ids.split(",").filter(Boolean));
+      } else if (action === "nx-drop") {
+        await api(`/api/videos/${btn.dataset.id}/nx`, { method: "DELETE" });
+        F().toast("Đã gỡ bản Switch");
+        btn.closest(".pb-v").innerHTML = "<span>Switch</span><span class=\"muted\">đã gỡ bản Switch — mở lại để kiểm tra</span>";
       } else if (action === "probe-fix") {
         const ids = btn.dataset.ids.split(",").filter(Boolean);
         F().closeModal();
@@ -4785,15 +4794,20 @@ window.Cloud = (() => {
       try {
         const r = await api(`/api/videos/${v.id}/probe`);
         if (!r) { row.querySelector("small").textContent = "Liên kết ngoài — không đọc được"; continue; }
-        if (!r.switchWeb.ok && v.storage !== "link") bad.push(v.id);
+        if (!r.switchWeb.ok && !r.nx && v.storage !== "link") bad.push(v.id);
+        const nxMark = r.nx ? `<span class="pb-ok">✓</span> <span class="pb-warn">phát bản Switch ${esc(resLabel(r.nx.res) || "720p")} (${fmtSize(r.nx.size)})</span>
+          <button type="button" class="btn btn-gray btn-sm" data-cloud="nx-drop" data-id="${v.id}">Gỡ</button>` : "";
         row.innerHTML = `<b>${esc(name(v))}</b><small class="muted">${esc(r.desc || "không rõ định dạng")}</small>
-          <div class="pb-v"><span>Switch</span>${mark(r.switchWeb)}</div>
+          <div class="pb-v"><span>Switch</span>${nxMark || mark(r.switchWeb)}</div>
           <div class="pb-v"><span>LineageOS</span>${mark(r.lineage)}${r.lineage.warn ? ` <span class="pb-warn">${esc(r.lineage.warn)}</span>` : ""}</div>`;
       } catch (e) { row.querySelector("small").textContent = "Lỗi: " + e.message; }
     }
     const btns = document.getElementById("pb-btns");
     if (btns && bad.length && canSqueeze()) btns.insertAdjacentHTML("afterbegin",
-      `<button type="button" class="btn btn-red btn-sm" data-cloud="probe-fix" data-ids="${bad.join(",")}">${F().icon("film")} Chuyển ${bad.length} phim sang định dạng Switch</button>`);
+      `<button type="button" class="btn btn-red btn-sm" data-cloud="nx-make" data-ids="${bad.join(",")}">${F().icon("film")} Tạo bản Switch 720p cho ${bad.length} phim</button>
+       <button type="button" class="btn btn-gray btn-sm" data-cloud="probe-fix" data-ids="${bad.join(",")}">Thay hẳn file gốc</button>
+       <p class="muted small" style="flex-basis:100%">Bản Switch là bản phụ 720p chỉ trình duyệt Switch dùng — điện thoại, TV, máy tính vẫn xem bản gốc nét nhất.
+         “Thay hẳn file gốc” nén lại chính phim gốc (mọi máy đều xem bản mới).</p>`);
     else if (btns && !bad.length) btns.insertAdjacentHTML("afterbegin", `<span class="muted">Tất cả phim đã hợp với Switch.</span>`);
   }
 
@@ -4870,6 +4884,26 @@ window.Cloud = (() => {
     }
     paintUploads();
     pump();
+  }
+
+  // Bản riêng cho trình duyệt Switch: nén 720p (MP4 · H.264 · AAC, mục lục ở đầu) rồi gắn kèm phim — phim gốc giữ nguyên cho máy khác
+  function startNx(ids) {
+    let n = 0;
+    for (const id of ids) {
+      const v = videos.find((x) => x.id === id);
+      if (!v || v.storage === "link" || queue.some((j) => j.nxOf === id)) continue;
+      n++;
+      queue.push({
+        key: Math.random().toString(36).slice(2), file: { name: v.title + ".mp4", size: v.size || 0 }, pct: 0, state: "Chờ nén bản Switch…",
+        single: true, squeeze: { preset: 720, force: true, mode: "nx" }, nxOf: id, title: v.series ? `${v.series} · Tập ${v.episode ?? "?"}` : v.title,
+        src: { url: new URL(v.video, location.href).href, size: v.size || 0 },
+        probe: { thumb: null, duration: v.duration || null, height: v.res || null },
+      });
+    }
+    F().toast(n ? `Đang tạo bản Switch 720p cho ${n} phim — xem tiến độ ở Phim của tôi (giữ trang mở)` : "Không có phim nào tạo được bản Switch", { error: !n });
+    paintUploads();
+    pump();
+    if (n && !location.hash.startsWith("#/mine")) location.hash = "#/mine";
   }
 
   function userForm() {

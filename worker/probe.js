@@ -115,12 +115,13 @@ export function verdict(i) {
   if (i.container && i.container !== "mp4") sw.push(`khung ${i.container.toUpperCase()} (cần MP4)`);
   if (v && v !== "h264") sw.push(`hình ${NAMES[v] || v} (cần H.264)`);
   else if (i.tenBit) sw.push(`H.264 ${i.profile} (cần 8-bit)`);
-  if (big) sw.push(`${i.width}×${i.height} (tối đa 1080p)`);
+  // Thử thực tế trên Switch (trình duyệt gốc): 480p chạy, 1080p không chạy → coi 720p là giới hạn; quá thì cần "bản Switch 720p"
+  if (big || i.height > 736 || i.width > 1300) sw.push(`${i.width}×${i.height} (trình duyệt Switch chỉ phát tới 720p — tạo bản Switch 720p)`);
   // Những kiểu H.264 Switch đọc được khung chứa nhưng không giải mã được hình → chỉ có tiếng
   if (v === "h264" && i.interlaced) sw.push("hình xen kẽ / interlaced (Switch chỉ phát tiếng)");
   if (v === "h264" && i.chroma > 1) sw.push("màu 4:2:2 / 4:4:4 (cần 4:2:0)");
   if (v === "h264" && i.level > 4.2) sw.push(`level ${i.level} (Switch tối đa 4.2)`);
-  if (i.fps > 31 && (i.height || 0) > 720) sw.push(`${i.height}p ${Math.round(i.fps)} khung hình/giây (Switch tối đa 1080p30)`);
+  if (i.fps > 31 && (i.height || 0) > 480) sw.push(`${i.height}p ${Math.round(i.fps)} khung hình/giây (Switch tối đa 720p30)`);
   if (a && a !== "aac" && a !== "mp3") sw.push(`tiếng ${NAMES[a] || a} (cần AAC)`);
   // Mục lục (moov) ở cuối file: trình duyệt Switch không mở được, máy chủ tự ghép lại khi phát ("faststart ảo") → chỉ ghi chú
   const swNote = i.container === "mp4" && i.faststart === false ? "mục lục ở cuối file — máy chủ tự sắp lại khi phát trên Switch" : null;

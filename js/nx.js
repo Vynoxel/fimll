@@ -229,6 +229,8 @@
     { n: "H.264 Baseline 480p + phụ đề", src: "media/test/a-baseline480.mp4", sub: true },
     { n: "H.264 Main 480p", src: "media/test/e-main480.mp4" },
     { n: "H.264 High 1080p", src: "media/test/c-high1080.mp4" },
+    { n: "H.264 High 720p", src: "media/test/f-high720.mp4" },
+    { n: "H.264 Main 1080p", src: "media/test/g-main1080.mp4" },
     { n: "Mục lục cuối file (480p)", src: "media/test/d-noFaststart.mp4" },
     { n: "Phim vừa mở — như khi xem bình thường", real: "?codec=1" },
     { n: "Phim vừa mở — qua máy chủ, giữ nguyên file", real: "?proxy=1" },
@@ -339,7 +341,7 @@
         report("[Trình duyệt Switch không hỗ trợ định dạng] " + (v.series ? v.series + " · Tập " + v.episode : v.title) + " (" + v.id + ")\n" + r.codec.desc + "\nLý do: " + cw.why.join("; "));
         var box = document.getElementById("perr");
         box.innerHTML = "<b>Switch chưa phát được phim này</b><p>Định dạng: " + esc(r.codec.desc) + "<br>Cần sửa: " + esc(cw.why.join("; ")) +
-          "</p><p>Đã báo quản trị viên chuyển phim sang định dạng hợp với Switch. Bạn cũng có thể xem bằng bản LineageOS (Android).</p>" +
+          "</p><p>Đã báo quản trị viên tạo bản Switch 720p cho phim này. Bạn cũng có thể xem bằng bản LineageOS (Android).</p>" +
           '<a class="btn gray" href="javascript:void 0" id="pforce">Vẫn thử phát</a><a class="btn" href="javascript:void 0" id="pback">Đóng</a>';
         player.style.display = "block"; box.style.display = "block";
         document.getElementById("pforce").onclick = function () { box.style.display = "none"; play(id, proxy, at, true); };
