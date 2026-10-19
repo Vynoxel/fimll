@@ -1516,6 +1516,64 @@ async function handleApi(request, env, url) {
       usage: { used: stats[i].used, limit: stats[i].limit, active: stats[i].active },
     })));
   }
+  // ----- Đăng nhập Google để tự cài nguồn lưu Google Drive -----
+  // Cần một OAuth client (tạo 1 lần trong Google Cloud, hoặc Secret GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET).
+  // Bấm "Đăng nhập Google" → Google hỏi quyền → quay về /api/gdrive/callback → tự lấy refresh token, tạo thư mục, thêm nguồn lưu.
+  if (path === "/api/gdrive/client" && method === "GET") {
+    const saved = JSON.parse((await getSetting(d, "gdrive_client")) || "null");
+    return json({ ready: !!(env.GOOGLE_CLIENT_ID || saved?.clientId), secret: !!env.GOOGLE_CLIENT_ID, clientId: env.GOOGLE_CLIENT_ID || saved?.clientId || "",
+      redirect: `${url.origin}/api/gdrive/callback` });
+  }
+  if (path === "/api/gdrive/auth" && method === "POST") {
+    const b = await readJson(request);
+    const saved = JSON.parse((await getSetting(d, "gdrive_client")) || "null");
+    let clientId = env.GOOGLE_CLIENT_ID || String(b.clientId || "").trim() || saved?.clientId;
+    let clientSecret = env.GOOGLE_CLIENT_SECRET || String(b.clientSecret || "").trim() || (clientId === saved?.clientId ? saved?.clientSecret : "");
+    if (!clientId || !clientSecret) throw new HttpError(400, "Thiếu Client ID / Client Secret của Google");
+    if (!/\.apps\.googleusercontent\.com$/.test(clientId)) throw new HttpError(400, "Client ID phải có dạng …apps.googleusercontent.com");
+    if (!env.GOOGLE_CLIENT_ID) await setSetting(d, "gdrive_client", JSON.stringify({ clientId, clientSecret }));
+    const state = newId() + newId();
+    await setSetting(d, "gdrive_oauth", JSON.stringify({ state, name: String(b.name || "").slice(0, 80), limitGb: String(b.limitGb || ""), at: Date.now() }));
+    const q = new URLSearchParams({ client_id: clientId, redirect_uri: `${url.origin}/api/gdrive/callback`, response_type: "code",
+      scope: "https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/userinfo.email", access_type: "offline", prompt: "consent", state });
+    return json({ url: "https://accounts.google.com/o/oauth2/v2/auth?" + q });
+  }
+  if (path === "/api/gdrive/callback" && method === "GET") {
+    const back = (msg, ok = false) => Response.redirect(`${url.origin}/#/settings/${ok ? "gdrive-ok" : "gdrive-err"}/${encodeURIComponent(msg)}`, 302);
+    const pend = JSON.parse((await getSetting(d, "gdrive_oauth")) || "null");
+    await setSetting(d, "gdrive_oauth", "");
+    if (url.searchParams.get("error")) return back(url.searchParams.get("error") === "access_denied" ? "Bạn đã huỷ đăng nhập Google" : "Google báo lỗi: " + url.searchParams.get("error"));
+    if (!pend || pend.state !== url.searchParams.get("state") || Date.now() - pend.at > 15 * 60_000) return back("Phiên đăng nhập hết hạn, bấm Đăng nhập Google lại");
+    const saved = JSON.parse((await getSetting(d, "gdrive_client")) || "null");
+    const clientId = env.GOOGLE_CLIENT_ID || saved?.clientId, clientSecret = env.GOOGLE_CLIENT_SECRET || saved?.clientSecret;
+    const tok = await (await fetch("https://oauth2.googleapis.com/token", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ code: url.searchParams.get("code") || "", client_id: clientId, client_secret: clientSecret,
+        redirect_uri: `${url.origin}/api/gdrive/callback`, grant_type: "authorization_code" }) })).json().catch(() => ({}));
+    if (!tok.refresh_token) return back("Không lấy được quyền từ Google: " + (tok.error_description || tok.error || "thiếu refresh token"));
+    const auth = { authorization: "Bearer " + tok.access_token };
+    // Thư mục riêng cho phim (quyền drive.file chỉ thấy file do Net & Chill tạo)
+    const folder = await (await fetch("https://www.googleapis.com/drive/v3/files?fields=id", { method: "POST", headers: { ...auth, "content-type": "application/json" },
+      body: JSON.stringify({ name: "Net & Chill — phim", mimeType: "application/vnd.google-apps.folder" }) })).json().catch(() => ({}));
+    const email = (await (await fetch("https://www.googleapis.com/oauth2/v2/userinfo", { headers: auth })).json().catch(() => ({}))).email || "";
+    const provider = providerFor("gdrive", env);
+    const config = cleanConfig(provider, { clientId, clientSecret, refreshToken: tok.refresh_token, folderId: folder.id || "" });
+    let message;
+    try { message = await provider.test(config); } catch (e) { return back(e.message); }
+    // Đã có nguồn của đúng tài khoản Google này → cập nhật quyền thay vì thêm trùng
+    const rows = (await d.prepare("SELECT id, config FROM storages WHERE kind = 'gdrive'").all()).results;
+    const same = email && rows.find((r) => JSON.parse(r.config).email === email);
+    if (email) config.email = email;
+    if (same) {
+      const old = JSON.parse(same.config);
+      await d.prepare("UPDATE storages SET config = ? WHERE id = ?").bind(JSON.stringify({ ...config, folderId: old.folderId || config.folderId }), same.id).run();
+      return back(`Đã kết nối lại Google Drive ${email}`, true);
+    }
+    const id = newId();
+    await d.prepare("INSERT INTO storages (id, kind, name, config, created) VALUES (?, ?, ?, ?, ?)")
+      .bind(id, "gdrive", pend.name || `Google Drive${email ? ` (${email})` : ""}`, JSON.stringify(config), Date.now()).run();
+    if (!(await getSetting(d, "default_storage"))) await setSetting(d, "default_storage", id);
+    return back(message, true);
+  }
   if (path === "/api/storages" && method === "POST") {
     const body = await readJson(request);
     const provider = providerFor(body.kind, env);

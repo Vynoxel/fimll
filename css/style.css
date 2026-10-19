@@ -2443,3 +2443,11 @@ a, button, summary, .acc-item, .chip, .btn { -webkit-tap-highlight-color: transp
 .ai-eng-row input { margin-top: 3px; }
 .ai-eng-row span { display: flex; flex-direction: column; gap: 2px; }
 .ai-eng-best { font-style: normal; font-size: .7rem; font-weight: 800; padding: 1px 7px; border-radius: 8px; background: linear-gradient(90deg, #f5b301, #ffd85a); color: #1a1300; margin-left: 4px; }
+
+/* Đăng nhập Google (nguồn lưu Google Drive) */
+.btn-google { background: #fff; color: #1f1f1f; display: inline-flex; align-items: center; gap: 8px; }
+.btn-google:hover { background: #f1f3f4; }
+.g-logo { flex: 0 0 auto; }
+#gdrive-form h2 { display: flex; align-items: center; gap: 10px; }
+.gd-uri { word-break: break-all; }
+.gd-copy { margin-left: 4px; padding: 2px 10px; font-size: .78rem; }

@@ -93,6 +93,7 @@ window.Cloud = (() => {
       fields: ["clientId", "clientSecret", "refreshToken", "folderId"],
       labels: { clientId: "Client ID", clientSecret: "Client Secret", refreshToken: "Refresh token", folderId: "ID thư mục (không bắt buộc)" },
       placeholders: { folderId: "Để trống để lưu ở thư mục gốc" },
+      google: true, // có nút "Đăng nhập Google" tự cài đặt (gdriveForm)
       steps: [
         "<a href=\"https://console.cloud.google.com\" target=\"_blank\" rel=\"noopener\">Google Cloud Console</a> → tạo project → bật <b>Google Drive API</b>.",
         "<b>OAuth consent screen</b>: External, thêm email của bạn, rồi bấm <b>Publish app</b> (để refresh token không hết hạn sau 7 ngày).",
@@ -2391,6 +2392,14 @@ window.Cloud = (() => {
 
   async function renderSettings(app) {
     if (await gate(app)) return;
+    // Quay về từ đăng nhập Google: #/settings/gdrive-ok/<thông báo> hoặc #/settings/gdrive-err/<lỗi>
+    const gd = location.hash.match(/^#\/settings\/gdrive-(ok|err)\/(.*)$/);
+    if (gd) {
+      let msg = gd[2]; try { msg = decodeURIComponent(msg); } catch {}
+      history.replaceState(null, "", "#/settings");
+      F().toast(gd[1] === "ok" ? `Đã thêm Google Drive — ${msg}` : msg, { error: gd[1] !== "ok" });
+      storages = null; // tải lại danh sách nguồn lưu
+    }
     if (tmdbOn == null || !storages) {
       // Hiện khung trang ngay rồi tải song song (trước đây trang cũ đứng yên tới khi tải xong)
       app.innerHTML = pageSkeleton("Cài đặt");
@@ -2500,6 +2509,44 @@ window.Cloud = (() => {
           <small class="muted">${esc(r.reason || "")}${r.username ? ` · ${esc(r.username)}` : ""}${r.n > 1 ? ` · ${r.n} lần` : ""} · ${when(r.at)}</small></span>
         <i class="dl-ok">${F().icon("lock")} Đã chặn</i></div>`).join("")}</div>`;
   }
+
+  // Google Drive: đăng nhập Google là xong — máy chủ tự lấy quyền, tạo thư mục "Net & Chill — phim" và thêm nguồn lưu.
+  // Chỉ cần OAuth client tạo 1 lần (lần sau thêm tài khoản Google khác chỉ việc bấm đăng nhập).
+  async function gdriveForm() {
+    F().openModal(`<div class="form-pad"><p class="empty">Đang tải…</p></div>`, { narrow: true });
+    let g;
+    try { g = await api("/api/gdrive/client"); } catch (err) { F().closeModal(); F().toast(err.message, { error: true }); return; }
+    const copy = (t) => `<button type="button" class="chip gd-copy" data-copy="${esc(t)}">${F().icon("link")} Sao chép</button>`;
+    F().openModal(`
+      <form class="form-pad" id="gdrive-form">
+        <h2><span class="storage-logo" style="background:#1fa463">GD</span> Google Drive</h2>
+        ${g.ready ? `<p class="muted">Bấm nút dưới, chọn tài khoản Google và bấm <b>Cho phép</b>. Net & Chill tự tạo thư mục
+            <b>“Net & Chill — phim”</b> trong Drive và thêm nguồn lưu — không cần chép mã nào.</p>
+          <p class="muted small">Muốn thêm nhiều tài khoản Google (mỗi tài khoản 15 GB)? Làm lại bước này với tài khoản khác.</p>`
+        : `<p class="muted">Cài <b>một lần duy nhất</b> (khoảng 3 phút), sau đó chỉ cần bấm <b>Đăng nhập Google</b>:</p>
+          <ol class="steps">
+            <li>Mở <a href="https://console.cloud.google.com/projectcreate" target="_blank" rel="noopener">Google Cloud Console</a> → tạo project (tên tuỳ ý),
+              rồi <a href="https://console.cloud.google.com/apis/library/drive.googleapis.com" target="_blank" rel="noopener">bật Google Drive API</a>.</li>
+            <li><a href="https://console.cloud.google.com/auth/branding" target="_blank" rel="noopener">Google Auth Platform</a> → <b>Get started</b>: tên app “Net & Chill”,
+              email của bạn, Audience <b>External</b> → Create. Vào <b>Audience</b> → <b>Publish app</b> (để đăng nhập không hết hạn sau 7 ngày).</li>
+            <li><a href="https://console.cloud.google.com/auth/clients/create" target="_blank" rel="noopener">Clients → Create client</a> → loại <b>Web application</b>,
+              mục <b>Authorized redirect URIs</b> thêm đúng địa chỉ: <code class="gd-uri">${esc(g.redirect)}</code> ${copy(g.redirect)}</li>
+            <li>Chép <b>Client ID</b> và <b>Client secret</b> vào 2 ô dưới.</li>
+          </ol>
+          <label class="field"><span>Client ID</span><input name="clientId" required autocomplete="off" placeholder="…apps.googleusercontent.com" /></label>
+          <label class="field"><span>Client secret</span><input name="clientSecret" type="password" required autocomplete="off" placeholder="GOCSPX-…" /></label>`}
+        <p class="form-error" id="gdrive-error"></p>
+        <div class="btns"><button class="btn btn-google btn-sm">${GOOGLE_G} Đăng nhập Google &amp; tự cài đặt</button>
+          <button type="button" class="btn btn-gray btn-sm" data-close>Huỷ</button></div>
+        ${g.ready && !g.secret ? `<details class="key-change"><summary>Đổi OAuth client</summary>
+          <p class="muted small">Redirect URI: <code>${esc(g.redirect)}</code></p>
+          <label class="field"><span>Client ID mới</span><input name="clientId" autocomplete="off" /></label>
+          <label class="field"><span>Client secret mới</span><input name="clientSecret" type="password" autocomplete="off" /></label></details>` : ""}
+        <details class="key-change"><summary>Cách cũ: dán refresh token thủ công</summary>
+          <button type="button" class="btn btn-gray btn-sm" data-cloud="gdrive-manual">Mở biểu mẫu nhập tay</button></details>
+      </form>`, { narrow: true });
+  }
+  const GOOGLE_G = `<svg class="g-logo" viewBox="0 0 48 48" width="18" height="18" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="m6.3 14.7 6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>`;
 
   function storageForm(presetKey, existing) {
     const p = PRESETS[presetKey];
@@ -3048,6 +3095,16 @@ window.Cloud = (() => {
       } catch (e2) { err.textContent = e2.message; }
       return;
     }
+    if (form.id === "gdrive-form") {
+      e.preventDefault();
+      const pick = (n) => [...form.querySelectorAll(`[name="${n}"]`)].map((i) => i.value.trim()).find(Boolean) || "";
+      const btn = form.querySelector(".btn-google"); btn.disabled = true;
+      try {
+        const r = await post("/api/gdrive/auth", { clientId: pick("clientId"), clientSecret: pick("clientSecret") });
+        location.href = r.url; // sang trang đăng nhập Google, xong tự quay về Cài đặt
+      } catch (err) { document.getElementById("gdrive-error").textContent = err.message; btn.disabled = false; }
+      return;
+    }
     if (form.id === "claude-form") {
       e.preventDefault();
       const btn = form.querySelector("button"); btn.disabled = true;
@@ -3376,7 +3433,8 @@ window.Cloud = (() => {
         F().closeModal();
         await afterDelete(res.ids || ids, res.count < ids.length
           ? `Đã xoá ${res.count}/${ids.length} tập của “${show.title}”` : `Đã xoá bộ “${show.title}”`);
-      } else if (action === "add-storage") storageForm(btn.dataset.preset);
+      } else if (action === "add-storage") (btn.dataset.preset === "gdrive" ? gdriveForm() : storageForm(btn.dataset.preset));
+      else if (action === "gdrive-manual") storageForm("gdrive");
       else if (action === "edit") {
         const s = storages.find((x) => x.id === id);
         storageForm(presetOf(s), s);

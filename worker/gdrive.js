@@ -41,7 +41,7 @@ export function gdrive(env) {
   const { api } = urls(env);
   return {
     kind: "gdrive",
-    fields: ["clientId", "clientSecret", "refreshToken", "folderId"],
+    fields: ["clientId", "clientSecret", "refreshToken", "folderId", "email"],
     secrets: ["clientSecret", "refreshToken"],
 
     validate(c) {

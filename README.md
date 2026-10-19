@@ -239,7 +239,8 @@ Phim tải dở: chọn lại file (hoặc *Tải tiếp tất cả* nhiều fil
 Phim tải lên được lưu trong **Cloudflare R2** (10 GB miễn phí, xem phim không tính phí băng thông).
 
 - **Nguồn lưu miễn phí khác** (Cài đặt → Thêm nguồn lưu, có hướng dẫn từng bước): Backblaze B2 (10 GB, không cần thẻ), IDrive e2 (10 GB),
-  Synology C2 (15 GB), Tigris (5 GB, không tính phí băng thông), Google Drive (15 GB), hoặc S3 bất kỳ. Thêm nhiều nguồn để cộng dồn
+  Synology C2 (15 GB), Tigris (5 GB, không tính phí băng thông), Google Drive (15 GB, **đăng nhập Google là tự cài**: tạo OAuth client
+  1 lần với Redirect URI `https://<tên-miền>/api/gdrive/callback`, hoặc đặt Secret `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET`), hoặc S3 bất kỳ. Thêm nhiều nguồn để cộng dồn
   dung lượng; ô *Giới hạn dung lượng* giữ mỗi nguồn trong mức miễn phí. Gói miễn phí do nhà cung cấp quyết định — kiểm tra lại khi đăng ký.
 - **R2 tích hợp** (mặc định): bucket `fimll-media` gắn thẳng vào Worker qua `wrangler.jsonc`, **không cần tạo khoá API**.
   Nguồn này tự xuất hiện trong Cài đặt nguồn lưu sau lần triển khai đầu. Phim tải lên từ bản đầu tiên của trang
