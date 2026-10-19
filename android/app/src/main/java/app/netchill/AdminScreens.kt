@@ -9,6 +9,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -527,8 +528,11 @@ fun AdminCutScreen(state: AppState, id: String) {
 private val S3_PRESETS = listOf(
     Triple("r2", "Cloudflare R2", "https://<ACCOUNT_ID>.r2.cloudflarestorage.com"),
     Triple("b2", "Backblaze B2", "https://s3.<region>.backblazeb2.com"),
+    Triple("idrive", "IDrive e2 (10 GB)", "https://<mã>.<vùng>.idrivee2-<số>.com"),
+    Triple("c2", "Synology C2 (15 GB)", "https://us-001.s3.synologyc2.net"),
+    Triple("tigris", "Tigris (5 GB)", "https://t3.storage.dev"),
     Triple("wasabi", "Wasabi", "https://s3.<region>.wasabisys.com"),
-    Triple("other", "S3 khác (MinIO, iDrive e2…)", "https://"),
+    Triple("other", "S3 khác (MinIO, AWS…)", "https://"),
 )
 
 @Composable
@@ -585,7 +589,7 @@ fun AdminStorageScreen(state: AppState) {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 OutlinedTextField(name, { name = it }, label = { Text("Tên hiển thị") }, singleLine = true)
                 for ((k, label) in fields) {
-                    if (k == "preset") Row(Modifier.padding(vertical = 4.dp)) {
+                    if (k == "preset") Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 4.dp)) {
                         for ((pk, pl, ep) in S3_PRESETS) FilterChip(values["preset"] == pk, { values["preset"] = pk; if (values["endpoint"].isNullOrBlank() || values["endpoint"]!!.contains("<")) values["endpoint"] = ep; if (pk == "r2") values["region"] = "auto" },
                             { Text(pl.substringBefore(" ("), fontSize = 11.sp) }, modifier = Modifier.padding(end = 4.dp))
                     } else OutlinedTextField(values[k] ?: "", { values[k] = it }, label = { Text(label) }, singleLine = true,
@@ -594,6 +598,12 @@ fun AdminStorageScreen(state: AppState) {
             }
         }, confirmButton = { TextButton(onClick = { scope.launch {
             val cfg = JSONObject().apply { for ((k, v) in values) if (v.isNotBlank()) put(k, v.trim()) }
+            // Giống bản web: Tigris dùng endpoint chung, vùng "auto", bucket nằm trong tên miền; C2 / B2 lấy vùng từ endpoint
+            when (cfg.optString("preset")) {
+                "tigris" -> cfg.put("endpoint", "https://t3.storage.dev").put("region", "auto").put("style", "vhost")
+                "c2" -> if (!cfg.has("region")) Regex("""//([a-z]{2}-\d{3})\.s3\.synologyc2""").find(cfg.optString("endpoint"))?.let { cfg.put("region", it.groupValues[1]) }
+                "b2" -> if (!cfg.has("region")) Regex("""s3\.([a-z0-9-]+)\.backblazeb2""").find(cfg.optString("endpoint"))?.let { cfg.put("region", it.groupValues[1]) }
+            }
             runCatching {
                 if (edit != null) JSONObject(state.api.put("/api/storages/${edit!!.optString("id")}", JSONObject().put("name", name).put("config", cfg)))
                 else JSONObject(state.api.post("/api/storages", JSONObject().put("kind", kind).put("name", name).put("config", cfg)))

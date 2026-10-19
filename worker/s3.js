@@ -1,4 +1,4 @@
-// Nguồn lưu tương thích S3: Cloudflare R2, Backblaze B2, MinIO, Wasabi, iDrive e2…
+// Nguồn lưu tương thích S3: Cloudflare R2, Backblaze B2, iDrive e2, Synology C2, Tigris, MinIO, Wasabi…
 // Tự ký request AWS Signature V4 bằng Web Crypto, không cần thư viện ngoài.
 
 const enc = new TextEncoder();
@@ -43,7 +43,9 @@ const xmlEsc = (s) => String(s).replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "
 const xmlTag = (text, tag) => text.match(new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`))?.[1];
 
 function objectUrl(c, key, query) {
-  const base = `${c.endpoint.replace(/\/+$/, "")}/${rfc3986(c.bucket)}`;
+  // style "vhost": bucket nằm trong tên miền (Tigris…); mặc định kiểu đường dẫn (R2, B2, iDrive e2, C2…)
+  const ep = c.endpoint.replace(/\/+$/, "");
+  const base = c.style === "vhost" ? ep.replace("://", `://${c.bucket}.`) : `${ep}/${rfc3986(c.bucket)}`;
   const path = key ? "/" + key.split("/").map(rfc3986).join("/") : "";
   return base + path + (query ? "?" + new URLSearchParams(query).toString() : "");
 }
@@ -89,7 +91,7 @@ export async function presignS3({ url, accessKeyId, secretAccessKey, region, exp
 export const s3 = {
   kind: "s3",
   // Trường cấu hình; secret: không bao giờ gửi lại trình duyệt.
-  fields: ["endpoint", "region", "bucket", "accessKeyId", "secretAccessKey", "prefix", "preset", "limitGb"],
+  fields: ["endpoint", "region", "bucket", "accessKeyId", "secretAccessKey", "prefix", "preset", "limitGb", "style"],
   secrets: ["secretAccessKey"],
 
   validate(c) {
@@ -103,7 +105,9 @@ export const s3 = {
   },
 
   async test(c) {
-    await ensureOk(await s3fetch(c, "GET", "", { query: { "list-type": "2", "max-keys": "1" } }), "Kết nối bucket");
+    const res = await s3fetch(c, "GET", "", { query: { "list-type": "2", "max-keys": "1" } })
+      .catch(() => { throw new Error(`Không kết nối được tới ${new URL(c.endpoint).host} — kiểm tra lại Endpoint`); });
+    await ensureOk(res, "Kết nối bucket");
     return "Kết nối thành công tới bucket " + c.bucket;
   },
 

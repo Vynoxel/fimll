@@ -9,6 +9,7 @@ window.Cloud = (() => {
   let storages = null;
   let readyPromise;
 
+  const FREE_HINT = "Khi đạt mức này, Net & Chill ngừng nhận phim mới vào nguồn này để không phát sinh phí.";
   const PRESETS = {
     r2b: {
       kind: "r2b", label: "Cloudflare R2 (tích hợp)", logo: "R2", color: "#f38020",
@@ -36,13 +37,54 @@ window.Cloud = (() => {
     b2: {
       kind: "s3", label: "Backblaze B2", logo: "B2", color: "#e21e29",
       free: "10 GB miễn phí", note: "Không cần thẻ. Băng thông miễn phí tới 3 lần dung lượng đang lưu mỗi tháng.",
-      fields: ["endpoint", "bucket", "accessKeyId", "secretAccessKey"],
-      labels: { endpoint: "Endpoint", accessKeyId: "keyID", secretAccessKey: "applicationKey" },
+      fields: ["endpoint", "bucket", "accessKeyId", "secretAccessKey", "limitGb"],
+      labels: { endpoint: "Endpoint", accessKeyId: "keyID", secretAccessKey: "applicationKey", limitGb: "Giới hạn dung lượng (GB)" },
       placeholders: { endpoint: "s3.us-west-004.backblazeb2.com" },
+      defaults: { limitGb: "10" }, hints: { limitGb: FREE_HINT },
       steps: [
         "Đăng ký tại <a href=\"https://www.backblaze.com/sign-up/cloud-storage\" target=\"_blank\" rel=\"noopener\">backblaze.com</a> → <b>Buckets → Create a Bucket</b> (chọn Private).",
         "Chép <b>Endpoint</b> hiển thị trong bucket.",
         "<b>Application Keys → Add a New Application Key</b>, quyền Read and Write → chép keyID và applicationKey.",
+      ],
+    },
+    idrive: {
+      kind: "s3", label: "IDrive e2", logo: "e2", color: "#0f6fde",
+      free: "10 GB miễn phí", note: "Đăng ký bằng email, tương thích S3, không tính phí băng thông.",
+      fields: ["endpoint", "bucket", "accessKeyId", "secretAccessKey", "limitGb"],
+      labels: { endpoint: "Endpoint", accessKeyId: "Access Key ID", secretAccessKey: "Secret Access Key", limitGb: "Giới hạn dung lượng (GB)" },
+      placeholders: { endpoint: "x1y2.va.idrivee2-12.com" },
+      defaults: { limitGb: "10" }, hints: { limitGb: FREE_HINT },
+      steps: [
+        "Đăng ký tại <a href=\"https://www.idrive.com/s3-storage-e2/\" target=\"_blank\" rel=\"noopener\">idrive.com/e2</a> (gói miễn phí 10 GB).",
+        "<b>Regions</b> → bật một vùng gần Việt Nam (vd Singapore) → chép <b>Endpoint</b> của vùng đó.",
+        "<b>Buckets → Create Bucket</b> (để Private).",
+        "<b>Access Keys → Create Access Key</b> → chép Access Key ID và Secret Access Key.",
+      ],
+    },
+    c2: {
+      kind: "s3", label: "Synology C2", logo: "C2", color: "#4a5a6a",
+      free: "15 GB miễn phí", note: "Tài khoản Synology miễn phí, không cần thiết bị NAS.",
+      fields: ["endpoint", "bucket", "accessKeyId", "secretAccessKey", "limitGb"],
+      labels: { endpoint: "Endpoint", accessKeyId: "Access Key", secretAccessKey: "Secret Key", limitGb: "Giới hạn dung lượng (GB)" },
+      placeholders: { endpoint: "us-001.s3.synologyc2.net" },
+      defaults: { limitGb: "15" }, hints: { limitGb: FREE_HINT },
+      steps: [
+        "Tạo tài khoản Synology tại <a href=\"https://c2.synology.com/object-storage\" target=\"_blank\" rel=\"noopener\">c2.synology.com</a> → <b>C2 Object Storage</b> → chọn gói miễn phí và một vùng.",
+        "<b>Buckets → Create bucket</b>, chép <b>Endpoint</b> hiện trong bucket (dạng <code>us-001.s3.synologyc2.net</code>).",
+        "<b>Access keys → Create access key</b> → chép Access Key và Secret Key.",
+      ],
+    },
+    tigris: {
+      kind: "s3", label: "Tigris", logo: "Ti", color: "#1a9e5b",
+      free: "5 GB miễn phí", note: "Không tính phí băng thông, máy chủ toàn cầu (gần người xem).",
+      fields: ["bucket", "accessKeyId", "secretAccessKey", "limitGb"],
+      labels: { accessKeyId: "Access Key ID", secretAccessKey: "Secret Access Key", limitGb: "Giới hạn dung lượng (GB)" },
+      placeholders: { bucket: "net-chill-phim" },
+      defaults: { limitGb: "5" }, hints: { limitGb: FREE_HINT },
+      steps: [
+        "Đăng ký tại <a href=\"https://console.tigris.dev\" target=\"_blank\" rel=\"noopener\">console.tigris.dev</a> (đăng nhập bằng Google / GitHub).",
+        "<b>Create bucket</b> → đặt tên (chữ thường, không dấu), để Private.",
+        "<b>Access Keys → Create</b>, quyền Editor cho bucket vừa tạo → chép Access Key ID và Secret Access Key.",
       ],
     },
     gdrive: {
@@ -60,7 +102,7 @@ window.Cloud = (() => {
     },
     s3: {
       kind: "s3", label: "S3 khác", logo: "S3", color: "#6b7280",
-      free: "Tuỳ nhà cung cấp", note: "MinIO, Wasabi, iDrive e2, Storj, AWS S3… bất kỳ dịch vụ tương thích S3.",
+      free: "Tuỳ nhà cung cấp", note: "MinIO, Wasabi, AWS S3… bất kỳ dịch vụ tương thích S3.",
       fields: ["endpoint", "region", "bucket", "accessKeyId", "secretAccessKey", "prefix"],
       labels: { endpoint: "Endpoint", region: "Region", accessKeyId: "Access Key ID", secretAccessKey: "Secret Access Key", prefix: "Thư mục trong bucket" },
       placeholders: { endpoint: "https://s3.example.com", region: "us-east-1", prefix: "fimll/" },
@@ -68,7 +110,8 @@ window.Cloud = (() => {
     },
   };
   const FIELD_LABELS = { bucket: "Tên bucket" };
-  const ADDABLE = ["r2"]; // chỉ cho thêm Cloudflare R2 (máy chủ vẫn hỗ trợ Google Drive/S3 nếu cần bật lại)
+  // Các nguồn lưu miễn phí cho thêm từ Cài đặt (xếp theo dễ cài đặt); "S3 khác" cho dịch vụ tương thích S3 bất kỳ
+  const ADDABLE = ["r2", "b2", "idrive", "c2", "tigris", "gdrive", "s3"];
   const SECRET_FIELDS = ["secretAccessKey", "clientSecret", "refreshToken"];
   const presetOf = (s) => (s.kind === "gdrive" ? "gdrive" : s.kind === "r2b" ? "r2b"
     : PRESETS[s.config.preset] ? s.config.preset : "s3");
@@ -2425,8 +2468,8 @@ window.Cloud = (() => {
         </div>` : ""}
         <h2 class="section" style="margin-top:32px">Nguồn lưu phim</h2>
         <p class="muted" style="max-width:760px;margin:-8px 0 24px">
-          Phim tải lên được lưu vào Cloudflare R2. Có thể thêm nhiều bucket R2 để tăng dung lượng; khi đó phim
-          được tự chia vào bucket còn trống và tải song song. Khoá truy cập được giữ trên máy chủ của bạn
+          Phim tải lên được lưu vào các nguồn lưu dưới đây. Thêm nhiều nguồn miễn phí (R2, Backblaze B2, IDrive e2, Synology C2,
+          Tigris, Google Drive…) để cộng dồn dung lượng; phim được tự chia vào nguồn còn trống và tải song song. Khoá truy cập được giữ trên máy chủ của bạn
           và không bao giờ gửi lại trình duyệt.
         </p>
         ${storages.length ? `<div class="storages">${storages.map(storageCard).join("")}</div>${r2CostHtml({ detail: true })}` : ""}
@@ -2503,6 +2546,8 @@ window.Cloud = (() => {
     c.endpoint = ep;
     if (presetKey === "r2") c.region = "auto";
     if (presetKey === "b2" && !c.region) c.region = (ep.match(/s3\.([a-z0-9-]+)\.backblazeb2\.com/i) || [])[1] || "";
+    if (presetKey === "c2" && !c.region) c.region = (ep.match(/\/\/([a-z]{2}-\d{3})\.s3\.synologyc2\.net/i) || [])[1] || "";
+    if (presetKey === "tigris") { c.endpoint = "https://t3.storage.dev"; c.region = "auto"; c.style = "vhost"; }
     if (!c.region) c.region = "us-east-1";
     c.preset = presetKey;
     return c;
