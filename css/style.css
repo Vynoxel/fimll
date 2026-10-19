@@ -2617,3 +2617,31 @@ a, button, summary, .acc-item, .chip, .btn { -webkit-tap-highlight-color: transp
 .reports .crash-row.new { border: 1px solid rgba(229,9,20,.5); }
 .rp-new { display: inline-block; margin-right: 8px; padding: 1px 8px; border-radius: 8px; background: #e50914; font-size: .72rem; font-weight: 700; }
 .reports .crash-text { font-family: inherit; font-size: .85rem; line-height: 1.5; word-break: break-word; }
+
+/* Trang Quản trị (chỉ quản trị viên) */
+.admin-hub { max-width: 1180px; margin: 0 auto; }
+.adm-head { padding: 26px 28px; border-radius: 24px; margin-bottom: 26px;
+  background: radial-gradient(600px 300px at 0% 0%, rgba(229,9,20,.28), transparent 70%), linear-gradient(180deg, #1c1d23, #141519);
+  border: 1px solid rgba(255,255,255,.08); }
+.adm-badge { display: inline-flex; align-items: center; gap: 6px; padding: 4px 12px; border-radius: 14px; background: rgba(229,9,20,.18);
+  color: #ff8a90; font-size: .8rem; font-weight: 600; }
+.adm-badge svg.i { width: 14px; height: 14px; }
+.adm-head h1 { margin: 12px 0 6px; font-size: 2rem; }
+.adm-head > p { margin: 0 0 18px; max-width: 720px; }
+.adm-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+.adm-stats > div { padding: 14px 16px; border-radius: 16px; background: rgba(255,255,255,.05); }
+.adm-stats b { display: block; font-size: 1.5rem; }
+.adm-stats small { color: var(--muted); }
+.adm-sec h2 { font-size: 1.1rem; margin: 0 0 12px; color: var(--text-2); }
+.adm-sec { margin-bottom: 24px; }
+.adm-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px; }
+.adm-tile { display: flex; align-items: center; gap: 14px; padding: 16px 18px; border-radius: 16px; background: #1a1b20;
+  border: 1px solid rgba(255,255,255,.07); color: #fff; transition: background .15s, border-color .15s, transform .1s; }
+.adm-tile:hover { text-decoration: none; background: #22232a; border-color: rgba(229,9,20,.45); }
+.adm-tile:active { transform: scale(.99); }
+.adm-tile > svg.i:first-child { width: 42px; height: 42px; padding: 10px; border-radius: 12px; background: rgba(229,9,20,.14); color: #ff5a63; flex: none; }
+.adm-tile span { flex: 1; display: flex; flex-direction: column; gap: 3px; }
+.adm-tile small { color: var(--muted); font-size: .84rem; line-height: 1.4; }
+.adm-tile > svg.i:last-child { width: 20px; height: 20px; color: #666; }
+.nav-admin { color: #ff8a90 !important; }
+@media (max-width: 600px) { .adm-stats { grid-template-columns: repeat(2, 1fr); } .adm-head { padding: 20px 18px; } .adm-head h1 { font-size: 1.6rem; } }

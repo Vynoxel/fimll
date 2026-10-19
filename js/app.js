@@ -2924,12 +2924,11 @@
           ${owner ? "" : it("#/wallet", "wallet", "Nạp Coin", `<em>${Number(Cloud.user()?.balance || 0).toLocaleString("vi-VN")} C</em>`)}
           ${owner ? "" : it("#/giftcode", "gift", "Giftcode")}`) : ""}
         ${admin ? grp("Quản trị", `
+          ${it("#/admin", "lock", "Trang quản trị", `<em class="rp-badge" data-rp-badge hidden></em>`)}
           ${it("#/mine", "upload", "Phim của tôi")}
           ${it("#/premiere", "clock", "Đăng phim & công chiếu")}
-          ${it("#/settings", "gear", "Cài đặt")}
           ${it("#/users", "user", "Quản lý tài khoản")}
-          ${it("#/reports", "info", "Báo lỗi ứng dụng", `<em class="rp-badge" data-rp-badge hidden></em>`)}
-          ${it("#/giftcode-admin", "gift", "Quản lý Giftcode")}`) : ""}
+          ${it("#/settings", "gear", "Cài đặt")}`) : ""}
         ${grp("Khác", `
           ${it("#/account", "user", "Tài khoản")}
           ${P.online() ? it("#/profiles", "edit", "Quản lý hồ sơ") : ""}
@@ -3100,6 +3099,47 @@
     if (e.target.closest?.('a[href="#/chillx"], a[href^="#/wallet"], a[href="#/giftcode"], .cx-nap')) prefetchCx();
   }, { passive: true });
 
+  // ---------- Quản trị: mọi chức năng chỉ quản trị viên thấy, gom một chỗ ----------
+  function renderAdmin() {
+    if (!Cloud.authed() || !Cloud.canEdit() || P.isKids()) { location.replace("#/account"); return; }
+    const items = Cloud.movies(), eps = items.flatMap((m) => (m.show ? m.episodes : [m]));
+    const bytes = eps.reduce((t, m) => t + (m.size || 0), 0);
+    const size = bytes > 1e12 ? (bytes / 1e12).toFixed(2) + " TB" : bytes > 1e9 ? (bytes / 1e9).toFixed(1) + " GB" : Math.round(bytes / 1e6) + " MB";
+    const tile = (href, ic, title, sub, extra = "") =>
+      `<a class="adm-tile" href="${href}">${icon(ic)}<span><b>${title}${extra}</b><small>${sub}</small></span>${icon("right")}</a>`;
+    const sec = (name, tiles) => `<section class="adm-sec"><h2>${name}</h2><div class="adm-grid">${tiles}</div></section>`;
+    app.innerHTML = `
+      <div class="page admin-hub">
+        <div class="adm-head">
+          <span class="adm-badge">${icon("lock")} Chỉ quản trị viên</span>
+          <h1>Quản trị</h1>
+          <p class="muted">Đăng phim, thành viên, ChillX, nguồn lưu, AI và báo lỗi ứng dụng — thành viên thường không thấy mục này.</p>
+          <div class="adm-stats">
+            <div><b>${items.filter((m) => m.show).length}</b><small>bộ phim</small></div>
+            <div><b>${eps.length}</b><small>tập & phim lẻ</small></div>
+            <div><b>${size}</b><small>dung lượng phim</small></div>
+            <div><b data-rp-num>…</b><small>báo lỗi mới</small></div>
+          </div>
+        </div>
+        ${sec("Phim", `
+          ${tile("#/mine", "upload", "Phim của tôi", "Tải phim lên, sửa thông tin, gộp bộ, nén, dò quảng cáo, kiểm tra định dạng")}
+          ${tile("#/premiere", "clock", "Đăng phim & hẹn giờ công chiếu", "Lên lịch tập mới, chọn ai được xem trước")}
+          ${tile("#/subs", "cc", "Kho phụ đề", "Phụ đề AI, phụ đề studio, xuất / tải phụ đề")}
+          ${tile("#/check", "search", "Dò tập lỗi", "Tìm tập hỏng, thiếu ảnh, thiếu phụ đề")}
+          ${tile("#/new", "film", "Mới cập nhật", "Danh sách phim vừa đăng")}`)}
+        ${sec("Thành viên & doanh thu", `
+          ${tile("#/users", "users", "Quản lý tài khoản", "Tạo / khoá tài khoản, phân quyền, đặt lại mật khẩu")}
+          ${tile("#/chillx-admin", "spark", "ChillX & thanh toán", "Duyệt yêu cầu nâng cấp, lịch sử nạp Coin, SePay")}
+          ${tile("#/giftcode-admin", "gift", "Quản lý Giftcode", "Tạo mã tặng Coin / ChillX")}`)}
+        ${sec("Hệ thống", `
+          ${tile("#/reports", "info", "Báo lỗi ứng dụng", "Android · LineageOS · Switch — văng app, phim không phát, thử phát", ` <em class="rp-badge" data-rp-badge hidden></em>`)}
+          ${tile("#/settings", "gear", "Cài đặt", "Nguồn lưu (R2, Drive, B2…), khoá AI (Claude, Gemini), chống tải phim")}
+          ${tile("#/download", "download", "Ứng dụng & phiên bản", "Bản Android, LineageOS, Switch (.nro) đang phát hành")}`)}
+      </div>`;
+    Cloud.crashUnseen?.().then((n) => { const el = app.querySelector("[data-rp-num]"); if (el) el.textContent = n; }).catch(() => {});
+    paintBadges();
+  }
+
   // Số báo lỗi ứng dụng mới (quản trị viên) → huy hiệu ở Tài khoản, menu tài khoản, ảnh đại diện
   function paintBadges() {
     if (!Cloud.authed() || !Cloud.canEdit()) return;
@@ -3137,7 +3177,7 @@
             ${authed ? `<button class="acc-pill" data-action="logout">Đăng xuất</button>` : `<a class="acc-pill accent" href="#/login">Đăng nhập</a>`}
           </div>` : ""}
         </section>
-        ${admin ? `<a class="acc-alert" href="#/reports">${icon("info")}<span><b>Báo lỗi ứng dụng</b><small>Android · LineageOS · Switch — văng ứng dụng, phim không phát, kết quả thử phát</small></span><em class="rp-badge" data-rp-badge hidden></em>${icon("right")}</a>` : ""}
+        ${admin ? `<a class="acc-alert" href="#/admin">${icon("lock")}<span><b>Quản trị</b><small>Phim, thành viên, ChillX, nguồn lưu, AI, báo lỗi ứng dụng — chỉ quản trị viên thấy</small></span><em class="rp-badge" data-rp-badge hidden></em>${icon("right")}</a>` : ""}
         <nav class="acc-list">
           ${P.isKids() ? "" : row("#/notices", "bell", "Thông báo", notices ? `<b class="acc-badge">${notices}</b>` : "")}
           ${authed && !P.isKids() && !Cloud.user()?.owner ? row("#/wallet", "wallet", "Nạp Coin", `<b class="acc-badge gold">${kfmt(Cloud.user()?.balance || 0)} C</b>`) : ""}
@@ -3160,11 +3200,6 @@
           ${window.NETCHILL_CONFIG?.contactEmail ? `<a class="acc-item" href="mailto:${esc(window.NETCHILL_CONFIG.contactEmail)}">${icon("send")}<span>Liên hệ &amp; hỗ trợ<small class="acc-sub">${esc(window.NETCHILL_CONFIG.contactEmail)}</small></span>${icon("right")}</a>` : ""}
         </nav>
         <nav class="acc-list">
-          ${admin ? row("#/mine", "upload", "Phim của tôi") : ""}
-          ${admin ? row("#/premiere", "clock", "Đăng phim & hẹn giờ công chiếu") : ""}
-          ${admin ? row("#/settings", "gear", "Cài đặt") : ""}
-          ${admin ? row("#/giftcode-admin", "gift", "Quản lý Giftcode") : ""}
-          ${admin ? row("#/users", "user", "Quản lý tài khoản") : ""}
           ${P.online() ? row("#/profiles", "edit", "Quản lý hồ sơ") : ""}
           ${row("#/playback", "play", "Cài đặt phát")}
           ${authed ? btnRow('data-cloud="change-password"', "lock", "Đổi mật khẩu") : ""}
@@ -4335,7 +4370,7 @@
     paintBottomNav(page || "home");
     paintBell();
     if (P.needsChoice() && page !== "profiles") { currentPage = "who"; renderWho(); return; }
-    if (P.isKids() && ["mine", "settings", "new", "users", "premiere", "subs", "explore", "t", "check", "chillx-admin", "giftcode-admin"].includes(page)) { location.replace("#/"); return; }
+    if (P.isKids() && ["mine", "settings", "new", "users", "premiere", "subs", "explore", "t", "check", "chillx-admin", "giftcode-admin", "admin", "reports"].includes(page)) { location.replace("#/"); return; }
     if (page === "login") Cloud.renderLoginPage(app, arg);
     else if (page === "playback") renderPlayback();
     else if (page === "account") renderAccount();
@@ -4381,6 +4416,7 @@
     else if (page === "settings" && arg === "crashes") location.replace("#/reports");
     else if (page === "settings") Cloud.renderSettings(app);
     else if (page === "reports") Cloud.renderReports(app);
+    else if (page === "admin") renderAdmin();
     else renderHome();
   }
 

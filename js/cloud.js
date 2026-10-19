@@ -154,6 +154,7 @@ window.Cloud = (() => {
     document.querySelector('[data-nav="mine"]')?.toggleAttribute("hidden",
       !status || (status.authed ? !canEdit() : guestMode()));
     document.querySelector('[data-nav="new"]')?.toggleAttribute("hidden", !canSee());
+    document.querySelector('[data-nav="admin"]')?.toggleAttribute("hidden", !status?.authed || !canEdit());
     document.getElementById("profile")?.toggleAttribute("hidden", !status?.authed);
     document.getElementById("login-btn")?.toggleAttribute("hidden", !status || !!status.authed);
   }
