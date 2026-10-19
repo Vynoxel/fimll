@@ -2653,10 +2653,9 @@ window.Cloud = (() => {
         <p class="form-error" id="gdrive-error"></p>
         <div class="btns"><button class="btn btn-google btn-sm">${GOOGLE_G} Đăng nhập Google &amp; tự cài đặt</button>
           <button type="button" class="btn btn-gray btn-sm" data-close>Huỷ</button></div>
-        ${g.ready && !g.secret ? `<details class="key-change"><summary>Đổi OAuth client</summary>
-          <p class="muted small">Redirect URI: <code>${esc(g.redirect)}</code></p>
-          <label class="field"><span>Client ID mới</span><input name="clientId" autocomplete="off" /></label>
-          <label class="field"><span>Client secret mới</span><input name="clientSecret" type="password" autocomplete="off" /></label></details>` : ""}
+        ${g.ready && !g.secret ? `<input type="hidden" name="clientId" /><input type="hidden" name="clientSecret" />
+          <p class="muted small gd-other">Đã tạo client mới trên Google?
+            <label class="gd-link">Chọn file JSON mới<input type="file" accept=".json,application/json" data-gd-json hidden /></label></p>` : ""}
         <details class="key-change"><summary>Cách cũ: dán refresh token thủ công</summary>
           <button type="button" class="btn btn-gray btn-sm" data-cloud="gdrive-manual">Mở biểu mẫu nhập tay</button></details>
       </form>`, { narrow: true });
