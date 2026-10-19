@@ -344,11 +344,11 @@ window.Cloud = (() => {
   // series: tải thẳng vào bộ phim này (tập nối tiếp, theo thứ tự tên file); bỏ trống thì tự nhận theo tên file.
   // single: luôn là phim lẻ, không tự gộp.
   // squeeze: { mode: "keep" (nén + giữ bản gốc cho ChillX) | "only" (chỉ giữ bản nén), preset: 1080 | 720 | 480 }
-  function enqueue(files, series = "", { single = false, squeeze = null } = {}) {
+  function enqueue(files, series = "", { single = false, squeeze = null, publishAt = null, vip = null } = {}) {
     files = files.filter((f) => f.size);
     if (series) files.sort((a, b) => natural(a.name, b.name));
     for (const file of files) {
-      const job = { key: Math.random().toString(36).slice(2), file, pct: 0, state: squeeze ? "Chờ nén…" : "Đang chờ…", single, squeeze };
+      const job = { key: Math.random().toString(36).slice(2), file, pct: 0, state: squeeze ? "Chờ nén…" : "Đang chờ…", single, squeeze, publishAt, vip };
       if (series) {
         const p = parseName(file.name);
         job.series = matchSeries(series) || series;
@@ -1133,7 +1133,7 @@ window.Cloud = (() => {
         if (numericName(file) && series && episode) title = `Tập ${episode}`;
         job.start = await post("/api/upload/start", {
           title: job.parent ? `${title} (${job.cutInfo ? "đã cắt quảng cáo" : "bản nén"})` : title, series, episode, ext, type: file.type || "video/" + ext, size: file.size, duration,
-          filename: file.name, res: job.res || height || null, hqOf: attach, replace: !!job.cutInfo,
+          filename: file.name, res: job.res || height || null, hqOf: attach, replace: !!job.cutInfo, publishAt: attach ? null : job.publishAt || null,
         }).finally(() => { job.onStarted?.(); job.onStarted = null; });
       }
       job.onStarted?.(); job.onStarted = null;
@@ -1249,6 +1249,7 @@ window.Cloud = (() => {
         F().forget?.(["u-" + job.replaceId]);
       }
       await autoLookupFor(job.start.id).catch(() => {});
+      if (job.vip) await post(`/api/videos/${job.start.id}/publish`, { at: job.publishAt || null, vip: job.vip }, "PUT").catch(() => {});
       // Nén + giữ bản gốc: tải tiếp bản gốc (xếp cuối hàng, để các tập nén xong được lên web trước) rồi gắn làm bản chất lượng cao
       if (job.orig && job.squeeze?.mode === "keep") {
         queue.push({ key: Math.random().toString(36).slice(2), file: job.orig, pct: 0, state: "Chờ tải bản gốc…", single: true,
@@ -1259,7 +1260,8 @@ window.Cloud = (() => {
       await Promise.all([loadVideos(), loadStorages()]);
       emit();
       scheduleOrderCheck(videos.find((v) => v.id === job.start.id)?.series);
-      F().toast(`Đã tải “${title}” lên ${job.target}` + (job.orig ? ` (bản nén ${resLabel(job.res)}, ${fmtSize(file.size)})` : ""));
+      F().toast(`Đã tải “${title}” lên ${job.target}` + (job.orig ? ` (bản nén ${resLabel(job.res)}, ${fmtSize(file.size)})` : "")
+        + (job.publishAt > Date.now() ? ` · công chiếu ${premWhen(job.publishAt)}` : ""));
     } catch (e) {
       // Mất mạng / máy ngủ giữa chừng: giữ phiên tải để bấm "Tải tiếp" (không phải tải lại từ đầu)
       const keep = job.start && !e.cancelled && !job.cancelled && (e.resumable || !e.status || e.status >= 500);
@@ -1519,7 +1521,7 @@ window.Cloud = (() => {
     if (box) box.innerHTML = pendingHtml();
   }
   document.addEventListener("change", (e) => {
-    if (["squeeze-form", "adscan-form", "aisub-form"].includes(e.target.form?.id) && e.target.closest(".sq-pick")) {
+    if (["squeeze-form", "adscan-form", "aisub-form", "sched-form"].includes(e.target.form?.id) && e.target.closest(".sq-pick")) {
       const t = e.target, form = t.form;
       if (t.matches("[data-sq-all]")) form.querySelectorAll('.sq-pick input[name="v"]').forEach((b) => { b.checked = t.checked; });
       if (t.matches("[data-sq-group]")) t.closest(".sq-pick-group").querySelectorAll('input[name="v"]').forEach((b) => { b.checked = t.checked; });
@@ -1576,7 +1578,7 @@ window.Cloud = (() => {
       Nếu bị gián đoạn, phim sẽ nằm ở mục “Phim tải dở” để tải tiếp — không mất phần đã tải.</p>` : "") + queue.map((j) => `
       <div class="upload-item ${j.error ? "failed" : ""}" data-up="${j.key}">
         <div class="upload-name">${esc(j.parent || j.ai || j.adscan ? j.title : j.file.name)} ${j.ai || j.adscan ? "" : `<span class="muted">· ${fmtSize(j.file.size)}</span>`}
-          ${j.adscan ? `<span class="up-tag red">Dò quảng cáo</span>` : j.squeeze?.cut ? `<span class="up-tag red">Cắt quảng cáo</span>` : j.ai ? `<span class="up-tag gold">Phụ đề AI</span>` : j.hqOf ? `<span class="up-tag gold">Bản gốc · ChillX</span>` : j.squeeze && !j.squeezeSkipped ? `<span class="up-tag">Nén ${j.squeeze.preset}p</span>` : ""}</div>
+          ${j.adscan ? `<span class="up-tag red">Dò quảng cáo</span>` : j.squeeze?.cut ? `<span class="up-tag red">Cắt quảng cáo</span>` : j.ai ? `<span class="up-tag gold">Phụ đề AI</span>` : j.hqOf ? `<span class="up-tag gold">Bản gốc · ChillX</span>` : j.publishAt ? `<span class="up-tag">Công chiếu ${premWhen(j.publishAt)}</span>` : j.squeeze && !j.squeezeSkipped ? `<span class="up-tag">Nén ${j.squeeze.preset}p</span>` : ""}</div>
         <span class="pending-btns">
           ${j.error && j.resumable && j.file.slice ? `<button class="btn btn-red btn-sm" data-cloud="retry" data-job="${j.key}">Tải tiếp</button>` : ""}
           ${j.review ? `<button class="btn btn-red btn-sm" data-cloud="ad-review" data-job="${j.key}">Xem &amp; cắt</button>` : ""}
@@ -1610,6 +1612,11 @@ window.Cloud = (() => {
   }
 
   // ---------- Trang ----------
+  // Khung xám chờ tải (hiện ngay khi bấm vào trang, không để trang cũ đứng yên)
+  function pageSkeleton(title, n = 5) {
+    return `<div class="page"><div class="page-head"><h1>${esc(title)}</h1></div>
+      <div class="sk-list">${Array.from({ length: n }, () => `<div class="sk sk-row"></div>`).join("")}</div></div>`;
+  }
   function messagePage(app, title, text) {
     app.innerHTML = `<div class="page"><h1>${esc(title)}</h1><p class="empty">${text}</p></div>`;
   }
@@ -2025,6 +2032,7 @@ window.Cloud = (() => {
           const used = storages.reduce((n, st) => n + (st.usage?.used || 0), 0), cap = storages.reduce((n, st) => n + (st.usage?.limit || 0), 0);
           // Thẻ công cụ: [thuộc tính bấm, biểu tượng, màu, tên, mô tả, số đếm]
           const tools = [
+            ['href="#/premiere"', "clock", "red", "Công chiếu hẹn giờ", "Đăng phim, hẹn giờ — tới giờ tự lên sóng & báo người xem", videos.filter((v) => v.publishAt > Date.now()).length],
             ['data-cloud="adscan-pick"', "search", "red", "Dò quảng cáo", "AI tìm đoạn quảng cáo cờ bạc chèn trong phim & cắt bỏ"],
             ['href="#/subs"', "cc", "gold", "Kho sub", "Duyệt, sửa & đăng phụ đề AI; làm tiếp khi hết lượt", subsBadge],
             ...(noSub ? [['data-cloud="ai-sub-missing"', "spark", "violet", "Phụ đề cho phim chưa có sub", "Chọn phim / tập để làm phụ đề studio", noSub]] : []),
@@ -2332,11 +2340,12 @@ window.Cloud = (() => {
 
   async function renderSettings(app) {
     if (await gate(app)) return;
-    if (tmdbOn == null) { await loadSettings(); return F().rerender(); }
-    if (!storages) {
-      app.innerHTML = `<div class="page"><p class="empty">Đang tải…</p></div>`;
-      await loadStorages();
-      return F().rerender();
+    if (tmdbOn == null || !storages) {
+      // Hiện khung trang ngay rồi tải song song (trước đây trang cũ đứng yên tới khi tải xong)
+      app.innerHTML = pageSkeleton("Cài đặt");
+      await Promise.all([tmdbOn == null && loadSettings(), !storages && loadStorages()]);
+      if (location.hash.replace(/^#\/?/, "").split("/")[0] === "settings") renderSettings(app);
+      return;
     }
     app.innerHTML = `
       <div class="page">
@@ -2919,6 +2928,33 @@ window.Cloud = (() => {
       enqueue(files, series, { single: to === "single", squeeze: sq && sq !== "off" ? { mode: sq, preset: Number(form.elements.sqPreset.value) || 720 } : null });
       return;
     }
+    if (form.id === "premiere-form") {
+      e.preventDefault();
+      const files = [...form.elements.files.files], at = new Date(form.elements.at.value).getTime(), err = document.getElementById("prem-error");
+      if (!files.length) { err.textContent = "Chọn ít nhất một file phim"; return; }
+      if (!(at > Date.now() + 60_000)) { err.textContent = "Giờ công chiếu phải sau bây giờ ít nhất 1 phút"; return; }
+      const series = form.elements.series.value.trim(), every = files.length > 1 ? Number(form.elements.every.value) || 0 : 0;
+      const sorted = series ? files.slice().sort((a, b) => natural(a.name, b.name)) : files;
+      const before = queue.length;
+      enqueue(sorted, series, { single: !series, publishAt: at, vip: form.elements.vip.checked ? "chillx" : null });
+      // Loạt tập: tập sau lên sóng cách tập trước `every`
+      queue.slice(before).forEach((j, i) => { j.publishAt = at + i * every; });
+      F().toast(`Đang tải ${files.length} phim lên · công chiếu ${premWhen(at)}`);
+      form.reset();
+      form.querySelector("[data-prem-files]").textContent = "Chọn phim / các tập cần đăng";
+      form.elements.at.value = toLocalInput(at);
+      paintPremList();
+      return;
+    }
+    if (form.id === "sched-form") {
+      e.preventDefault();
+      const ids = (form.dataset.ids || "").split(",").filter(Boolean), at = new Date(form.elements.at.value).getTime();
+      if (!(at > Date.now() + 60_000)) { document.getElementById("sched-error").textContent = "Giờ công chiếu phải sau bây giờ ít nhất 1 phút"; return; }
+      const btn = form.querySelector("button.btn-red"); btn.disabled = true; btn.textContent = "Đang hẹn giờ…";
+      try { await premSchedule(ids, at, Number(form.elements.every.value) || 0); F().closeModal(); F().toast(`Đã hẹn giờ ${ids.length} phim · ${premWhen(at)}`); }
+      catch (err2) { document.getElementById("sched-error").textContent = err2.message; btn.disabled = false; syncSqueezePick(form); }
+      return;
+    }
     if (form.id === "user-form") {
       e.preventDefault();
       try {
@@ -3166,6 +3202,17 @@ window.Cloud = (() => {
         F().closeModal();
         return;
       }
+      if (action === "prem-pick") { premPickDialog(); return; }
+      if (action === "prem-now" || action === "prem-save") {
+        const at = action === "prem-now" ? null : new Date(btn.closest(".prem-item").querySelector("[data-prem-at]").value).getTime();
+        if (action === "prem-save" && !(at > Date.now() + 60_000)) { F().toast("Giờ công chiếu phải sau bây giờ ít nhất 1 phút", { error: true }); return; }
+        if (action === "prem-now" && !confirm("Công chiếu phim này ngay bây giờ? Người theo dõi sẽ nhận thông báo.")) return;
+        btn.disabled = true;
+        btn.closest(".prem-item").classList.add("busy");
+        try { await premSchedule([id], at); } finally { btn.disabled = false; }
+        F().toast(at ? `Đã đổi giờ công chiếu: ${premWhen(at)}` : "Đã công chiếu — phim đã lên sóng");
+        return;
+      }
       if (action === "user-add") userForm();
       else if (action === "change-password") passwordForm();
       else if (action === "logout-all") {
@@ -3179,18 +3226,20 @@ window.Cloud = (() => {
         await post(`/api/users/${id}`, { password: pw }, "PATCH");
         F().toast("Đã đặt lại mật khẩu (tài khoản bị đăng xuất khỏi mọi máy)");
       } else if (action === "user-lock") {
-        await post(`/api/users/${id}`, { disabled: btn.dataset.on === "1" }, "PATCH");
-        F().toast(btn.dataset.on === "1" ? "Đã khoá tài khoản" : "Đã mở khoá");
-        F().rerender();
+        const on = btn.dataset.on === "1";
+        F().toast(on ? "Đã khoá tài khoản" : "Đã mở khoá");
+        await userOptimistic(id, on ? { disabled: true, sessions: 0 } : { disabled: false }, () => post(`/api/users/${id}`, { disabled: on }, "PATCH"));
+      } else if (action === "user-role") {
+        const role = btn.dataset.role;
+        F().toast(role === "admin" ? "Đã chuyển thành Quản Trị Viên" : "Đã chuyển thành Thành Viên");
+        await userOptimistic(id, { role }, () => post(`/api/users/${id}`, { role }, "PATCH"));
       } else if (action === "user-kick") {
-        await post(`/api/users/${id}`, { logoutAll: true }, "PATCH");
         F().toast("Đã đăng xuất tài khoản khỏi mọi máy");
-        F().rerender();
+        await userOptimistic(id, { sessions: 0 }, () => post(`/api/users/${id}`, { logoutAll: true }, "PATCH"));
       } else if (action === "user-del") {
         if (!confirm(`Xoá tài khoản “${btn.dataset.name}” cùng hồ sơ, danh sách và lịch sử xem của tài khoản đó?`)) return;
-        await api(`/api/users/${id}`, { method: "DELETE" });
         F().toast("Đã xoá tài khoản");
-        F().rerender();
+        await userOptimistic(id, null, () => api(`/api/users/${id}`, { method: "DELETE" }));
       }
       else if (action === "add-link") linkForm();
       else if (action === "edit-item") {
@@ -3407,10 +3456,13 @@ window.Cloud = (() => {
         chillxDialog(btn.dataset);
       } else if (action === "user-grant") {
         const v = btn.dataset.v;
-        await post(`/api/users/${id}`, v === "off" ? { chillx: false } : v === "life" ? { chillx: "life" } : { chillxAdd: Number(v) }, "PATCH");
         F().closeModal();
         F().toast(v === "off" ? "Đã tắt ChillX" : v === "life" ? "Đã tặng ChillX vĩnh viễn" : `Đã gia hạn ChillX thêm ${v} tháng`);
-        F().rerender();
+        const u0 = usersCache?.find((u) => u.id === id), base = Math.max(Date.now(), u0?.chillx_until || 0);
+        const change = v === "off" ? { chillx: false, chillx_life: false, chillx_until: null } : v === "life" ? { chillx: true, chillx_life: true, chillx_req: null }
+          : { chillx: true, chillx_req: null, chillx_until: u0?.chillx_life ? null : new Date(base).setMonth(new Date(base).getMonth() + Number(v)) };
+        await userOptimistic(id, change, () => post(`/api/users/${id}`, v === "off" ? { chillx: false } : v === "life" ? { chillx: "life" } : { chillxAdd: Number(v) }, "PATCH"));
+        if (!onUsersPage()) F().rerender();
       } else if (action === "edit-video") {
         editForm(videos.find((x) => x.id === id));
       } else if (action === "remove-sub") {
@@ -3429,6 +3481,10 @@ window.Cloud = (() => {
     }
   });
 
+  // Menu ⋯ của thẻ tài khoản: bấm ra ngoài / chọn một mục là đóng
+  document.addEventListener("click", (e) => {
+    for (const d of document.querySelectorAll(".ua-more[open]")) if (!d.contains(e.target) || e.target.closest(".ua-menu button")) d.open = false;
+  });
   document.addEventListener("change", async (e) => {
     if (e.target.matches("[data-user-role]")) {
       try {
@@ -3648,54 +3704,269 @@ window.Cloud = (() => {
     page.addEventListener("change", (e) => { if (e.target.matches("[data-sub-only]")) page.classList.toggle("only-changed", e.target.checked); });
     page._cues = editedCues;
   }
+  // ----- Công chiếu hẹn giờ -----
+  // Đăng phim mới (hoặc chọn phim đã có) rồi hẹn giờ: trước giờ đó phim ẩn với người xem; tới giờ tự lên sóng
+  // (danh sách tự hiện phim, trang đang mở tự tải lại) và người theo dõi nhận thông báo.
+  const toLocalInput = (t) => new Date(t - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+  const premPresets = () => {
+    const at = (d, h) => { const x = new Date(); x.setDate(x.getDate() + d); x.setHours(h, 0, 0, 0); return x.getTime(); };
+    const tonight = at(0, 20) > Date.now() + 5 * 60_000 ? at(0, 20) : null;
+    const sat = (() => { const x = new Date(); const d = (6 - x.getDay() + 7) % 7 || 7; return at(d, 20); })();
+    return [
+      ...(tonight ? [["Tối nay 20:00", tonight]] : []),
+      ["Ngày mai 20:00", at(1, 20)],
+      ["Sau 1 giờ", Math.ceil((Date.now() + 3_600_000) / 300_000) * 300_000],
+      ["Thứ Bảy 20:00", sat],
+    ];
+  };
+  const premName = (v) => (v.series ? `${v.series} · Tập ${v.episode ?? "?"}` : v.title);
+  const premLeft = (t) => {
+    const s = Math.max(0, Math.floor((t - Date.now()) / 1000)), d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);
+    return s <= 0 ? "Đang lên sóng…" : d ? `còn ${d} ngày ${h} giờ` : h ? `còn ${h} giờ ${m} phút` : `còn ${m} phút ${s % 60} giây`;
+  };
+  const premWhen = (t) => `${new Date(t).toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" })} · ${new Date(t).toLocaleDateString("vi-VN", { weekday: "short", day: "2-digit", month: "2-digit" })}`;
+  function premListHtml() {
+    const now = Date.now();
+    const list = videos.filter((v) => v.publishAt > now && !v.hqOf).sort((a, b) => a.publishAt - b.publishAt);
+    const up = queue.filter((j) => j.publishAt && !j.error && !j.cancelled);
+    if (!list.length && !up.length) return `<div class="nt-empty">${F().icon("clock")}<b>Chưa có phim nào đang chờ công chiếu</b><small>Đăng phim mới ở trên, hoặc hẹn giờ cho phim đã tải lên.</small></div>`;
+    return up.map((j) => `
+      <div class="prem-item uploading">
+        <div class="prem-thumb noimg">${F().icon("upload")}</div>
+        <div class="prem-info"><b>${esc(j.series ? `${j.series} · Tập ${j.episode ?? "?"}` : j.title || fileTitle(j.file.name))}</b>
+          <small>${F().icon("clock")} ${premWhen(j.publishAt)} · <span class="muted">đang tải lên ${Math.round(j.pct || 0)}%</span></small></div>
+      </div>`).join("") + list.map((v) => `
+      <div class="prem-item" data-prem="${v.id}">
+        <div class="prem-thumb${v.thumb ? "" : " noimg"}"${v.thumb ? ` style="background-image:url('${esc(v.thumb)}')"` : ""}>${v.thumb ? "" : F().icon("film")}</div>
+        <div class="prem-info"><b>${esc(premName(v))}</b>
+          <small>${F().icon("clock")} ${premWhen(v.publishAt)}${v.vip ? ` · <b class="gold">ChillX</b>` : ""}</small>
+          <small class="prem-cd" data-prem-cd="${v.publishAt}">${premLeft(v.publishAt)}</small></div>
+        <div class="prem-acts">
+          <input type="datetime-local" class="prem-at" data-prem-at value="${toLocalInput(v.publishAt)}" aria-label="Giờ công chiếu" />
+          <button class="btn btn-gray btn-sm" data-cloud="prem-save" data-id="${v.id}">Đổi giờ</button>
+          <button class="btn btn-red btn-sm" data-cloud="prem-now" data-id="${v.id}">${F().icon("play")} Chiếu ngay</button>
+          <button class="btn btn-gray btn-sm" data-cloud="edit-video" data-id="${v.id}" aria-label="Sửa thông tin">${F().icon("edit")}</button>
+        </div>
+      </div>`).join("");
+  }
+  let premTick = null;
+  function paintPremList() {
+    const box = document.getElementById("prem-list");
+    if (!box) { clearInterval(premTick); premTick = null; return; }
+    const n = videos.filter((v) => v.publishAt > Date.now()).length;
+    const head = document.getElementById("prem-count");
+    if (head) head.textContent = n ? `${n} phim` : "";
+    if (!box.contains(document.activeElement)) box.innerHTML = premListHtml();
+    clearInterval(premTick);
+    premTick = setInterval(() => {
+      if (!document.getElementById("prem-list")) { clearInterval(premTick); premTick = null; return; }
+      let due = false;
+      for (const el of document.querySelectorAll("[data-prem-cd]")) { const t = Number(el.dataset.premCd); el.textContent = premLeft(t); if (t <= Date.now()) due = true; }
+      if (due) { clearInterval(premTick); premTick = null; setTimeout(() => loadVideos().then(() => { emit(); paintPremList(); }).catch(() => {}), 3000); }
+    }, 1000);
+  }
+  document.addEventListener("cloud:change", () => paintPremList());
+  async function renderPremiere(app) {
+    if (await gate(app)) return;
+    if (!canEdit()) { location.replace("#/schedule"); return; }
+    const seriesNames = [...new Set(videos.map((x) => x.series).filter(Boolean))].sort(natural);
+    const presets = premPresets(), def = presets.find(([l]) => /20:00/.test(l))?.[1] || presets[0][1];
+    const released = videos.filter((v) => !(v.publishAt > Date.now()) && !v.hqOf).length;
+    app.innerHTML = `
+      <div class="page prem-page">
+        <div class="page-head"><h1>Công chiếu</h1><a class="btn btn-gray btn-sm" href="#/schedule">${F().icon("clock")} Lịch chiếu (người xem thấy)</a></div>
+        <p class="muted prem-sub">Đăng phim và hẹn giờ: trước giờ chiếu phim ẩn với người xem (họ thấy trong <b>Lịch chiếu</b> và bấm <b>Nhắc tôi</b>);
+          đúng giờ phim tự lên sóng và người theo dõi nhận thông báo về máy.</p>
+        <section class="cx-card prem-card">
+          <h2>${F().icon("upload")} Đăng phim mới &amp; hẹn giờ</h2>
+          <form id="premiere-form" class="prem-form">
+            <label class="prem-drop"><input type="file" name="files" accept="video/*,.mkv,.ts,.m2ts,.avi,.mov" multiple required />
+              ${F().icon("upload")}<b data-prem-files>Chọn phim / các tập cần đăng</b><small class="muted">Chọn nhiều file để đăng cả loạt tập</small></label>
+            <label class="field"><span>Thuộc bộ phim (để trống nếu là phim lẻ)</span>
+              <input name="series" maxlength="200" list="prem-series" placeholder="vd: Hạ Cánh Nơi Anh" autocomplete="off" />
+              <datalist id="prem-series">${seriesNames.map((n) => `<option value="${esc(n)}"></option>`).join("")}</datalist></label>
+            <div class="field"><span>Giờ công chiếu</span>
+              <div class="chips prem-presets">${presets.map(([l, t]) => `<button type="button" class="chip${t === def ? " active" : ""}" data-prem-preset="${t}">${l}</button>`).join("")}</div>
+              <input name="at" type="datetime-local" required value="${toLocalInput(def)}" min="${toLocalInput(Date.now())}" /></div>
+            <label class="field" data-prem-every hidden><span>Nhiều tập: mỗi tập lên sóng</span>
+              <select name="every" class="select"><option value="0">Cùng lúc</option><option value="86400000">Cách nhau 1 ngày</option>
+                <option value="604800000">Cách nhau 1 tuần</option><option value="3600000">Cách nhau 1 giờ</option></select></label>
+            <label class="toggle-row"><span>Độc quyền ChillX (chỉ tài khoản ChillX xem được)</span><input type="checkbox" name="vip" /></label>
+            <p class="form-error" id="prem-error"></p>
+            <div class="btns"><button class="btn btn-red">${F().icon("upload")} Tải lên &amp; hẹn giờ</button></div>
+          </form>
+        </section>
+        ${released ? `<section class="cx-card prem-card">
+          <h2>${F().icon("film")} Hẹn giờ cho phim đã tải lên</h2>
+          <p class="muted small">Phim đang hiện sẽ được ẩn đi và lên sóng lại đúng giờ hẹn (người theo dõi được báo khi chiếu).</p>
+          <div class="btns"><button class="btn btn-gray btn-sm" data-cloud="prem-pick">${F().icon("list")} Chọn phim / tập để hẹn giờ</button></div>
+        </section>` : ""}
+        <div class="uploads" id="uploads">${uploadsHtml()}</div>
+        <h2 class="section prem-h">Đang chờ công chiếu <small class="muted" id="prem-count"></small></h2>
+        <div class="prem-list" id="prem-list"></div>
+      </div>`;
+    paintPremList();
+    const form = app.querySelector("#premiere-form");
+    form.addEventListener("change", (e) => {
+      if (e.target.name !== "files") return;
+      const n = e.target.files.length;
+      form.querySelector("[data-prem-files]").textContent = n > 1 ? `${n} file đã chọn` : n ? e.target.files[0].name : "Chọn phim / các tập cần đăng";
+      form.querySelector("[data-prem-every]").hidden = n < 2;
+      if (n && !form.elements.series.value) { const p = parseName(e.target.files[0].name); if (p.series) form.elements.series.value = matchSeries(p.series) || p.series; }
+    });
+    form.addEventListener("input", (e) => { if (e.target.name === "at") form.querySelectorAll("[data-prem-preset]").forEach((c) => c.classList.remove("active")); });
+    form.addEventListener("click", (e) => {
+      const c = e.target.closest("[data-prem-preset]");
+      if (!c) return;
+      form.elements.at.value = toLocalInput(Number(c.dataset.premPreset));
+      form.querySelectorAll("[data-prem-preset]").forEach((x) => x.classList.toggle("active", x === c));
+    });
+  }
+  function premPickDialog() {
+    const list = videos.filter((v) => !(v.publishAt > Date.now()) && !v.hqOf);
+    const def = premPresets().find(([l]) => /20:00/.test(l))?.[1];
+    F().openModal(`
+      <form class="form-pad" id="sched-form">
+        <h2>Hẹn giờ công chiếu</h2>
+        <p class="muted">Tick phim / tập cần hẹn giờ. Phim sẽ ẩn với người xem tới đúng giờ.</p>
+        ${squeezePickHtml(list, { all: true })}
+        <label class="field"><span>Giờ công chiếu</span><input name="at" type="datetime-local" required value="${toLocalInput(def)}" min="${toLocalInput(Date.now())}" /></label>
+        <label class="field"><span>Nhiều tập: mỗi tập lên sóng</span>
+          <select name="every" class="select"><option value="0">Cùng lúc</option><option value="86400000">Cách nhau 1 ngày</option>
+            <option value="604800000">Cách nhau 1 tuần</option><option value="3600000">Cách nhau 1 giờ</option></select></label>
+        <p class="form-error" id="sched-error"></p>
+        <div class="btns"><button class="btn btn-red btn-sm" disabled>Hẹn giờ</button><button type="button" class="btn btn-gray btn-sm" data-close>Huỷ</button></div>
+      </form>`);
+    const form = document.getElementById("sched-form");
+    form.querySelectorAll('.sq-pick input[type="checkbox"]').forEach((b) => { b.checked = false; });
+    syncSqueezePick(form);
+  }
+  // Hẹn giờ (hoặc chiếu ngay khi at = null) cho các phim; các tập cách nhau `every` ms theo thứ tự tập
+  async function premSchedule(ids, at, every = 0) {
+    const vs = ids.map((id) => videos.find((v) => v.id === id)).filter(Boolean)
+      .sort((a, b) => natural(a.series || "", b.series || "") || (a.episode ?? 1e9) - (b.episode ?? 1e9) || natural(a.title, b.title));
+    for (let i = 0; i < vs.length; i++) await post(`/api/videos/${vs[i].id}/publish`, { at: at ? at + i * every : null }, "PUT");
+    await afterChange();
+    paintPremList();
+  }
+
+  // ----- Quản lý tài khoản -----
+  // Danh sách nhớ trong máy: bấm vào trang là hiện ngay, tải bản mới ngầm; thao tác (khoá, đổi quyền…) đổi giao diện trước rồi mới gửi máy chủ
+  let usersCache = null, usersLoading = null, usersQ = "", usersFilter = "all";
+  const loadUsers = () => (usersLoading ||= api("/api/users").then((u) => (usersCache = u)).finally(() => { usersLoading = null; }));
+  const onUsersPage = () => location.hash.replace(/^#\/?/, "").split("/")[0] === "users";
+  const USER_FILTERS = [
+    ["all", "Tất cả", () => true],
+    ["req", "Chờ duyệt ChillX", (u) => u.role !== "admin" && !u.chillx && u.chillx_req],
+    ["chillx", "ChillX", (u) => u.role === "admin" || u.chillx],
+    ["admin", "Quản trị", (u) => u.role === "admin"],
+    ["online", "Đang đăng nhập", (u) => u.sessions > 0],
+    ["locked", "Đã khoá", (u) => u.disabled],
+  ];
+  const loginAgo = (t) => {
+    if (!t) return "chưa đăng nhập";
+    const m = Math.round((Date.now() - t) / 60_000);
+    return m < 2 ? "vừa xong" : m < 60 ? `${m} phút trước` : m < 1440 ? `${Math.round(m / 60)} giờ trước` : m < 43_200 ? `${Math.round(m / 1440)} ngày trước` : new Date(t).toLocaleDateString("vi-VN");
+  };
+  const userHue = (name) => [...name].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7);
   async function renderUsers(app) {
     if (await gate(app)) return;
-    let users = [];
-    try { users = await api("/api/users"); } catch (err) { return messagePage(app, "Quản lý tài khoản", esc(err.message)); }
-    const when = (t) => (t ? new Date(t).toLocaleString("vi-VN") : "chưa đăng nhập");
-    app.innerHTML = `
-      <div class="page users">
-        <div class="page-head"><h1>Quản lý tài khoản</h1>
-          <div class="btns"><a class="btn btn-gold btn-sm" href="#/chillx-admin">${F().icon("spark")} ChillX &amp; thanh toán</a>
-          <a class="btn btn-gray btn-sm" href="#/giftcode-admin">${F().icon("gift")} Giftcode</a>
-          <button class="btn btn-red btn-sm" data-cloud="user-add">${F().icon("plus")} Thêm tài khoản</button></div></div>
-        <p class="muted" style="max-width:760px;margin-top:-8px">
-          <b>Thành Viên</b>: xem phim, có hồ sơ / danh sách / lịch sử riêng, không tải lên hay sửa được gì.
-          <b>Quản Trị Viên</b>: toàn quyền như chủ trang (luôn có ChillX). <b>ChillX</b>: bật cho thành viên để mở thêm tính năng nâng cấp. Chủ trang (<b>admin</b>) đổi mật khẩu trong Cloudflare (Secret FIMLL_PASSWORD).</p>
-        <div class="user-list">
-          <div class="user-row owner">
-            <span class="user-avatar" style="background:#e50914">A</span>
-            <div class="user-info"><b>admin</b> <span class="role-pill admin">Chủ trang</span> <span class="role-pill chillx">ChillX</span><div class="muted small">Mật khẩu: Secret FIMLL_PASSWORD</div></div>
-          </div>
-          ${users.map((u) => `
-            <div class="user-row${u.disabled ? " disabled" : ""}">
-              <span class="user-avatar" style="--hue:${[...u.username].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7)}">${esc(u.username[0].toUpperCase())}</span>
-              <div class="user-info">
-                <b>${esc(u.username)}</b>
-                <span class="role-pill ${u.role}">${u.role === "admin" ? "Quản Trị Viên" : "Thành Viên"}</span>
-                ${u.role === "admin" || u.chillx ? `<span class="role-pill chillx">ChillX${u.role === "admin" || u.chillx_life ? "" : ` đến ${new Date(u.chillx_until).toLocaleDateString("vi-VN")}`}</span>` : ""}
-                ${u.balance ? `<span class="role-pill req">${Number(u.balance).toLocaleString("vi-VN")} Coin</span>` : ""}
-                ${u.role !== "admin" && !u.chillx && u.chillx_req ? `<span class="role-pill req">Muốn nâng cấp ChillX</span>` : ""}
-                ${u.disabled ? `<span class="role-pill locked">Đã khoá</span>` : ""}
-                <div class="muted small">Đăng nhập gần nhất: ${when(u.last_login)} · ${u.sessions} thiết bị đang đăng nhập</div>
-              </div>
-              <div class="user-actions">
-                <select class="select" data-user-role="${u.id}" aria-label="Quyền">
-                  <option value="viewer" ${u.role === "viewer" ? "selected" : ""}>Thành Viên</option>
-                  <option value="admin" ${u.role === "admin" ? "selected" : ""}>Quản Trị Viên</option>
-                </select>
-                ${u.role === "admin" ? "" : `<button class="btn ${!u.chillx && u.chillx_req ? "btn-gold" : "btn-gray"} btn-sm" data-cloud="user-chillx-dlg" data-id="${u.id}"
-                  data-name="${esc(u.username)}" data-life="${u.chillx_life ? 1 : 0}" data-until="${u.chillx_until || ""}" data-balance="${u.balance || 0}">${!u.chillx && u.chillx_req ? "Duyệt ChillX" : "ChillX…"}</button>`}
-                <button class="btn btn-gray btn-sm" data-cloud="user-reset" data-id="${u.id}" data-name="${esc(u.username)}">Đặt lại mật khẩu</button>
-                <button class="btn btn-gray btn-sm" data-cloud="user-lock" data-id="${u.id}" data-on="${u.disabled ? 0 : 1}">${u.disabled ? "Mở khoá" : "Khoá"}</button>
-                ${u.sessions ? `<button class="btn btn-gray btn-sm" data-cloud="user-kick" data-id="${u.id}">Đăng xuất mọi máy</button>` : ""}
-                <button class="btn btn-gray btn-sm" data-cloud="user-del" data-id="${u.id}" data-name="${esc(u.username)}">${F().icon("trash")} Xoá</button>
-              </div>
-            </div>`).join("")}
-        </div>
-        ${users.length ? "" : `<p class="empty">Chưa có tài khoản nào khác. Bấm “Thêm tài khoản” để tạo tài khoản chỉ xem cho người nhà.</p>`}
-      </div>`;
+    const shown = usersCache ? JSON.stringify(usersCache) : null;
+    if (usersCache) paintUsers(app); else app.innerHTML = pageSkeleton("Quản lý tài khoản", 6);
+    try { await loadUsers(); } catch (err) { if (!shown && onUsersPage()) messagePage(app, "Quản lý tài khoản", esc(err.message)); return; }
+    if (onUsersPage() && JSON.stringify(usersCache) !== shown) paintUsers(app);
   }
+  function userCard(u) {
+    const cx = u.role === "admin" || u.chillx, req = u.role !== "admin" && !u.chillx && u.chillx_req;
+    return `
+      <article class="ua-card${u.disabled ? " off" : ""}${req ? " req" : ""}" data-uid="${u.id}">
+        <div class="ua-top">
+          <span class="user-avatar" style="--hue:${userHue(u.username)}">${esc(u.username[0].toUpperCase())}${u.sessions ? `<i class="ua-dot" title="Đang đăng nhập"></i>` : ""}</span>
+          <div class="ua-id"><b>${esc(u.username)}</b>
+            <div class="ua-tags"><span class="role-pill ${u.role}">${u.role === "admin" ? "Quản Trị Viên" : "Thành Viên"}</span>
+              ${cx ? `<span class="role-pill chillx">ChillX${u.role === "admin" || u.chillx_life ? "" : ` · ${new Date(u.chillx_until).toLocaleDateString("vi-VN")}`}</span>` : ""}
+              ${req ? `<span class="role-pill req">Muốn nâng cấp</span>` : ""}
+              ${u.disabled ? `<span class="role-pill locked">${F().icon("lock")} Đã khoá</span>` : ""}</div></div>
+          <details class="ua-more"><summary aria-label="Thêm thao tác">${F().icon("more")}</summary>
+            <div class="ua-menu">
+              <button data-cloud="user-role" data-id="${u.id}" data-role="${u.role === "admin" ? "viewer" : "admin"}">${F().icon("user")} ${u.role === "admin" ? "Chuyển thành Thành Viên" : "Chuyển thành Quản Trị Viên"}</button>
+              <button data-cloud="user-reset" data-id="${u.id}" data-name="${esc(u.username)}">${F().icon("lock")} Đặt lại mật khẩu</button>
+              ${u.sessions ? `<button data-cloud="user-kick" data-id="${u.id}">${F().icon("close")} Đăng xuất mọi máy</button>` : ""}
+              <button class="danger" data-cloud="user-del" data-id="${u.id}" data-name="${esc(u.username)}">${F().icon("trash")} Xoá tài khoản</button>
+            </div></details>
+        </div>
+        <div class="ua-meta">
+          <span>${F().icon("clock")} ${loginAgo(u.last_login)}</span>
+          <span>${F().icon("play")} ${u.sessions ? `${u.sessions} thiết bị` : "không thiết bị nào"}</span>
+          ${u.balance ? `<span class="gold">${F().icon("wallet")} ${Number(u.balance).toLocaleString("vi-VN")} Coin</span>` : ""}
+        </div>
+        <div class="ua-quick">
+          ${u.role === "admin" ? `<span class="muted small">Quản trị viên luôn có ChillX</span>` : `<button class="btn ${req ? "btn-gold" : "btn-gray"} btn-sm" data-cloud="user-chillx-dlg" data-id="${u.id}"
+            data-name="${esc(u.username)}" data-life="${u.chillx_life ? 1 : 0}" data-until="${u.chillx_until || ""}" data-balance="${u.balance || 0}">${F().icon("spark")} ${req ? "Duyệt ChillX" : "ChillX & Coin"}</button>`}
+          <button class="btn btn-gray btn-sm" data-cloud="user-lock" data-id="${u.id}" data-on="${u.disabled ? 0 : 1}">${F().icon("lock")} ${u.disabled ? "Mở khoá" : "Khoá"}</button>
+        </div>
+      </article>`;
+  }
+  function userListHtml() {
+    const users = usersCache || [], test = USER_FILTERS.find(([k]) => k === usersFilter)?.[2] || (() => true);
+    const q = usersQ.trim().toLowerCase();
+    const list = users.filter((u) => test(u) && (!q || u.username.includes(q)))
+      .sort((a, b) => (!!b.chillx_req && !b.chillx) - (!!a.chillx_req && !a.chillx) || (b.last_login || 0) - (a.last_login || 0));
+    if (!users.length) return `<div class="nt-empty big">${F().icon("user")}<b>Chưa có tài khoản nào khác</b><small>Bấm “Thêm tài khoản” để tạo tài khoản cho người nhà, bạn bè.</small></div>`;
+    return list.length ? list.map(userCard).join("") : `<p class="empty">Không có tài khoản nào khớp.</p>`;
+  }
+  function paintUsers(app) {
+    const users = usersCache || [];
+    const focus = document.activeElement?.matches?.("[data-user-q]");
+    app.innerHTML = `
+      <div class="page users ua-page">
+        <div class="page-head"><h1>Quản lý tài khoản</h1>
+          <button class="btn btn-red btn-sm" data-cloud="user-add">${F().icon("plus")} Thêm tài khoản</button></div>
+        <div class="ua-links">
+          <a class="ua-link gold" href="#/chillx-admin">${F().icon("spark")}<span>ChillX &amp; thanh toán</span>${F().icon("right")}</a>
+          <a class="ua-link" href="#/giftcode-admin">${F().icon("gift")}<span>Giftcode</span>${F().icon("right")}</a>
+        </div>
+        <div class="ua-stats">${USER_FILTERS.map(([k, label, test]) => {
+          const n = k === "all" ? users.length + 1 : users.filter(test).length + (k === "chillx" || k === "admin" ? 1 : 0);
+          return k === "online" ? "" : `<button class="ua-stat ${k}${usersFilter === k ? " on" : ""}" data-user-filter="${k}"><b>${n}</b><small>${label}</small></button>`;
+        }).join("")}</div>
+        <div class="ua-tools">
+          <label class="ua-search">${F().icon("search")}<input data-user-q type="search" placeholder="Tìm tên đăng nhập…" value="${esc(usersQ)}" autocomplete="off" autocapitalize="none" /></label>
+          <button class="chip${usersFilter === "online" ? " active" : ""}" data-user-filter="online">${F().icon("play")} Đang đăng nhập (${users.filter((u) => u.sessions > 0).length})</button>
+        </div>
+        <article class="ua-card owner">
+          <div class="ua-top"><span class="user-avatar" style="background:var(--accent)">A</span>
+            <div class="ua-id"><b>admin</b><div class="ua-tags"><span class="role-pill admin">Chủ trang</span><span class="role-pill chillx">ChillX</span></div></div></div>
+          <div class="ua-meta"><span>${F().icon("lock")} Mật khẩu đặt trong Cloudflare (Secret FIMLL_PASSWORD)</span></div>
+        </article>
+        <div class="ua-list" data-user-list>${userListHtml()}</div>
+        <details class="ua-help"><summary>${F().icon("info")} Các quyền khác nhau thế nào?</summary>
+          <p><b>Thành Viên</b>: xem phim, có hồ sơ / danh sách / lịch sử riêng, không tải lên hay sửa được gì.
+          <b>Quản Trị Viên</b>: toàn quyền như chủ trang (luôn có ChillX). <b>ChillX</b>: bật cho thành viên để mở thêm tính năng nâng cấp.</p></details>
+      </div>`;
+    const page = app.querySelector(".ua-page");
+    page.addEventListener("input", (e) => {
+      if (!e.target.matches("[data-user-q]")) return;
+      usersQ = e.target.value;
+      page.querySelector("[data-user-list]").innerHTML = userListHtml();
+    });
+    page.addEventListener("click", (e) => {
+      const f = e.target.closest("[data-user-filter]");
+      if (!f) return;
+      usersFilter = usersFilter === f.dataset.userFilter && f.dataset.userFilter !== "all" ? "all" : f.dataset.userFilter;
+      paintUsers(app);
+    });
+    if (focus) { const i = page.querySelector("[data-user-q]"); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }
+  }
+  // Đổi ngay trên giao diện, gửi máy chủ sau; lỗi thì trả lại như cũ
+  async function userOptimistic(id, change, send) {
+    const before = usersCache && JSON.parse(JSON.stringify(usersCache));
+    if (usersCache) usersCache = change === null ? usersCache.filter((u) => u.id !== id) : usersCache.map((u) => (u.id === id ? { ...u, ...change } : u));
+    if (onUsersPage()) paintUsers(document.getElementById("app"));
+    try { await send(); } catch (err) { usersCache = before; if (onUsersPage()) paintUsers(document.getElementById("app")); throw err; }
+    loadUsers().then(() => { if (onUsersPage() && !document.querySelector(".ua-more[open]")) paintUsers(document.getElementById("app")); }).catch(() => {});
+  }
+  const prefetchUsers = () => { if (canEdit() && status?.authed) loadUsers().catch(() => {}); };
 
   // Tặng / gia hạn / tắt ChillX cho một thành viên
   function chillxDialog({ id, name, life, until, balance }) {
@@ -3778,9 +4049,9 @@ window.Cloud = (() => {
     form.dataset.ids = on.map((b) => b.value).join(",");
     form._sqItems = on.map((b) => videos.find((v) => v.id === b.value)).filter(Boolean).map((v) => ({ size: v.size || 0, seconds: v.duration || null }));
     const btn = form.querySelector("button.btn-red");
-    if (btn) { btn.disabled = !on.length; btn.innerHTML = form.id === "adscan-form" ? `${F().icon("search")} Dò ${on.length} phim` : form.id === "aisub-form" ? `${F().icon("spark")} Làm phụ đề ${on.length} phim` : `${F().icon("film")} Nén ${on.length} phim`; }
+    if (btn) { btn.disabled = !on.length; btn.innerHTML = form.id === "sched-form" ? `${F().icon("clock")} Hẹn giờ ${on.length} phim` : form.id === "adscan-form" ? `${F().icon("search")} Dò ${on.length} phim` : form.id === "aisub-form" ? `${F().icon("spark")} Làm phụ đề ${on.length} phim` : `${F().icon("film")} Nén ${on.length} phim`; }
     if (form.id === "aisub-form") { const m = form.querySelector("[data-sub-mins]"); if (m) m.textContent = Math.round(on.reduce((n, b) => n + (videos.find((v) => v.id === b.value)?.duration || 0), 0) / 60) || "?"; }
-    if (form.id === "adscan-form") return;
+    if (form.id === "adscan-form" || form.id === "sched-form") return;
     if (form.elements.sq) paintSqueezeEstimate(form, form._sqItems).catch(() => {});
   }
   function squeezeDialog(ids) {
@@ -3939,7 +4210,7 @@ window.Cloud = (() => {
       const r = await api("/api/account/chillx", { method: on ? "POST" : "DELETE" });
       if (status?.user) status.user.chillxReq = r.chillxReq;
     },
-    renderUsers,
+    renderUsers, prefetchUsers, renderPremiere,
     async setIntro(name, t) { await setIntro(name, t); await afterChange(t ? `Đã đặt mốc mở đầu ${fmtClock(t)}` : "Đã bỏ mốc mở đầu"); },
     whenReady: () => readyPromise,
     renderMine, renderSettings, renderNew, manageHtml, addEpisodesBtn, logout, renderCheck,

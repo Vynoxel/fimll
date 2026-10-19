@@ -2987,6 +2987,8 @@
 
   function renderAccount() {
     prefetchCx();
+    // Quản trị viên: tải sẵn danh sách tài khoản / ChillX để bấm vào là hiện ngay
+    if (Cloud.authed() && Cloud.canEdit() && !P.isKids()) setTimeout(() => { Cloud.prefetchUsers?.(); prefetchCxAdmin(); }, 300);
     const a = P.active();
     const authed = Cloud.authed();
     const admin = authed && !P.isKids() && Cloud.canEdit();
@@ -3034,6 +3036,7 @@
         </nav>
         <nav class="acc-list">
           ${admin ? row("#/mine", "upload", "Phim của tôi") : ""}
+          ${admin ? row("#/premiere", "clock", "Đăng phim & hẹn giờ công chiếu") : ""}
           ${admin ? row("#/settings", "gear", "Cài đặt") : ""}
           ${admin ? row("#/giftcode-admin", "gift", "Quản lý Giftcode") : ""}
           ${admin ? row("#/users", "user", "Quản lý tài khoản") : ""}
@@ -3251,11 +3254,21 @@
   let nbTab = "words", nbLevel = "all";
   async function renderNotebook() {
     if (!Cloud.authed()) { location.replace("#/login/" + encodeURIComponent("#/notebook")); return; }
-    app.innerHTML = skeleton(3);
+    // Hiện ngay bằng dữ liệu lần trước, tải bản mới ngầm và chỉ vẽ lại khi có thay đổi
+    const mine = nbData?.user === Cloud.user()?.username ? nbData : null;
+    if (mine) paintNotebook(); else app.innerHTML = skeleton(3);
+    const shown = mine ? JSON.stringify([mine.list, mine.words]) : null;
     let list = [], words = [];
     try { [list, words] = await Promise.all([Cloud.call("/api/account/phrases"), Cloud.call("/api/account/vocab")]); }
-    catch (err) { if (currentPage === "notebook") app.innerHTML = `<div class="page"><p class="muted">${esc(err.message)}</p></div>`; return; }
+    catch (err) { if (!shown && currentPage === "notebook") app.innerHTML = `<div class="page"><p class="muted">${esc(err.message)}</p></div>`; return; }
+    nbData = { user: Cloud.user()?.username, list, words };
     if (currentPage !== "notebook") return;
+    const busy = typing() || app.querySelector(".nb-result:not([hidden]), .nb-card:not([hidden])");
+    if (JSON.stringify([list, words]) !== shown && !(shown && busy)) paintNotebook();
+  }
+  let nbData = null;
+  function paintNotebook() {
+    const { list, words } = nbData;
     const quiz = store.get("fimll:nbQuiz", false);
     const band = (lv) => { const x = String(lv || "").toUpperCase(); return /^A/.test(x) ? "a" : /^B1/.test(x) ? "b1" : /^B2/.test(x) ? "b2" : /^C/.test(x) ? "c" : "x"; };
     const LV = [["all", "Tất cả"], ["a", "A1–A2"], ["b1", "B1"], ["b2", "B2"], ["c", "C1–C2 · IELTS 7+"]];
@@ -3316,12 +3329,16 @@
     });
     pg.addEventListener("click", async (e) => {
       const t = e.target;
-      if (t.closest("[data-nb-tab]")) { nbTab = t.closest("[data-nb-tab]").dataset.nbTab; renderNotebook(); return; }
-      if (t.closest("[data-nb-level]")) { nbLevel = t.closest("[data-nb-level]").dataset.nbLevel; renderNotebook(); return; }
+      if (t.closest("[data-nb-tab]")) { nbTab = t.closest("[data-nb-tab]").dataset.nbTab; paintNotebook(); return; }
+      if (t.closest("[data-nb-level]")) { nbLevel = t.closest("[data-nb-level]").dataset.nbLevel; paintNotebook(); return; }
       const del = t.closest("[data-nb-del], [data-vocab-del]");
       if (del) {
         const path = del.dataset.nbDel ? `/api/account/phrases/${del.dataset.nbDel}` : `/api/account/vocab/${del.dataset.vocabDel}`;
-        try { await Cloud.send(path, {}, "DELETE"); del.closest(".nb-item").remove(); } catch (err) { toast(err.message); }
+        try {
+          await Cloud.send(path, {}, "DELETE"); del.closest(".nb-item").remove();
+          if (del.dataset.nbDel) nbData.list = nbData.list.filter((x) => x.id !== del.dataset.nbDel);
+          else nbData.words = nbData.words.filter((x) => x.id !== del.dataset.vocabDel);
+        } catch (err) { toast(err.message); }
         return;
       }
       const sayId = t.closest("[data-say-id]");
@@ -3366,7 +3383,7 @@
     for (const it of list) { const k = dayKey(it.at); if (groups[groups.length - 1]?.k !== k) groups.push({ k, t: it.at, items: [] }); groups[groups.length - 1].items.push(it); }
     app.innerHTML = `
       <div class="page sched-page">
-        <div class="page-head"><h1>Lịch chiếu</h1><a class="btn btn-gray btn-sm" href="#/notices">${icon("bell")} Cài đặt thông báo</a></div>
+        <div class="page-head"><h1>Lịch chiếu</h1><div class="btns">${Cloud.canEdit() && !P.isKids() ? `<a class="btn btn-red btn-sm" href="#/premiere">${icon("plus")} Đăng phim hẹn giờ</a>` : ""}<a class="btn btn-gray btn-sm" href="#/notices">${icon("bell")} Cài đặt thông báo</a></div></div>
         <p class="muted" style="max-width:720px">Tập mới và phim sắp công chiếu. Bấm <b>Nhắc tôi</b> để được báo về máy ngay khi lên sóng.</p>
         ${groups.length ? groups.map((g) => `
           <h2 class="section">${esc(label(g.t))}</h2>
@@ -3747,11 +3764,20 @@
   async function renderChillxAdmin() {
     if (!Cloud.canEdit()) { location.replace("#/chillx"); return; }
     const page = currentPage, gift = page === "giftcode-admin";
-    if (!document.querySelector(".cx-admin")) app.innerHTML = cxSkeleton();
+    // Vẽ ngay bằng dữ liệu lần trước (bấm vào là hiện), tải bản mới ngầm rồi chỉ vẽ lại khi có thay đổi
+    let shown = null;
+    if (cxAdminCache) { paintCxAdmin(cxAdminCache, gift); shown = JSON.stringify(cxAdminCache); }
+    else if (!document.querySelector(".cx-admin")) app.innerHTML = cxSkeleton();
     let a;
-    try { a = await Cloud.call("/api/chillx"); }
-    catch (err) { app.innerHTML = `<div class="page"><p class="empty">${esc(err.message)}</p></div>`; return; }
+    try { a = await (cxAdminLoading ||= Cloud.call("/api/chillx").finally(() => { cxAdminLoading = null; })); }
+    catch (err) { if (!shown && currentPage === page) app.innerHTML = `<div class="page"><p class="empty">${esc(err.message)}</p></div>`; return; }
+    cxAdminCache = a;
     if (currentPage !== page) return;
+    if (JSON.stringify(a) !== shown && !(shown && typing())) paintCxAdmin(a, gift);
+  }
+  let cxAdminCache = null, cxAdminLoading = null;
+  const prefetchCxAdmin = () => { if (Cloud.canEdit() && !cxAdminLoading) cxAdminLoading = Cloud.call("/api/chillx").then((a) => (cxAdminCache = a)).finally(() => { cxAdminLoading = null; }); };
+  function paintCxAdmin(a, gift) {
     const p = a.pay;
     const pend = a.orders.filter((o) => o.status === "pending");
     const tabs = `<div class="chips cx-tabs"><a class="chip${gift ? "" : " active"}" href="#/chillx-admin">${icon("wallet")} Thanh toán &amp; đơn hàng${pend.length ? ` (${pend.length})` : ""}</a>
@@ -4065,6 +4091,18 @@
     toast("Đã lưu");
   });
 
+  // Chạm vào một mục là sáng lên ngay và tải trước dữ liệu của trang đó (trước cả khi nhấc tay)
+  document.addEventListener("pointerdown", (e) => {
+    const a = e.target.closest?.("a.acc-item[href], a.ua-link[href]");
+    if (!a) return;
+    a.classList.add("going");
+    setTimeout(() => a.classList.remove("going"), 1500);
+    const h = a.getAttribute("href");
+    if (h === "#/users") Cloud.prefetchUsers?.();
+    else if (h === "#/chillx-admin" || h === "#/giftcode-admin") prefetchCxAdmin();
+    else if (h === "#/chillx" || h === "#/wallet" || h === "#/giftcode") prefetchCx();
+  }, { passive: true });
+
   // ---------- Điều hướng ----------
   let navDepth = 0;
   let lastTitle = null;
@@ -4092,7 +4130,7 @@
     paintBottomNav(page || "home");
     paintBell();
     if (P.needsChoice() && page !== "profiles") { currentPage = "who"; renderWho(); return; }
-    if (P.isKids() && ["mine", "settings", "new", "users", "subs", "explore", "t", "check", "chillx-admin", "giftcode-admin"].includes(page)) { location.replace("#/"); return; }
+    if (P.isKids() && ["mine", "settings", "new", "users", "premiere", "subs", "explore", "t", "check", "chillx-admin", "giftcode-admin"].includes(page)) { location.replace("#/"); return; }
     if (page === "login") Cloud.renderLoginPage(app, arg);
     else if (page === "playback") renderPlayback();
     else if (page === "account") renderAccount();
@@ -4104,6 +4142,7 @@
     else if (page === "stats") renderStats();
     else if (page === "liked") renderLiked();
     else if (page === "users") Cloud.renderUsers(app);
+    else if (page === "premiere") Cloud.renderPremiere(app);
     else if (page === "subs") Cloud.renderSubs(app, arg);
     else if (page === "chillx") renderChillx();
     else if (page === "chillx-admin") renderChillxAdmin();

@@ -1722,15 +1722,17 @@ async function handleApi(request, env, url) {
     }
     const res = Math.round(Number(body.res)) || null;
     const id = newId(), uploadId = newId(), now = Date.now();
+    // Đăng phim hẹn giờ công chiếu: phim ẩn với người xem tới đúng giờ này (cron tự công bố và gửi thông báo)
+    const publishAt = !hqOf && Number(body.publishAt) > now + 60_000 ? Math.min(Number(body.publishAt), now + 366 * 86_400_000) : null;
     const key = provider.keyFor(storage.config, id, ext);
     const state = await provider.start(storage.config, { key, type, size })
       .catch((e) => { throw new HttpError(502, e.message); });
     await d.batch([
-      d.prepare(`INSERT INTO videos (id, title, duration, size, type, storage, ref, status, created, updated, series, episode, source, hq_of, res)
-          VALUES (?, ?, ?, ?, ?, ?, ?, 'uploading', ?, ?, ?, ?, ?, ?, ?)`)
+      d.prepare(`INSERT INTO videos (id, title, duration, size, type, storage, ref, status, created, updated, series, episode, source, hq_of, res, publish_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, 'uploading', ?, ?, ?, ?, ?, ?, ?, ?)`)
         .bind(id, title, Number(body.duration) || null, size, type, storageId, key, now, now,
           ...Object.values(hqOf ? { series: null, episode: null } : seriesFields(body)), String(body.filename || "").slice(0, 300) || null,
-          hqOf, res > 0 && res < 10000 ? res : null),
+          hqOf, res > 0 && res < 10000 ? res : null, publishAt),
       d.prepare("INSERT INTO uploads (id, video, state, created) VALUES (?, ?, ?, ?)")
         .bind(uploadId, id, JSON.stringify({ ...state, size, storage: storageId, chunk: CHUNK }), now),
     ]);
@@ -2002,7 +2004,7 @@ async function handleApi(request, env, url) {
     return json({ ok: true });
   }
 
-  const vm = path.match(/^\/api\/videos\/([a-z0-9]{12})(?:\/(thumb|subtitle|vposter|hq|swap|aisub|replace|restore|backup|marks))?$/);
+  const vm = path.match(/^\/api\/videos\/([a-z0-9]{12})(?:\/(thumb|subtitle|vposter|hq|swap|aisub|replace|restore|backup|marks|publish))?$/);
   if (vm && ID_RE.test(vm[1])) {
     const [, id, sub] = vm;
     const v = await d.prepare("SELECT id, storage, ref FROM videos WHERE id = ?").bind(id).first();
@@ -2043,6 +2045,16 @@ async function handleApi(request, env, url) {
       mediaVideo.clear();
       if (b.dropOriginal) await deleteVideos(d, env, [c.id]);
       return json({ ok: true, hq: b.dropOriginal ? null : c.id });
+    }
+    // Lịch công chiếu: { at: ms (hẹn giờ) | null (chiếu ngay), vip? } — chỉ đổi giờ, không đụng tên / mô tả
+    if (sub === "publish" && method === "PUT") {
+      const b = await readJson(request), now = Date.now();
+      const at = Number(b.at) > now + 30_000 ? Math.min(Number(b.at), now + 366 * 86_400_000) : null;
+      await touch("UPDATE videos SET publish_at = ?, announced = CASE WHEN ? IS NOT NULL THEN 0 ELSE announced END, updated = ? WHERE id = ?", at, at);
+      if ("vip" in b) { const [vip, until] = vipFields(b); await touch("UPDATE videos SET vip = ?, vip_until = ?, updated = ? WHERE id = ?", vip, until); }
+      mediaVideo.clear();
+      if (!at) await announce(env).catch((e) => console.warn("announce", e?.message)); // chiếu ngay → báo người theo dõi luôn
+      return json({ ok: true, at });
     }
     if (!sub && method === "PATCH") {
       const body = await readJson(request);
