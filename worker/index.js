@@ -1360,9 +1360,9 @@ async function handleApi(request, env, url) {
     await d.prepare("DELETE FROM cut_log WHERE id = ?").bind(clm[1]).run();
     return json({ ok: true });
   }
-  // Link chia sẻ xem không cần tài khoản — mọi thành viên tạo được cho phim mình xem được (tối đa 7 ngày, 10 link đang mở);
-  // quản trị viên tới 30 ngày, không giới hạn, xem / thu hồi được link của mọi người (?all=1)
+  // Link chia sẻ xem không cần tài khoản — chỉ quản trị viên (tới 30 ngày), xem / thu hồi được link của mọi quản trị viên (?all=1)
   if (path === "/api/account/shares") {
+    if (user.role !== "admin") throw new HttpError(403, "Chỉ quản trị viên tạo được link chia sẻ");
     const admin = user.role === "admin", mine = user.username || user.id, now = Date.now();
     if (method === "GET") {
       const all = admin && url.searchParams.get("all") === "1";

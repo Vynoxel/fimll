@@ -151,8 +151,9 @@ window.Cloud = (() => {
   function updateChrome() {
     // "Phim của tôi" là trang quản lý → chỉ khi đã đăng nhập (hoặc chưa bật công khai: hiện để dẫn tới đăng nhập)
     // "Phim của tôi" là trang quản lý → chỉ tài khoản quản trị (hoặc chưa đăng nhập & không công khai: dẫn tới đăng nhập)
+    // Đã đăng nhập: "Phim của tôi" nằm trong trang Quản trị → ẩn khỏi thanh trên
     document.querySelector('[data-nav="mine"]')?.toggleAttribute("hidden",
-      !status || (status.authed ? !canEdit() : guestMode()));
+      !status || status.authed || guestMode());
     document.querySelector('[data-nav="new"]')?.toggleAttribute("hidden", !canSee());
     document.querySelector('[data-nav="admin"]')?.toggleAttribute("hidden", !status?.authed || !canEdit());
     document.getElementById("profile")?.toggleAttribute("hidden", !status?.authed);
