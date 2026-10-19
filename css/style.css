@@ -2475,3 +2475,4 @@ a, button, summary, .acc-item, .chip, .btn { -webkit-tap-highlight-color: transp
 .vp-net button[data-net-low] { background: rgba(255,255,255,.14); color: #fff; }
 .vp-net button[hidden] { display: none; }
 @media (max-width: 520px) { .vp-net { flex-wrap: wrap; top: 12%; } .vp-net-txt { flex: 1 1 60%; } }
+.gd-quick { margin: 4px 0 8px; } .gd-quick label { cursor: pointer; }

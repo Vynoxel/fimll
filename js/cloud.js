@@ -2641,8 +2641,13 @@ window.Cloud = (() => {
               email của bạn, Audience <b>External</b> → Create. Vào <b>Audience</b> → <b>Publish app</b> (để đăng nhập không hết hạn sau 7 ngày).</li>
             <li><a href="https://console.cloud.google.com/auth/clients/create" target="_blank" rel="noopener">Clients → Create client</a> → loại <b>Web application</b>,
               mục <b>Authorized redirect URIs</b> thêm đúng địa chỉ: <code class="gd-uri">${esc(g.redirect)}</code> ${copy(g.redirect)}</li>
-            <li>Chép <b>Client ID</b> và <b>Client secret</b> vào 2 ô dưới.</li>
+            <li>Bấm <b>Create</b> → ở hộp hiện ra bấm <b>Download JSON</b> rồi chọn file đó ở nút dưới (tự điền cả 2 ô).
+              Hoặc chép <b>Client ID</b> và <b>Client secret</b> rồi bấm <b>Dán</b>.</li>
           </ol>
+          <div class="btns gd-quick">
+            <label class="btn btn-white btn-sm">${F().icon("upload")} Chọn file JSON từ Google<input type="file" accept=".json,application/json" data-gd-json hidden /></label>
+            <button type="button" class="btn btn-gray btn-sm" data-gd-paste>${F().icon("link")} Dán</button>
+          </div>
           <label class="field"><span>Client ID</span><input name="clientId" required autocomplete="off" placeholder="…apps.googleusercontent.com" /></label>
           <label class="field"><span>Client secret</span><input name="clientSecret" type="password" required autocomplete="off" placeholder="GOCSPX-…" /></label>`}
         <p class="form-error" id="gdrive-error"></p>
@@ -2656,6 +2661,35 @@ window.Cloud = (() => {
           <button type="button" class="btn btn-gray btn-sm" data-cloud="gdrive-manual">Mở biểu mẫu nhập tay</button></details>
       </form>`, { narrow: true });
   }
+  // Điền Client ID / Client secret từ file JSON Google cho tải (client_secret_….json) hoặc từ bộ nhớ tạm
+  function gdriveFill(form, text) {
+    let id = "", secret = "", uris = null;
+    try {
+      const j = JSON.parse(text), c = j.web || j.installed || j;
+      id = c.client_id || ""; secret = c.client_secret || ""; uris = c.redirect_uris || null;
+    } catch {
+      id = (text.match(/[\w-]+\.apps\.googleusercontent\.com/) || [])[0] || "";
+      secret = (text.match(/GOCSPX-[\w-]+/) || [])[0] || "";
+    }
+    if (id) form.elements.clientId.value = id;
+    if (secret) form.elements.clientSecret.value = secret;
+    const err = document.getElementById("gdrive-error");
+    const redirect = form.querySelector(".gd-uri")?.textContent;
+    err.textContent = !id && !secret ? "Không thấy Client ID / Client secret trong nội dung này"
+      : uris && redirect && !uris.includes(redirect) ? "File này chưa có đúng Redirect URI ở bước 3 — sửa client trên Google rồi thử lại" : "";
+    if (id || secret) F().toast(id && secret ? "Đã điền Client ID và Client secret" : id ? "Đã điền Client ID — còn thiếu Client secret" : "Đã điền Client secret — còn thiếu Client ID");
+  }
+  document.addEventListener("change", async (e) => {
+    if (!e.target.matches("[data-gd-json]") || !e.target.files[0]) return;
+    gdriveFill(e.target.closest("form"), await e.target.files[0].text());
+    e.target.value = "";
+  });
+  document.addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-gd-paste]");
+    if (!b) return;
+    try { gdriveFill(b.closest("form"), await navigator.clipboard.readText()); }
+    catch { F().toast("Trình duyệt chặn đọc bộ nhớ tạm — hãy dán tay vào ô", { error: true }); }
+  });
   const GOOGLE_G = `<svg class="g-logo" viewBox="0 0 48 48" width="18" height="18" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="m6.3 14.7 6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>`;
 
   // Tự cài nguồn lưu: dán 1 khoá, máy chủ tự tạo bucket (+ khoá riêng), kiểm tra rồi thêm. Các hãng này không có
