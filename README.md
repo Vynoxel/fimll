@@ -171,7 +171,8 @@ Phim tải dở: chọn lại file (hoặc *Tải tiếp tất cả* nhiều fil
     đã qua (cần phụ đề tải lên hoặc phụ đề AI). Giới hạn 40 lượt / 6 giờ mỗi tài khoản.
   - Chi phí: gói miễn phí Workers AI 10.000 neuron/ngày; vượt thì tính theo dùng (phụ đề ~1 tập 1 giờ chỉ vài trăm đồng).
   - *Model dịch phụ đề studio*: chọn khi bắt đầu làm phụ đề (mặc định đặt ở Cài đặt → Phụ đề studio). Workers AI (GPT-OSS 120B,
-    Llama 3.3 70B, Llama 4 Scout) miễn phí; **Claude** (Opus 5.5 hay nhất, Sonnet 5.5, Haiku 5.5) dịch tự nhiên như người Việt, trả phí
+    Llama 3.3 70B, Llama 4 Scout, DeepSeek V4 Pro) miễn phí; **Gemini 3.8 Flash** miễn phí với khoá Google AI Studio
+    (aistudio.google.com/apikey, hoặc Secret `GEMINI_API_KEY`) — hay nhất sau Claude; **Claude** (Opus 5.5 hay nhất, Sonnet 5.5, Haiku 5.5) dịch tự nhiên như người Việt, trả phí
     theo lượng dùng (Opus ~1 USD / tập 45 phút). Cần khoá API từ [console.anthropic.com](https://console.anthropic.com): dán vào
     Cài đặt, hoặc thêm Secret `ANTHROPIC_API_KEY` cho Worker (Settings → Variables and Secrets). Thư viện `@anthropic-ai/sdk`
     khai báo trong `package.json` — Cloudflare tự cài khi deploy.

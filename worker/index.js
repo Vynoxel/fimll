@@ -461,10 +461,17 @@ const tmdbKey = async (env, d) => env.TMDB_KEY || (await getSetting(d, "tmdb_key
 const omdbKey = async (env, d) => env.OMDB_KEY || (await getSetting(d, "omdb_key")) || "";
 // Khoá API Claude (Anthropic) cho phụ đề studio: Secret ANTHROPIC_API_KEY trên Cloudflare, hoặc nhập trong Cài đặt
 const claudeKey = async (env, d) => env.ANTHROPIC_API_KEY || (await getSetting(d, "anthropic_key")) || "";
+// Khoá Gemini (Google AI Studio, miễn phí): Secret GEMINI_API_KEY hoặc nhập trong Cài đặt
+const geminiKey = async (env, d) => env.GEMINI_API_KEY || (await getSetting(d, "gemini_key")) || "";
 // Model phụ đề studio cho một lần gọi: lựa chọn của lượt làm phụ đề → mặc định trong Cài đặt → GPT-OSS (Workers AI)
 async function studioEngine(env, d, pick) {
   const id = ai.ENGINES[pick] ? pick : ai.ENGINES[await getSetting(d, "studio_engine")] ? await getSetting(d, "studio_engine") : ai.DEFAULT_ENGINE;
   const e = ai.ENGINES[id];
+  if (e.gemini) {
+    const key = await geminiKey(env, d);
+    if (!key) throw new HttpError(400, "Chưa có khoá Gemini. Tạo miễn phí ở aistudio.google.com rồi dán trong Cài đặt → Phụ đề studio, hoặc chọn model Workers AI.");
+    return { id, ...e, key };
+  }
   if (!e.claude) return { id, ...e };
   const key = await claudeKey(env, d);
   if (!key) throw new HttpError(400, "Chưa có khoá API Claude. Thêm trong Cài đặt → Phụ đề studio, hoặc chọn model Workers AI (miễn phí).");
@@ -472,8 +479,9 @@ async function studioEngine(env, d, pick) {
 }
 const enginesInfo = async (env, d) => ({
   studioEngine: ai.ENGINES[await getSetting(d, "studio_engine")] ? await getSetting(d, "studio_engine") : ai.DEFAULT_ENGINE,
-  engines: Object.entries(ai.ENGINES).map(([id, e]) => ({ id, label: e.label, paid: !!e.claude, cost: ai.ENGINE_COST[id] ?? 0 })),
+  engines: Object.entries(ai.ENGINES).map(([id, e]) => ({ id, label: e.label, paid: !!e.paid, needs: e.needs || null, cost: ai.ENGINE_COST[id] ?? 0 })),
   claude: !!(await claudeKey(env, d)), claudeSecret: !!env.ANTHROPIC_API_KEY,
+  gemini: !!(await geminiKey(env, d)), geminiSecret: !!env.GEMINI_API_KEY,
 });
 
 // Bình luận & đánh giá của một phim, mới nhất trước.
@@ -2150,6 +2158,16 @@ async function handleApi(request, env, url) {
         await setSetting(d, "anthropic_key", key);
         message = "Khoá Claude hợp lệ";
       } else await setSetting(d, "anthropic_key", "");
+    }
+    if ("geminiKey" in body) {
+      const key = String(body.geminiKey || "").trim();
+      if (key) {
+        // Kiểm tra khoá bằng danh sách model (không tốn lượt)
+        const r = await fetch("https://generativelanguage.googleapis.com/v1beta/models?pageSize=1", { headers: { "x-goog-api-key": key } }).catch(() => null);
+        if (!r?.ok) throw new HttpError(400, r ? "Khoá Gemini không đúng — chép lại từ aistudio.google.com/apikey" : "Không kết nối được Google để kiểm tra khoá");
+        await setSetting(d, "gemini_key", key);
+        message = "Khoá Gemini hợp lệ";
+      } else await setSetting(d, "gemini_key", "");
     }
     if ("studioEngine" in body) {
       if (!ai.ENGINES[body.studioEngine]) throw new HttpError(400, "Model không hợp lệ");

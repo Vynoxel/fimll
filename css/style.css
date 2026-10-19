@@ -2483,3 +2483,6 @@ a, button, summary, .acc-item, .chip, .btn { -webkit-tap-highlight-color: transp
 .share-list { display: grid; gap: 10px; margin: 12px 0; }
 .share-row { display: grid; gap: 6px; padding: 10px 12px; border-radius: 12px; background: rgba(255,255,255,.05); }
 .share-url { word-break: break-all; font-size: .82rem; color: #ddd; }
+.ai-eng-best.free { background: linear-gradient(90deg, #4e8bf5, #7fb2ff); color: #061633; }
+.ai-key-h { display: flex; align-items: center; gap: 8px; margin: 18px 0 6px; font-size: 1rem; }
+.sub-dl { align-items: center; margin-top: 10px; }

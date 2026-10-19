@@ -10,17 +10,47 @@ const TRANSLATORS = [GPT_OSS, LLMS[1], LLMS[0]];
 // ---------- Chọn model cho phụ đề studio ----------
 // Workers AI miễn phí (10.000 neuron/ngày) hoặc Claude (Anthropic, trả phí theo lượng dùng, cần khoá API):
 // Claude viết tiếng Việt tự nhiên nhất — xưng hô, tiểu từ, thành ngữ như người Việt dịch.
+const DEEPSEEK = "@cf/deepseek-ai/deepseek-v4-pro-0813";
+// needs: khoá cần có ("claude" | "gemini"); paid: tính tiền theo lượng dùng
 export const ENGINES = {
+  "gemini-flash": { label: "Gemini 3.8 Flash · Google, miễn phí — hay nhất sau Claude (cần khoá AI Studio)", gemini: "gemini-3.8-flash", needs: "gemini" },
+  "cf-deepseek": { label: "DeepSeek V4 Pro · Workers AI (miễn phí, rất hay)", models: [DEEPSEEK, GPT_OSS, LLMS[1]] },
   "cf-gpt-oss": { label: "GPT-OSS 120B · Workers AI (miễn phí)", models: [GPT_OSS, LLMS[1], LLMS[0]] },
   "cf-llama70b": { label: "Llama 3.3 70B · Workers AI (miễn phí)", models: [LLMS[1], GPT_OSS, LLMS[0]] },
   "cf-scout": { label: "Llama 4 Scout · Workers AI (miễn phí, nhanh)", models: [LLMS[0], LLMS[1], GPT_OSS] },
-  "claude-opus": { label: "Claude Opus 5.5 · hay nhất, như người Việt dịch (trả phí)", claude: "claude-opus-5-5", effort: "high" },
-  "claude-sonnet": { label: "Claude Sonnet 5.5 · rất hay, rẻ hơn (trả phí)", claude: "claude-sonnet-5-5", effort: "high" },
-  "claude-haiku": { label: "Claude Haiku 5.5 · nhanh, rẻ nhất (trả phí)", claude: "claude-haiku-5-5", effort: "medium" },
+  "claude-opus": { label: "Claude Opus 5.5 · hay nhất, như người Việt dịch (trả phí)", claude: "claude-opus-5-5", effort: "high", needs: "claude", paid: true },
+  "claude-sonnet": { label: "Claude Sonnet 5.5 · rất hay, rẻ hơn (trả phí)", claude: "claude-sonnet-5-5", effort: "high", needs: "claude", paid: true },
+  "claude-haiku": { label: "Claude Haiku 5.5 · nhanh, rẻ nhất (trả phí)", claude: "claude-haiku-5-5", effort: "medium", needs: "claude", paid: true },
 };
 export const DEFAULT_ENGINE = "cf-gpt-oss";
 // Ước tính chi phí 1 tập ~45 phút (~700 câu, qua hồ sơ → nháp → biên tập → đọc lại), USD — để hiện trong hộp chọn
 export const ENGINE_COST = { "claude-opus": 1.2, "claude-sonnet": 0.6, "claude-haiku": 0.04 };
+
+// Gọi Gemini (Google AI Studio, gói miễn phí giới hạn số lượt / phút và / ngày)
+async function geminiText(eng, messages, max) {
+  const system = messages.filter((m) => m.role === "system").map((m) => m.content).join("\n\n");
+  const contents = messages.filter((m) => m.role !== "system").map((m) => ({ role: m.role === "assistant" ? "model" : "user", parts: [{ text: m.content }] }));
+  // Phim có cảnh bạo lực / chửi thề: chỉ chặn nội dung mức cao, tránh bị từ chối nhầm cả lô thoại
+  const safetySettings = ["HARM_CATEGORY_HARASSMENT", "HARM_CATEGORY_HATE_SPEECH", "HARM_CATEGORY_SEXUALLY_EXPLICIT", "HARM_CATEGORY_DANGEROUS_CONTENT"]
+    .map((category) => ({ category, threshold: "BLOCK_ONLY_HIGH" }));
+  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${eng.gemini}:generateContent`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-goog-api-key": eng.key },
+    body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents, safetySettings,
+      generationConfig: { temperature: 0.4, maxOutputTokens: Math.min(65_000, Math.max(8000, max * 4)), responseMimeType: "application/json" } }),
+  }).catch(() => { throw httpErr(503, "Không kết nối được Gemini, thử lại sau"); });
+  const j = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const msg = j.error?.message || String(res.status);
+    if (res.status === 429) throw Object.assign(httpErr(429, "Hết lượt Gemini miễn phí lúc này (giới hạn theo phút / ngày) — tiến độ đã lưu, đợi một lúc rồi bấm Làm tiếp ở Kho sub, hoặc chọn model khác"), { quota: true });
+    if (res.status === 400 && /API key|API_KEY/i.test(msg)) throw httpErr(400, "Khoá API Gemini không đúng — sửa trong Cài đặt → Phụ đề studio");
+    if (res.status === 403) throw httpErr(400, "Khoá Gemini không dùng được model này (" + msg.slice(0, 100) + ")");
+    throw httpErr(503, "Gemini lỗi: " + msg.slice(0, 140));
+  }
+  const cand = j.candidates?.[0];
+  if (!cand?.content) throw httpErr(422, "Gemini từ chối đoạn này" + (cand?.finishReason ? ` (${cand.finishReason})` : "") + " — thử model khác cho phim này");
+  return (cand.content.parts || []).map((x) => x.text || "").join("").trim();
+}
 
 // Gọi Claude qua SDK chính thức (stream để câu trả lời dài không bị ngắt giữa chừng)
 async function claudeText(eng, messages, max) {
@@ -91,12 +121,13 @@ const textOf = (r) => r?.response ?? r?.result?.response ?? r?.choices?.[0]?.mes
   ?? (Array.isArray(r?.output) ? r.output.filter((o) => o?.type === "message").flatMap((o) => o.content || []).map((c) => c?.text || "").join("") || undefined : undefined) ?? r;
 async function llm(env, messages, { max = 1200, json = false, models = LLMS, engine = null } = {}) {
   if (engine?.claude) return claudeText(engine, messages, max);
+  if (engine?.gemini) return geminiText(engine, messages, max);
   if (engine?.models) models = engine.models;
   let last;
   for (const model of models) {
     try {
       // Mô hình suy luận (gpt-oss) cần thêm chỗ cho phần suy nghĩ; không ép response_format (tự đọc JSON trong câu trả lời)
-      const reasoning = model === GPT_OSS;
+      const reasoning = model === GPT_OSS || model === DEEPSEEK;
       const r = await env.AI.run(model, reasoning ? { messages, max_tokens: max + 4000, temperature: 0.3 }
         : { messages, max_tokens: max, temperature: 0.2, ...(json ? { response_format: { type: "json_object" } } : {}) });
       const out = textOf(r);
@@ -401,7 +432,7 @@ export async function hearSpeech(env, { audio, lang }) {
 // ---------- Phụ đề studio: dịch như người làm phụ đề chuyên nghiệp, không phải "máy dịch" ----------
 // Bước 1 — "Hồ sơ phim": đọc toàn bộ lời thoại một lần → nhân vật, quan hệ, cách xưng hô, giọng điệu, thuật ngữ.
 export async function subtitleBible(env, { title, description, lines, from, engine }) {
-  if (!engine?.claude) needAi(env);
+  if (!engine?.claude && !engine?.gemini) needAi(env);
   let text = lines.map((l, i) => `${i + 1}. ${l}`).join("\n");
   if (text.length > 60_000) { const step = Math.ceil(text.length / 60_000); text = lines.filter((_, i) => i % step === 0).map((l) => `- ${l}`).join("\n"); }
   const sys = `Bạn là trưởng nhóm biên dịch phụ đề phim chuyên nghiệp người Việt (kiểu các nhóm sub lâu năm). Đọc TOÀN BỘ lời thoại gốc (${from || "tiếng nước ngoài"}) và lập "hồ sơ dịch" cho cả nhóm dùng chung.
@@ -465,7 +496,7 @@ QUY TẮC PHỤ ĐỀ CHUẨN RẠP (bắt buộc):
 
 // Bước 2 — dịch nháp theo lô, có ngữ cảnh trước / sau và hồ sơ phim
 export async function studioDraft(env, { lines, before, after, bible, title, from, engine }) {
-  if (!engine?.claude) needAi(env);
+  if (!engine?.claude && !engine?.gemini) needAi(env);
   const n = lines.length;
   const sys = `Bạn là biên dịch viên phụ đề phim hàng đầu Việt Nam. Dịch ${n} dòng thoại được đánh số sang tiếng Việt.\n${STUDIO_RULES}
 Chỉ trả về JSON: {"lines":["<dòng 1>", …]} — ĐÚNG ${n} phần tử, cùng thứ tự.`;
@@ -477,7 +508,7 @@ Dịch ${n} dòng:\n${lines.map((l, i) => `${i + 1}. ${l}`).join("\n")}`;
 
 // Bước 3 — biên tập viên soát lại: so bản gốc với bản nháp, sửa sai nghĩa, câu cứng, xưng hô lệch, dòng quá dài
 export async function studioPolish(env, { lines, draft, before, bible, title, from, engine }) {
-  if (!engine?.claude) needAi(env);
+  if (!engine?.claude && !engine?.gemini) needAi(env);
   const n = lines.length;
   const sys = `Bạn là biên tập viên phụ đề (QC) khó tính nhất của một hãng phát hành phim Việt Nam. Bạn nhận bản gốc và bản dịch nháp của ${n} dòng.
 Nhiệm vụ: sửa từng dòng để đạt chất lượng phụ đề rạp — sửa chỗ sai / thiếu nghĩa, câu cứng như máy dịch, xưng hô sai hồ sơ, tên không thống nhất, dòng quá dài.
@@ -493,21 +524,21 @@ ${lines.map((l, i) => `${i + 1}. GỐC: ${l}\n   NHÁP: ${draft[i] || ""}`).join
 async function countLines(env, msgs, n, fallback, engine) {
   const chars = msgs.map((m) => m.content).join("").length;
   // Claude: thử tối đa 2 lần cùng model; Workers AI: lần lượt từng model theo thứ tự đã chọn
-  const tries = engine?.claude ? [engine, engine] : (engine?.models || TRANSLATORS).map((m) => ({ models: [m] }));
+  const tries = engine?.claude || engine?.gemini ? [engine, engine] : (engine?.models || TRANSLATORS).map((m) => ({ models: [m] }));
   for (const eng of tries) {
     try {
       const out = await llm(env, msgs, { max: Math.min(4000, 400 + Math.round(chars * 0.9)), json: true, engine: eng });
       const j = looseJson(out) || {};
       const arr = (Array.isArray(j) ? j : j.lines || []).map((x) => String(typeof x === "object" ? x?.text ?? x?.t ?? "" : x).replace(/^\s*\d+[.)]\s*/, "").replace(/^(GỐC|NHÁP|VIỆT):\s*/i, "").trim());
       if (arr.length === n && arr.every(Boolean)) return { lines: arr };
-    } catch (e) { if (e.quota || (engine?.claude && e.status && e.status !== 503)) throw e; console.warn("studio", e?.message); }
+    } catch (e) { if (e.quota || ((engine?.claude || engine?.gemini) && e.status && e.status !== 503)) throw e; console.warn("studio", e?.message); }
   }
   return { lines: fallback.map((x) => String(x || "")), fallback: true };
 }
 
 // Nâng cấp phụ đề tiếng Việt có sẵn (vd file .srt dịch máy, không có lời gốc): biên tập lại cho tự nhiên, đúng xưng hô, giữ nguyên ý
 export async function studioUpgrade(env, { lines, before, after, bible, title, engine }) {
-  if (!engine?.claude) needAi(env);
+  if (!engine?.claude && !engine?.gemini) needAi(env);
   const n = lines.length;
   const sys = `Bạn là biên tập viên phụ đề tiếng Việt hàng đầu. Bạn nhận ${n} dòng phụ đề tiếng Việt CÓ SẴN của một bộ phim — thường là bản dịch máy:
 câu cứng, sai ngữ pháp, xưng hô lộn xộn, dịch từng chữ. Hãy biên tập lại từng dòng thành phụ đề chuẩn rạp.
@@ -527,7 +558,7 @@ Biên tập ${n} dòng:\n${lines.map((l, i) => `${i + 1}. ${l}`).join("\n")}`;
 // Bước cuối — "đọc lại cả phim": tổng biên tập đọc liền một đoạn dài (~40 câu) bản Việt đã xong, đối chiếu bản gốc,
 // sửa chỗ lệch giữa các lô dịch: xưng hô đổi giữa chừng, tên gọi khác nhau, giọng nhân vật không đều, câu nối không mượt.
 export async function studioReview(env, { lines, vi, before, bible, title, from, engine }) {
-  if (!engine?.claude) needAi(env);
+  if (!engine?.claude && !engine?.gemini) needAi(env);
   const n = vi.length;
   const sys = `Bạn là TỔNG BIÊN TẬP phụ đề, đọc lại bản phụ đề tiếng Việt đã dịch xong của một đoạn phim dài ${n} câu (do nhiều người dịch từng lô ghép lại).
 Việc của bạn là làm cho cả đoạn đọc liền mạch như MỘT người dịch: thống nhất xưng hô từng cặp nhân vật theo "Hồ sơ dịch", thống nhất tên riêng / biệt danh / thuật ngữ,

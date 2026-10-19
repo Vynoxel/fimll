@@ -545,17 +545,19 @@ fun EngineDialog(state: AppState, onDismiss: () -> Unit, onPick: (String) -> Uni
         Column(Modifier.verticalScroll(rememberScrollState())) {
             val i = info
             if (i == null) { if (err != null) Text(err!!, color = Danger) else CircularProgressIndicator(color = Red); return@Column }
-            val claude = i.optBoolean("claude")
             for (e in i.optJSONArray("engines")?.list().orEmpty()) {
-                val id = e.optString("id"); val paid = e.optBoolean("paid"); val ok = !paid || claude
+                val id = e.optString("id"); val paid = e.optBoolean("paid")
+                val needs = e.optString("needs").takeIf { it.isNotEmpty() && it != "null" }
+                val ok = needs == null || i.optBoolean(needs)
                 val parts = e.optString("label").split(" · ")
                 Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(if (pick == id) Red.copy(alpha = .18f) else Color.Transparent)
                     .clickable(enabled = ok) { pick = id }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     RadioButton(pick == id, { pick = id }, enabled = ok)
                     Column(Modifier.weight(1f)) {
-                        Text(parts[0] + if (id == "claude-opus") "  ★ Hay nhất" else "", fontWeight = FontWeight.Bold, color = if (ok) Color.White else Color.Gray)
+                        Text(parts[0] + when (id) { "claude-opus" -> "  ★ Hay nhất"; "gemini-flash" -> "  ★ Miễn phí tốt nhất"; else -> "" }, fontWeight = FontWeight.Bold, color = if (ok) Color.White else Color.Gray)
                         Text(parts.drop(1).joinToString(" · ") + when {
-                            !paid -> ""; !claude -> " · cần khoá API Claude (Cài đặt trên web)"
+                            !ok -> " · cần khoá ${if (needs == "gemini") "Gemini (miễn phí)" else "API Claude"} (Cài đặt trên web)"
+                            !paid -> ""
                             else -> " · ~" + (if (e.optDouble("cost") < .1) "%.2f" else "%.1f").format(e.optDouble("cost")) + " USD / tập 45 phút"
                         }, color = Color.Gray, fontSize = 12.sp)
                     }

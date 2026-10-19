@@ -633,10 +633,14 @@ window.Cloud = (() => {
           <p class="muted small">${kind === "upgrade"
             ? "AI đọc hết phụ đề tiếng Việt có sẵn để nắm nhân vật & cách xưng hô, rồi <b>biên tập lại từng câu</b>: sửa câu cứng kiểu máy dịch, sai chính tả, xưng hô lộn xộn — giữ nguyên ý. Duyệt xong mới thay phụ đề cũ."
             : "AI nghe cả phim, nắm nhân vật & cách xưng hô rồi mới dịch theo cẩm nang phụ đề Việt; bản chất lượng cao có thêm <b>biên tập soát từng câu</b> và <b>đọc lại cả phim</b> cho thống nhất."}</p>
-          ${aiEng ? `<fieldset class="sq-box ai-eng"><legend>Model dịch</legend>${aiEng.engines.map((e) => `
-            <label class="ai-eng-row${e.paid && !aiEng.claude ? " off" : ""}"><input type="radio" name="engine" value="${e.id}" ${e.id === aiEng.studioEngine && (!e.paid || aiEng.claude) ? "checked" : ""} ${e.paid && !aiEng.claude ? "disabled" : ""} />
-              <span><b>${esc(e.label.split(" · ")[0])}${e.id === "claude-opus" ? ` <em class="ai-eng-best">Hay nhất</em>` : ""}</b>
-              <small class="muted">${esc(e.label.split(" · ").slice(1).join(" · "))}${e.paid ? (aiEng.claude ? ` · ~${e.cost < 0.1 ? e.cost.toFixed(2) : e.cost.toFixed(1)} USD / tập 45 phút` : " · cần khoá API Claude (Cài đặt → Phụ đề studio)") : ""}</small></span></label>`).join("")}
+          ${aiEng ? `<fieldset class="sq-box ai-eng"><legend>Model dịch</legend>${aiEng.engines.map((e) => {
+            const off = e.needs && !aiEng[e.needs];
+            return `
+            <label class="ai-eng-row${off ? " off" : ""}"><input type="radio" name="engine" value="${e.id}" ${e.id === aiEng.studioEngine && !off ? "checked" : ""} ${off ? "disabled" : ""} />
+              <span><b>${esc(e.label.split(" · ")[0])}${e.id === "claude-opus" ? ` <em class="ai-eng-best">Hay nhất</em>` : e.id === "gemini-flash" ? ` <em class="ai-eng-best free">Miễn phí tốt nhất</em>` : ""}</b>
+              <small class="muted">${esc(e.label.split(" · ").slice(1).join(" · "))}${off ? ` · cần khoá ${e.needs === "gemini" ? "Gemini (miễn phí)" : "API Claude"} — Cài đặt → Phụ đề studio`
+                : e.paid ? ` · ~${e.cost < 0.1 ? e.cost.toFixed(2) : e.cost.toFixed(1)} USD / tập 45 phút` : ""}</small></span></label>`;
+          }).join("")}
             </fieldset>` : ""}
           ${kind === "upgrade" ? "" : `<fieldset class="sq-box"><legend>Chất lượng</legend><div class="seg">
             <label><input type="radio" name="q" value="best" checked /><b>Cao nhất <small>dịch + biên tập soát lại</small></b></label>
@@ -2506,6 +2510,7 @@ window.Cloud = (() => {
   const keyForm = (id, placeholder) => `<form id="${id}" class="tmdb-form">
       <input name="key" type="password" autocomplete="off" placeholder="${placeholder}" />
       <button class="btn btn-red btn-sm">Lưu</button></form>`;
+  const logoGemini = `<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="#4E8BF5" d="M12 2c.6 5.3 4.7 9.4 10 10-5.3.6-9.4 4.7-10 10-.6-5.3-4.7-9.4-10-10 5.3-.6 9.4-4.7 10-10z"/></svg>`;
   const keyChange = (id, placeholder) => `<details class="key-change"><summary>Đổi khoá</summary>${keyForm(id, placeholder)}</details>`;
 
   async function renderSettings(app) {
@@ -2576,13 +2581,26 @@ window.Cloud = (() => {
             ${keyForm("omdb-form", "Dán khoá OMDb")}`}
           <p class="form-error" id="omdb-error"></p>
         </div>`}
-        ${aiEng ? `<h2 class="section conn-head" style="margin-top:32px">Phụ đề studio · model dịch ${connPill(aiEng.claude)}</h2>
+        ${aiEng ? `<h2 class="section conn-head" style="margin-top:32px">Phụ đề studio · model dịch ${connPill(aiEng.claude || aiEng.gemini)}</h2>
         <div class="tmdb-box">
           <p class="muted small" style="max-width:760px">Model dùng mặc định khi làm phụ đề studio (đổi được cho từng lần làm). <b>Claude</b> (Anthropic) viết tiếng Việt
-            tự nhiên nhất — xưng hô, tiểu từ, thành ngữ như người Việt dịch; trả phí theo lượng dùng. Các model <b>Workers AI</b> miễn phí trong hạn mức hằng ngày.</p>
+            tự nhiên nhất, trả phí theo lượng dùng. <b>Gemini 3.8 Flash</b> (Google) hay nhất trong các lựa chọn <b>miễn phí</b> — chỉ cần khoá AI Studio.
+            Các model <b>Workers AI</b> (DeepSeek, GPT-OSS…) miễn phí trong hạn mức hằng ngày, không cần khoá.</p>
           <label class="field"><span>Model mặc định</span><select class="select" data-studio-engine style="max-width:520px">
-            ${aiEng.engines.map((e) => `<option value="${e.id}" ${e.id === aiEng.studioEngine ? "selected" : ""} ${e.paid && !aiEng.claude ? "disabled" : ""}>${esc(e.label)}${e.paid && !aiEng.claude ? " — cần khoá API" : ""}</option>`).join("")}
+            ${aiEng.engines.map((e) => { const off = e.needs && !aiEng[e.needs]; return `<option value="${e.id}" ${e.id === aiEng.studioEngine ? "selected" : ""} ${off ? "disabled" : ""}>${esc(e.label)}${off ? " — cần khoá" : ""}</option>`; }).join("")}
           </select></label>
+          <h3 class="ai-key-h">${logoGemini} Gemini — miễn phí ${connPill(aiEng.gemini)}</h3>
+          ${aiEng.geminiSecret ? `<p class="muted small">Đang dùng khoá Gemini cố định trên Cloudflare (Secret <code>GEMINI_API_KEY</code>).</p>`
+            : aiEng.gemini ? keyChange("gemini-form", "Dán khoá Gemini mới (để trống + Lưu để xoá)") : `
+            <ol class="steps">
+              <li>Mở <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a>, đăng nhập Google.</li>
+              <li>Bấm <b>Create API key</b> (Tạo khoá API), chọn project bất kỳ → chép khoá (dạng <code>AIza…</code>) dán vào ô dưới. Không cần thẻ.</li>
+            </ol>
+            ${keyForm("gemini-form", "Dán khoá Gemini (AIza…)")}`}
+          <p class="form-error" id="gemini-error"></p>
+          <p class="muted small">Gói miễn phí giới hạn số lượt mỗi phút / ngày; hết lượt giữa chừng thì tiến độ được lưu, lúc sau bấm <b>Làm tiếp</b> ở Kho sub.
+            Nội dung gửi qua gói miễn phí có thể được Google dùng để cải thiện dịch vụ.</p>
+          <h3 class="ai-key-h">Claude — trả phí ${connPill(aiEng.claude)}</h3>
           ${aiEng.claudeSecret ? `<p class="muted small">Đang dùng khoá Claude cố định trên Cloudflare (Secret <code>ANTHROPIC_API_KEY</code>).</p>`
             : aiEng.claude ? keyChange("claude-form", "Dán khoá API Claude mới (để trống + Lưu để xoá)") : `
             <ol class="steps">
@@ -3340,6 +3358,17 @@ window.Cloud = (() => {
       } catch (err) { document.getElementById("gdrive-error").textContent = err.message; btn.disabled = false; }
       return;
     }
+    if (form.id === "gemini-form") {
+      e.preventDefault();
+      const btn = form.querySelector("button"); btn.disabled = true;
+      try {
+        const r = await post("/api/settings", { geminiKey: form.elements.key.value.trim() }, "PUT");
+        aiEng = r.engines ? r : aiEng;
+        F().toast(r.message || (r.gemini ? "Đã lưu" : "Đã xoá khoá Gemini"));
+        F().rerender();
+      } catch (err) { document.getElementById("gemini-error").textContent = err.message; btn.disabled = false; }
+      return;
+    }
     if (form.id === "claude-form") {
       e.preventDefault();
       const btn = form.querySelector("button"); btn.disabled = true;
@@ -4062,6 +4091,9 @@ window.Cloud = (() => {
               <button class="btn btn-gray btn-sm" data-cloud="sub-save" data-sid="${sid}">Lưu chỉnh sửa</button>
               <button class="btn btn-gray btn-sm" data-cloud="sub-reject" data-sid="${sid}">Từ chối</button></div>
               <p class="muted small">Bấm giờ của câu để xem thử đúng đoạn đó với phụ đề mới. Sửa chữ trực tiếp trong ô; <b>Duyệt & đăng</b> sẽ lưu luôn chỉnh sửa.</p>` : ""}
+            <div class="btns sub-dl"><span class="muted small">Tải phụ đề về máy:</span>
+              <button type="button" class="btn btn-white btn-sm" data-sub-dl="srt">${F().icon("download")} .srt</button>
+              <button type="button" class="btn btn-gray btn-sm" data-sub-dl="vtt">${F().icon("download")} .vtt</button></div>
             ${old.length ? `<label class="toggle-row slim"><input type="checkbox" data-sub-only /><span>Chỉ hiện câu AI đã sửa</span></label>` : ""}</div>
           <div class="sub-lines">${cur.map((c, i) => {
             const o = old.length ? near(old, c, i) : "", s0 = src.length ? near(src, c, i) : "";
@@ -4095,6 +4127,23 @@ window.Cloud = (() => {
     });
     page.addEventListener("change", (e) => { if (e.target.matches("[data-sub-only]")) page.classList.toggle("only-changed", e.target.checked); });
     page._cues = editedCues;
+    // Tải phụ đề (gồm cả chữ vừa sửa trong ô) dạng .srt (máy tính / TV / VLC) hoặc .vtt (web)
+    page.addEventListener("click", (e) => {
+      const b = e.target.closest("[data-sub-dl]");
+      if (!b) return;
+      const kind = b.dataset.subDl, cues = editedCues();
+      const t = (sec, sep) => { const ms = Math.max(0, Math.round(sec * 1000)); const p = (n, l = 2) => String(n).padStart(l, "0");
+        return `${p(Math.floor(ms / 3_600_000))}:${p(Math.floor(ms / 60_000) % 60)}:${p(Math.floor(ms / 1000) % 60)}${sep}${p(ms % 1000, 3)}`; };
+      const text = kind === "srt"
+        ? cues.map((c, i) => `${i + 1}\r\n${t(c.s, ",")} --> ${t(c.e, ",")}\r\n${c.t}\r\n`).join("\r\n")
+        : "WEBVTT\n\n" + cues.map((c) => `${t(c.s, ".")} --> ${t(c.e, ".")}\n${c.t}`).join("\n\n") + "\n";
+      const name = (x.title || "phu-de").replace(/[\\/:*?"<>|]+/g, " ").trim() + (x.lang && x.lang !== "vi" ? ".vi" : "") + "." + kind;
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob(["\ufeff" + text], { type: kind === "srt" ? "application/x-subrip;charset=utf-8" : "text/vtt;charset=utf-8" }));
+      a.download = name; document.body.append(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+      F().toast(`Đã tải ${name}`);
+    });
   }
   // ----- Link chia sẻ xem riêng -----
   // Gửi cho bạn bè xem đúng một phim / tập mà không cần tài khoản; link tự hết hạn, thu hồi được bất cứ lúc nào.
