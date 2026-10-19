@@ -520,13 +520,17 @@ window.Cloud = (() => {
   const compressor = () => import(new URL("js/compress.js", document.baseURI).href);
   const canSqueeze = () => typeof VideoEncoder === "function" && typeof AudioEncoder === "function";
   const resLabel = (r) => (!r ? "" : r >= 2000 ? "4K" : r >= 1400 ? "2K" : r >= 1000 ? "1080p" : r + "p");
-  let squeezing = false;
+  // Nén song song: máy tính mạnh (≥ 8 luồng CPU, không phải điện thoại) nén 2 phim cùng lúc — chip nén / giải mã thường còn dư sức
+  let squeezing = 0;
+  const squeezeLanes = () => (!matchMedia("(pointer: coarse)").matches && (navigator.hardwareConcurrency || 4) >= 8 && (navigator.deviceMemory ?? 8) >= 8 ? 2 : 1);
   function pumpSqueeze() {
-    if (squeezing) return;
-    const job = queue.find((j) => j.squeeze && !j.squeezed && !j.error && !j.cancelled && !j.ai);
-    if (!job) return;
-    squeezing = true;
-    runSqueeze(job).finally(() => { squeezing = false; pumpSqueeze(); pump(); });
+    while (squeezing < squeezeLanes()) {
+      const job = queue.find((j) => j.squeeze && !j.squeezed && !j.squeezeBusy && !j.error && !j.cancelled && !j.ai);
+      if (!job) return;
+      squeezing++;
+      job.squeezeBusy = true;
+      runSqueeze(job).finally(() => { squeezing--; job.squeezeBusy = false; pumpSqueeze(); pump(); });
+    }
   }
   async function runSqueeze(job) {
     keepAwake();
@@ -555,9 +559,9 @@ window.Cloud = (() => {
       const t0 = Date.now();
       const r = await C.compress(job.src || job.file, {
         preset: job.squeeze.preset, name: job.file.name, signal: job.abort.signal, force: !!job.squeeze.force,
-        onProgress: ({ pct, speed, left }) => {
+        onProgress: ({ pct, speed, left, hw }) => {
           job.pct = pct = Math.max(job.pct || 0, pct);
-          job.state = `Đang nén ${label} · ${pct.toFixed(0)}%` + (speed ? ` · nhanh gấp ${speed.toFixed(1)} lần thời lượng phim` : "") +
+          job.state = `Đang nén ${label}${hw ? " (chip đồ hoạ)" : ""} · ${pct.toFixed(0)}%` + (speed ? ` · nhanh gấp ${speed.toFixed(1)} lần thời lượng phim` : "") +
             (left != null && Date.now() - t0 > 4000 ? ` · còn ${fmtDur(left) || "vài giây"}` : "");
           paintUploads();
         },
@@ -1518,11 +1522,13 @@ window.Cloud = (() => {
       </div>`, { narrow: true });
   }
 
-  // Số luồng tải song song: máy tính 4, điện thoại 3, mạng tiết kiệm / 2G-3G 2
+  // Số luồng tải song song: máy tính 6, điện thoại 4; mạng tiết kiệm / 2G-3G 2.
+  // Mạng nhanh (đo được ≥ 20 Mbps) thêm 2 luồng — mỗi luồng là một phần 20 MB gửi qua máy chủ tới kho.
   function uploadLanes() {
     const c = navigator.connection;
     if (c?.saveData || /(^|-)(2g|3g)$/.test(c?.effectiveType || "")) return 2;
-    return matchMedia("(pointer: coarse)").matches ? 3 : 4;
+    const base = matchMedia("(pointer: coarse)").matches ? 4 : 6;
+    return base + (c?.downlink >= 20 ? 2 : 0);
   }
 
   // ---------- Tải dưới nền (Background Fetch: Chrome / Edge trên Android và máy tính) ----------
