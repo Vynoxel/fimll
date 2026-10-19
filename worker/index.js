@@ -1141,6 +1141,13 @@ async function handleApi(request, env, url) {
     await d.prepare("DELETE FROM push_subs WHERE endpoint = ? AND user_id = ?").bind(String((await readJson(request)).endpoint || ""), user.id).run();
     return json({ ok: true });
   }
+  // Ứng dụng Android hỏi định kỳ: tin tập mới / phim mới dành cho người này kể từ lần hỏi trước (theo dõi bộ, theo dõi mọi phim)
+  if (path === "/api/account/announces" && method === "GET") {
+    const since = Math.max(Number(url.searchParams.get("since")) || 0, Date.now() - 3 * 86_400_000);
+    const rows = (await d.prepare(`SELECT a.* FROM announces a WHERE a.at > ? AND (a.series IS NULL OR a.series NOT LIKE '__test:%') AND EXISTS (SELECT 1 FROM follows f WHERE f.user_id = ?
+        AND (f.series = '*' OR f.series = 'v:' || a.video OR (a.series IS NOT NULL AND LOWER(f.series) = LOWER(a.series)))) ORDER BY a.id DESC LIMIT 20`).bind(since, user.id).all()).results;
+    return json({ now: Date.now(), items: rows.map((a) => ({ id: a.id, at: a.at, title: a.title, series: a.series, video: a.video, count: a.count })) });
+  }
   // Service worker nhận thông báo rỗng → hỏi tin mới nhất dành cho người này để hiện
   if (path === "/api/account/push/latest" && method === "GET") {
     const a = await d.prepare(`SELECT a.* FROM announces a WHERE a.at > ? AND (a.series = ? OR EXISTS (SELECT 1 FROM follows f WHERE f.user_id = ?

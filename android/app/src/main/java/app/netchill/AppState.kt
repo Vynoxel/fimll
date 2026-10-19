@@ -77,6 +77,19 @@ class AppState(val api: Api) {
     fun tab(s: Screen) { stack.clear(); stack.add(s) }
     fun back(): Boolean { if (stack.size <= 1) return false; stack.removeAt(stack.lastIndex); return true }
 
+    /** Mở ứng dụng: hiện ngay thư viện lần trước (nếu đã đăng nhập & đã chọn hồ sơ) trong lúc tải bản mới */
+    fun warm() {
+        if (library != null) return
+        val cached = api.cachedBoot() ?: return
+        if (!cached.first.optBoolean("authed")) return
+        val p = cached.second.profiles
+        if (p.size > 1 && (api.profileId == null || p.none { it.id == api.profileId })) return
+        if (p.size == 1) api.profileId = p[0].id
+        user = User.parse(cached.first.optJSONObject("user")); library = cached.second
+        Net.library = cached.second; Net.user = user
+        if (screen == Screen.Loading) tab(Screen.Home)
+    }
+
     suspend fun boot() {
         error = null
         try {

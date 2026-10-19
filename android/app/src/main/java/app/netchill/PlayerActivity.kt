@@ -241,6 +241,7 @@ class PlayerActivity : ComponentActivity() {
             }
         })
         p.prepare(); p.play()
+        applyNight(p)
         ui.removeCallbacks(tick); ui.post(tick)
     }
 
@@ -426,7 +427,37 @@ class PlayerActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N || !isInPictureInPictureMode) player?.pause()
     }
 
+    // ---------- Chế độ đêm: nghe rõ lời thoại ----------
+    // Nén âm (tiếng nói nhỏ to lên, tiếng nổ / nhạc lớn nhỏ lại) + giới hạn đỉnh; Android 9+ dùng DynamicsProcessing, máy cũ dùng LoudnessEnhancer
+    private var nightFx: android.media.audiofx.AudioEffect? = null
+    val nightOn get() = getSharedPreferences("app", MODE_PRIVATE).getBoolean("night", false)
+    fun toggleNight(): Boolean {
+        val on = !nightOn
+        getSharedPreferences("app", MODE_PRIVATE).edit().putBoolean("night", on).apply()
+        player?.let { applyNight(it) }
+        toast(if (on) "Chế độ đêm: bật — lời thoại rõ, tiếng ồn lớn nhỏ lại" else "Chế độ đêm: tắt")
+        return on
+    }
+    private fun applyNight(p: ExoPlayer) {
+        runCatching { nightFx?.release() }; nightFx = null
+        if (!nightOn) return
+        runCatching {
+            var sid = p.audioSessionId
+            if (sid == C.AUDIO_SESSION_ID_UNSET) { sid = getSystemService(android.media.AudioManager::class.java).generateAudioSessionId(); p.setAudioSessionId(sid) }
+            nightFx = if (android.os.Build.VERSION.SDK_INT >= 28) {
+                val cfg = android.media.audiofx.DynamicsProcessing.Config.Builder(android.media.audiofx.DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION,
+                    2, false, 0, true, 1, false, 0, true).build()
+                android.media.audiofx.DynamicsProcessing(0, sid, cfg).apply {
+                    setMbcBandAllChannelsTo(0, android.media.audiofx.DynamicsProcessing.MbcBand(true, 20000f, 3f, 220f, 6f, -36f, 10f, -90f, 1f, 0f, 14f))
+                    setLimiterAllChannelsTo(android.media.audiofx.DynamicsProcessing.Limiter(true, true, 0, 1f, 60f, 10f, -2f, 0f))
+                    enabled = true
+                }
+            } else android.media.audiofx.LoudnessEnhancer(sid).apply { setTargetGain(900); enabled = true }
+        }
+    }
+
     override fun onDestroy() {
+        runCatching { nightFx?.release() }; nightFx = null
         ui.removeCallbacks(tick)
         if (isFinishing) extras.leave()
         player?.release(); player = null

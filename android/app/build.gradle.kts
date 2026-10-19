@@ -21,8 +21,8 @@ android {
         applicationId = "app.netchill"
         minSdk = 24
         targetSdk = 35
-        versionCode = 14
-        versionName = "1.7.2"
+        versionCode = 15
+        versionName = "1.8.0"
         // Địa chỉ web mặc định (đổi được trong ứng dụng)
         buildConfigField("String", "DEFAULT_SERVER", "\"https://fimll.dov77471.workers.dev\"")
     }
@@ -78,5 +78,8 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+    // Thông báo tập mới chạy nền (kể cả khi đóng ứng dụng) + hồ sơ khởi động nhanh (Baseline Profile của Compose)
+    implementation("androidx.work:work-runtime-ktx:2.10.0")
+    implementation("androidx.profileinstaller:profileinstaller:1.4.1")
     testImplementation("junit:junit:4.13.2")
 }

@@ -488,6 +488,18 @@ private fun fold(s: String) = java.text.Normalizer.normalize(s.lowercase(), java
 @Composable
 fun SearchScreen(state: AppState) {
     var q by remember { mutableStateOf("") }
+    val ctx = LocalContext.current
+    // Tìm bằng giọng nói (tiếng Việt) qua bộ nhận giọng nói có sẵn của Android
+    val voice = rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()) { r ->
+        r.data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.let { q = it }
+    }
+    val voiceIntent = remember {
+        android.content.Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+            .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, "vi-VN")
+            .putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, "Nói tên phim, diễn viên hoặc thể loại…")
+    }
+    val canVoice = remember { voiceIntent.resolveActivity(ctx.packageManager) != null }
     val k = fold(q.trim())
     val res = if (k.isEmpty()) state.titles else state.titles.filter { t ->
         fold(t.name).contains(k) || t.meta?.originalTitle?.let { fold(it).contains(k) } == true || t.meta?.cast?.any { fold(it).contains(k) } == true ||
@@ -495,7 +507,12 @@ fun SearchScreen(state: AppState) {
     }
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         OutlinedTextField(q, { q = it }, placeholder = { Text("Tên phim, diễn viên, thể loại…") }, singleLine = true,
-            leadingIcon = { Icon(Icons.Filled.Search, null) }, modifier = Modifier.fillMaxWidth().padding(12.dp))
+            leadingIcon = { Icon(Icons.Filled.Search, null) },
+            trailingIcon = {
+                if (q.isNotEmpty()) IconButton(onClick = { q = "" }) { Icon(Icons.Filled.Close, "Xoá") }
+                else if (canVoice) IconButton(onClick = { runCatching { voice.launch(voiceIntent) } }) { Icon(Icons.Filled.Mic, "Tìm bằng giọng nói", tint = Red) }
+            },
+            modifier = Modifier.fillMaxWidth().padding(12.dp))
         if (res.isEmpty()) Text("Không tìm thấy phim nào", color = Color.Gray, modifier = Modifier.padding(16.dp))
         LazyVerticalGrid(GridCells.Adaptive(110.dp), contentPadding = PaddingValues(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(res, key = { it.key }) { Poster(state, it) }
@@ -537,6 +554,20 @@ fun AccountScreen(state: AppState) {
                 Icon(Icons.Filled.ChevronRight, null, tint = Color.Gray)
             }
         if (u?.admin == true && !state.offline) row(Icons.Filled.AdminPanelSettings, "Quản trị", "Admin") { state.go(Screen.Admin) }
+        // Thông báo tập mới về máy (bộ đang theo dõi / Nhắc tôi), chạy nền kể cả khi đóng ứng dụng
+        var notifyOn by remember { mutableStateOf(Notify.enabled(ctx) && Notify.allowed(ctx)) }
+        val askNotify = rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { ok ->
+            Notify.set(ctx, ok); notifyOn = ok
+            Toast.makeText(ctx, if (ok) "Đã bật thông báo tập mới" else "Chưa được cấp quyền thông báo", Toast.LENGTH_SHORT).show()
+        }
+        Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Filled.Notifications, null, tint = Color.LightGray); Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) { Text("Thông báo tập mới"); Text("Bộ đang theo dõi có tập mới / tới giờ công chiếu", color = Color.Gray, fontSize = 12.sp) }
+            Switch(notifyOn, { on ->
+                if (on && android.os.Build.VERSION.SDK_INT >= 33 && !Notify.allowed(ctx)) askNotify.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                else { Notify.set(ctx, on); notifyOn = on }
+            })
+        }
         row(Icons.Filled.List, "Danh sách của tôi") { state.go(Screen.MyList) }
         row(Icons.Filled.History, "Đang xem") { state.go(Screen.History) }
         if (!state.offline) {

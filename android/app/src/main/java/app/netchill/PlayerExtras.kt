@@ -262,6 +262,7 @@ fun PlayerOverlay(x: PlayerExtras, act: PlayerActivity) {
             }
             val v = act.currentVideo()
             if (v?.hqId != null) item(if (x.hq) "Chất lượng: cao ✓ (chuyển về thường)" else "Chất lượng cao ${if ((v.hqRes ?: 2160) >= 2000) "4K" else "${v.hqRes}p"}", true) { x.toggleQuality() }
+            item(if (act.nightOn) "Chế độ đêm (nghe rõ lời thoại) ✓" else "Chế độ đêm — nghe rõ lời thoại") { act.toggleNight() }
             item("Nãy giờ có gì? — 5 phút qua", true) { x.runRecap("5") }
             item("Nãy giờ có gì? — từ đầu tới đây", true) { x.runRecap("all") }
             if (v?.series != null) item("Tóm tắt tập trước", true) { x.runRecap("prev") }

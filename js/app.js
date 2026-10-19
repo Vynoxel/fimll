@@ -1588,6 +1588,7 @@
         <div class="vp-menu" hidden role="menu">
           <button data-vp-speed>${icon("speed")}<span>Tốc độ chơi video (<b data-speed-label>1.0x</b>)</span></button>
           <button data-vp-sleep>${icon("timer")}<span>Hẹn giờ tắt<b data-sleep-label></b></span></button>
+          <button data-vp-night>${icon("moon")}<span>Chế độ đêm — nghe rõ lời thoại<b data-night-label></b></span></button>
           <button data-vp-gestures>${icon("gesture")}<span>Tùy chỉnh các cử chỉ</span></button>
           <button data-vp-share>${icon("link")}<span>Chia sẻ đúng thời điểm này</span></button>
           ${m.subtitle || m.aiSub ? `<button data-vp-subs>${icon("cc")}<span>Phụ đề<b data-sub-label></b></span></button>` : ""}
@@ -2328,6 +2329,35 @@
       n.hidden = false;
       sleepMode = "0"; sleepLabel.textContent = "";
     };
+    // Chế độ đêm: nén âm (tiếng nói nhỏ to lên, tiếng nổ / nhạc lớn nhỏ lại) + bù âm lượng; nhớ trên máy này
+    const nightLabel = $p("[data-night-label]");
+    let night = null; // { ctx, src, comp, gain, on }
+    const setNight = (on) => {
+      try {
+        if (!night) {
+          if (!on) return;
+          const AC = window.AudioContext || window.webkitAudioContext;
+          if (!AC) return toast("Trình duyệt này chưa hỗ trợ chế độ đêm", { error: true });
+          const ctx = new AC(), src = ctx.createMediaElementSource(video), comp = ctx.createDynamicsCompressor(), gain = ctx.createGain();
+          comp.threshold.value = -38; comp.knee.value = 28; comp.ratio.value = 7; comp.attack.value = 0.004; comp.release.value = 0.22;
+          gain.gain.value = 2.1; // bù lại phần bị nén để thoại to rõ
+          comp.connect(gain).connect(ctx.destination);
+          night = { ctx, src, comp, gain, on: false };
+        }
+        night.ctx.resume?.();
+        night.src.disconnect();
+        night.src.connect(on ? night.comp : night.ctx.destination);
+        night.on = on;
+        nightLabel.textContent = on ? " · bật" : "";
+        store.set("fimll:night", on);
+      } catch { toast("Không bật được chế độ đêm cho phim này", { error: true }); }
+    };
+    if (store.get("fimll:night", false)) video.addEventListener("play", () => setNight(true), { once: true });
+    $p("[data-vp-night]").addEventListener("click", (e) => {
+      e.stopPropagation();
+      setNight(!night?.on);
+      flash(night?.on ? "Chế độ đêm: bật — lời thoại rõ, tiếng ồn lớn nhỏ lại" : "Chế độ đêm: tắt");
+    });
     $p("[data-vp-sleep]").addEventListener("click", (e) => {
       e.stopPropagation();
       openSheet("Hẹn giờ tắt", [["0", "Tắt"], ["15", "Sau 15 phút"], ["30", "Sau 30 phút"], ["60", "Sau 60 phút"], ["end", "Hết tập / phim này"]], sleepMode, (v) => {
@@ -2758,6 +2788,7 @@
     leaveWatch = (stay = false) => {
       cancelAnimationFrame(raf); clearTimeout(spinT); clearTimeout(learnTick); if (learn.on) stopLearn();
       clearInterval(stallTick); removeEventListener("offline", onOffline); removeEventListener("online", onOnline);
+      night?.ctx.close?.().catch?.(() => {});
       if (ms) {
         ms.metadata = null;
         for (const k of ["play", "pause", "seekbackward", "seekforward", "seekto", "previoustrack", "nexttrack"]) { try { ms.setActionHandler(k, null); } catch {} }
