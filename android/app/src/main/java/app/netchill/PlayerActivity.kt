@@ -235,22 +235,39 @@ class PlayerActivity : ComponentActivity() {
                 if (reason == Player.DISCONTINUITY_REASON_SEEK) extras.pushState()
             }
             override fun onPlayerError(error: PlaybackException) {
-                // Link có chữ ký hết hạn / mạng chập chờn → xin link mới một lần, phát tiếp từ chỗ cũ
-                if (!retried) {
+                // Lần 1: link có chữ ký hết hạn / máy không tải được thẳng từ kho (Switch, mạng chặn tên miền kho…)
+                // → xin link mới đi QUA máy chủ, phát tiếp từ chỗ cũ
+                val local = item.localConfiguration?.uri?.scheme.let { it == "file" || it == "content" }
+                if (!retried && !local) {
                     retried = true
                     val at = p.currentPosition
                     lifecycleScope.launch {
-                        runCatching { api.play(v.id) }.onSuccess { r ->
+                        runCatching { api.play(v.id, proxy = true) }.onSuccess { r ->
                             p.setMediaItem(item.buildUpon().setUri(r.getString("url")).build(), at); p.prepare(); p.play()
                         }.onFailure { Toast.makeText(this@PlayerActivity, it.message, Toast.LENGTH_LONG).show() }
                     }
-                } else extras.net = (if (offline()) "Mất kết nối mạng" else "Phim bị dừng đột ngột") to
-                    (if (offline()) "Phim sẽ tự phát tiếp khi có mạng lại" else "Lỗi ${error.errorCodeName} — bấm Thử lại")
+                    return
+                }
+                reportPlayback(error, v, p)
+                extras.net = (if (offline()) "Mất kết nối mạng" else "Không phát được phim") to
+                    (if (offline()) "Phim sẽ tự phát tiếp khi có mạng lại" else "Lỗi ${error.errorCodeName} — đã gửi báo lỗi, bấm Thử lại")
             }
         })
         p.prepare(); p.play()
         applyNight(p)
         ui.removeCallbacks(tick); ui.post(tick)
+    }
+
+    // Lỗi phát phim → gửi chi tiết về máy chủ (quản trị viên xem ở Cài đặt → Báo lỗi ứng dụng Android)
+    private fun reportPlayback(e: PlaybackException, v: Video, p: ExoPlayer) {
+        val causes = generateSequence(e.cause) { it.cause }.take(4).joinToString("\n") { "  ↳ ${it.javaClass.simpleName}: ${it.message?.take(300)}" }
+        val f = p.videoFormat
+        val text = "[Lỗi phát phim] ${e.errorCodeName} (${e.errorCode})\n${e.message}\n$causes\n" +
+            "Phim: ${v.title} (${v.id}) · ${lastItem?.localConfiguration?.uri?.host ?: "?"}" +
+            (f?.let { "\nHình: ${it.sampleMimeType} ${it.codecs ?: ""} ${it.width}×${it.height}" } ?: "")
+        lifecycleScope.launch {
+            runCatching { api.post("/api/account/app/crash", org.json.JSONObject().put("text", text.take(4000)).put("device", NetChillApp.deviceInfo())) }
+        }
     }
 
     private fun toast(t: String) = Toast.makeText(this, t, Toast.LENGTH_SHORT).show()

@@ -199,6 +199,30 @@
       loadState(function () { if (location.hash === "#/") route(); else location.hash = "#/"; });
     };
   }
+  // Tài khoản: thông tin, ChillX, đổi hồ sơ, đăng xuất (nạp Coin / cài đặt làm trên điện thoại hoặc máy tính)
+  function renderAccount() {
+    var u = user || {}, ps = (boot && boot.profiles) || [];
+    var cx = u.chillx ? "ChillX đang bật" + (u.chillxLife ? " · trọn đời" : u.chillxUntil ? " · còn " + Math.max(0, Math.ceil((u.chillxUntil - Date.now()) / 86400000)) + " ngày" : "") : "Tài khoản thường";
+    main.innerHTML = '<div class="acct"><div class="acct-head"><i style="background:' + esc((profile && profile.color) || "#e50914") + '">' +
+      esc(((profile && profile.name) || u.username || "?").charAt(0).toUpperCase()) + "</i><div><h1>" + esc((profile && profile.name) || u.username) + "</h1>" +
+      '<div class="muted">' + esc(u.username) + (u.role === "admin" ? " · quản trị viên" : "") + "</div>" +
+      '<div class="cx' + (u.chillx ? " on" : "") + '">' + esc(cx) + (typeof u.balance === "number" && !u.owner ? " · " + u.balance + " Coin" : "") + "</div></div></div>" +
+      "<h2>Hồ sơ</h2><div>" + ps.map(function (p) {
+        return '<a class="prof sm' + (profile && p.id === profile.id ? " cur" : "") + '" href="javascript:void 0" data-p="' + esc(p.id) + '"><i style="background:' + esc(p.color || "#e50914") + '">' +
+          esc((p.name || "?").charAt(0).toUpperCase()) + "</i>" + esc(p.name) + "</a>";
+      }).join("") + "</div>" +
+      '<h2>Của tôi</h2><a class="btn gray" href="#/history">Xem tiếp</a><a class="btn gray" href="#/list">Danh sách của tôi</a>' +
+      '<a class="btn gray" href="javascript:void 0" id="logout">Đăng xuất</a>' +
+      '<p class="muted" style="margin-top:24px">Nạp Coin, nâng cấp ChillX, sổ tay ngoại ngữ, cài đặt… mở Net &amp; Chill trên điện thoại hoặc máy tính.</p></div>';
+    var a = main.querySelectorAll("[data-p]");
+    for (var i = 0; i < a.length; i++) a[i].onclick = function () {
+      pickProfile(this.getAttribute("data-p"));
+      loadState(renderAccount);
+    };
+    document.getElementById("logout").onclick = function () {
+      api("POST", "/api/logout", {}, function () { store("nx:profile", null); store("nx:profile:chosen", null); boot = null; location.hash = "#/"; start(); });
+    };
+  }
   function pickProfile(id) {
     var ps = (boot && boot.profiles) || [];
     profile = null;
@@ -223,33 +247,51 @@
     video = null; playing = null;
     player.style.display = "none";
   }
-  function play(id) {
+  var MEDIA_ERR = { 1: "bị huỷ", 2: "lỗi mạng khi tải phim", 3: "không giải mã được phim", 4: "định dạng / link phim không phát được" };
+  function report(text) {
+    api("POST", "/api/account/app/crash", { text: text.slice(0, 4000), device: "Trình duyệt Switch · " + navigator.userAgent }, function () {});
+  }
+  // proxy: lần 1 phát link thẳng từ kho; lỗi → xin link đi qua máy chủ (?proxy=1), vẫn lỗi → báo lỗi + gửi chi tiết
+  function play(id, proxy, at) {
     var v = null;
     for (var i = 0; i < boot.videos.length; i++) if (boot.videos[i].id === id) v = boot.videos[i];
     if (!v) { location.hash = "#/"; return; }
-    main.innerHTML = '<div class="empty">Đang mở phim…</div>';
-    api("GET", "/api/account/app/play/" + id, null, function (e, r) {
+    if (!proxy) main.innerHTML = '<div class="empty">Đang mở phim…</div>';
+    api("GET", "/api/account/app/play/" + id + (proxy ? "?proxy=1" : ""), null, function (e, r) {
       if (e) { main.innerHTML = '<div class="empty">' + esc(e.message) + '</div><div class="empty"><a class="btn gray" href="javascript:history.back()">Quay lại</a></div>'; return; }
       if (video) closePlayer();
       var t = titleOf(id);
       playing = v; lastSave = 0;
+      document.getElementById("perr").style.display = "none";
       video = document.createElement("video");
       video.controls = true; video.autoplay = true;
       video.setAttribute("playsinline", "");
+      video.setAttribute("preload", "auto");
       video.src = r.url;
       if (v.subtitle) {
         var tr = document.createElement("track");
         tr.kind = "subtitles"; tr.label = "Tiếng Việt"; tr.srclang = "vi"; tr.src = v.subtitle; tr["default"] = true;
         video.appendChild(tr);
       }
-      var p = progOf(id);
-      video.addEventListener("loadedmetadata", function () { if (p && p.time > 5 && p.time < video.duration - 10) video.currentTime = p.time; });
+      var p = progOf(id), resumeAt = at || (p && p.time > 5 ? p.time : 0);
+      video.addEventListener("loadedmetadata", function () { if (resumeAt > 5 && resumeAt < video.duration - 10) video.currentTime = resumeAt; });
       video.addEventListener("timeupdate", function () {
         saveProgress(false);
         document.getElementById("pnext").style.display = nextOf(v) && video.duration && video.duration - video.currentTime < 90 ? "block" : "none";
       });
       video.addEventListener("pause", function () { saveProgress(true); });
       video.addEventListener("ended", function () { saveProgress(true); var n = nextOf(v); if (n) location.hash = "#/play/" + n.id; });
+      video.addEventListener("error", function () {
+        var code = video && video.error ? video.error.code : 0, pos = video ? video.currentTime : 0;
+        if (!proxy) { play(id, true, pos); return; }
+        var msg = MEDIA_ERR[code] || "lỗi không rõ";
+        report("[Lỗi phát phim — trình duyệt Switch] MediaError " + code + " (" + msg + ")\nPhim: " + (v.series ? v.series + " · Tập " + v.episode : v.title) + " (" + v.id + ")\nLink: " + String(r.url).split("?")[0].slice(0, 120) + (r.direct ? " (thẳng từ kho)" : " (qua máy chủ)"));
+        var box = document.getElementById("perr");
+        box.innerHTML = "<b>Không phát được phim</b><p>Lỗi: " + esc(msg) + " (mã " + code + "). Đã gửi báo lỗi cho quản trị viên.</p>" +
+          '<a class="btn" href="javascript:void 0" id="pretry">Thử lại</a>';
+        box.style.display = "block";
+        document.getElementById("pretry").onclick = function () { play(id, true, pos); };
+      });
       player.insertBefore(video, player.firstChild);
       player.style.display = "block";
       if (t) renderTitle(t.key);
@@ -273,8 +315,9 @@
     setNav(page);
     window.scrollTo(0, 0);
     if (page === "t") renderTitle(arg);
-    else if (page === "play") play(arg);
+    else if (page === "play") play(arg, false, 0);
     else if (page === "profiles") renderProfiles();
+    else if (page === "account") renderAccount();
     else if (page === "search") { renderSearch(""); var q = document.getElementById("q"); q.focus(); }
     else if (page === "q") renderSearch(arg);
     else renderHome(page === "history" || page === "list" || page === "series" || page === "movies" ? page : "");

@@ -137,7 +137,7 @@ class Api(val ctx: Context) {
     }.getOrNull()
 
     /** Link phát: thẳng từ kho lưu trữ (link có chữ ký) hoặc qua máy chủ kèm vé phát. */
-    suspend fun play(id: String): JSONObject = JSONObject(call("GET", "/api/account/app/play/$id"))
+    suspend fun play(id: String, proxy: Boolean = false): JSONObject = JSONObject(call("GET", "/api/account/app/play/$id" + if (proxy) "?proxy=1" else ""))
 
     /** Tiến độ xem của hồ sơ (đồng bộ với web): { "u-<id>": { time, duration, updated } } */
     suspend fun progress(pid: String): Map<String, Progress> {

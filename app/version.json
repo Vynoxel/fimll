@@ -1,7 +1,7 @@
 {
- "version": "1.9.2",
- "code": 19,
- "notes": "• Cập nhật ngay trong ứng dụng: Tài khoản → Cập nhật ứng dụng (không cần lên web)\n• Xem chung mở cho mọi thành viên\n• Bản Switch: tự đổi 720p/1080p khi cắm/rút dock, ZL tập trước, nút − xem hướng dẫn phím",
+ "version": "1.9.3",
+ "code": 20,
+ "notes": "• Phim không phát được: tự thử lại qua máy chủ, vẫn lỗi thì hiện mã lỗi và tự gửi báo lỗi\n• Sửa lỗi nhỏ",
  "size": {
   "NetChill.apk": "2,9 MB",
   "NetChill-Switch.apk": "2,9 MB",
@@ -19,13 +19,13 @@
   "notes": "• Giao diện mới kiểu TV: poster thật, Xem tiếp, Mới cập nhật, Phim bộ, Phim lẻ\n• Đăng nhập một lần trong app, mở phim không phải gõ lại\n• Sửa lỗi cập nhật \"Không thay được file cũ\""
  },
  "updated": {
-  "NetChill-Switch.apk": 1792415473000,
-  "NetChill.apk": 1792415473000,
+  "NetChill-Switch.apk": 1792421885843,
+  "NetChill.apk": 1792421885843,
   "NetChill.nro": 1792418360226
  },
  "sha256": {
-  "NetChill-Switch.apk": "2955e461542bc6f4dff5f93f4369b8b13971af0cca41975ecf9904750bdec04e",
-  "NetChill.apk": "789beebb817e3e6903ceb7fa7ce7ab14eac0462e62eabe4c95c596da89ea59dc",
+  "NetChill-Switch.apk": "8f8a963d5b4480e4d6952e95d7be3d9cc42a5b541eb5f3be4a22b5bb735edf15",
+  "NetChill.apk": "27c9a1a1daebbc66dd8bb15b451d32d1296978353ea783cc1a8cd3ea0bd0260f",
   "NetChill.nro": "e614c289ea461cfeba0d40df35db6c68c1ef8676287a1078a92fa30948524af4"
  }
 }

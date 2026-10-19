@@ -1355,7 +1355,8 @@ async function handleApi(request, env, url) {
     if (v.storage === "link") return json({ url: v.url, direct: true, type });
     const st = await loadStorage(d, v.storage);
     const prov = providerFor(st.kind, env);
-    if (prov.presign) {
+    // ?proxy=1: máy không phát được link thẳng của kho (Switch, mạng chặn tên miền kho…) → phát qua máy chủ kèm vé
+    if (prov.presign && url.searchParams.get("proxy") !== "1") {
       try { return json({ url: await prov.presign(st.config, v.ref, APP_TTL / 1000), direct: true, type, expires: Date.now() + APP_TTL }); }
       catch (e) { console.warn("presign", e?.message); }
     }
