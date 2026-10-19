@@ -2928,6 +2928,7 @@
           ${it("#/premiere", "clock", "Đăng phim & công chiếu")}
           ${it("#/settings", "gear", "Cài đặt")}
           ${it("#/users", "user", "Quản lý tài khoản")}
+          ${it("#/settings/crashes", "info", "Báo lỗi ứng dụng")}
           ${it("#/giftcode-admin", "gift", "Quản lý Giftcode")}`) : ""}
         ${grp("Khác", `
           ${it("#/account", "user", "Tài khoản")}
@@ -3153,6 +3154,7 @@
           ${admin ? row("#/settings", "gear", "Cài đặt") : ""}
           ${admin ? row("#/giftcode-admin", "gift", "Quản lý Giftcode") : ""}
           ${admin ? row("#/users", "user", "Quản lý tài khoản") : ""}
+          ${admin ? row("#/settings/crashes", "info", "Báo lỗi ứng dụng (Android · Switch)") : ""}
           ${P.online() ? row("#/profiles", "edit", "Quản lý hồ sơ") : ""}
           ${row("#/playback", "play", "Cài đặt phát")}
           ${authed ? btnRow('data-cloud="change-password"', "lock", "Đổi mật khẩu") : ""}

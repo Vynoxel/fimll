@@ -2579,7 +2579,7 @@ window.Cloud = (() => {
                 : "Trình duyệt này chưa bật được (cần mở lại trang một lần)."} Máy không hỗ trợ sẽ tự phát cách thường.</small></span>
         </label>
         <div id="dl-blocks" class="dl-blocks"><p class="muted small">Đang tải…</p></div>
-        <details class="mine-storage app-crashes" id="app-crashes"><summary>${F().icon("info")} Báo lỗi ứng dụng Android <small class="muted" data-crash-n></small></summary>
+        <details class="mine-storage app-crashes" id="app-crashes"><summary>${F().icon("info")} Báo lỗi ứng dụng (Android · Switch) <small class="muted" data-crash-n></small></summary>
           <div data-crash-list><p class="muted small">Đang tải…</p></div></details>
         <h2 class="section conn-head" style="margin-top:32px">Tự tìm thông tin phim ${connPill(tmdbOn)}</h2>
         <div class="tmdb-box">
@@ -2660,6 +2660,11 @@ window.Cloud = (() => {
       </div>`;
     paintDlBlocks();
     paintCrashes();
+    // #/settings/crashes: mở sẵn mục báo lỗi và cuộn tới
+    if (/^#\/settings\/crashes/.test(location.hash)) {
+      const box = document.getElementById("app-crashes");
+      if (box) { box.open = true; setTimeout(() => box.scrollIntoView({ block: "start", behavior: "smooth" }), 150); }
+    }
   }
 
   // Báo lỗi văng ứng dụng Android (máy gửi ở lần mở sau): máy, bản Android, phiên bản app, dòng lỗi
