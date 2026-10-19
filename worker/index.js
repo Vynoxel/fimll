@@ -1286,10 +1286,11 @@ async function handleApi(request, env, url) {
       const ser = v.series && await d.prepare("SELECT description FROM series WHERE name = ?").bind(v.series).first();
       return json(await ai.subtitleBible(env, { title, from, description: ser?.description || v.description, lines: arr(b.lines, 3000) }).catch(asHttp));
     }
-    const lines = arr(b.lines, 40), bible = String(b.bible || "").slice(0, 3500), before = arr(b.before, 8), after = arr(b.after, 6);
-    if (!lines.length) throw new HttpError(400, "Thiếu câu thoại");
+    const lines = arr(b.lines, b.step === "review" ? 60 : 40), bible = String(b.bible || "").slice(0, 4500), before = arr(b.before, 12), after = arr(b.after, 6);
+    if (!lines.length && !(b.step === "review" && Array.isArray(b.vi) && b.vi.length)) throw new HttpError(400, "Thiếu câu thoại");
     if (b.step === "polish") return json(await ai.studioPolish(env, { lines, draft: arr(b.draft, 40), before, bible, title, from }).catch(asHttp));
     if (b.step === "upgrade") return json(await ai.studioUpgrade(env, { lines, before, after, bible, title }).catch(asHttp));
+    if (b.step === "review") return json(await ai.studioReview(env, { lines: arr(b.lines, 60), vi: arr(b.vi, 60), before, bible, title, from }).catch(asHttp));
     return json(await ai.studioDraft(env, { lines, before, after, bible, title, from }).catch(asHttp));
   }
   // Dịch lại phụ đề AI sát nghĩa từ lời gốc đã có (không phải nghe lại): { id, lines, context, after, glossary, lang }

@@ -3,6 +3,9 @@
 const WHISPER = "@cf/openai/whisper-large-v3-turbo";
 const LLMS = ["@cf/meta/llama-4-scout-17b-16e-instruct", "@cf/meta/llama-3.3-70b-instruct-fp8-fast"];
 const M2M = "@cf/meta/m2m100-1.2b";
+// Dịch phụ đề studio: gpt-oss-120b (đa ngôn ngữ tốt nhất trên Workers AI, có suy luận, ngữ cảnh 128k) → dự phòng Llama 70B → Llama 4 Scout
+const GPT_OSS = "@cf/openai/gpt-oss-120b";
+const TRANSLATORS = [GPT_OSS, LLMS[1], LLMS[0]];
 
 const httpErr = (status, message) => Object.assign(new Error(message), { status });
 const needAi = (env) => { if (!env.AI?.run) throw httpErr(503, "Chưa bật Workers AI (binding AI trong wrangler.jsonc)"); };
@@ -37,12 +40,18 @@ export function parseCues(text) {
   return out;
 }
 
+// Lấy chữ trả về: kiểu Workers AI ({ response }), kiểu OpenAI Chat ({ choices }) hoặc Responses ({ output: [{ type: "message", content }] })
+const textOf = (r) => r?.response ?? r?.result?.response ?? r?.choices?.[0]?.message?.content
+  ?? (Array.isArray(r?.output) ? r.output.filter((o) => o?.type === "message").flatMap((o) => o.content || []).map((c) => c?.text || "").join("") || undefined : undefined) ?? r;
 async function llm(env, messages, { max = 1200, json = false, models = LLMS } = {}) {
   let last;
   for (const model of models) {
     try {
-      const r = await env.AI.run(model, { messages, max_tokens: max, temperature: 0.2, ...(json ? { response_format: { type: "json_object" } } : {}) });
-      const out = r?.response ?? r?.result?.response ?? r;
+      // Mô hình suy luận (gpt-oss) cần thêm chỗ cho phần suy nghĩ; không ép response_format (tự đọc JSON trong câu trả lời)
+      const reasoning = model === GPT_OSS;
+      const r = await env.AI.run(model, reasoning ? { messages, max_tokens: max + 4000, temperature: 0.3 }
+        : { messages, max_tokens: max, temperature: 0.2, ...(json ? { response_format: { type: "json_object" } } : {}) });
+      const out = textOf(r);
       if (out && typeof out === "object") return out;
       const text = String(out ?? "").trim();
       if (text) return text;
@@ -347,16 +356,18 @@ export async function subtitleBible(env, { title, description, lines, from }) {
   needAi(env);
   let text = lines.map((l, i) => `${i + 1}. ${l}`).join("\n");
   if (text.length > 60_000) { const step = Math.ceil(text.length / 60_000); text = lines.filter((_, i) => i % step === 0).map((l) => `- ${l}`).join("\n"); }
-  const sys = `Bạn là trưởng nhóm biên dịch phụ đề phim chuyên nghiệp người Việt. Đọc TOÀN BỘ lời thoại gốc (${from || "tiếng nước ngoài"}) và lập "hồ sơ dịch" cho cả nhóm dùng chung.
+  const sys = `Bạn là trưởng nhóm biên dịch phụ đề phim chuyên nghiệp người Việt (kiểu các nhóm sub lâu năm). Đọc TOÀN BỘ lời thoại gốc (${from || "tiếng nước ngoài"}) và lập "hồ sơ dịch" cho cả nhóm dùng chung.
+${VI_GUIDE}
 Chỉ trả về JSON:
 {"summary":"<2–3 câu: phim nói về gì, bối cảnh, thời đại>",
-"tone":"<giọng điệu: hài / lãng mạn / cổ trang / hình sự / học đường… và văn phong tiếng Việt nên dùng>",
+"style":"<chọn MỘT kiểu trong cẩm nang: Hàn hiện đại / Trung cổ trang / Trung hiện đại / Nhật – anime / Thái / Âu Mỹ / khác (ghi rõ)>",
+"tone":"<giọng điệu: hài / lãng mạn / hình sự / học đường… và văn phong tiếng Việt nên dùng>",
 "characters":[{"name":"<tên như trong lời thoại>","vi":"<tên dùng trong phụ đề tiếng Việt (giữ nguyên tên riêng; tên Hán Việt nếu là phim cổ trang Trung Quốc)>","note":"<giới tính, tuổi tương đối, vai trò, quan hệ>"}],
-"address":["<cặp xưng hô cố định, vd: Minho → Jiwoo: anh – em (người yêu); Sếp Park → Minho: tôi – cậu; bạn thân: tao – mày>"],
+"address":["<MỖI CẶP NHÂN VẬT nói chuyện với nhau: 'A → B: A xưng … / gọi B là …' (vd: Minho → Jiwoo: anh / em; Jiwoo → Minho: em / anh; Sếp Park → Minho: tôi / cậu). Chọn theo tuổi, vai vế, độ thân, và đổi khi quan hệ đổi thì ghi rõ>"],
 "terms":[{"src":"<thuật ngữ / biệt danh / câu cửa miệng / tên tổ chức>","vi":"<cách dịch thống nhất>"}]}
 Tối đa 15 nhân vật, 20 cặp xưng hô, 25 thuật ngữ. Chỉ dựa vào lời thoại, không bịa.`;
   const out = await llm(env, [{ role: "system", content: sys }, { role: "user", content: `Phim: ${title || "?"}${description ? `\nGiới thiệu: ${description.slice(0, 500)}` : ""}\n\nLời thoại:\n${text}` }],
-    { max: 2200, json: true, models: [LLMS[0], LLMS[1]] });
+    { max: 2600, json: true, models: [GPT_OSS, LLMS[0], LLMS[1]] });
   const j = looseJson(out) || {};
   const list = (a, n, f) => (Array.isArray(a) ? a : []).slice(0, n).map(f).filter(Boolean);
   const chars = list(j.characters, 15, (c) => c?.name && `${c.name}${c.vi && c.vi !== c.name ? ` (phụ đề: ${c.vi})` : ""}${c.note ? ` — ${c.note}` : ""}`);
@@ -364,15 +375,37 @@ Tối đa 15 nhân vật, 20 cặp xưng hô, 25 thuật ngữ. Chỉ dựa vào
   const terms = list(j.terms, 25, (t) => t?.src && t?.vi && `${t.src} = ${t.vi}`);
   const parts = [
     j.summary && `Nội dung: ${String(j.summary).slice(0, 400)}`,
+    j.style && `Kiểu phim (theo cẩm nang): ${String(j.style).slice(0, 80)}`,
     j.tone && `Giọng điệu: ${String(j.tone).slice(0, 200)}`,
     chars.length && `Nhân vật: ${chars.join("; ")}`,
-    address.length && `Xưng hô: ${address.join("; ")}`,
+    address.length && `Xưng hô (BẮT BUỘC theo đúng): ${address.join("; ")}`,
     terms.length && `Thuật ngữ: ${terms.join("; ")}`,
   ].filter(Boolean);
-  return { bible: parts.join("\n").slice(0, 3500) };
+  return { bible: parts.join("\n").slice(0, 4500) };
 }
 
-const STUDIO_RULES = `QUY TẮC PHỤ ĐỀ CHUẨN RẠP (bắt buộc):
+// Cẩm nang phụ đề tiếng Việt theo từng kiểu phim — cách các nhóm sub người Việt lâu năm vẫn làm
+const VI_GUIDE = `CẨM NANG PHỤ ĐỀ TIẾNG VIỆT (người Việt xem phải thấy tự nhiên như phim lồng tiếng / sub của nhóm dịch giỏi):
+• XƯNG HÔ là linh hồn của phụ đề Việt — chọn theo tuổi, vai vế, độ thân, cảm xúc lúc nói; giữ nhất quán từng cặp, chỉ đổi khi quan hệ đổi (giận nhau, yêu nhau, trở mặt).
+  - Hàn hiện đại: oppa / hyung → "anh"; noona / unnie → "chị"; người yêu: anh – em; bạn thân cùng tuổi: nam "tao – mày" hoặc "tớ – cậu", nữ "tớ – cậu";
+    cấp trên – cấp dưới: "tôi – cậu / cô", cấp dưới gọi "giám đốc, trưởng phòng, tiền bối"; sunbae → "tiền bối"; bố mẹ – con: "bố/mẹ – con"; kính ngữ → thêm "ạ", "dạ".
+  - Trung cổ trang / tiên hiệp / cung đấu: văn phong Hán Việt — ta / ngươi, huynh / đệ / tỷ / muội, sư phụ / đồ nhi, công tử / cô nương, bệ hạ / trẫm / thần / thần thiếp,
+    bổn cung, nương nương, điện hạ, tại hạ, các hạ, lão phu, vãn bối; tên người, địa danh, chiêu thức đọc Hán Việt (Lý Thừa Ân, Thanh Khâu, Cửu Âm Chân Kinh). Không dùng "ok", "anh yêu".
+  - Trung hiện đại: anh – em, tôi – cậu, chị – em; tên giữ Hán Việt nếu quen (Tiêu Chiến) hoặc pinyin theo hồ sơ.
+  - Nhật / anime: senpai → "tiền bối / đàn anh", -san thường bỏ hoặc "anh / chị", -chan thân mật (bé, cô bé), onii-chan → "anh hai", sensei → "thầy / cô"; giữ tên Nhật, giữ câu thoại nhân vật có chất riêng.
+  - Thái: P' → "anh / chị", N' → "em"; Âu Mỹ: người lạ lịch sự "tôi – anh / cô / ông / bà", bạn bè "tớ – cậu" hoặc "tao – mày" (đám bạn nam suồng sã),
+    người yêu "anh – em", "Sir / Ma'am" → "thưa ngài / thưa bà", "Dad / Mom" → "bố / mẹ".
+• TRÁNH GIỌNG MÁY DỊCH: không "Bạn" với người quen; không lặp chủ ngữ thừa; không "của tôi" thừa ("Oh my god" → "Trời ơi"); không dịch "I mean" thành "Ý tôi là" khi chỉ là đệm.
+  Ví dụ — máy: "Bạn có ổn không?" → người: "Cậu không sao chứ?" / "Anh ổn chứ?"; máy: "Tôi đã nói với bạn rồi!" → người: "Tao nói mày rồi mà!" / "Em đã bảo anh rồi!";
+  máy: "Đi nào, chúng ta sẽ muộn." → người: "Đi thôi, muộn bây giờ."; máy: "Đó là điều tốt." → người: "Thế thì tốt quá."; máy: "Bạn đang đùa tôi à?" → người: "Đùa à?" / "Giỡn hả?".
+• TIỂU TỪ & KHẨU NGỮ: dùng đúng lúc "à, ạ, nhé, nhỉ, đấy, cơ, chứ, mà, thôi, hả, cơ mà, đâu"; câu ngắn, nhịp nói thật. Miền Bắc chuẩn phổ thông (không dùng phương ngữ trừ khi phim cố ý).
+• CẢM THÁN & CHỬI: "Shit / Damn" → "Chết tiệt / Khỉ thật / Mẹ nó"; "Fuck" → "Mẹ kiếp / Đ*t" tuỳ mức gay gắt của cảnh, không làm nhẹ cũng không tục hơn bản gốc; "Aigoo" → "Trời đất / Ôi trời"; "Ya!" → "Này!"; "Daebak" → "Đỉnh thật!".
+• THÀNH NGỮ / CHƠI CHỮ: đổi sang cách nói Việt cùng sắc thái ("piece of cake" → "dễ như ăn kẹo", "break a leg" → "chúc may mắn nhé", "spill the tea" → "kể nghe coi"); chơi chữ không dịch được thì giữ ý cười.
+• SỐ & ĐƠN VỊ: tiền giữ đơn vị gốc nói tự nhiên ("50 đô", "1 triệu won", "100 tệ"); không đổi mile, feet nếu không cần — chỉ khi người xem khó hình dung.
+• ĐỘ DÀI: phụ đề phải đọc kịp — gọn nhất có thể mà đủ ý; ưu tiên ý chính, bỏ từ đệm.`;
+
+const STUDIO_RULES = `${VI_GUIDE}
+QUY TẮC PHỤ ĐỀ CHUẨN RẠP (bắt buộc):
 1. SÁT NGHĨA: đủ ý, đúng phủ định, thì, số lượng, câu hỏi / cảm thán, đúng người nói với ai. Không thêm thắt, không bỏ ý, không làm nhẹ câu chửi / gắt.
 2. KHÔNG GIỌNG MÁY DỊCH: viết như người Việt nói thật trong hoàn cảnh đó. Dùng tiểu từ tự nhiên (à, ạ, nhé, đấy, mà, chứ, cơ, hả, thôi) đúng lúc.
    Tránh: lạm dụng "Tôi" / "Bạn" khi đã có cặp xưng hô; "Oh my god" → "Trời ơi / Chúa ơi" (không "Ôi chúa ơi của tôi"); "Are you okay?" → "Không sao chứ?";
@@ -411,11 +444,11 @@ ${lines.map((l, i) => `${i + 1}. GỐC: ${l}\n   NHÁP: ${draft[i] || ""}`).join
 // Gọi AI, đòi đúng số dòng; lệch số dòng → thử mô hình còn lại; vẫn lệch → giữ bản dự phòng
 async function countLines(env, msgs, n, fallback) {
   const chars = msgs.map((m) => m.content).join("").length;
-  for (const models of [[LLMS[1]], [LLMS[0]]]) {
+  for (const models of [[GPT_OSS], [LLMS[1]], [LLMS[0]]]) {
     try {
       const out = await llm(env, msgs, { max: Math.min(4000, 400 + Math.round(chars * 0.9)), json: true, models });
       const j = looseJson(out) || {};
-      const arr = (Array.isArray(j) ? j : j.lines || []).map((x) => String(typeof x === "object" ? x?.text ?? x?.t ?? "" : x).replace(/^\s*\d+[.)]\s*/, "").replace(/^(GỐC|NHÁP):\s*/i, "").trim());
+      const arr = (Array.isArray(j) ? j : j.lines || []).map((x) => String(typeof x === "object" ? x?.text ?? x?.t ?? "" : x).replace(/^\s*\d+[.)]\s*/, "").replace(/^(GỐC|NHÁP|VIỆT):\s*/i, "").trim());
       if (arr.length === n && arr.every(Boolean)) return { lines: arr };
     } catch (e) { if (e.quota) throw e; console.warn("studio", e?.message); }
   }
@@ -432,9 +465,28 @@ câu cứng, sai ngữ pháp, xưng hô lộn xộn, dịch từng chữ. Hãy b
 - Sửa: lỗi chính tả / ngữ pháp, câu dịch máy ("Tôi"/"Bạn" khắp nơi, trật tự từ kiểu tiếng Anh), xưng hô theo "Hồ sơ dịch", tên riêng thống nhất,
   thành ngữ dịch sai nghĩa đen → cách nói Việt tương đương, dòng quá dài → gọn lại (≤ ~80 ký tự).
 - Dòng đã tốt thì giữ nguyên. Không chú thích.
+${VI_GUIDE}
 Chỉ trả về JSON: {"lines":["<dòng 1 đã biên tập>", …]} — ĐÚNG ${n} phần tử, cùng thứ tự.`;
   const user = `Phim: ${title || "?"}\nHỒ SƠ DỊCH:\n${bible || "(chưa có)"}\n
 ${before?.length ? `Các dòng ngay trước (đã biên tập):\n${before.join("\n")}\n` : ""}${after?.length ? `Các dòng ngay sau (để hiểu mạch):\n${after.join("\n")}\n` : ""}
 Biên tập ${n} dòng:\n${lines.map((l, i) => `${i + 1}. ${l}`).join("\n")}`;
   return countLines(env, [{ role: "system", content: sys }, { role: "user", content: user }], n, lines);
+}
+
+
+// Bước cuối — "đọc lại cả phim": tổng biên tập đọc liền một đoạn dài (~40 câu) bản Việt đã xong, đối chiếu bản gốc,
+// sửa chỗ lệch giữa các lô dịch: xưng hô đổi giữa chừng, tên gọi khác nhau, giọng nhân vật không đều, câu nối không mượt.
+export async function studioReview(env, { lines, vi, before, bible, title, from }) {
+  needAi(env);
+  const n = vi.length;
+  const sys = `Bạn là TỔNG BIÊN TẬP phụ đề, đọc lại bản phụ đề tiếng Việt đã dịch xong của một đoạn phim dài ${n} câu (do nhiều người dịch từng lô ghép lại).
+Việc của bạn là làm cho cả đoạn đọc liền mạch như MỘT người dịch: thống nhất xưng hô từng cặp nhân vật theo "Hồ sơ dịch", thống nhất tên riêng / biệt danh / thuật ngữ,
+giữ giọng riêng của từng nhân vật, sửa câu nối giữa các câu cho tự nhiên, sửa chỗ còn giọng máy dịch hoặc sai nghĩa so với bản gốc.
+Câu nào đã ổn thì GIỮ NGUYÊN từng chữ — chỉ sửa khi thật cần. Không thêm chú thích.
+${VI_GUIDE}
+Chỉ trả về JSON: {"lines":["<câu 1>", …]} — ĐÚNG ${n} phần tử, cùng thứ tự.`;
+  const user = `Phim: ${title || "?"} · ngôn ngữ gốc: ${from || "?"}\nHỒ SƠ DỊCH:\n${bible || "(chưa có)"}\n
+${before?.length ? `Các câu ngay trước (đã chốt):\n${before.join("\n")}\n` : ""}
+${vi.map((t, i) => `${i + 1}. ${lines[i] ? `GỐC: ${lines[i]}\n   VIỆT: ` : ""}${t}`).join("\n")}`;
+  return countLines(env, [{ role: "system", content: sys }, { role: "user", content: user }], n, vi);
 }

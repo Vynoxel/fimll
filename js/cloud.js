@@ -479,7 +479,7 @@ window.Cloud = (() => {
           <h2>${F().icon("spark")} ${what} · ${list.length} phim</h2>
           <p class="muted small">${kind === "upgrade"
             ? "AI đọc hết phụ đề tiếng Việt có sẵn để nắm nhân vật & cách xưng hô, rồi <b>biên tập lại từng câu</b>: sửa câu cứng kiểu máy dịch, sai chính tả, xưng hô lộn xộn — giữ nguyên ý. Duyệt xong mới thay phụ đề cũ."
-            : "AI nghe lời thoại cả phim, <b>đọc hết một lượt để nắm nhân vật, quan hệ, cách xưng hô, giọng điệu</b>, rồi mới dịch từng đoạn có ngữ cảnh trước – sau. Bản chất lượng cao có thêm một lượt <b>biên tập viên soát lại</b>; cuối cùng canh giờ & ngắt dòng chuẩn phụ đề rạp."}</p>
+            : "AI nghe lời thoại cả phim, <b>đọc hết một lượt để nắm nhân vật, quan hệ, cách xưng hô, giọng điệu</b>, rồi mới dịch từng đoạn có ngữ cảnh trước – sau. Bản chất lượng cao có thêm <b>biên tập viên soát lại từng câu</b> và <b>tổng biên tập đọc lại cả phim</b> để thống nhất xưng hô, tên, giọng nhân vật; cuối cùng canh giờ & ngắt dòng chuẩn phụ đề rạp. Dịch bằng gpt-oss-120b theo cẩm nang phụ đề Việt (Hàn, Trung cổ trang, Nhật, Âu Mỹ…)."}</p>
           ${kind === "upgrade" ? "" : `<fieldset class="sq-box"><legend>Chất lượng</legend><div class="seg">
             <label><input type="radio" name="q" value="best" checked /><b>Cao nhất <small>dịch + biên tập soát lại</small></b></label>
             <label><input type="radio" name="q" value="fast" /><b>Nhanh <small>1 lượt dịch, ít tốn lượt AI hơn</small></b></label></div></fieldset>`}
@@ -588,8 +588,8 @@ window.Cloud = (() => {
         const B = 30;
         for (let i = st.out.length; i < lines.length; i += B) {
           stop();
-          const part = lines.slice(i, i + B), ctx = { id: job.aiFor, lang: st.lang, bible: st.bible, before: st.out.slice(-6), after: lines.slice(i + B, i + B + 4) };
-          const pct = (k) => W.listen + 3 + ((i + part.length * k) / lines.length) * W.translate;
+          const part = lines.slice(i, i + B), ctx = { id: job.aiFor, lang: st.lang, bible: st.bible, before: st.out.slice(-10), after: lines.slice(i + B, i + B + 4) };
+          const pct = (k) => W.listen + 3 + ((i + part.length * k) / lines.length) * W.translate * (job.best !== false ? 0.8 : 1);
           let fin;
           if (job.kind === "upgrade") {
             step(`${name} · biên tập ${i + part.length}/${lines.length} câu`, pct(1));
@@ -607,9 +607,27 @@ window.Cloud = (() => {
           st.out.push(...fin);
           await save(true);
         }
+        st.phase = job.best !== false ? "review" : "done";
+        st.rev = [];
+        await save(true);
+      }
+      // ---- Bước 4 (bản chất lượng cao): tổng biên tập đọc lại liền từng đoạn 40 câu → thống nhất xưng hô, tên, giọng nhân vật giữa các lô ----
+      if (st.phase === "review") {
+        const R = 40;
+        st.rev ||= [];
+        for (let i = st.rev.length; i < st.out.length; i += R) {
+          stop();
+          step(`${name} · đọc lại toàn phim ${Math.min(i + R, st.out.length)}/${st.out.length} câu`, W.listen + 3 + W.translate * (0.8 + (0.2 * (i + R)) / st.out.length));
+          const vi = st.out.slice(i, i + R);
+          const r = await postRetry("/api/ai/studio", { id: job.aiFor, lang: st.lang, bible: st.bible, step: "review", before: st.rev.slice(-8),
+            vi, lines: job.kind === "upgrade" ? [] : lines.slice(i, i + R) });
+          st.rev.push(...(r.lines?.length === vi.length ? r.lines : vi));
+          await save(true);
+        }
+        st.out = st.rev; st.rev = null;
         st.phase = "done";
       }
-      // ---- Bước 4: canh giờ, gửi vào Kho sub chờ duyệt ----
+      // ---- Bước cuối: canh giờ, gửi vào Kho sub chờ duyệt ----
       stop();
       step(`${name} · canh giờ & lưu vào Kho sub…`, 99);
       const out = st.out.length === st.src.length ? st.out : st.src.map((c) => c.t);

@@ -194,7 +194,9 @@ Phim tải dở: chọn lại file (hoặc *Tải tiếp tất cả* nhiều fil
 - **Phụ đề studio** (phim chưa có sub): Phim của tôi → **Tạo phụ đề cho phim chưa có sub** (hoặc nút trên từng phim). Quy trình như nhóm làm phụ đề:
   (1) Whisper chép lời gốc cả phim; (2) AI đọc hết một lượt lập **hồ sơ dịch** — nhân vật, quan hệ, cặp xưng hô, giọng điệu, thuật ngữ;
   (3) dịch từng lô 30 câu kèm hồ sơ + câu trước / sau; (4) **biên tập viên AI soát lại** từng câu (sai nghĩa, câu cứng kiểu máy dịch, xưng hô lệch);
-  (5) canh giờ đủ thời gian đọc, ngắt 2 dòng ở chỗ tự nhiên. Tuỳ chọn dùng làm **phụ đề chính** cho mọi người. Mỗi tập ~45 phút tốn xấp xỉ
+  (5) **tổng biên tập đọc lại cả phim** theo đoạn 40 câu — thống nhất xưng hô, tên, giọng nhân vật giữa các lô; (6) canh giờ đủ thời gian đọc, ngắt 2 dòng ở chỗ tự nhiên.
+  Dịch bằng **gpt-oss-120b** (dự phòng Llama 3.3 70B) theo **cẩm nang phụ đề Việt** từng kiểu phim: Hàn (oppa → anh, kính ngữ → ạ), Trung cổ trang (Hán Việt:
+  ta / ngươi, huynh / muội, bổn cung…), Nhật / anime, Thái, Âu Mỹ; kèm ví dụ "máy dịch → người dịch", chửi thề, thành ngữ, đơn vị tiền. Tuỳ chọn dùng làm **phụ đề chính** cho mọi người. Mỗi tập ~45 phút tốn xấp xỉ
   10.000 neuron (cả ngày miễn phí của Workers AI) — nên bật Workers Paid (~0,1–0,2 USD / tập).
 - **Kho sub** (`#/subs`, nút ở Phim của tôi): mọi phụ đề AI (studio / dịch lại / **nâng cấp phụ đề** có sẵn) làm xong vào kho **chờ duyệt**;
   quản trị viên xem thử với phụ đề mới, sửa từng câu (bản nâng cấp hiện "Cũ:" để so), **Duyệt & đăng** → thành phụ đề chính, mọi tài khoản xem được.
