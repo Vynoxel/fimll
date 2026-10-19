@@ -20,12 +20,14 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         val api = Net.api(this)
         // Ảnh bìa / poster tải bằng cùng phiên đăng nhập; nhớ đệm 25% RAM + 300 MB trên máy → cuộn mượt, mở lại không tải lại ảnh
-        Coil.setImageLoader(ImageLoader.Builder(this).okHttpClient(api.http).crossfade(180)
-            .memoryCache { coil.memory.MemoryCache.Builder(this).maxSizePercent(0.25).build() }
+        // Bản Switch: bỏ hiệu ứng mờ dần + nhớ đệm RAM nhỏ hơn (Tegra X1 chia RAM với GPU) → cuộn không giật
+        val sw = BuildConfig.SWITCH
+        Coil.setImageLoader(ImageLoader.Builder(this).okHttpClient(api.http).crossfade(if (sw) 0 else 180)
+            .memoryCache { coil.memory.MemoryCache.Builder(this).maxSizePercent(if (sw) 0.15 else 0.25).build() }
             .diskCache { coil.disk.DiskCache.Builder().directory(cacheDir.resolve("images")).maxSizeBytes(300L * 1024 * 1024).build() }
             .respectCacheHeaders(false)
             // Máy ít RAM: ảnh 16-bit (nhẹ gấp đôi), tránh văng vì hết bộ nhớ khi cuộn nhiều poster
-            .allowRgb565(getSystemService(android.app.ActivityManager::class.java).let { it.isLowRamDevice || it.memoryClass < 192 })
+            .allowRgb565(sw || getSystemService(android.app.ActivityManager::class.java).let { it.isLowRamDevice || it.memoryClass < 192 })
             .build())
         Notify.schedule(this)
         setContent {

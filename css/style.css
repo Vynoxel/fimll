@@ -884,6 +884,14 @@ body.choosing .nav, body.choosing .top-right, body.choosing .menu-toggle { visib
   display: flex; align-items: center; gap: 18px; padding: 20px 22px; background: none; border: 0; text-align: left;
   font-size: 1.15rem; font-weight: 500; color: var(--text-2); width: 100%;
 }
+.acc-dl > summary { list-style: none; cursor: pointer; }
+.acc-dl > summary::-webkit-details-marker { display: none; }
+.acc-dl > summary svg.i:last-child { transition: transform .2s; }
+.acc-dl[open] > summary svg.i:last-child { transform: rotate(180deg); }
+.acc-dl > a.acc-item { padding-left: 40px; border-top: 1px solid rgba(255,255,255,.07); }
+.acc-dl > a.acc-item span { display: flex; flex-direction: column; gap: 3px; }
+.acc-dl > a.acc-item small { color: var(--muted); font-size: .85rem; font-weight: 400; }
+.acc-list > * + .acc-dl, .acc-dl + * { border-top: 1px solid rgba(255,255,255,.07); }
 .acc-item + .acc-item { border-top: 1px solid rgba(255,255,255,.07); }
 .acc-item:hover { background: rgba(255,255,255,.05); text-decoration: none; }
 .acc-item span { flex: 1; }

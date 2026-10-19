@@ -21,10 +21,28 @@ android {
         applicationId = "app.netchill"
         minSdk = 24
         targetSdk = 35
-        versionCode = 16
-        versionName = "1.8.1"
+        versionCode = 17
+        versionName = "1.9.0"
         // Địa chỉ web mặc định (đổi được trong ứng dụng)
         buildConfigField("String", "DEFAULT_SERVER", "\"https://fimll.dov77471.workers.dev\"")
+    }
+
+    // Hai bản: "phone" (điện thoại, máy tính bảng, TV box) và "switch" (LineageOS cho Nintendo Switch).
+    // Cùng applicationId + chữ ký → cài đè qua lại được, không mất đăng nhập.
+    flavorDimensions += "device"
+    productFlavors {
+        create("phone") {
+            dimension = "device"
+            buildConfigField("boolean", "SWITCH", "false")
+            manifestPlaceholders["mainOrientation"] = "unspecified"
+        }
+        create("switch") {
+            dimension = "device"
+            versionNameSuffix = "-switch"
+            buildConfigField("boolean", "SWITCH", "true")
+            // Màn Switch luôn nằm ngang (cầm tay lẫn cắm dock)
+            manifestPlaceholders["mainOrientation"] = "sensorLandscape"
+        }
     }
 
     signingConfigs {

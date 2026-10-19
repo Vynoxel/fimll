@@ -14,6 +14,8 @@
     plus: '<path d="M11 4h2v7h7v2h-7v7h-2v-7H4v-2h7z"/>',
     check: '<path d="M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z"/>',
     info: '<path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 2a8 8 0 1 1 0 16 8 8 0 0 1 0-16zm-1 6h2v8h-2zm0-4h2v2h-2z"/>',
+    phone: '<path d="M7 1.5h10A1.5 1.5 0 0 1 18.5 3v18a1.5 1.5 0 0 1-1.5 1.5H7A1.5 1.5 0 0 1 5.5 21V3A1.5 1.5 0 0 1 7 1.5zm.5 2.5v14h9V4zm4.5 15.2a1.1 1.1 0 1 0 0 2.2 1.1 1.1 0 0 0 0-2.2z"/>',
+    gamepad: '<path d="M6.5 4h3v16h-3A4.5 4.5 0 0 1 2 15.5v-7A4.5 4.5 0 0 1 6.5 4zm1 3.2a1.6 1.6 0 1 0 0 3.2 1.6 1.6 0 0 0 0-3.2zM14.5 4h3A4.5 4.5 0 0 1 22 8.5v7a4.5 4.5 0 0 1-4.5 4.5h-3zm2 8.6a1.6 1.6 0 1 0 0 3.2 1.6 1.6 0 0 0 0-3.2z"/>',
     down: '<path d="m12 15.6-7-7L6.4 7.2l5.6 5.6 5.6-5.6L19 8.6z"/>',
     pause: '<path d="M6 4h4v16H6zm8 0h4v16h-4z"/>',
     rew: '<path d="M11 6.5v11L3 12zm9 0v11L12 12z"/>',
@@ -3107,7 +3109,11 @@
               : !Cloud.chillx() && Cloud.user()?.chillxReq ? `<b class="acc-badge gold">Chờ duyệt</b>` : "") : ""}
           ${P.online() && P.list().length > 1 ? btnRow('data-switch-profile=""', "user", "Đổi hồ sơ") : ""}
           ${row("#/history", "clock", "Đang xem")}
-          ${/Android/i.test(navigator.userAgent) || !isTouch ? `<a class="acc-item" href="app/NetChill.apk" download>${icon("down")}<span>Tải ứng dụng Android</span><b class="acc-badge">APK</b>${icon("right")}</a>` : ""}
+          ${/Android/i.test(navigator.userAgent) || !isTouch ? `<details class="acc-dl">
+            <summary class="acc-item">${icon("download")}<span>Tải xuống</span><b class="acc-badge">APK</b>${icon("down")}</summary>
+            <a class="acc-item" href="app/NetChill.apk" download>${icon("phone")}<span>Android<small>Điện thoại, máy tính bảng, TV box</small></span>${icon("right")}</a>
+            <a class="acc-item" href="app/NetChill-Switch.apk" download>${icon("gamepad")}<span>Nintendo Switch<small>Tối ưu cho LineageOS · Joy&#8209;Con</small></span>${icon("right")}</a>
+          </details>` : ""}
           ${authed && !P.isKids() ? row("#/notebook", "cc", "Sổ tay & từ điển ngoại ngữ", `<b class="acc-badge gold">ChillX</b>`) : ""}
           ${authed && !P.isKids() ? row("#/schedule", "clock", "Lịch chiếu") : ""}
           ${P.isKids() ? "" : row("#/stats", "star", "Thống kê xem phim", `<b class="acc-badge gold">ChillX</b>`)}

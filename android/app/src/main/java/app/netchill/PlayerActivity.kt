@@ -204,8 +204,14 @@ class PlayerActivity : ComponentActivity() {
         val ds = Offline.playbackFactory(this)
         // Giải mã phần cứng lỗi (máy lạ: LineageOS cho Switch, TV box…) → tự thử bộ giải mã khác thay vì văng
         val renderers = androidx.media3.exoplayer.DefaultRenderersFactory(this).setEnableDecoderFallback(true)
-        val p = ExoPlayer.Builder(this, renderers).setMediaSourceFactory(DefaultMediaSourceFactory(ds)).setSeekBackIncrementMs(10_000).setSeekForwardIncrementMs(10_000).build()
-        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setPreferredTextLanguage("vi").build()
+        val b = ExoPlayer.Builder(this, renderers).setMediaSourceFactory(DefaultMediaSourceFactory(ds)).setSeekBackIncrementMs(10_000).setSeekForwardIncrementMs(10_000)
+        // Bản Switch: đệm trước 30–60s cho Wi-Fi chập chờn, không giữ đệm lùi (tiết kiệm RAM)
+        if (BuildConfig.SWITCH) b.setLoadControl(androidx.media3.exoplayer.DefaultLoadControl.Builder()
+            .setBufferDurationsMs(30_000, 60_000, 2_000, 4_000).setBackBuffer(0, false).build())
+        val p = b.build()
+        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setPreferredTextLanguage("vi")
+            // Màn Switch 720p, dock tối đa 1080p → không giải mã luồng lớn hơn cho đỡ nóng máy, đỡ giật
+            .apply { if (BuildConfig.SWITCH) setMaxVideoSize(1920, 1080) }.build()
         player = p
         view.player = p
         lastItem = item
