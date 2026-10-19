@@ -26,6 +26,8 @@ data class Video(
     val duration: Double, val thumb: String?, val vposter: String?, val subtitle: String?, val aiSub: String?, val aiLang: String?,
     val intro: Pair<Double, Double>?, val credits: Double?, val vip: Boolean, val meta: Meta?, val created: Long,
     val hqId: String? = null, val hqRes: Int? = null, val aiSrc: String? = null,
+    /** Hẹn giờ công chiếu (chỉ quản trị viên nhận được phim chưa tới giờ) */
+    val publishAt: Long? = null,
 ) {
     companion object {
         fun parse(j: JSONObject) = Video(
@@ -38,6 +40,7 @@ data class Video(
             meta = Meta.parse(j.optJSONObject("meta")), created = j.optLong("created"),
             hqId = j.optJSONObject("hq")?.optString("id")?.ifEmpty { null }, hqRes = j.optJSONObject("hq")?.optInt("res")?.takeIf { it > 0 },
             aiSrc = j.optJSONObject("aiSub")?.str("src"),
+            publishAt = j.optLong("publishAt").takeIf { it > 0 },
         )
     }
 }

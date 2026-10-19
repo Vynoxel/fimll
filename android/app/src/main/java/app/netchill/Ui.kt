@@ -85,6 +85,7 @@ fun NetChillApp(state: AppState) {
                 Screen.AdminCuts -> AdminCutsScreen(state)
                 is Screen.AdminCut -> AdminCutScreen(state, s.id)
                 Screen.AdminStorage -> AdminStorageScreen(state)
+                Screen.AdminPremiere -> AdminPremiereScreen(state)
                 else -> MainTabs(state)
             }
         }

@@ -66,10 +66,12 @@ fun AdminScreen(state: AppState) {
     val scope = rememberCoroutineScope()
     var upload by remember { mutableStateOf<Uri?>(null) }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { upload = it }
+    LaunchedEffect(Unit) { prefetchUsers(state) } // bấm vào Tài khoản là hiện ngay
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         PageHead(state, "Quản trị")
         Section("Phim") {
             NavRow(Icons.Filled.Upload, "Tải phim lên từ điện thoại", "Tự lấy thời lượng, độ phân giải, ảnh bìa; tải từng phần, song song") { pick.launch("video/*") }
+            NavRow(Icons.Filled.Schedule, "Công chiếu hẹn giờ", "Đăng phim mới hoặc chọn phim có sẵn, hẹn giờ — tới giờ tự lên sóng & báo người xem") { state.go(Screen.AdminPremiere) }
             NavRow(Icons.Filled.VideoLibrary, "Quản lý phim", "Sửa thông tin, ảnh bìa, phụ đề · nén phim · dò & cắt quảng cáo · xoá") { state.go(Screen.AdminVideos) }
             NavRow(Icons.Filled.ContentCut, "Lịch sử cắt quảng cáo", "Xem các lần cắt, khôi phục bản gốc") { state.go(Screen.AdminCuts) }
             NavRow(Icons.Filled.Campaign, "Báo tập mới ngay", "Gửi thông báo cho người theo dõi (không chờ 5 phút)") {
@@ -362,75 +364,6 @@ fun AdminSubScreen(state: AppState, sid: String) {
 }
 
 // ---------- Tài khoản ----------
-@Composable
-fun AdminUsersScreen(state: AppState) {
-    val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var users by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
-    var adding by remember { mutableStateOf(false) }
-    var edit by remember { mutableStateOf<JSONObject?>(null) }
-    suspend fun load() { users = runCatching { state.api.getArr("/api/users").objs() }.getOrDefault(emptyList()) }
-    LaunchedEffect(Unit) { load() }
-    suspend fun patch(id: String, body: JSONObject, msg: String) { runCatching { state.api.patch("/api/users/$id", body) }.onSuccess { say(ctx, msg); load() }.onFailure { say(ctx, it.message) } }
-    Column(Modifier.fillMaxSize()) {
-        PageHead(state, "Tài khoản")
-        Button(onClick = { adding = true }, modifier = Modifier.padding(horizontal = 12.dp), colors = ButtonDefaults.buttonColors(containerColor = Red)) { Text("+ Thêm tài khoản") }
-        LazyColumn(contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(users, key = { it.optString("id") }) { u ->
-                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Card).clickable { edit = u }.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(u.optString("username") + if (u.optBoolean("disabled")) " (đã khoá)" else "", fontWeight = FontWeight.Bold, color = if (u.optBoolean("chillx")) Gold else Color.White)
-                        Text(listOfNotNull(if (u.optString("role") == "admin") "Quản trị viên" else "Thành viên",
-                            if (u.optBoolean("chillx_life")) "ChillX vĩnh viễn" else if (u.optBoolean("chillx")) "ChillX đến " + SimpleDateFormat("dd/MM/yy", Locale("vi")).format(Date(u.optLong("chillx_until"))) else null,
-                            if (!u.isNull("chillx_req")) "⏳ xin ChillX" else null, "${u.optLong("balance")} Coin",
-                            if (u.isNull("last_login")) "chưa đăng nhập" else "vào " + dt.format(Date(u.optLong("last_login")))).joinToString(" · "), color = Color.Gray, fontSize = 12.sp)
-                    }
-                    Icon(Icons.Filled.Edit, null, tint = Color.Gray)
-                }
-            }
-        }
-    }
-    if (adding) {
-        var name by remember { mutableStateOf("") }; var pass by remember { mutableStateOf("") }; var admin by remember { mutableStateOf(false) }
-        AlertDialog(onDismissRequest = { adding = false }, title = { Text("Thêm tài khoản") }, text = { Column {
-            OutlinedTextField(name, { name = it }, label = { Text("Tên đăng nhập") }, singleLine = true)
-            OutlinedTextField(pass, { pass = it }, label = { Text("Mật khẩu (≥ 8 ký tự)") }, singleLine = true)
-            Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(admin, { admin = it }); Text("Quản trị viên") }
-        } }, confirmButton = { TextButton(onClick = { scope.launch {
-            runCatching { state.api.post("/api/users", JSONObject().put("username", name).put("password", pass).put("role", if (admin) "admin" else "viewer")) }
-                .onSuccess { adding = false; say(ctx, "Đã tạo"); load() }.onFailure { say(ctx, it.message) }
-        } }) { Text("Tạo") } }, dismissButton = { TextButton(onClick = { adding = false }) { Text("Huỷ") } })
-    }
-    edit?.let { u ->
-        val id = u.optString("id")
-        var pass by remember(id) { mutableStateOf("") }
-        var coins by remember(id) { mutableStateOf("") }
-        AlertDialog(onDismissRequest = { edit = null }, title = { Text(u.optString("username")) }, text = { Column(Modifier.verticalScroll(rememberScrollState())) {
-            Text("ChillX", color = Gold, fontWeight = FontWeight.Bold)
-            Row { for (m in listOf(1, 3, 6, 12)) TextButton(onClick = { scope.launch { patch(id, JSONObject().put("chillxAdd", m), "+$m tháng ChillX") } }) { Text("+${m}th") } }
-            Row {
-                TextButton(onClick = { scope.launch { patch(id, JSONObject().put("chillx", "life"), "Đã bật ChillX vĩnh viễn") } }) { Text("Vĩnh viễn") }
-                TextButton(onClick = { scope.launch { patch(id, JSONObject().put("chillx", false), "Đã tắt ChillX") } }) { Text("Tắt ChillX", color = Color(0xFFFF8A80)) }
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(coins, { coins = it.filter { c -> c.isDigit() || c == '-' } }, label = { Text("Tặng / trừ Coin") }, singleLine = true, modifier = Modifier.weight(1f))
-                TextButton(onClick = { scope.launch { patch(id, JSONObject().put("walletAdd", coins.toLongOrNull() ?: 0), "Đã cập nhật Coin") } }) { Text("OK") }
-            }
-            Text("Quyền & bảo mật", color = Gold, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))
-            TextButton(onClick = { scope.launch { patch(id, JSONObject().put("role", if (u.optString("role") == "admin") "viewer" else "admin"), "Đã đổi quyền") } }) {
-                Text(if (u.optString("role") == "admin") "Đổi thành Thành viên" else "Đổi thành Quản trị viên") }
-            TextButton(onClick = { scope.launch { patch(id, JSONObject().put("disabled", !u.optBoolean("disabled")), if (u.optBoolean("disabled")) "Đã mở khoá" else "Đã khoá") } }) {
-                Text(if (u.optBoolean("disabled")) "Mở khoá tài khoản" else "Khoá tài khoản") }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(pass, { pass = it }, label = { Text("Mật khẩu mới") }, singleLine = true, modifier = Modifier.weight(1f))
-                TextButton(enabled = pass.length >= 8, onClick = { scope.launch { patch(id, JSONObject().put("password", pass).put("logoutAll", true), "Đã đặt lại mật khẩu") } }) { Text("Đặt") }
-            }
-            TextButton(onClick = { scope.launch { runCatching { state.api.delete("/api/users/$id") }.onSuccess { edit = null; say(ctx, "Đã xoá"); load() }.onFailure { say(ctx, it.message) } } }) {
-                Text("Xoá tài khoản", color = Color(0xFFFF8A80)) }
-        } }, confirmButton = { TextButton(onClick = { edit = null }) { Text("Đóng") } })
-    }
-}
-
 // ---------- ChillX: đơn nạp & giftcode ----------
 @Composable
 fun AdminPayScreen(state: AppState) {

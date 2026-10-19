@@ -66,7 +66,8 @@ object AdminJobs {
     }
 
     // ======================= Tải phim lên =======================
-    data class UploadInfo(val uri: Uri, val title: String, val series: String?, val episode: Int?, val description: String?)
+    data class UploadInfo(val uri: Uri, val title: String, val series: String?, val episode: Int?, val description: String?,
+                          val publishAt: Long? = null, val vip: Boolean = false)
 
     fun upload(ctx: Context, info: UploadInfo) = run(ctx, AdminJob(info.title, "upload")) { j ->
         val api = Net.api(ctx)
@@ -98,7 +99,8 @@ object AdminJobs {
             } finally { mr.release() }
         }
         val start = JSONObject(api.post("/api/upload/start", JSONObject().put("ext", ext).put("size", size).put("type", type).put("title", info.title)
-            .put("series", info.series ?: "").put("episode", info.episode ?: JSONObject.NULL).put("duration", duration).put("filename", name).put("res", res)))
+            .put("series", info.series ?: "").put("episode", info.episode ?: JSONObject.NULL).put("duration", duration).put("filename", name).put("res", res)
+            .apply { info.publishAt?.let { put("publishAt", it) } }))
         val uploadId = start.getString("uploadId"); val vid = start.getString("id"); val chunk = start.getLong("chunkSize")
         val total = ((size + chunk - 1) / chunk).toInt()
         val parallel = if (start.optBoolean("parallel")) 3 else 1 // R2 / S3 tải song song được, Google Drive phải tuần tự
@@ -137,7 +139,10 @@ object AdminJobs {
         if (!info.description.isNullOrBlank()) runCatching {
             api.patch("/api/videos/$vid", JSONObject().put("title", info.title).put("series", info.series ?: "").put("episode", info.episode ?: JSONObject.NULL).put("description", info.description))
         }
-        j.state = "Đã tải lên — phim đã có trong thư viện"
+        if (info.vip) runCatching { api.put("/api/videos/$vid/publish", JSONObject().put("at", info.publishAt ?: JSONObject.NULL).put("vip", "chillx")) }
+        j.state = info.publishAt?.takeIf { it > System.currentTimeMillis() }
+            ?.let { "Đã tải lên — công chiếu lúc " + java.text.SimpleDateFormat("HH:mm dd/MM", java.util.Locale("vi")).format(java.util.Date(it)) }
+            ?: "Đã tải lên — phim đã có trong thư viện"
     }
 
     // ======================= Gửi một file lên nguồn lưu (dùng chung: bản nén / bản đã cắt) =======================
