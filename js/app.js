@@ -136,13 +136,61 @@
     const url = d.audio?.[accent] || d.audio?.uk || d.audio?.us;
     if (url) new Audio(url).play().catch(speak); else speak();
   }
-  // Tách câu thành từ bấm được (Intl.Segmenter tách cả tiếng Nhật / Trung không có dấu cách)
-  function wordsHtml(text, lang) {
+  // Tách câu thành từ (Intl.Segmenter tách cả tiếng Nhật / Trung không có dấu cách) → [[đoạn, làTừ]]
+  function wordTokens(text, lang) {
     let seg = null;
     try { seg = new Intl.Segmenter(lang || "en", { granularity: "word" }); } catch {}
-    const parts = seg ? [...seg.segment(text)].map((x) => [x.segment, x.isWordLike])
+    return seg ? [...seg.segment(String(text))].map((x) => [x.segment, !!x.isWordLike])
       : String(text).split(/([\p{L}\p{N}'’-]+)/u).map((x, i) => [x, i % 2 === 1]);
-    return parts.map(([w, isWord]) => (isWord ? `<span class="lr-w" data-w="${esc(w)}">${esc(w)}</span>` : esc(w))).join("");
+  }
+  // Từ bấm được để tra; từ đã lưu trong sổ (known) được tô sáng
+  function wordsHtml(text, lang, known) {
+    return wordTokens(text, lang).map(([w, isWord]) => (isWord
+      ? `<span class="lr-w${known?.has(w.toLowerCase()) ? " known" : ""}" data-w="${esc(w)}">${esc(w)}</span>` : esc(w))).join("");
+  }
+  // So câu gốc với câu người học gõ / nói (dãy con chung dài nhất): tô xanh từ đúng, đỏ từ sai / thiếu → điểm 0–100.
+  // Tiếng Nhật / Trung / Thái so theo từng chữ vì cách tách từ của người học và AI dễ khác nhau.
+  function alignWords(target, said, lang) {
+    const cjk = /^(ja|zh|th)/.test(lang || "");
+    const norm = (w) => w.toLowerCase().normalize("NFKC").replace(/[’`]/g, "'").replace(/[^\p{L}\p{N}']/gu, "");
+    const toks = (t) => cjk ? [...String(t)].filter((ch) => /[\p{L}\p{N}]/u.test(ch)).map((ch) => [ch, norm(ch)])
+      : wordTokens(t, lang).filter(([, w]) => w).map(([w, isWord]) => (isWord ? [w, norm(w)] : null)).filter((x) => x && x[1]);
+    const A = toks(target), Bs = toks(said);
+    const n = A.length, k = Bs.length, dp = Array.from({ length: n + 1 }, () => new Uint16Array(k + 1));
+    // Gần đúng (lỗi chính tả 1 chữ cái ở từ dài) vẫn tính là đúng
+    const same = (x, y) => x === y || (x.length > 4 && y.length > 4 && Math.abs(x.length - y.length) <= 1 && [...x].filter((ch, i) => ch !== y[i]).length <= 1);
+    for (let i = n - 1; i >= 0; i--) for (let j = k - 1; j >= 0; j--) dp[i][j] = same(A[i][1], Bs[j][1]) ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+    const ok = new Set();
+    for (let i = 0, j = 0; i < n && j < k;) {
+      if (same(A[i][1], Bs[j][1])) { ok.add(i); i++; j++; } else if (dp[i + 1][j] >= dp[i][j + 1]) i++; else j++;
+    }
+    let idx = 0;
+    const html = cjk
+      ? [...String(target)].map((ch) => (/[\p{L}\p{N}]/u.test(ch) ? `<i class="${ok.has(idx++) ? "ok" : "bad"}">${esc(ch)}</i>` : esc(ch))).join("")
+      : wordTokens(target, lang).map(([w, isWord]) => (isWord && norm(w) ? `<i class="${ok.has(idx++) ? "ok" : "bad"}">${esc(w)}</i>` : esc(w))).join("");
+    return { html, hit: ok.size, total: n, score: n ? Math.round((ok.size / n) * 100) : 0 };
+  }
+  // Giọng ghi âm (webm / mp4) → WAV 16 kHz mono base64 cho máy chủ nhận diện; quá lặng → null
+  async function blobToWav16(blob) {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    const ctx = new Ctx();
+    let buf;
+    try { buf = await ctx.decodeAudioData(await blob.arrayBuffer()); } finally { ctx.close?.(); }
+    const RATE = 16000, len = Math.max(1, Math.ceil(buf.duration * RATE));
+    const off = new OfflineAudioContext(1, len, RATE), src = off.createBufferSource();
+    src.buffer = buf; src.connect(off.destination); src.start();
+    const x = (await off.startRendering()).getChannelData(0);
+    let peak = 0; for (let i = 0; i < x.length; i += 4) peak = Math.max(peak, Math.abs(x[i]));
+    if (peak < 0.01) return null;
+    const g = Math.min(4, 0.9 / peak); // chuẩn hoá âm lượng cho dễ nghe
+    const out = new ArrayBuffer(44 + x.length * 2), v = new DataView(out);
+    const str = (o, t) => { for (let i = 0; i < t.length; i++) v.setUint8(o + i, t.charCodeAt(i)); };
+    str(0, "RIFF"); v.setUint32(4, 36 + x.length * 2, true); str(8, "WAVE"); str(12, "fmt "); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+    v.setUint32(24, RATE, true); v.setUint32(28, RATE * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); str(36, "data"); v.setUint32(40, x.length * 2, true);
+    for (let i = 0; i < x.length; i++) v.setInt16(44 + i * 2, Math.max(-1, Math.min(1, x[i] * g)) * 0x7fff, true);
+    const bytes = new Uint8Array(out);
+    let bin = ""; for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    return btoa(bin);
   }
   function dictCardHtml(d, { saved = false, close = true } = {}) {
     const en = !d.lang || d.lang === "en";
@@ -1735,10 +1783,16 @@
     });
 
     // ---------- Học ngoại ngữ qua phim (ChillX) ----------
-    // Phụ đề song ngữ (lời gốc + tiếng Việt), lùi / nghe lại / phát chậm từng câu, tự dừng sau mỗi câu, lưu câu vào sổ tay, AI giải nghĩa
+    // Phụ đề song ngữ (4 kiểu hiển thị), bảng lời thoại cả phim, nghe lại / chậm / lặp từng câu, từ đã lưu được tô sáng,
+    // tra từ điển, AI giải nghĩa — và 2 chế độ luyện: Nói theo (AI chấm phát âm) và Chép chính tả (tự chấm, không tốn AI)
     const learnBox = $p(".vp-learn");
     const LANGS = { en: "Tiếng Anh", ko: "Tiếng Hàn", ja: "Tiếng Nhật", zh: "Tiếng Trung", th: "Tiếng Thái", fr: "Tiếng Pháp", es: "Tiếng Tây Ban Nha", de: "Tiếng Đức", ru: "Tiếng Nga", id: "Tiếng Indonesia", english: "Tiếng Anh", korean: "Tiếng Hàn", japanese: "Tiếng Nhật", chinese: "Tiếng Trung" };
-    const learn = { on: false, src: [], vi: [], i: -1, pauseEach: store.get("fimll:learnPause", false), slowEnd: null, stopAt: null, saved: new Set(), words: new Set(), dict: null, dictAt: null, subWas: null };
+    const learn = {
+      on: false, src: [], vi: [], i: -1, saved: new Set(), words: new Set(), dict: null, dictAt: null, subWas: null,
+      pauseEach: store.get("fimll:learnPause", false), show: store.get("fimll:lrShow", "both"), reps: store.get("fimll:lrReps", 1), size: store.get("fimll:lrSize", "m"),
+      slowEnd: null, endDone: -1, repLeft: 0, pauseOnce: false, quiet: false, reveal: false,
+      dictation: false, dStats: { n: 0, ok: 0 }, dAt: -1, best: new Map(), script: false, scrollHold: 0, rec: null,
+    };
     const parseVtt = (text) => {
       const sec = (x) => { const p = x.trim().replace(",", ".").split(":").map(Number); return p.length === 3 ? p[0] * 3600 + p[1] * 60 + p[2] : p[0] * 60 + p[1]; };
       return String(text || "").replace(/\r/g, "").split(/\n\n+/).map((b) => {
@@ -1760,23 +1814,56 @@
       for (const v of learn.vi) { if (v.s > c.e) break; const o = Math.min(v.e, c.e) - Math.max(v.s, c.s); if (o > bestO) { bestO = o; bestT = v.t; } }
       return bestT;
     };
+    const lang = () => m.aiSub?.lang || "en";
+    const $l = (sel) => learnBox.querySelector(sel);
+    // Che chữ cho chế độ chép chính tả: giữ dấu câu, mỗi chữ cái thành "_" (gợi ý: lộ chữ cái đầu)
+    const maskLine = (t, hint) => wordTokens(t, lang()).map(([w, isWord]) => (isWord ? `<i class="lr-blank">${esc(hint ? w[0] + "·".repeat(Math.max(0, [...w].length - 1)) : "_".repeat(Math.min(12, [...w].length)))}</i>` : esc(w))).join("");
     const paintLearn = () => {
       if (!learn.on) return;
       const c = learn.src[learn.i];
-      learnBox.querySelector(".lr-src").innerHTML = c ? wordsHtml(c.t, m.aiSub.lang) : "";
-      learnBox.querySelector(".lr-vi").textContent = c ? viFor(c) : "";
-      learnBox.querySelector(".lr-lines").classList.toggle("empty", !c);
-      learnBox.querySelector("[data-lr-save]").classList.toggle("on", !!c && learn.saved.has(Math.round(c.s * 10)));
-      learnBox.querySelector("[data-lr-pause]").classList.toggle("on", learn.pauseEach);
-      learnBox.querySelector(".lr-explain").hidden = true;
+      learnBox.className = `vp-learn show-${learn.show} size-${learn.size}${learn.dictation ? " dictating" : ""}${learn.reveal ? " reveal" : ""}`;
+      const dHidden = learn.dictation && c && learn.dAt !== learn.i;
+      $l(".lr-src").innerHTML = !c ? "" : dHidden ? maskLine(c.t, learn.hint === learn.i) : wordsHtml(c.t, lang(), learn.words);
+      $l(".lr-vi").textContent = c && !dHidden ? viFor(c) : "";
+      $l(".lr-lines").classList.toggle("empty", !c);
+      $l("[data-lr-save]").classList.toggle("on", !!c && learn.saved.has(Math.round(c.s * 10)));
+      $l("[data-lr-dictation]").classList.toggle("on", learn.dictation);
+      $l("[data-lr-script]").classList.toggle("on", learn.script);
+      $l(".lr-score").textContent = learn.dictation && learn.dStats.n ? `✍️ ${Math.round((learn.dStats.ok / learn.dStats.n) * 100)}%` : learn.reps > 1 ? `🔁 ×${learn.reps}` : "";
+      if (!learn.keepPanel) $l(".lr-explain").hidden = true;
+      learn.keepPanel = false;
+      paintScript();
     };
-    const playCue = (i, rate = null) => {
+    // ----- Bảng lời thoại cả phim -----
+    const scriptBox = () => page.querySelector(".lr-script");
+    const buildScript = () => {
+      const box = scriptBox();
+      box.innerHTML = `<div class="lr-script-head"><b>${icon("list")} Lời thoại</b><input type="search" placeholder="Tìm trong lời thoại…" data-lr-find />
+          <button class="dict-x" data-lr-script aria-label="Đóng">${icon("close")}</button></div>
+        <div class="lr-script-list">${learn.src.map((c, i) => `<button class="lr-row" data-row="${i}"><small>${fmtTime(c.s)}</small>
+          <span><b>${esc(c.t)}</b><i>${esc(viFor(c))}</i></span><em></em></button>`).join("")}</div>`;
+    };
+    let lastRow = -2;
+    const paintScript = () => {
+      const box = scriptBox();
+      if (!learn.script || !box || box.hidden) return;
+      if (lastRow !== learn.i) {
+        box.querySelector(".lr-row.on")?.classList.remove("on");
+        const row = box.querySelector(`[data-row="${learn.i}"]`);
+        row?.classList.add("on");
+        if (row && Date.now() > learn.scrollHold) { const list = box.querySelector(".lr-script-list"); list.scrollTop = row.offsetTop - list.clientHeight / 3; }
+        lastRow = learn.i;
+      }
+      for (const [i, sc] of learn.best) { const em = box.querySelector(`[data-row="${i}"] em`); if (em) { em.textContent = sc; em.className = sc >= 85 ? "g" : sc >= 60 ? "y" : "r"; } }
+      box.querySelectorAll(".lr-row").forEach((r) => r.classList.toggle("saved", learn.saved.has(Math.round(learn.src[r.dataset.row].s * 10))));
+    };
+    const seekTo = (t) => { learn.quiet = true; video.currentTime = Math.max(0, t); };
+    const playCue = (i, { rate = null, stop = true } = {}) => {
       const c = learn.src[i];
       if (!c) return;
-      learn.i = i;
-      learn.stopAt = c.e;
+      learn.i = i; learn.endDone = -1; learn.repLeft = stop ? 0 : learn.reps - 1; learn.pauseOnce = stop; learn.reveal = false;
       if (rate) { learn.slowEnd = learn.slowEnd ?? video.playbackRate; video.playbackRate = rate; }
-      video.currentTime = Math.max(0, c.s - 0.15);
+      seekTo(Math.max(learn.src[i - 1]?.e ?? 0, c.s - 0.15));
       video.play().catch(() => {});
       paintLearn();
     };
@@ -1784,29 +1871,45 @@
     const learnLoop = () => {
       learnTick = 0;
       if (!learn.on) return;
-      const t = video.currentTime;
-      // Hết câu đang nghe lại / phát chậm → trả tốc độ, dừng nếu bật "dừng sau mỗi câu"
-      if (learn.stopAt != null && t >= learn.stopAt) {
+      const t = video.currentTime, cur = learn.src[learn.i];
+      // Hết câu: trả tốc độ (sau khi phát chậm), lặp lại câu, hoặc dừng (nghe lại / dừng mỗi câu / chép chính tả)
+      if (cur && t >= cur.e && learn.endDone !== learn.i) {
+        learn.endDone = learn.i;
         const wasSlow = learn.slowEnd != null;
         if (wasSlow) { video.playbackRate = learn.slowEnd; learn.slowEnd = null; }
-        learn.stopAt = null;
-        if (learn.pauseEach || wasSlow) video.pause();
+        if (learn.repLeft > 0 && !learn.pauseOnce) {
+          learn.repLeft--; learn.endDone = -1;
+          seekTo(Math.max(learn.src[learn.i - 1]?.e ?? 0, cur.s - 0.15));
+          learnTick = setTimeout(learnLoop, 80);
+          return;
+        }
+        if (wasSlow || learn.pauseOnce || learn.pauseEach || (learn.dictation && learn.dAt !== learn.i)) {
+          learn.pauseOnce = false;
+          video.pause();
+          if (learn.dictation && learn.dAt !== learn.i) openDictation();
+          return;
+        }
       }
       const i = cueAt(learn.src, t);
-      if (i !== learn.i && learn.stopAt == null) {
-        // Dừng sau mỗi câu: tới câu mới mà câu trước chưa dừng → dừng ở cuối câu trước
-        if (learn.pauseEach && learn.i >= 0 && i > learn.i && !video.paused) { const prev = learn.src[learn.i]; if (t >= prev.e) { video.pause(); video.currentTime = prev.e; return; } }
-        if (i >= 0 || t > (learn.src[learn.i]?.e ?? 0) + 1.5) { learn.i = i; paintLearn(); }
+      // Chỉ tiến tới câu sau (tua lùi do người xem đã xử lý ở "seeked"; đoạn lùi 0,15 giây trước câu không tính là câu trước)
+      if (i !== learn.i && (i > learn.i || (i < 0 && t > (cur?.e ?? 0) + 1.5))) {
+        learn.i = i; learn.endDone = -1; learn.repLeft = learn.reps - 1; learn.reveal = false; paintLearn();
       }
-      if (learn.pauseEach && learn.i >= 0 && learn.stopAt == null && !video.paused) learn.stopAt = learn.src[learn.i].e;
       if (!video.paused) learnTick = setTimeout(learnLoop, 80);
     };
     video.addEventListener("play", () => { if (learn.on && !learnTick) learnLoop(); });
-    video.addEventListener("seeked", () => { if (learn.on && learn.stopAt == null) { learn.i = cueAt(learn.src, video.currentTime); paintLearn(); } });
+    // Người xem tự tua → theo câu ở chỗ mới; tua do chế độ học (nghe lại / lặp) thì bỏ qua
+    video.addEventListener("seeked", () => {
+      if (!learn.on) return;
+      if (learn.quiet) { learn.quiet = false; return; }
+      learn.i = cueAt(learn.src, video.currentTime); learn.endDone = -1; learn.repLeft = learn.reps - 1; learn.pauseOnce = false; paintLearn();
+    });
     const stopLearn = () => {
       learn.on = false; clearTimeout(learnTick); learnTick = 0;
       if (learn.slowEnd != null) { video.playbackRate = learn.slowEnd; learn.slowEnd = null; }
-      learnBox.hidden = true; page.classList.remove("learning");
+      stopRec();
+      learnBox.hidden = true; page.classList.remove("learning", "lr-script-open");
+      scriptBox()?.remove();
       if (learn.subWas) setSub(learn.subWas);
     };
     const startLearn = async () => {
@@ -1819,26 +1922,42 @@
         learn.src = parseVtt(a); learn.vi = parseVtt(b);
       } catch (err) { toastVp(err.message); return; }
       if (!learn.src.length) { toastVp("Phim này chưa có lời thoại để học"); return; }
-      Cloud.call("/api/account/vocab").then((list) => { for (const w of list || []) learn.words.add(w.word); }).catch(() => {});
+      Cloud.call("/api/account/vocab").then((list) => { for (const w of list || []) learn.words.add(w.word.toLowerCase()); paintLearn(); }).catch(() => {});
       Cloud.call("/api/account/phrases").then((list) => { for (const p of list || []) if (p.video === m.cloudId) learn.saved.add(Math.round(p.t * 10)); paintLearn(); }).catch(() => {});
       learn.subWas = subNow();
       for (const t of video.textTracks) t.mode = "disabled"; // phụ đề song ngữ thay cho phụ đề thường
-      learn.on = true; learn.i = cueAt(learn.src, video.currentTime);
-      const lname = LANGS[String(m.aiSub.lang || "").toLowerCase()] || "Lời gốc";
+      learn.on = true; learn.i = cueAt(learn.src, video.currentTime); learn.repLeft = learn.reps - 1;
+      const lname = LANGS[String(lang()).toLowerCase()] || "Lời gốc";
+      const B = (k, ic, label, title) => `<button data-lr-${k} title="${title}">${ic}<span>${label}</span></button>`;
       learnBox.innerHTML = `
-        <div class="lr-lines"><p class="lr-src" lang="${esc(m.aiSub.lang || "")}"></p><p class="lr-vi"></p></div>
+        <div class="lr-lines"><p class="lr-src" lang="${esc(lang())}"></p><p class="lr-vi"></p></div>
         <div class="lr-explain" hidden></div>
+        <div class="lr-set" hidden></div>
         <div class="lr-bar">
-          <span class="lr-tag">${icon("cc")} ${esc(lname)} · Việt</span>
-          <button data-lr-prev title="Câu trước (phím A)">${icon("rew")}<span>Câu trước</span></button>
-          <button data-lr-again title="Nghe lại câu (phím R)">${icon("replay")}<span>Nghe lại</span></button>
-          <button data-lr-slow title="Phát chậm câu này (phím S)">🐢<span>Chậm</span></button>
-          <button data-lr-next title="Câu sau (phím D)">${icon("fwd")}<span>Câu sau</span></button>
-          <button data-lr-pause title="Tự dừng sau mỗi câu">${icon("pause")}<span>Dừng mỗi câu</span></button>
-          <button data-lr-save title="Lưu câu vào sổ tay">${icon("star")}<span>Lưu</span></button>
-          <button data-lr-explain title="AI giải nghĩa câu này">${icon("spark")}<span>Giải nghĩa</span></button>
+          <span class="lr-tag">${icon("cc")} ${esc(lname)} · Việt <b class="lr-score"></b></span>
+          ${B("prev", icon("rew"), "Câu trước", "Câu trước (phím A)")}${B("again", icon("replay"), "Nghe lại", "Nghe lại câu (phím R)")}
+          ${B("slow", "🐢", "Chậm", "Phát chậm câu này (phím S)")}${B("next", icon("fwd"), "Câu sau", "Câu sau (phím D)")}
+          ${B("save", icon("star"), "Lưu", "Lưu câu vào sổ tay")}${B("explain", icon("spark"), "Giải nghĩa", "AI giải nghĩa câu này")}
+          ${B("speak", "🎤", "Nói theo", "Đọc theo câu này — AI chấm phát âm (phím V)")}${B("dictation", "✍️", "Chính tả", "Nghe rồi gõ lại từng câu")}
+          ${B("script", icon("list"), "Lời thoại", "Bảng lời thoại cả phim")}${B("set", icon("gear"), "Tuỳ chỉnh", "Kiểu hiển thị, lặp câu, cỡ chữ")}
           <button data-lr-off aria-label="Tắt chế độ học">${icon("close")}</button>
         </div>`;
+      const sb = document.createElement("aside");
+      sb.className = "lr-script"; sb.hidden = true;
+      page.appendChild(sb);
+      sb.addEventListener("click", (e) => {
+        e.stopPropagation();
+        if (e.target.closest("[data-lr-script]")) { lrAct.script(); return; }
+        const r = e.target.closest("[data-row]");
+        if (r) { learn.scrollHold = Date.now() + 1500; playCue(Number(r.dataset.row), { stop: false }); }
+      });
+      sb.addEventListener("input", (e) => {
+        if (!e.target.matches("[data-lr-find]")) return;
+        const q = e.target.value.trim().toLowerCase();
+        sb.querySelectorAll(".lr-row").forEach((r) => { r.hidden = !!q && !r.textContent.toLowerCase().includes(q); });
+      });
+      sb.addEventListener("scroll", () => { learn.scrollHold = Date.now() + 3000; }, { capture: true, passive: true });
+      ["touchstart", "pointerdown", "dblclick", "keydown"].forEach((ev) => sb.addEventListener(ev, (e) => e.stopPropagation(), { passive: ev !== "keydown" }));
       learnBox.hidden = false; page.classList.add("learning");
       paintLearn();
       if (!video.paused) learnLoop();
@@ -1849,58 +1968,181 @@
       const k = learn.src.findIndex((c) => c.s > video.currentTime);
       return k < 0 ? learn.src.length - 1 : Math.max(0, k - 1);
     };
+    const panel = (html) => { const box = $l(".lr-explain"); box.hidden = false; box.innerHTML = html; $l(".lr-set").hidden = true; return box; };
+    const setHtml = () => {
+      const seg = (k, cur, opts) => `<div class="lr-seg">${opts.map(([v, l]) => `<button data-set="${k}" data-v="${v}" class="${String(cur) === String(v) ? "on" : ""}">${l}</button>`).join("")}</div>`;
+      return `<button class="dict-x" data-set-close aria-label="Đóng">${icon("close")}</button>
+        <b>Hiển thị phụ đề</b>${seg("show", learn.show, [["both", "Song ngữ"], ["src", "Chỉ lời gốc"], ["vi", "Chỉ tiếng Việt"], ["hide", "Che nghĩa"]])}
+        <small class="muted">Che nghĩa: hiện lời gốc, nghĩa tiếng Việt bị làm mờ — bấm vào để xem khi cần.</small>
+        <b>Lặp mỗi câu</b>${seg("reps", learn.reps, [[1, "1 lần"], [2, "2 lần"], [3, "3 lần"], [5, "5 lần"]])}
+        <b>Cỡ chữ</b>${seg("size", learn.size, [["s", "Nhỏ"], ["m", "Vừa"], ["l", "Lớn"], ["xl", "Rất lớn"]])}
+        <label class="lr-switch"><span>Tự dừng sau mỗi câu</span><input type="checkbox" data-set-pause ${learn.pauseEach ? "checked" : ""} /></label>
+        <label class="lr-switch"><span>Tự đọc từ khi tra từ điển</span><input type="checkbox" data-set-say ${store.get("fimll:autoSay", true) ? "checked" : ""} /></label>`;
+    };
+    // ----- Chép chính tả: nghe hết câu → gõ lại → chấm ngay trên máy (không tốn lượt AI) -----
+    const openDictation = () => {
+      const c = learn.src[learn.i];
+      if (!c) return;
+      learn.keepPanel = true; paintLearn();
+      const box = panel(`<button class="dict-x" data-dict-close aria-label="Đóng">${icon("close")}</button>
+        <form class="lr-dform" data-dform><b>✍️ Gõ lại câu bạn vừa nghe</b>
+          <input name="a" autocomplete="off" autocapitalize="off" spellcheck="false" lang="${esc(lang())}" placeholder="Gõ những gì bạn nghe được…" />
+          <div class="lr-dbtns"><button class="vp-ok">Kiểm tra</button><button type="button" class="vp-ghost" data-d-again>${icon("replay")} Nghe lại</button>
+            <button type="button" class="vp-ghost" data-d-slow>🐢 Chậm</button><button type="button" class="vp-ghost" data-d-hint>Gợi ý</button>
+            <button type="button" class="vp-ghost" data-d-skip>Bỏ qua</button></div></form>`);
+      setTimeout(() => box.querySelector("input")?.focus(), 50);
+    };
+    const checkDictation = (answer) => {
+      const c = learn.src[learn.i];
+      const r = alignWords(c.t, answer, lang());
+      learn.dStats.n += r.total; learn.dStats.ok += r.hit; learn.dAt = learn.i;
+      learn.best.set(learn.i, r.score);
+      learn.keepPanel = true; paintLearn();
+      panel(`<button class="dict-x" data-dict-close aria-label="Đóng">${icon("close")}</button>
+        <div class="lr-result"><span class="lr-ring ${r.score >= 85 ? "g" : r.score >= 60 ? "y" : "r"}">${r.score}</span>
+          <div><b>${r.score === 100 ? "Chính xác tuyệt đối! 🎉" : r.score >= 85 ? "Rất tốt!" : r.score >= 60 ? "Khá ổn — xem lại chỗ đỏ" : "Nghe lại thêm nhé"}</b>
+            <p class="lr-marked">${r.html}</p>${answer.trim() ? `<small class="muted">Bạn gõ: ${esc(answer)}</small>` : ""}</div></div>
+        <div class="lr-dbtns"><button class="vp-ok" data-d-next>Câu tiếp ${icon("fwd")}</button><button class="vp-ghost" data-d-retry>${icon("replay")} Làm lại câu này</button></div>`);
+      $l("[data-d-next]")?.focus();
+    };
+    // ----- Nói theo: ghi âm giọng người xem → Whisper nghe → so với câu gốc, tô từng từ đúng / sai -----
+    const stopRec = () => { try { learn.rec?.stop(); } catch {} };
+    const speakPanel = (extra = "") => {
+      const c = learn.src[curIdx()];
+      return panel(`<button class="dict-x" data-dict-close aria-label="Đóng">${icon("close")}</button>
+        <div class="lr-speak"><b>🎤 Nói theo</b><p class="lr-target" lang="${esc(lang())}">${esc(c?.t || "")}</p><small class="muted">${esc(c ? viFor(c) : "")}</small>
+          ${extra}
+          <div class="lr-dbtns"><button class="vp-ghost" data-sp-model>${icon("play")} Nghe mẫu</button>
+            <button class="vp-ok lr-mic" data-sp-rec>🎤 ${extra ? "Thử lại" : "Bắt đầu nói"}</button>
+            ${learn.lastBlob ? `<button class="vp-ghost" data-sp-mine>🔈 Giọng của bạn</button>` : ""}
+            ${extra ? `<button class="vp-ghost" data-sp-next>Câu tiếp ${icon("fwd")}</button>` : ""}</div></div>`);
+    };
+    const record = async () => {
+      const c = learn.src[curIdx()];
+      if (!c) return;
+      if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) { toastVp("Trình duyệt này không ghi âm được — thử Chrome / Safari mới"); return; }
+      if (learn.rec) { stopRec(); return; }
+      video.pause();
+      let stream;
+      try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); }
+      catch { toastVp("Chưa cho phép dùng micro — bật quyền micro cho trang này rồi thử lại"); return; }
+      const rec = new MediaRecorder(stream), chunks = [];
+      learn.rec = rec;
+      rec.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
+      const limit = Math.min(30, Math.max(4, (c.e - c.s) * 2.2 + 2));
+      const box = panel(`<div class="lr-speak"><b>🎤 Đọc to câu này</b><p class="lr-target" lang="${esc(lang())}">${esc(c.t)}</p>
+        <button class="lr-recording" data-sp-rec><i></i><span>Đang nghe bạn nói… bấm để dừng</span><em>${Math.round(limit)}s</em></button></div>`);
+      const t0 = Date.now(), timer = setInterval(() => { const em = box.querySelector(".lr-recording em"); if (em) em.textContent = Math.max(0, Math.ceil(limit - (Date.now() - t0) / 1000)) + "s"; }, 250);
+      const auto = setTimeout(stopRec, limit * 1000);
+      rec.onstop = async () => {
+        clearInterval(timer); clearTimeout(auto); stream.getTracks().forEach((t) => t.stop()); learn.rec = null;
+        if (!learn.on) return;
+        const blob = new Blob(chunks, { type: rec.mimeType || "audio/webm" });
+        learn.lastBlob = blob;
+        panel(`<div class="lr-speak"><div class="vp-recap-load"><i></i><i></i><i></i><span>AI đang nghe bạn đọc…</span></div></div>`);
+        try {
+          const audio = await blobToWav16(blob);
+          if (!audio) throw new Error("Không nghe thấy tiếng — nói to và gần micro hơn nhé");
+          const r = await Cloud.send("/api/account/ai/speak", { audio, lang: lang(), video: m.cloudId });
+          const a = alignWords(c.t, r.text || "", lang());
+          learn.best.set(learn.i >= 0 ? learn.i : curIdx(), a.score); paintScript();
+          speakPanel(`<div class="lr-result"><span class="lr-ring ${a.score >= 85 ? "g" : a.score >= 60 ? "y" : "r"}">${a.score}</span>
+            <div><b>${a.score >= 90 ? "Xuất sắc! Phát âm rất rõ 🎉" : a.score >= 75 ? "Tốt lắm!" : a.score >= 50 ? "Khá — luyện thêm các từ đỏ" : "Thử lại chậm và rõ hơn nhé"}</b>
+              <p class="lr-marked">${a.html}</p><small class="muted">AI nghe được: “${esc(r.text || "…")}”</small></div></div>`);
+        } catch (err) { speakPanel(`<p class="vp-recap-err">${esc(err.message)}</p>`); }
+      };
+      rec.start();
+    };
     const lrAct = {
       prev: () => playCue(Math.max(0, (learn.i >= 0 && video.currentTime - learn.src[learn.i].s < 1.2 ? learn.i - 1 : curIdx()))),
       again: () => playCue(curIdx()),
-      slow: () => { playCue(curIdx(), 0.6); flash("🐢 0.6x"); },
-      next: () => { const i = learn.src.findIndex((c) => c.s > video.currentTime + 0.2); if (i >= 0) playCue(i); },
-      pause: () => { learn.pauseEach = !learn.pauseEach; store.set("fimll:learnPause", learn.pauseEach); if (!learn.pauseEach) learn.stopAt = null; paintLearn(); toastVp(learn.pauseEach ? "Tự dừng sau mỗi câu: bật" : "Tự dừng sau mỗi câu: tắt"); },
+      slow: () => { playCue(curIdx(), { rate: 0.6 }); flash("🐢 0.6x"); },
+      next: () => { const i = learn.src.findIndex((c) => c.s > video.currentTime + 0.2); if (i >= 0) playCue(i, { stop: false }); },
       save: async () => {
         const c = learn.src[curIdx()];
         if (!c) return;
         try {
-          await Cloud.send("/api/account/phrases", { video: m.cloudId, t: c.s, e: c.e, src: c.t, vi: viFor(c), lang: m.aiSub.lang });
+          await Cloud.send("/api/account/phrases", { video: m.cloudId, t: c.s, e: c.e, src: c.t, vi: viFor(c), lang: lang() });
           learn.saved.add(Math.round(c.s * 10)); paintLearn(); toastVp("Đã lưu câu vào sổ tay ⭐");
         } catch (err) { toastVp(err.message); }
       },
       explain: async () => {
-        const c = learn.src[curIdx()], box = learnBox.querySelector(".lr-explain");
+        const c = learn.src[curIdx()];
         if (!c) return;
         video.pause();
-        box.hidden = false;
-        box.innerHTML = `<div class="vp-recap-load"><i></i><i></i><i></i><span>AI đang giải nghĩa…</span></div>`;
+        const box = panel(`<div class="vp-recap-load"><i></i><i></i><i></i><span>AI đang giải nghĩa…</span></div>`);
         learnBox.querySelectorAll(".lr-w.on").forEach((x) => x.classList.remove("on"));
         try {
-          const r = await Cloud.send("/api/account/ai/explain", { video: m.cloudId, src: c.t, vi: viFor(c), lang: m.aiSub.lang });
+          const r = await Cloud.send("/api/account/ai/explain", { video: m.cloudId, src: c.t, vi: viFor(c), lang: lang() });
           box.innerHTML = `<button class="dict-x" data-dict-close aria-label="Đóng">${icon("close")}</button>${r.reading ? `<p class="lr-read">${esc(r.reading)}</p>` : ""}${r.meaning ? `<p><b>Nghĩa:</b> ${esc(r.meaning)}</p>` : ""}
             ${r.words?.length ? `<ul>${r.words.map((w) => `<li><b>${esc(w.w)}</b>${w.r ? ` <i>${esc(w.r)}</i>` : ""} — ${esc(w.m)}</li>`).join("")}</ul>` : ""}
             ${r.note ? `<p class="lr-note">💡 ${esc(r.note)}</p>` : ""}`;
         } catch (err) { box.innerHTML = `<p class="vp-recap-err">${esc(err.message)}</p>`; }
       },
+      speak: () => { video.pause(); learn.lastBlob = null; speakPanel(); },
+      dictation: () => {
+        learn.dictation = !learn.dictation; learn.dAt = -1; learn.hint = -1;
+        toastVp(learn.dictation ? "Chép chính tả: nghe hết câu, phim tự dừng để bạn gõ lại" : "Đã tắt chép chính tả");
+        paintLearn();
+        if (learn.dictation && video.paused && learn.i >= 0) playCue(learn.i);
+      },
+      script: () => {
+        learn.script = !learn.script;
+        const sb = scriptBox();
+        if (learn.script && !sb.innerHTML) buildScript();
+        sb.hidden = !learn.script; page.classList.toggle("lr-script-open", learn.script);
+        lastRow = -2; paintLearn();
+      },
+      set: () => { const s = $l(".lr-set"); s.hidden = !s.hidden; if (!s.hidden) { s.innerHTML = setHtml(); $l(".lr-explain").hidden = true; } },
       off: () => { stopLearn(); toastVp("Đã tắt chế độ học"); },
     };
     learnBox.addEventListener("click", (e) => {
       e.stopPropagation();
-      const b = e.target.closest("[data-lr-prev],[data-lr-again],[data-lr-slow],[data-lr-next],[data-lr-pause],[data-lr-save],[data-lr-explain],[data-lr-off]");
-      if (b) { lrAct[Object.keys(b.dataset).find((k) => k.startsWith("lr")).slice(2).toLowerCase()](); showUi(); }
-      else if (e.target.closest("[data-dict-close]")) learnBox.querySelector(".lr-explain").hidden = true;
-      else if (e.target.closest("[data-say]")) sayWord(learn.dict, e.target.closest("[data-say]").dataset.say);
-      else if (e.target.closest("[data-dict-save]")) saveWord();
-      else if (e.target.closest(".lr-w")) lookUp(e.target.closest(".lr-w").dataset.w);
-      else if (e.target.closest(".lr-explain") && !e.target.closest(".dict")) learnBox.querySelector(".lr-explain").hidden = true;
+      const t = e.target, b = t.closest("[data-lr-prev],[data-lr-again],[data-lr-slow],[data-lr-next],[data-lr-save],[data-lr-explain],[data-lr-speak],[data-lr-dictation],[data-lr-script],[data-lr-set],[data-lr-off]");
+      if (b) { lrAct[Object.keys(b.dataset).find((k) => k.startsWith("lr")).slice(2).toLowerCase()](); showUi(); return; }
+      const set = t.closest("[data-set]");
+      if (set) {
+        const k = set.dataset.set, v = set.dataset.v;
+        if (k === "show") { learn.show = v; store.set("fimll:lrShow", v); learn.reveal = false; }
+        if (k === "reps") { learn.reps = Number(v); store.set("fimll:lrReps", learn.reps); learn.repLeft = learn.reps - 1; }
+        if (k === "size") { learn.size = v; store.set("fimll:lrSize", v); }
+        learn.keepPanel = true; paintLearn(); $l(".lr-set").innerHTML = setHtml();
+        return;
+      }
+      if (t.closest("[data-set-close]")) { $l(".lr-set").hidden = true; return; }
+      if (t.closest("[data-dict-close]")) { $l(".lr-explain").hidden = true; stopRec(); return; }
+      if (t.closest("[data-say]")) { sayWord(learn.dict, t.closest("[data-say]").dataset.say); return; }
+      if (t.closest("[data-dict-save]")) { saveWord(); return; }
+      if (t.closest("[data-d-again]")) { playCue(learn.i); return; }
+      if (t.closest("[data-d-slow]")) { playCue(learn.i, { rate: 0.6 }); return; }
+      if (t.closest("[data-d-hint]")) { learn.hint = learn.i; learn.keepPanel = true; paintLearn(); $l(".lr-dform input")?.focus(); return; }
+      if (t.closest("[data-d-skip]")) { checkDictation(""); return; }
+      if (t.closest("[data-d-retry]")) { learn.dAt = -1; learn.dStats.n = Math.max(0, learn.dStats.n); playCue(learn.i); return; }
+      if (t.closest("[data-d-next]")) { $l(".lr-explain").hidden = true; const i = learn.i + 1; if (learn.src[i]) playCue(i, { stop: false }); else video.play().catch(() => {}); return; }
+      if (t.closest("[data-sp-rec]")) { record(); return; }
+      if (t.closest("[data-sp-model]")) { playCue(curIdx()); return; }
+      if (t.closest("[data-sp-mine]")) { if (learn.lastBlob) new Audio(URL.createObjectURL(learn.lastBlob)).play().catch(() => {}); return; }
+      if (t.closest("[data-sp-next]")) { const i = curIdx() + 1; if (learn.src[i]) { playCue(i); learn.lastBlob = null; setTimeout(() => { if (learn.on) speakPanel(); }, 50); } return; }
+      if (t.closest(".lr-w")) { lookUp(t.closest(".lr-w").dataset.w); return; }
+      if (t.closest(".lr-vi") && learn.show === "hide") { learn.reveal = !learn.reveal; learnBox.classList.toggle("reveal", learn.reveal); return; }
+      if (t.closest(".lr-explain") && !t.closest(".dict, .lr-dform, .lr-speak, .lr-result, .lr-dbtns")) $l(".lr-explain").hidden = true;
+    });
+    learnBox.addEventListener("submit", (e) => {
+      if (!e.target.matches("[data-dform]")) return;
+      e.preventDefault();
+      checkDictation(e.target.a.value);
     });
     // Bấm một từ trong lời gốc → tra từ điển (nghĩa trong câu, phiên âm, IELTS…)
     const lookUp = async (w) => {
-      const c = learn.src[curIdx()], box = learnBox.querySelector(".lr-explain");
+      const c = learn.src[curIdx()];
       video.pause();
       learnBox.querySelectorAll(".lr-w.on").forEach((x) => x.classList.remove("on"));
       [...learnBox.querySelectorAll(".lr-w")].find((x) => x.dataset.w === w)?.classList.add("on");
-      box.hidden = false;
-      box.innerHTML = `<div class="vp-recap-load"><i></i><i></i><i></i><span>Đang tra “${esc(w)}”…</span></div>`;
+      const box = panel(`<div class="vp-recap-load"><i></i><i></i><i></i><span>Đang tra “${esc(w)}”…</span></div>`);
       try {
-        const d = await Cloud.send("/api/account/dict", { word: w, lang: m.aiSub.lang, sentence: c?.t || "" });
+        const d = await Cloud.send("/api/account/dict", { word: w, lang: lang(), sentence: c?.t || "" });
         learn.dict = d; learn.dictAt = c;
-        box.innerHTML = dictCardHtml(d, { saved: learn.words.has(d.word) });
+        box.innerHTML = dictCardHtml(d, { saved: learn.words.has(d.word.toLowerCase()) });
         if (store.get("fimll:autoSay", true)) sayWord(d);
       } catch (err) { box.innerHTML = `<p class="vp-recap-err">${esc(err.message)}</p>`; }
     };
@@ -1909,12 +2151,16 @@
       if (!d) return;
       try {
         await Cloud.send("/api/account/vocab", { word: d.word, lang: d.lang, context: d.context, sentence: c?.t, video: m.cloudId, t: c?.s });
-        learn.words.add(d.word);
-        const b = learnBox.querySelector("[data-dict-save]"); if (b) { b.classList.add("on"); b.innerHTML = `${icon("star")} Đã lưu`; }
+        learn.words.add(d.word.toLowerCase());
+        const b = $l("[data-dict-save]"); if (b) { b.classList.add("on"); b.innerHTML = `${icon("star")} Đã lưu`; }
         toastVp(`Đã lưu “${d.word}” vào sổ từ vựng ⭐`);
       } catch (err) { toastVp(err.message); }
     };
-    ["touchstart", "pointerdown", "dblclick"].forEach((ev) => learnBox.addEventListener(ev, (e) => e.stopPropagation(), { passive: true }));
+    learnBox.addEventListener("change", (e) => {
+      if (e.target.matches("[data-set-pause]")) { learn.pauseEach = e.target.checked; store.set("fimll:learnPause", learn.pauseEach); }
+      if (e.target.matches("[data-set-say]")) store.set("fimll:autoSay", e.target.checked);
+    });
+    ["touchstart", "pointerdown", "dblclick", "keydown"].forEach((ev) => learnBox.addEventListener(ev, (e) => e.stopPropagation(), { passive: ev !== "keydown" }));
     $p("[data-vp-learn]")?.addEventListener("click", (e) => { e.stopPropagation(); closePanels(); if (learn.on) lrAct.off(); else startLearn(); });
 
     // "Nãy giờ có gì?" (ChillX): AI tóm tắt đoạn vừa xem / tập trước, chỉ dựa trên phần đã xem — không spoil
@@ -2435,7 +2681,7 @@
         p: () => { if (pip) togglePip(); },
         z: () => $p("[data-fit]").click(),
         r: () => (learn.on ? lrAct.again() : false), s: () => (learn.on ? lrAct.slow() : false),
-        a: () => (learn.on ? lrAct.prev() : false), d: () => (learn.on ? lrAct.next() : false),
+        a: () => (learn.on ? lrAct.prev() : false), d: () => (learn.on ? lrAct.next() : false), v: () => (learn.on ? lrAct.speak() : false),
         escape: () => { if (openPanel()) closePanels(); else return false; },
         ">": () => flash(`Tốc độ ${stepSpeed(1)}x`), ".": () => flash(`Tốc độ ${stepSpeed(1)}x`),
         "<": () => flash(`Tốc độ ${stepSpeed(-1)}x`), ",": () => flash(`Tốc độ ${stepSpeed(-1)}x`),
@@ -2450,7 +2696,7 @@
 
     // stay = sang tập / phim khác ngay trong trình phát: giữ toàn màn hình và hướng xoay
     leaveWatch = (stay = false) => {
-      cancelAnimationFrame(raf); clearTimeout(spinT); clearTimeout(learnTick); learn.on = false;
+      cancelAnimationFrame(raf); clearTimeout(spinT); clearTimeout(learnTick); if (learn.on) stopLearn();
       if (ms) {
         ms.metadata = null;
         for (const k of ["play", "pause", "seekbackward", "seekforward", "seekto", "previoustrack", "nexttrack"]) { try { ms.setActionHandler(k, null); } catch {} }
@@ -3152,7 +3398,9 @@
   const PERKS = [
     ["spark", "Nãy giờ có gì? — AI tóm tắt", "Lỡ ngủ gật hay lướt điện thoại? Bấm một nút, AI kể lại 5 / 10 phút vừa qua hoặc tóm tắt tập trước — tuyệt đối không spoil phần sau. Chỉ có ở Net & Chill."],
     ["users", "Xem chung với bạn bè", "Tạo phòng, gửi liên kết: cả phòng phát / dừng / tua đồng bộ, chat và thả cảm xúc bay trên màn hình. Bạn bè vào xem miễn phí."],
-    ["cc", "Học ngoại ngữ qua phim", "Phụ đề song ngữ (tiếng gốc + tiếng Việt), nghe lại / phát chậm từng câu, tự dừng sau mỗi câu, AI giải nghĩa từ & ngữ pháp, lưu câu hay vào sổ tay để ôn. Chỉ có ở Net & Chill."],
+    ["cc", "Học ngoại ngữ qua phim", "Phụ đề song ngữ 4 kiểu (có che nghĩa để tự kiểm tra), bảng lời thoại cả phim, nghe lại / chậm / lặp từng câu, bấm từ bất kỳ để tra từ điển chuẩn IELTS, lưu từ & câu vào sổ tay. Chỉ có ở Net & Chill."],
+    ["chat", "Nói theo — AI chấm phát âm", "Đọc to câu thoại của diễn viên, AI nghe và chấm điểm từng từ: xanh là chuẩn, đỏ là cần luyện. Nghe lại giọng mình so với bản gốc."],
+    ["list", "Chép chính tả qua phim", "Phim tự dừng sau mỗi câu để bạn gõ lại những gì nghe được, chấm ngay từng từ và tính độ chính xác cả buổi học."],
     ["cc", "Phụ đề AI tiếng Việt", "Phim chưa có phụ đề? AI tự nghe lời thoại và dịch sang tiếng Việt (Hàn, Trung, Anh, Nhật…)."],
     ["lock", "Phim & tập độc quyền", "Xem phim độc quyền ChillX và xem sớm tập mới trước mọi người."],
     ["chat", "Huy hiệu trong bình luận", "Tên vàng và huy hiệu ChillX bên cạnh mọi bình luận của bạn."],

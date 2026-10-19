@@ -179,6 +179,10 @@ Phim tải dở: chọn lại file (hoặc *Tải tiếp tất cả* nhiều fil
   phụ đề song ngữ (lời gốc + tiếng Việt), **Câu trước / Nghe lại / Chậm (0.6x) / Câu sau** (phím A / R / S / D), **Dừng mỗi câu**,
   **Giải nghĩa** (AI giải thích từ, cách đọc, ngữ pháp) và **Lưu** câu vào **Sổ tay ngoại ngữ** (Tài khoản → Sổ tay; có chế độ ôn tập che nghĩa,
   bấm ▶ để xem lại đúng câu). Phim tạo phụ đề AI trước bản này cần bấm **Tạo lại phụ đề AI** để có lời gốc.
+- **Chế độ học nâng cấp**: nút **Tuỳ chỉnh** (song ngữ / chỉ lời gốc / chỉ tiếng Việt / **che nghĩa** bấm để hiện; lặp mỗi câu 1–5 lần;
+  4 cỡ chữ; tự dừng sau mỗi câu), **Lời thoại** (bảng cả phim, tìm kiếm, bấm để nhảy tới câu), từ đã lưu được gạch chân xanh.
+- **Nói theo** (ChillX, độc quyền): đọc to câu thoại → Whisper nhận diện (không được gợi ý câu gốc) → chấm điểm từng từ, nghe lại giọng mình (phím V).
+- **Chép chính tả** (ChillX): phim tự dừng cuối mỗi câu, gõ lại câu vừa nghe → chấm ngay trên máy (không tốn lượt AI), có gợi ý chữ đầu.
 - **Từ điển khi xem phim** (ChillX): ở chế độ học, bấm vào **từ bất kỳ** trong lời gốc → mục từ chuẩn học thuật: phiên âm IPA Anh / Mỹ kèm
   giọng đọc thật, cấp độ CEFR (TOPIK / JLPT / HSK với tiếng Hàn / Nhật / Trung), **nghĩa đúng trong câu đang xem**, các nghĩa phổ biến kèm ví dụ,
   collocation, từ đồng nghĩa để paraphrase IELTS, họ từ, mẹo IELTS. Tiếng Anh lấy phiên âm + định nghĩa gốc từ Free Dictionary API (Wiktionary),

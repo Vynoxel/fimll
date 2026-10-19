@@ -1006,6 +1006,18 @@ async function handleApi(request, env, url) {
     base = r.base;
     return json({ ...base, context: r.context });
   }
+  // Nói theo (ChillX): AI nghe câu người học đọc → chữ; trang tự so với câu gốc để chấm từng từ
+  if (path === "/api/account/ai/speak" && method === "POST") {
+    if (!user.chillx) throw new HttpError(403, "Luyện nói theo phim dành cho tài khoản ChillX");
+    const b = await readJson(request);
+    const now = Date.now(), win = 6 * 3_600_000, lk = `speak|${user.id}`;
+    const n = await d.prepare(`INSERT INTO login_fail (key, count, first) VALUES (?, 1, ?) ON CONFLICT(key) DO UPDATE SET
+        count = CASE WHEN login_fail.first < ? THEN 1 ELSE login_fail.count + 1 END,
+        first = CASE WHEN login_fail.first < ? THEN excluded.first ELSE login_fail.first END RETURNING count`).bind(lk, now, now - win, now - win).first();
+    if ((n?.count || 0) > 200) throw new HttpError(429, "Bạn luyện nhiều quá — nghỉ một chút rồi thử lại sau vài giờ nhé");
+    const lang = /^[a-z]{2}$/.test(String(b.lang || "")) ? b.lang : null;
+    return json(await ai.hearSpeech(env, { audio: b.audio, lang }).catch(asHttp));
+  }
   if (path === "/api/account/vocab" && method === "GET") {
     return json((await d.prepare("SELECT id, lang, word, data, sentence, video, t, created FROM vocab WHERE user_id = ? ORDER BY created DESC LIMIT 3000").bind(user.id).all())
       .results.map((r) => ({ ...r, data: JSON.parse(r.data) })));

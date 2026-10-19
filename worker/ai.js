@@ -324,3 +324,14 @@ export async function lookupWord(env, { word, lang, sentence, base }) {
   };
   return { base: base2, context: sentence ? ctxOf(j.context) : null };
 }
+
+// Nói theo: nhận diện câu người học vừa đọc (không gợi ý câu gốc cho AI — để chấm đúng thực lực)
+export async function hearSpeech(env, { audio, lang }) {
+  needAi(env);
+  if (typeof audio !== "string" || audio.length < 1000) throw httpErr(400, "Không nghe thấy tiếng — thử nói lại nhé");
+  if (audio.length > 2_000_000) throw httpErr(413, "Đoạn ghi âm quá dài");
+  const r = await env.AI.run(WHISPER, { audio, task: "transcribe", ...(lang ? { language: lang } : {}) })
+    .catch((e) => { throw isQuota(e) ? quotaErr() : httpErr(503, "Không nhận diện được giọng nói lúc này: " + (e?.message || "").slice(0, 80)); });
+  const text = String(r?.text || (r?.segments || []).map((x) => x.text).join(" ") || "").replace(/\s+/g, " ").trim();
+  return { text: JUNK.test(text) ? "" : text.slice(0, 400) };
+}
