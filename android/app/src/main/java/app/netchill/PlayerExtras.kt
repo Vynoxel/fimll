@@ -165,7 +165,6 @@ class PlayerExtras(private val act: PlayerActivity) {
     fun createParty() {
         val video = v ?: return
         if (party != null) { partyOpen = true; return }
-        if (!chillx) return toast("Tạo phòng xem chung là đặc quyền ChillX — vào phòng do bạn bè mời thì miễn phí")
         act.scope().launch {
             runCatching { JSONObject(api.post("/api/account/party", JSONObject().put("video", video.id).put("pos", (act.player?.currentPosition ?: 0) / 1000.0)
                 .put("playing", act.player?.isPlaying == true).put("name", myName))) }.onSuccess { r ->
@@ -268,7 +267,7 @@ fun PlayerOverlay(x: PlayerExtras, act: PlayerActivity) {
             if (v?.series != null) item("Tóm tắt tập trước", true) { x.runRecap("prev") }
             item("Lưu khoảnh khắc này", true) { x.saveMoment() }
             if (v?.aiSrc != null && v.aiLang != "vi") item(if (x.learn) "Tắt chế độ học ngoại ngữ" else "Học ngoại ngữ qua phim (song ngữ)", true) { x.toggleLearn() }
-            item(if (x.party != null) "Phòng xem chung ${x.party}" else "Xem chung với bạn bè", x.party == null) { x.createParty() }
+            item(if (x.party != null) "Phòng xem chung ${x.party}" else "Xem chung với bạn bè", false) { x.createParty() }
             if (x.party != null) item("Rời phòng xem chung") { x.leave() }
         }
         // "Nãy giờ có gì?"

@@ -40,6 +40,10 @@ class MainActivity : ComponentActivity() {
                 s.boot()
                 openFromIntent(intent)
                 if (s.user != null) sendCrash(api)
+                checkUpdate(api)
+                // Bản Switch mở lần đầu: chỉ cách dùng Joy-Con
+                getSharedPreferences("app", MODE_PRIVATE).let { pr -> if (BuildConfig.SWITCH && !pr.getBoolean("padHelp", false)) {
+                    pr.edit().putBoolean("padHelp", true).apply(); Gamepad.help(this@MainActivity, player = false) } }
                 // Bản tải bị dừng (link 6 giờ hết hạn, mất mạng) → xin link mới, tải tiếp
                 if (!s.offline && s.user?.chillx == true) runCatching { Offline.resumeFailed(this@MainActivity) }
             }
@@ -53,7 +57,27 @@ class MainActivity : ComponentActivity() {
         if (event.keyCode == android.view.KeyEvent.KEYCODE_BUTTON_X && event.action == android.view.KeyEvent.ACTION_UP) {
             state?.let { if (it.library != null) it.tab(Screen.Search) }; return true
         }
+        if (event.keyCode == android.view.KeyEvent.KEYCODE_BUTTON_SELECT) {
+            if (event.action == android.view.KeyEvent.ACTION_UP) Gamepad.help(this, player = false); return true
+        }
         return super.dispatchKeyEvent(Gamepad.remap(event) ?: event)
+    }
+
+    // Có bản mới trên máy chủ (app/version.json) → hỏi tải; bản Switch tải đúng file Switch
+    private suspend fun checkUpdate(api: Api) {
+        val j = runCatching { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            api.http.newCall(okhttp3.Request.Builder().url("${api.server}/app/version.json").build()).execute().use { org.json.JSONObject(it.body!!.string()) }
+        } }.getOrNull() ?: return
+        if (j.optInt("code") <= BuildConfig.VERSION_CODE) return
+        val prefs = getSharedPreferences("app", MODE_PRIVATE)
+        if (prefs.getInt("skipUpdate", 0) == j.optInt("code")) return
+        val file = if (BuildConfig.SWITCH) "NetChill-Switch.apk" else "NetChill.apk"
+        android.app.AlertDialog.Builder(this).setTitle("Có bản mới ${j.optString("version")}")
+            .setMessage(j.optString("notes").ifBlank { "Bản cập nhật mới của Net & Chill đã sẵn sàng." } + "\n\nTải về rồi cài đè — không mất đăng nhập.")
+            .setPositiveButton("Tải ngay") { _, _ -> runCatching { startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("${api.server}/app/$file"))) } }
+            .setNegativeButton("Để sau", null)
+            .setNeutralButton("Bỏ qua bản này") { _, _ -> prefs.edit().putInt("skipUpdate", j.optInt("code")).apply() }
+            .show()
     }
 
     // Lần trước ứng dụng bị văng → gửi báo cáo lỗi về máy chủ (quản trị viên xem ở Cài đặt trên web)

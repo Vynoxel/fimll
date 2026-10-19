@@ -923,7 +923,6 @@ async function handleApi(request, env, url) {
     const now = Date.now();
     const nameOf = (x) => String(x || user.username).trim().slice(0, 24) || user.username;
     if (!code && method === "POST") {
-      if (!user.chillx) throw new HttpError(403, "Tạo phòng xem chung là đặc quyền ChillX — bạn vẫn vào được phòng do người khác mời");
       const b = await readJson(request);
       if (!ID_RE.test(String(b.video || ""))) throw new HttpError(400, "Phim không hợp lệ");
       await d.batch([

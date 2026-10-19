@@ -1347,7 +1347,7 @@
   // ---------- Trình phát ----------
   // ---------- Xem chung (Watch Party) ----------
   // Cả phòng phát / dừng / tua / đổi tập đồng bộ (ai cũng điều khiển được), chat và thả cảm xúc bay trên màn hình.
-  // Tạo phòng: đặc quyền ChillX; vào phòng bằng liên kết #/party/<mã>: mọi tài khoản.
+  // Mọi thành viên đã đăng nhập đều tạo phòng được; bạn bè vào bằng liên kết #/party/<mã>.
   const ss = { get: (k) => { try { return sessionStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { v == null ? sessionStorage.removeItem(k) : sessionStorage.setItem(k, v); } catch {} } };
   const party = { code: ss.get("fimll:party"), since: 0, seq: 0, offset: 0, follow: null, open: true };
   const PARTY_EMOJI = ["😂", "❤️", "😮", "😢", "👏", "🔥", "😱", "🤣"];
@@ -1594,7 +1594,7 @@
           <button data-vp-gestures>${icon("gesture")}<span>Tùy chỉnh các cử chỉ</span></button>
           <button data-vp-share>${icon("link")}<span>Chia sẻ đúng thời điểm này</span></button>
           ${m.subtitle || m.aiSub ? `<button data-vp-subs>${icon("cc")}<span>Phụ đề<b data-sub-label></b></span></button>` : ""}
-          ${Cloud.authed() ? `<button data-vp-party>${icon("users")}<span>Xem chung với bạn bè${Cloud.chillx() || party.code ? "" : ` <b class="vp-cx">ChillX</b>`}</span></button>` : ""}
+          ${Cloud.authed() ? `<button data-vp-party>${icon("users")}<span>Xem chung với bạn bè</span></button>` : ""}
           ${Cloud.authed() ? `<button data-vp-recap>${icon("spark")}<span>Nãy giờ có gì? <small>AI tóm tắt</small>${Cloud.chillx() ? "" : ` <b class="vp-cx">ChillX</b>`}</span></button>` : ""}
           ${m.aiSub && m.aiSub.lang !== "vi" && Cloud.authed() ? `<button data-vp-learn>${icon("cc")}<span>Học ngoại ngữ qua phim <small>song ngữ</small>${Cloud.chillx() ? "" : ` <b class="vp-cx">ChillX</b>`}</span></button>` : ""}
           <button data-vp-moment>${icon("star")}<span>Lưu khoảnh khắc này${Cloud.chillx() ? "" : ` <b class="vp-cx">ChillX</b>`}</span></button>
@@ -2263,7 +2263,6 @@
     $p("[data-vp-party]")?.addEventListener("click", async (e) => {
       e.stopPropagation(); closePanels();
       if (party.code) { page.querySelector("[data-party-toggle]")?.click(); return; }
-      if (!Cloud.chillx()) { flash("Tạo phòng xem chung là đặc quyền ChillX — vào phòng do bạn bè mời thì miễn phí"); return; }
       try {
         const r = await Cloud.send("/api/account/party", { video: m.cloudId, pos: video.currentTime, playing: !video.paused, name: partyName() });
         partySet(r.code); party.open = true;
@@ -3109,7 +3108,7 @@
               : !Cloud.chillx() && Cloud.user()?.chillxReq ? `<b class="acc-badge gold">Chờ duyệt</b>` : "") : ""}
           ${P.online() && P.list().length > 1 ? btnRow('data-switch-profile=""', "user", "Đổi hồ sơ") : ""}
           ${row("#/history", "clock", "Đang xem")}
-          ${row("#/download", "download", "Tải ứng dụng", `<b class="acc-badge">${APP_VER}</b>`)}
+          ${row("#/download", "download", "Tải ứng dụng", `<b class="acc-badge">APK</b>`)}
           ${authed && !P.isKids() ? row("#/notebook", "cc", "Sổ tay & từ điển ngoại ngữ", `<b class="acc-badge gold">ChillX</b>`) : ""}
           ${authed && !P.isKids() ? row("#/schedule", "clock", "Lịch chiếu") : ""}
           ${P.isKids() ? "" : row("#/stats", "star", "Thống kê xem phim", `<b class="acc-badge gold">ChillX</b>`)}
@@ -3177,7 +3176,9 @@
   addEventListener("appinstalled", () => { installEvt = null; toast("Đã cài Net & Chill — mở từ biểu tượng trên màn hình chính để xem toàn màn hình", { type: "party" }); });
   const isIOS = () => /iP(hone|od|ad)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
   // ---------- Trang Tải ứng dụng ----------
-  const APP_VER = "1.9.0", APP_SIZE = "2,9 MB"; // đổi cùng lúc với app/NetChill*.apk
+  // Phiên bản + dung lượng lấy từ app/version.json (cập nhật cùng lúc với app/NetChill*.apk; ứng dụng cũng đọc file này để báo bản mới)
+  let appInfo = null;
+  const loadAppInfo = () => appInfo ? Promise.resolve(appInfo) : fetch("app/version.json", { cache: "no-cache" }).then((r) => r.json()).then((j) => (appInfo = j)).catch(() => null);
   const isSwitch = () => /Nintendo|Switch|icosa|\bnx\b/i.test(navigator.userAgent);
   function renderDownload() {
     const ua = navigator.userAgent;
@@ -3192,14 +3193,14 @@
         <ul>${feats.map((f) => `<li>${icon("check")}<span>${f}</span></li>`).join("")}</ul>
         ${action}
       </article>`;
-    const apk = (file) => `<a class="btn btn-red dl-btn" href="app/${file}" download>${icon("download")} Tải APK<small> · ${APP_SIZE}</small></a>`;
+    const apk = (file) => `<a class="btn btn-red dl-btn" href="app/${file}" download>${icon("download")} Tải APK<small data-dl-size="${file}">${appInfo?.size?.[file] ? ` · ${appInfo.size[file]}` : ""}</small></a>`;
     app.innerHTML = `
       <div class="page dl-page">
         <section class="dl-hero">
           <img src="icons/icon-192.png" alt="" width="84" height="84" />
           <h1>Net & Chill trên mọi màn hình</h1>
           <p class="muted">Xem phim mượt hơn, toàn màn hình, nhận thông báo tập mới — chọn bản hợp với máy của bạn.</p>
-          <span class="dl-ver">Phiên bản ${APP_VER}</span>
+          <span class="dl-ver"${appInfo ? "" : " hidden"}>Phiên bản ${appInfo?.version || ""}</span>
         </section>
         <div class="dl-grid">
           ${card("android", "phone", "Android", "Điện thoại · máy tính bảng · TV box", [
@@ -3224,6 +3225,7 @@
           </ol>
         </section>
       </div>`;
+    if (!appInfo) loadAppInfo().then((j) => { if (j && currentPage === "download") renderDownload(); });
     app.querySelector("[data-dl-copy]")?.addEventListener("click", (e) => {
       const url = new URL(e.currentTarget.dataset.dlCopy, location.href).href;
       navigator.clipboard?.writeText(url).then(() => toast("Đã sao chép đường dẫn"), () => prompt("Sao chép đường dẫn:", url));
@@ -3562,7 +3564,6 @@
 
   const PERKS = [
     ["spark", "Nãy giờ có gì? — AI tóm tắt", "Lỡ ngủ gật hay lướt điện thoại? Bấm một nút, AI kể lại 5 / 10 phút vừa qua hoặc tóm tắt tập trước — tuyệt đối không spoil phần sau. Chỉ có ở Net & Chill."],
-    ["users", "Xem chung với bạn bè", "Tạo phòng, gửi liên kết: cả phòng phát / dừng / tua đồng bộ, chat và thả cảm xúc bay trên màn hình. Bạn bè vào xem miễn phí."],
     ["cc", "Học ngoại ngữ qua phim", "Phụ đề song ngữ 4 kiểu (có che nghĩa để tự kiểm tra), bảng lời thoại cả phim, nghe lại / chậm / lặp từng câu, bấm từ bất kỳ để tra từ điển chuẩn IELTS, lưu từ & câu vào sổ tay. Chỉ có ở Net & Chill."],
     ["chat", "Nói theo — AI chấm phát âm", "Đọc to câu thoại của diễn viên, AI nghe và chấm điểm từng từ: xanh là chuẩn, đỏ là cần luyện. Nghe lại giọng mình so với bản gốc."],
     ["list", "Chép chính tả qua phim", "Phim tự dừng sau mỗi câu để bạn gõ lại những gì nghe được, chấm ngay từng từ và tính độ chính xác cả buổi học."],
@@ -3705,7 +3706,7 @@
     cxFetch("info").then(() => { if (currentPage === "giftcode" && !typing()) { cxInfo = withMe(cxCached("info")); paintRedeem(); } }).catch(() => {});
   }
   // Tính năng ChillX để dùng thử bằng phiếu trải nghiệm
-  const TRIAL_PERKS = [["users", "Xem chung với bạn bè (chat, cảm xúc)"], ["spark", "Nãy giờ có gì? — AI tóm tắt đoạn vừa xem"], ["cc", "Phụ đề AI tiếng Việt"], ["lock", "Phim độc quyền & xem sớm tập mới"], ["star", "Lưu khoảnh khắc & thống kê xem phim"],
+  const TRIAL_PERKS = [["spark", "Nãy giờ có gì? — AI tóm tắt đoạn vừa xem"], ["cc", "Phụ đề AI tiếng Việt"], ["lock", "Phim độc quyền & xem sớm tập mới"], ["star", "Lưu khoảnh khắc & thống kê xem phim"],
     ["speed", "Tốc độ phát tới 3x"], ["chat", "Huy hiệu vàng trong bình luận"], ["image", "Màu giao diện riêng"]];
   let giftHistory = null;
   function paintRedeem() {

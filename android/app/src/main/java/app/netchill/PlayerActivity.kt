@@ -209,10 +209,9 @@ class PlayerActivity : ComponentActivity() {
         if (BuildConfig.SWITCH) b.setLoadControl(androidx.media3.exoplayer.DefaultLoadControl.Builder()
             .setBufferDurationsMs(30_000, 60_000, 2_000, 4_000).setBackBuffer(0, false).build())
         val p = b.build()
-        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setPreferredTextLanguage("vi")
-            // Màn Switch 720p, dock tối đa 1080p → không giải mã luồng lớn hơn cho đỡ nóng máy, đỡ giật
-            .apply { if (BuildConfig.SWITCH) setMaxVideoSize(1920, 1080) }.build()
+        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setPreferredTextLanguage("vi").build()
         player = p
+        capRes()
         view.player = p
         lastItem = item
         p.setMediaItem(item)
@@ -343,6 +342,25 @@ class PlayerActivity : ComponentActivity() {
     }
     private fun skipIntro() { introRange()?.let { player?.seekTo((it.second * 1000).toLong()) }; skipBtn.visibility = View.GONE }
     private fun playNext() { nextEpisode()?.let { load(it.id) } }
+    private fun prevEpisode(): Video? {
+        val t = title?.takeIf { it.isShow } ?: return null
+        return t.episodes.getOrNull(t.episodes.indexOfFirst { it.id == video?.id } - 1)
+    }
+
+    // Bản Switch: giới hạn độ phân giải theo màn đang xuất — cầm tay 720p (mát máy, đỡ tốn pin), cắm dock lên 1080p
+    private fun capRes() {
+        val p = player ?: return
+        if (!BuildConfig.SWITCH) return
+        val (w, h) = Gamepad.screenPx(this)
+        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setMaxVideoSize(maxOf(w, h).coerceAtMost(1920), minOf(w, h).coerceAtMost(1080)).build()
+    }
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val before = player?.trackSelectionParameters?.maxVideoHeight
+        capRes()
+        val now = player?.trackSelectionParameters?.maxVideoHeight
+        if (BuildConfig.SWITCH && before != null && now != null && before != now) flash(if (now >= 1080) "📺 Đã cắm dock · 1080p" else "🎮 Cầm tay · ${now}p")
+    }
 
     private val tick = object : Runnable {
         override fun run() {
@@ -454,6 +472,8 @@ class PlayerActivity : ComponentActivity() {
             KeyEvent.KEYCODE_BUTTON_L1, KeyEvent.KEYCODE_MEDIA_REWIND -> { p.seekTo((p.currentPosition - 30_000).coerceAtLeast(0)); flash("⏪ 30 giây"); return true }
             KeyEvent.KEYCODE_BUTTON_R1, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> { p.seekTo(p.currentPosition + 30_000); flash("30 giây ⏩"); return true }
             KeyEvent.KEYCODE_BUTTON_R2, KeyEvent.KEYCODE_MEDIA_NEXT -> { if (nextEpisode() != null) playNext() else flash("Đã là tập cuối"); return true }
+            KeyEvent.KEYCODE_BUTTON_L2, KeyEvent.KEYCODE_MEDIA_PREVIOUS -> { prevEpisode()?.let { load(it.id) } ?: flash("Đã là tập đầu"); return true }
+            KeyEvent.KEYCODE_BUTTON_SELECT -> { Gamepad.help(this, player = true); return true }
             KeyEvent.KEYCODE_BUTTON_Y, KeyEvent.KEYCODE_MENU -> { extras.menu = !extras.menu; return true }
             KeyEvent.KEYCODE_BUTTON_X -> { view.showController(); return true }
         }
@@ -461,7 +481,8 @@ class PlayerActivity : ComponentActivity() {
     }
     private val HANDLED = setOf(KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_SPACE, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_BUTTON_L1,
         KeyEvent.KEYCODE_BUTTON_R1, KeyEvent.KEYCODE_BUTTON_R2, KeyEvent.KEYCODE_BUTTON_Y, KeyEvent.KEYCODE_BUTTON_X, KeyEvent.KEYCODE_MENU,
-        KeyEvent.KEYCODE_MEDIA_REWIND, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD, KeyEvent.KEYCODE_MEDIA_NEXT)
+        KeyEvent.KEYCODE_MEDIA_REWIND, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD, KeyEvent.KEYCODE_MEDIA_NEXT,
+        KeyEvent.KEYCODE_BUTTON_L2, KeyEvent.KEYCODE_MEDIA_PREVIOUS, KeyEvent.KEYCODE_BUTTON_SELECT)
 
     // ---------- Chế độ đêm: nghe rõ lời thoại ----------
     // Nén âm (tiếng nói nhỏ to lên, tiếng nổ / nhạc lớn nhỏ lại) + giới hạn đỉnh; Android 9+ dùng DynamicsProcessing, máy cũ dùng LoudnessEnhancer

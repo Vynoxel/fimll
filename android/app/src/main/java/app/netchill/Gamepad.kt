@@ -29,6 +29,20 @@ object Gamepad {
         }
         return KeyEvent(e.downTime, e.eventTime, e.action, to, e.repeatCount, e.metaState, e.deviceId, e.scanCode, e.flags, e.source)
     }
+
+    /** Kích thước màn đang xuất hình (px): Switch cầm tay 1280×720, cắm dock 1920×1080 */
+    fun screenPx(a: android.app.Activity): Pair<Int, Int> =
+        if (android.os.Build.VERSION.SDK_INT >= 30) a.windowManager.currentWindowMetrics.bounds.let { it.width() to it.height() }
+        else android.util.DisplayMetrics().also { @Suppress("DEPRECATION") a.windowManager.defaultDisplay.getRealMetrics(it) }.let { it.widthPixels to it.heightPixels }
+
+    /** Nút "−" (Select): bảng hướng dẫn phím */
+    fun help(a: android.app.Activity, player: Boolean) {
+        val rows = if (player) listOf("A" to "Phát / dừng", "◀ ▶" to "Tua 10 giây", "L / R" to "Tua 30 giây", "ZL / ZR" to "Tập trước / tập tiếp",
+            "Y" to "Menu (phụ đề, tốc độ, chế độ đêm, xem chung)", "X" to "Hiện thanh điều khiển", "B" to "Thoát trình phát")
+        else listOf("Cần điều khiển / D-pad" to "Di chuyển", "A" to "Chọn", "B" to "Quay lại", "X" to "Tìm kiếm", "−" to "Bảng hướng dẫn này")
+        android.app.AlertDialog.Builder(a).setTitle(if (player) "Phím khi xem phim" else "Phím điều khiển")
+            .setMessage(rows.joinToString("\n") { "${it.first}  —  ${it.second}" }).setPositiveButton("Đã hiểu", null).show()
+    }
 }
 
 /** Viền sáng + phóng nhẹ khi được chọn bằng tay cầm / bàn phím (đặt TRƯỚC .clickable trong chuỗi Modifier) */

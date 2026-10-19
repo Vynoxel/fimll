@@ -223,7 +223,7 @@ Phim tải dở: chọn lại file (hoặc *Tải tiếp tất cả* nhiều fil
   service worker của trang giải mã rồi đưa cho trình phát — tua, đổi chất lượng như cũ. Bộ tải bắt đường truyền (Cốc Cốc, IDM…) chỉ có
   dữ liệu mã hoá; khi máy đang bật mã hoá, đường lấy file thô bị khoá. Máy không hỗ trợ (vd iPhone cũ) tự quay về cách phát thường.
   Bật / tắt theo từng máy ở Cài đặt → Chặn tải phim. Khoá bí mật tự tạo và lưu trong cơ sở dữ liệu (hoặc đặt secret `ENC_SECRET`).
-- **Xem chung (Watch Party)**: trình phát → ⋮ → *Xem chung với bạn bè* (tạo phòng: ChillX) → gửi liên kết `#/party/<mã>`. Cả phòng
+- **Xem chung (Watch Party)**: trình phát → ⋮ → *Xem chung với bạn bè* (mọi thành viên đều tạo phòng được) → gửi liên kết `#/party/<mã>`. Cả phòng
   phát / dừng / tua / đổi tập đồng bộ (ai cũng điều khiển được), chat, thả cảm xúc bay trên màn hình. Phòng tự hết hạn sau 24 giờ.
 - **Theo dõi & thông báo đẩy**: nút *Theo dõi* ở trang bộ phim; trang Thông báo bật / tắt / gửi thử thông báo về máy, tuỳ chọn báo mọi
   phim mới. Web Push chuẩn VAPID (khoá tự tạo, không cần dịch vụ ngoài); iPhone cần cài ứng dụng (iOS 16.4+).
