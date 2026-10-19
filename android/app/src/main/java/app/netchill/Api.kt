@@ -65,6 +65,8 @@ class Api(val ctx: Context) {
     private val jar = PrefsCookieJar(ctx)
     val http: OkHttpClient = OkHttpClient.Builder()
         .cookieJar(jar)
+        // Bộ nhớ đệm HTTP: thư viện phim / ảnh nhỏ chỉ tải lại khi máy chủ báo có thay đổi (ETag → 304), tiết kiệm dữ liệu
+        .cache(okhttp3.Cache(java.io.File(ctx.cacheDir, "http"), 20L * 1024 * 1024))
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .addInterceptor { chain -> chain.proceed(chain.request().newBuilder().header("x-fimll-app", "android").build()) }
@@ -147,7 +149,16 @@ class Api(val ctx: Context) {
     }.getOrNull()
 
     /** Link phát: thẳng từ kho lưu trữ (link có chữ ký) hoặc qua máy chủ kèm vé phát. */
-    suspend fun play(id: String, proxy: Boolean = false): JSONObject = JSONObject(call("GET", "/api/account/app/play/$id" + if (proxy) "?proxy=1" else ""))
+    suspend fun play(id: String, proxy: Boolean = false, lite: Boolean = false): JSONObject =
+        JSONObject(call("GET", "/api/account/app/play/$id" + listOfNotNull("proxy=1".takeIf { proxy }, "lite=1".takeIf { lite }).joinToString("&").let { if (it.isEmpty()) "" else "?$it" }))
+
+    /** Tiết kiệm dữ liệu: bật sẵn — đang dùng 4G / mạng tính phí thì phát bản 720p (nếu phim có) và đệm trước ít hơn */
+    var dataSaver: Boolean
+        get() = prefs.getBoolean("dataSaver", true)
+        set(v) { prefs.edit().putBoolean("dataSaver", v).apply() }
+    fun metered(): Boolean = runCatching {
+        (ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager).isActiveNetworkMetered
+    }.getOrDefault(false)
 
     /** Tiến độ xem của hồ sơ (đồng bộ với web): { "u-<id>": { time, duration, updated } } */
     suspend fun progress(pid: String): Map<String, Progress> {

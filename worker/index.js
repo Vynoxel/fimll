@@ -1402,9 +1402,9 @@ async function handleApi(request, env, url) {
     if (unreleased(v) && user.role !== "admin") throw new HttpError(403, "Phim chưa tới giờ công chiếu");
     if (adminOnly(v) && user.role !== "admin") throw new HttpError(404, "Không tìm thấy phim");
     if ((v.hq_of || (v.vip && (!v.vip_until || v.vip_until > Date.now()))) && !user.chillx) throw new HttpError(403, v.hq_of ? "Bản chất lượng cao chỉ dành cho tài khoản ChillX" : "Phim độc quyền ChillX");
-    // Trang Switch (?codec=1): có bản 720p riêng thì phát bản đó
+    // Trang Switch (?codec=1) / ứng dụng tiết kiệm dữ liệu (?lite=1: đang dùng 4G, Switch cầm tay): có bản 720p riêng thì phát bản đó
     let nxv = null;
-    if (url.searchParams.get("codec") === "1") {
+    if (url.searchParams.get("codec") === "1" || url.searchParams.get("lite") === "1") {
       nxv = await d.prepare("SELECT id, storage, ref, url, type, updated FROM videos WHERE nx_of = ? AND status = 'nx' ORDER BY updated DESC LIMIT 1").bind(id).first();
       if (nxv) Object.assign(v, { id: nxv.id, storage: nxv.storage, ref: nxv.ref, url: nxv.url, type: nxv.type, updated: nxv.updated });
     }
@@ -3022,6 +3022,24 @@ export class GeminiProxy extends DurableObject {
   }
 }
 
+// Tiết kiệm băng thông: danh sách phim / thư viện ứng dụng (vài trăm KB) chỉ tải lại khi có thay đổi.
+// Máy khách gửi If-None-Match → không đổi thì trả 304 rỗng (trình duyệt, OkHttp của ứng dụng Android, trình duyệt Switch tự làm).
+const ETAG_PATHS = /^\/api\/(videos|series|status|likes|reactions|public\/(catalog|videos|series))$/;
+async function withEtag(request, res) {
+  if (res.status !== 200 || !(res.headers.get("content-type") || "").includes("application/json")) return res;
+  const body = await res.arrayBuffer();
+  if (body.byteLength > 8 * 1024 * 1024) return new Response(body, res);
+  const tag = `W/"${[...new Uint8Array(await crypto.subtle.digest("SHA-1", body))].slice(0, 12).map((b) => b.toString(16).padStart(2, "0")).join("")}"`;
+  const headers = new Headers(res.headers);
+  headers.set("etag", tag);
+  headers.set("cache-control", "private, no-cache");  // lưu trên máy nhưng lần nào cũng hỏi lại máy chủ
+  if ((request.headers.get("if-none-match") || "").split(/,\s*/).includes(tag)) {
+    headers.delete("content-length"); headers.delete("content-type");
+    return new Response(null, { status: 304, headers });
+  }
+  return new Response(body, { status: 200, headers });
+}
+
 export default {
   // Cron (wrangler.jsonc → triggers.crons): báo tập mới / phim tới giờ công chiếu
   async scheduled(controller, env, ctx) {
@@ -3030,7 +3048,10 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     try {
-      if (url.pathname.startsWith("/api/")) return await handleApi(request, env, url);
+      if (url.pathname.startsWith("/api/")) {
+        const res = await handleApi(request, env, url);
+        return request.method === "GET" && ETAG_PATHS.test(url.pathname) ? await withEtag(request, res) : res;
+      }
       if (url.pathname.startsWith("/media/")) return await handleMedia(request, env, url);
       return env.ASSETS.fetch(request);
     } catch (e) {

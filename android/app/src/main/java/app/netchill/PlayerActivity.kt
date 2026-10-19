@@ -179,7 +179,8 @@ class PlayerActivity : ComponentActivity() {
         }
         lifecycleScope.launch {
             try {
-                val r = api.play(id)
+                val r = api.play(id, lite = lite())
+                if (r.optBoolean("nx")) Toast.makeText(this@PlayerActivity, if (BuildConfig.SWITCH) "Bản 720p cho màn cầm tay" else "Tiết kiệm dữ liệu 4G · đang phát bản 720p", Toast.LENGTH_SHORT).show()
                 start(v, r.getString("url"), r.optString("type"))
             } catch (e: Exception) {
                 Toast.makeText(this@PlayerActivity, e.message ?: "Không phát được phim", Toast.LENGTH_LONG).show()
@@ -208,6 +209,9 @@ class PlayerActivity : ComponentActivity() {
         // Bản Switch: đệm trước 30–60s cho Wi-Fi chập chờn, không giữ đệm lùi (tiết kiệm RAM)
         if (BuildConfig.SWITCH) b.setLoadControl(androidx.media3.exoplayer.DefaultLoadControl.Builder()
             .setBufferDurationsMs(30_000, 60_000, 2_000, 4_000).setBackBuffer(0, false).build())
+        // Tiết kiệm dữ liệu trên 4G: chỉ đệm trước 15–30s (thoát giữa chừng không phí phần đã tải sẵn)
+        else if (api.dataSaver && api.metered()) b.setLoadControl(androidx.media3.exoplayer.DefaultLoadControl.Builder()
+            .setBufferDurationsMs(15_000, 30_000, 2_000, 4_000).build())
         val p = b.build()
         p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setPreferredTextLanguage("vi").build()
         player = p
@@ -242,7 +246,7 @@ class PlayerActivity : ComponentActivity() {
                     retried = true
                     val at = p.currentPosition
                     lifecycleScope.launch {
-                        runCatching { api.play(v.id, proxy = true) }.onSuccess { r ->
+                        runCatching { api.play(v.id, proxy = true, lite = lite()) }.onSuccess { r ->
                             p.setMediaItem(item.buildUpon().setUri(r.getString("url")).build(), at); p.prepare(); p.play()
                         }.onFailure { Toast.makeText(this@PlayerActivity, it.message, Toast.LENGTH_LONG).show() }
                     }
@@ -364,6 +368,12 @@ class PlayerActivity : ComponentActivity() {
         return t.episodes.getOrNull(t.episodes.indexOfFirst { it.id == video?.id } - 1)
     }
 
+    /** Xin bản 720p (nếu phim có): đang dùng 4G và bật Tiết kiệm dữ liệu, hoặc Switch đang cầm tay (màn 720p) */
+    private fun lite(): Boolean {
+        if (BuildConfig.SWITCH) { val (w, h) = Gamepad.screenPx(this); return minOf(w, h) <= 720 }
+        return api.dataSaver && api.metered()
+    }
+
     // Bản Switch: giới hạn độ phân giải theo màn đang xuất — cầm tay 720p (mát máy, đỡ tốn pin), cắm dock lên 1080p
     private fun capRes() {
         val p = player ?: return
@@ -434,7 +444,7 @@ class PlayerActivity : ComponentActivity() {
         val uri = item.localConfiguration?.uri
         if (uri?.scheme == "file" || uri?.scheme == "content") { p.prepare(); p.play(); return } // phim đã tải về máy
         lifecycleScope.launch {
-            runCatching { api.play(v.id) }.onSuccess { r ->
+            runCatching { api.play(v.id, lite = lite()) }.onSuccess { r ->
                 p.setMediaItem(item.buildUpon().setUri(r.getString("url")).build(), at); p.prepare(); p.play()
             }.onFailure { extras.net = (if (offline()) "Mất kết nối mạng" else "Không kết nối được") to (it.message ?: "Kiểm tra mạng rồi bấm Thử lại") }
         }

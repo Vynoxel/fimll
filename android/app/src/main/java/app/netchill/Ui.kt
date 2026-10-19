@@ -569,6 +569,15 @@ fun AccountScreen(state: AppState) {
                 else { Notify.set(ctx, on); notifyOn = on }
             })
         }
+        // Tiết kiệm dữ liệu khi dùng 4G (bản Switch tự chọn theo cầm tay / dock nên không cần)
+        if (!BuildConfig.SWITCH) {
+            var saver by remember { mutableStateOf(state.api.dataSaver) }
+            Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.DataSaverOn, null, tint = Color.LightGray); Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f)) { Text("Tiết kiệm dữ liệu di động"); Text("Dùng 4G: phát bản 720p nếu phim có, đệm trước ít hơn. Wi-Fi vẫn xem bản nét nhất", color = Color.Gray, fontSize = 12.sp) }
+                Switch(saver, { saver = it; state.api.dataSaver = it })
+            }
+        }
         // Cập nhật ngay trong ứng dụng (bản Switch tải đúng file Switch)
         val updScope = rememberCoroutineScope()
         Row(Modifier.fillMaxWidth().focusRing(6).clickable {
