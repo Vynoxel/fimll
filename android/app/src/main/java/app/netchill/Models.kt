@@ -25,6 +25,7 @@ data class Video(
     val id: String, val title: String, val series: String?, val episode: Int?, val description: String,
     val duration: Double, val thumb: String?, val vposter: String?, val subtitle: String?, val aiSub: String?, val aiLang: String?,
     val intro: Pair<Double, Double>?, val credits: Double?, val vip: Boolean, val meta: Meta?, val created: Long,
+    val hqId: String? = null, val hqRes: Int? = null, val aiSrc: String? = null,
 ) {
     companion object {
         fun parse(j: JSONObject) = Video(
@@ -35,6 +36,8 @@ data class Video(
             intro = j.optJSONArray("intro")?.let { if (it.length() == 2) it.optDouble(0) to it.optDouble(1) else null },
             credits = j.optDouble("credits").takeIf { !it.isNaN() && it > 0 }, vip = j.optJSONObject("vip") != null,
             meta = Meta.parse(j.optJSONObject("meta")), created = j.optLong("created"),
+            hqId = j.optJSONObject("hq")?.optString("id")?.ifEmpty { null }, hqRes = j.optJSONObject("hq")?.optInt("res")?.takeIf { it > 0 },
+            aiSrc = j.optJSONObject("aiSub")?.str("src"),
         )
     }
 }
@@ -47,6 +50,8 @@ data class Title(
     val meta: Meta?, val poster: String?, val backdrop: String?, val introEnd: Double?, val updated: Long,
 ) {
     val first get() = episodes.first()
+    /** Mã phim giống web (bình luận, danh sách, đánh giá dùng chung): phim bộ "s-<tên không dấu>", phim lẻ "u-<id>" */
+    val webId: String get() = if (isShow) "s-" + slug(name) else "u-" + episodes.first().id
     val vip get() = episodes.any { it.vip }
 }
 
@@ -91,3 +96,7 @@ class Library(val titles: List<Title>, val profiles: List<Profile>) {
         }
     }
 }
+
+
+fun slug(s: String): String = java.text.Normalizer.normalize(s, java.text.Normalizer.Form.NFD).replace(Regex("[\\u0300-\\u036f]"), "")
+    .replace("đ", "d").replace("Đ", "d").lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-').ifEmpty { "bo-phim" }

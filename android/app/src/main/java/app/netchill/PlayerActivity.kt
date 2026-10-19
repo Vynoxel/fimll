@@ -35,6 +35,7 @@ import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
+import androidx.compose.ui.platform.ComposeView
 import kotlinx.coroutines.launch
 
 /** Trình phát gốc (ExoPlayer) — không WebView; phát thẳng từ kho lưu trữ bằng link có chữ ký. */
@@ -45,7 +46,11 @@ class PlayerActivity : ComponentActivity() {
     private lateinit var titleView: TextView
     private lateinit var skipBtn: TextView
     private lateinit var nextBtn: TextView
-    private var player: ExoPlayer? = null
+    var player: ExoPlayer? = null
+        private set
+    private lateinit var extras: PlayerExtras
+    private var startOverride: Double? = null
+    private var lastItem: MediaItem? = null
     private var video: Video? = null
     private var title: Title? = null
     private var retried = false
@@ -106,6 +111,7 @@ class PlayerActivity : ComponentActivity() {
         root.addView(back, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START))
         topRight = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val icon = { t: String, f: (TextView) -> Unit -> TextView(this).apply { text = t; setTextColor(Color.WHITE); textSize = 19f; setPadding(dp(14), dp(12), dp(14), dp(12)); setOnClickListener { f(this) } } }
+        topRight.addView(icon("⋯") { extras.menu = !extras.menu })
         topRight.addView(icon("⏾") { b -> cycleSleep(b) })
         topRight.addView(icon("🔒") { setLocked(true) })
         root.addView(topRight, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END))
@@ -116,6 +122,9 @@ class PlayerActivity : ComponentActivity() {
             background = GradientDrawable().apply { setColor(0x99000000.toInt()); cornerRadius = dp(12).toFloat() }
         }
         root.addView(osd, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+        // Lớp Compose: bảng ⋯, "Nãy giờ có gì?", học ngoại ngữ, xem chung (chỗ trống vẫn để chạm xuống trình phát)
+        extras = PlayerExtras(this)
+        root.addView(ComposeView(this).apply { setContent { PlayerOverlay(extras, this@PlayerActivity) } }, FrameLayout.LayoutParams(-1, -1))
         skipBtn = pill("⏭  Bỏ qua phần mở đầu") { skipIntro() }
         nextBtn = pill("Tập tiếp theo  ▶") { playNext() }
         val lp = { FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, dp(28), dp(96)) } }
@@ -125,11 +134,32 @@ class PlayerActivity : ComponentActivity() {
             val show = if (locked) View.GONE else v
             titleView.visibility = show; back.visibility = show; topRight.visibility = show
         })
+        intent.getDoubleExtra("t", -1.0).takeIf { it >= 0 }?.let { startOverride = it }
         load(intent.getStringExtra("id") ?: return finish())
+        intent.getStringExtra("party")?.let { extras.join(it) }
+    }
+
+    fun currentVideo() = video
+    fun scope() = lifecycleScope
+    fun flashText(t: String) = flash(t)
+    /** Xem chung: người khác chuyển tập → mở tập đó đúng giây */
+    fun loadVideo(id: String, at: Double) { startOverride = at; load(id) }
+    fun setSubtitlesHidden(hidden: Boolean) {
+        player?.let { it.trackSelectionParameters = it.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, hidden).build() }
+    }
+    /** Đổi chất lượng (bản thường ↔ bản 4K): giữ nguyên chỗ đang xem */
+    fun switchSource(url: String, type: String) {
+        val p = player ?: return
+        val item = lastItem ?: return
+        val at = p.currentPosition
+        val next = item.buildUpon().setUri(url).setCustomCacheKey(if (extras.hq) "hq-" + (video?.id ?: "") else video?.id).apply { if (type.isNotEmpty()) setMimeType(type) }.build()
+        lastItem = next
+        p.setMediaItem(next, at); p.prepare(); p.play()
     }
 
     private fun load(id: String) {
         saveNow()
+        if (::extras.isInitialized && video?.id != null && video?.id != id) extras.onVideoChanged()
         val lib = Net.library
         video = lib?.video(id); title = lib?.titleOf(id)
         val v = video ?: return finish()
@@ -172,8 +202,12 @@ class PlayerActivity : ComponentActivity() {
         p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setPreferredTextLanguage("vi").build()
         player = p
         view.player = p
+        lastItem = item
         p.setMediaItem(item)
-        Net.progress[v.id]?.let { pr -> if (pr.time > 5 && pr.time < pr.duration - 5) p.seekTo((pr.time * 1000).toLong()) }
+        val at = startOverride
+        startOverride = null
+        if (at != null) p.seekTo((at * 1000).toLong())
+        else Net.progress[v.id]?.let { pr -> if (pr.time > 5 && pr.time < pr.duration - 5) p.seekTo((pr.time * 1000).toLong()) }
         p.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
                 if (state == Player.STATE_ENDED) {
@@ -183,6 +217,12 @@ class PlayerActivity : ComponentActivity() {
                 }
             }
             override fun onIsPlayingChanged(isPlaying: Boolean) { if (!isPlaying) saveNow() }
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) extras.pushState()
+            }
+            override fun onPositionDiscontinuity(old: Player.PositionInfo, new: Player.PositionInfo, reason: Int) {
+                if (reason == Player.DISCONTINUITY_REASON_SEEK) extras.pushState()
+            }
             override fun onPlayerError(error: PlaybackException) {
                 // Link có chữ ký hết hạn / mạng chập chờn → xin link mới một lần, phát tiếp từ chỗ cũ
                 if (!retried) {
@@ -340,6 +380,7 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onDestroy() {
         ui.removeCallbacks(tick)
+        if (isFinishing) extras.leave()
         player?.release(); player = null
         super.onDestroy()
     }

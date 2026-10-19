@@ -333,6 +333,12 @@ Cloudflare (Settings → General) rồi sửa `name` trong `wrangler.jsonc` cho 
 Mã nguồn ở `android/` (Kotlin + Jetpack Compose + Media3 ExoPlayer). File cài sẵn: `app/NetChill.apk` (web: Tài khoản → **Tải ứng dụng Android**).
 - Đăng nhập bằng tài khoản web, chọn hồ sơ, Trang chủ / Tìm kiếm / trang phim / danh sách tập; tiến độ xem đồng bộ với web.
 - Trình phát gốc: phụ đề (cả phụ đề AI với ChillX), tốc độ, tua ±10s, **Bỏ qua mở đầu**, **Tập tiếp theo**, hình trong hình, chặn quay / chụp màn hình.
+- **Như bản web (1.2.0)** — dùng chung dữ liệu với web: Danh sách của tôi, Yêu thích / Thích, Theo dõi bộ phim, Chia sẻ, Xin phụ đề,
+  **bình luận & đánh giá sao**, Đang xem, **Lịch chiếu** (đếm ngược), hàng Sắp chiếu / Được yêu thích nhất, **Tối nay xem gì?** (AI),
+  **ChillX**: gói, ví Coin (nạp bằng QR ngân hàng, tự kiểm tra đã nhận tiền), mua / gia hạn bằng Coin, đổi giftcode; **Sổ tay ngoại ngữ** (ôn tập che nghĩa).
+  Trình phát (nút ⋯): **Chất lượng 4K**, **Nãy giờ có gì?**, **Lưu khoảnh khắc**, **Học ngoại ngữ** (song ngữ, chạm từ để tra từ điển IELTS, lưu từ / câu),
+  **Xem chung** (tạo / vào phòng bằng mã, đồng bộ phát – dừng – tua – đổi tập với người xem trên web, chat, thả cảm xúc).
+  Công cụ quản trị (tải lên, nén, dò quảng cáo, Kho sub…) cần trình duyệt → ứng dụng mở trang web.
 - **Chỉ có trên ứng dụng (1.1.0)**:
   - **Tải về xem offline** (ChillX): Media3 DownloadManager, lưu trong bộ nhớ riêng của ứng dụng (ứng dụng khác không mở được), tải kèm phụ đề;
     mở ứng dụng không có mạng → vào thẳng mục **Tải xuống**. Phải mở có mạng với ChillX còn hạn ít nhất 30 ngày / lần. Link tải hết hạn giữa chừng → tự xin link mới, tải tiếp.

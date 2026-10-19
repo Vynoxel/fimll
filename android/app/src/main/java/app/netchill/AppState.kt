@@ -13,6 +13,7 @@ object Net {
     @Volatile var library: Library? = null
     @Volatile var user: User? = null
     @Volatile var progress: Map<String, Progress> = emptyMap()
+    @Volatile var marks: JSONObject = JSONObject()
     fun api(ctx: Context): Api = inst ?: synchronized(this) { inst ?: Api(ctx.applicationContext).also { inst = it } }
 }
 
@@ -24,6 +25,12 @@ sealed interface Screen {
     data object Search : Screen
     data object Account : Screen
     data object Downloads : Screen
+    data object MyList : Screen
+    data object History : Screen
+    data object Schedule : Screen
+    data object ChillX : Screen
+    data object Notebook : Screen
+    data object AiPick : Screen
     data class Detail(val key: String) : Screen
 }
 
@@ -42,6 +49,12 @@ class AppState(val api: Api) {
     var error by mutableStateOf<String?>(null)
     var busy by mutableStateOf(false)
     var offline by mutableStateOf(false)
+    // Dữ liệu cá nhân của hồ sơ — cùng khoá với web nên thêm / bỏ ở đâu cũng thấy ở kia
+    var favs by mutableStateOf<List<String>>(emptyList())
+    var ratings by mutableStateOf<Map<String, Int>>(emptyMap())
+    var follows by mutableStateOf<Set<String>>(emptySet())
+    var likes by mutableStateOf<Map<String, Int>>(emptyMap())
+    var schedule by mutableStateOf<List<JSONObject>>(emptyList())
 
     val screen get() = stack.last()
     val profile get() = library?.profiles?.firstOrNull { it.id == api.profileId }
@@ -81,7 +94,46 @@ class AppState(val api: Api) {
 
     suspend fun refreshProgress() {
         val pid = api.profileId ?: return
-        runCatching { progress = api.progress(pid); Net.progress = progress }
+        runCatching {
+            val st = api.state(pid)
+            val pv = st.optJSONObject("progress")?.optJSONObject("value") ?: JSONObject()
+            progress = buildMap {
+                for (k in pv.keys()) { val e = pv.optJSONObject(k) ?: continue
+                    if (!e.optBoolean("deleted") && e.optDouble("duration", 0.0) > 0) put(k.removePrefix("u-"), Progress(e.optDouble("time"), e.optDouble("duration"), e.optLong("updated"))) }
+            }
+            Net.progress = progress
+            favs = st.optJSONObject("favs")?.optJSONArray("value")?.let { a -> (0 until a.length()).map { a.optString(it) } } ?: emptyList()
+            ratings = st.optJSONObject("ratings")?.optJSONObject("value")?.let { o -> buildMap { for (k in o.keys()) o.optJSONObject(k)?.takeIf { !it.optBoolean("deleted") }?.let { put(k, it.optInt("v")) } } } ?: emptyMap()
+            Net.marks = st.optJSONObject("marks")?.optJSONObject("value") ?: JSONObject()
+        }
+        runCatching { follows = api.getArr("/api/account/follows").let { a -> (0 until a.length()).map { a.optString(it).lowercase() }.toSet() } }
+        runCatching { likes = api.getObj("/api/likes").let { o -> buildMap { for (k in o.keys()) put(k, o.optInt(k)) } } }
+        runCatching { schedule = api.getArr("/api/account/schedule").let { a -> (0 until a.length()).map { a.getJSONObject(it) } } }
+    }
+
+    fun isFav(t: Title) = t.webId in favs
+    suspend fun toggleFav(t: Title): Boolean {
+        val on = t.webId !in favs
+        favs = if (on) listOf(t.webId) + favs else favs - t.webId
+        api.profileId?.let { pid -> runCatching { api.putState(pid, "favs", org.json.JSONArray(favs)) } }
+        return on
+    }
+    fun rating(t: Title) = ratings[t.webId] ?: 0
+    /** 1 = không thích, 2 = thích, 3 = rất thích (giống web); bấm lại cùng mức để bỏ */
+    suspend fun rate(t: Title, v: Int) {
+        val now = System.currentTimeMillis()
+        val off = rating(t) == v
+        ratings = if (off) ratings - t.webId else ratings + (t.webId to v)
+        val e = if (off) JSONObject().put("deleted", true).put("updated", now) else JSONObject().put("v", v).put("updated", now)
+        api.profileId?.let { pid -> runCatching { api.putState(pid, "ratings", JSONObject().put(t.webId, e)) } }
+    }
+    fun following(t: Title) = (if (t.isShow) t.name else "v:" + t.first.id).lowercase() in follows
+    suspend fun toggleFollow(t: Title): Boolean {
+        val key = if (t.isShow) t.name else "v:" + t.first.id
+        val on = !following(t)
+        api.post("/api/account/follows", JSONObject().put("series", key).put("on", on))
+        follows = if (on) follows + key.lowercase() else follows - key.lowercase()
+        return on
     }
 
     /** Tập nên xem tiếp của một bộ: tập đang xem dở mới nhất, hoặc tập sau tập xem gần nhất. */

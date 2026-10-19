@@ -75,6 +75,20 @@ class Api(val ctx: Context) {
 
     private val JSON_TYPE = "application/json; charset=utf-8".toMediaType()
 
+    suspend fun get(path: String): String = call("GET", path)
+    suspend fun post(path: String, body: JSONObject = JSONObject()): String = call("POST", path, body)
+    suspend fun put(path: String, body: JSONObject): String = call("PUT", path, body)
+    suspend fun delete(path: String): String = call("DELETE", path)
+    suspend fun getObj(path: String) = JSONObject(get(path))
+    suspend fun getArr(path: String) = JSONArray(get(path))
+
+    /** Dữ liệu hồ sơ (đồng bộ với web): progress, favs, ratings, marks, watched — mỗi khoá { value, updated } */
+    suspend fun state(pid: String): JSONObject = getObj("/api/profiles/$pid/state")
+    suspend fun putState(pid: String, key: String, value: Any): JSONObject {
+        val now = System.currentTimeMillis()
+        return JSONObject(put("/api/profiles/$pid/state", JSONObject().put("key", key).put("value", value).put("updated", now)))
+    }
+
     private suspend fun call(method: String, path: String, body: JSONObject? = null): String = withContext(Dispatchers.IO) {
         val req = Request.Builder().url(server + path)
             .method(method, body?.toString()?.toRequestBody(JSON_TYPE) ?: if (method == "GET") null else "{}".toRequestBody(JSON_TYPE))

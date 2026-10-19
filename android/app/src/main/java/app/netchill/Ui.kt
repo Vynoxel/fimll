@@ -14,6 +14,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
@@ -57,6 +58,12 @@ fun NetChillApp(state: AppState) {
                 Screen.Login -> LoginScreen(state)
                 Screen.Profiles -> ProfilesScreen(state)
                 is Screen.Detail -> DetailScreen(state, s.key)
+                Screen.MyList -> MyListScreen(state)
+                Screen.History -> HistoryScreen(state)
+                Screen.Schedule -> ScheduleScreen(state)
+                Screen.ChillX -> ChillXScreen(state)
+                Screen.Notebook -> NotebookScreen(state)
+                Screen.AiPick -> AiPickScreen(state)
                 else -> MainTabs(state)
             }
         }
@@ -200,6 +207,7 @@ fun HomeScreen(state: AppState) {
                         Button(onClick = { state.go(Screen.Detail(hero.key)) }, colors = ButtonDefaults.buttonColors(containerColor = Color(0x66808080)),
                             shape = RoundedCornerShape(6.dp)) { Icon(Icons.Filled.Info, null); Spacer(Modifier.width(4.dp)); Text("Thông tin") }
                     }
+                    if (!state.offline) TextButton(onClick = { state.go(Screen.AiPick) }) { Text("✦ Tối nay xem gì? (AI gợi ý)", color = Gold) }
                 }
             }
         }
@@ -218,7 +226,26 @@ fun HomeScreen(state: AppState) {
                 }
             }
         }
+        state.favs.mapNotNull { id -> titles.firstOrNull { it.webId == id } }.takeIf { it.isNotEmpty() }?.let { l -> item { PosterRow(state, "Danh sách của tôi", l) } }
+        if (state.schedule.isNotEmpty()) item {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { state.go(Screen.Schedule) }) {
+                RowTitle("Sắp chiếu"); Icon(Icons.Filled.ChevronRight, null, modifier = Modifier.padding(top = 10.dp))
+            }
+            LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(state.schedule.take(12)) { it ->
+                    Column(Modifier.width(200.dp).clickable { state.go(Screen.Schedule) }) {
+                        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(6.dp)).background(Card)) {
+                            AsyncImage(api.abs(it.optString("thumb").ifEmpty { null }), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                            Text(java.text.SimpleDateFormat("HH:mm dd/MM", java.util.Locale("vi")).format(java.util.Date(it.optLong("at"))),
+                                Modifier.align(Alignment.BottomStart).padding(4.dp).clip(RoundedCornerShape(4.dp)).background(Red).padding(horizontal = 6.dp, vertical = 2.dp), fontSize = 11.sp)
+                        }
+                        Text(if (it.isNull("series")) it.optString("title") else "${it.optString("series")} · Tập ${it.optInt("episode")}", fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        }
         item { PosterRow(state, "Mới cập nhật", titles.take(20)) }
+        titles.filter { (state.likes[it.webId] ?: 0) > 0 }.sortedByDescending { state.likes[it.webId] }.take(15).takeIf { it.isNotEmpty() }?.let { l -> item { PosterRow(state, "Được yêu thích nhất", l) } }
         titles.filter { it.isShow }.takeIf { it.isNotEmpty() }?.let { l -> item { PosterRow(state, "Phim bộ", l) } }
         titles.filter { !it.isShow }.takeIf { it.isNotEmpty() }?.let { l -> item { PosterRow(state, "Phim lẻ", l) } }
         for (g in genres) item { PosterRow(state, g, titles.filter { g in it.meta?.genres.orEmpty() }) }
@@ -288,6 +315,7 @@ fun DetailScreen(state: AppState, key: String) {
                     DownloadButton(state, t.first, t)
                     Text(when (Offline.states[t.first.id]?.done) { true -> "Đã tải — xem được khi không có mạng"; else -> "Tải về xem offline" }, color = Color.LightGray, fontSize = 13.sp)
                 }
+                TitleActions(state, t)
                 if (t.description.isNotBlank()) Text(t.description, color = Color(0xFFDDDDDD), fontSize = 14.sp, lineHeight = 20.sp, modifier = Modifier.padding(top = 12.dp))
                 m?.genres?.takeIf { it.isNotEmpty() }?.let { Text("Thể loại: " + it.joinToString(", "), color = Color.Gray, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp)) }
                 m?.cast?.takeIf { it.isNotEmpty() }?.let { Text("Diễn viên: " + it.take(6).joinToString(", "), color = Color.Gray, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp)) }
@@ -311,6 +339,7 @@ fun DetailScreen(state: AppState, key: String) {
                 DownloadButton(state, v, t)
             }
         }
+        item { CommentsSection(state, t) }
         item { Spacer(Modifier.height(32.dp)) }
     }
 }
@@ -341,7 +370,7 @@ fun SearchScreen(state: AppState) {
 fun AccountScreen(state: AppState) {
     val scope = rememberCoroutineScope()
     val u = state.user
-    Column(Modifier.fillMaxSize().statusBarsPadding().padding(20.dp)) {
+    Column(Modifier.fillMaxSize().statusBarsPadding().verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(20.dp)) {
         Text("Tài khoản", fontSize = 26.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(16.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -359,7 +388,27 @@ fun AccountScreen(state: AppState) {
             Text(if (u?.chillx == true) "✦ ChillX đang bật" + (u.chillxUntil?.let { " · còn ${((it - System.currentTimeMillis()) / 86_400_000).coerceAtLeast(0)} ngày" } ?: "")
                  else "Tài khoản thường — nâng cấp ChillX trên web để xem phim độc quyền, bản 4K, phụ đề AI…", color = if (u?.chillx == true) Gold else Color.LightGray)
         }
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(8.dp))
+        var joinParty by remember { mutableStateOf(false) }
+        if (joinParty) JoinPartyDialog(state) { joinParty = false }
+        val ctx = LocalContext.current
+        @Composable fun row(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, badge: String? = null, click: () -> Unit) =
+            Row(Modifier.fillMaxWidth().clickable(onClick = click).padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(icon, null, tint = Color.LightGray); Spacer(Modifier.width(14.dp)); Text(label, Modifier.weight(1f))
+                badge?.let { Text(it, color = Color.Black, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clip(RoundedCornerShape(4.dp)).background(Gold).padding(horizontal = 6.dp, vertical = 1.dp)) }
+                Icon(Icons.Filled.ChevronRight, null, tint = Color.Gray)
+            }
+        row(Icons.Filled.List, "Danh sách của tôi") { state.go(Screen.MyList) }
+        row(Icons.Filled.History, "Đang xem") { state.go(Screen.History) }
+        if (!state.offline) {
+            row(Icons.Filled.Event, "Lịch chiếu") { state.go(Screen.Schedule) }
+            row(Icons.Filled.AutoAwesome, "Tối nay xem gì? (AI gợi ý)") { state.go(Screen.AiPick) }
+            row(Icons.Filled.Groups, "Vào phòng xem chung") { joinParty = true }
+            row(Icons.Filled.Translate, "Sổ tay ngoại ngữ", "ChillX") { state.go(Screen.Notebook) }
+            if (u?.admin != true || state.api.profileId != null) row(Icons.Filled.WorkspacePremium, "ChillX · Ví Coin · Giftcode") { state.go(Screen.ChillX) }
+            row(Icons.Filled.OpenInBrowser, "Mở trang web (quản lý phim, tải lên…)") { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(state.api.server))) }
+        }
+        Spacer(Modifier.height(8.dp))
         if ((state.library?.profiles?.size ?: 0) > 1) OutlinedButton(onClick = { state.tab(Screen.Profiles) }, modifier = Modifier.fillMaxWidth()) { Text("Đổi hồ sơ") }
         OutlinedButton(onClick = { scope.launch { state.busy = true; state.boot(); state.busy = false } }, modifier = Modifier.fillMaxWidth()) { Text("Tải lại thư viện") }
         OutlinedButton(onClick = { scope.launch { state.api.logout(); state.library = null; state.user = null; state.tab(Screen.Login) } }, modifier = Modifier.fillMaxWidth()) {
