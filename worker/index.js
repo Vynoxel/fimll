@@ -456,6 +456,22 @@ async function applyLookup(d, t, body, o2 = null) {
 // Khoá TMDB: Secret TMDB_KEY của Worker (an toàn nhất) hoặc khoá dán trong Cài đặt (lưu ở D1).
 const tmdbKey = async (env, d) => env.TMDB_KEY || (await getSetting(d, "tmdb_key")) || "";
 const omdbKey = async (env, d) => env.OMDB_KEY || (await getSetting(d, "omdb_key")) || "";
+// Khoá API Claude (Anthropic) cho phụ đề studio: Secret ANTHROPIC_API_KEY trên Cloudflare, hoặc nhập trong Cài đặt
+const claudeKey = async (env, d) => env.ANTHROPIC_API_KEY || (await getSetting(d, "anthropic_key")) || "";
+// Model phụ đề studio cho một lần gọi: lựa chọn của lượt làm phụ đề → mặc định trong Cài đặt → GPT-OSS (Workers AI)
+async function studioEngine(env, d, pick) {
+  const id = ai.ENGINES[pick] ? pick : ai.ENGINES[await getSetting(d, "studio_engine")] ? await getSetting(d, "studio_engine") : ai.DEFAULT_ENGINE;
+  const e = ai.ENGINES[id];
+  if (!e.claude) return { id, ...e };
+  const key = await claudeKey(env, d);
+  if (!key) throw new HttpError(400, "Chưa có khoá API Claude. Thêm trong Cài đặt → Phụ đề studio, hoặc chọn model Workers AI (miễn phí).");
+  return { id, ...e, key };
+}
+const enginesInfo = async (env, d) => ({
+  studioEngine: ai.ENGINES[await getSetting(d, "studio_engine")] ? await getSetting(d, "studio_engine") : ai.DEFAULT_ENGINE,
+  engines: Object.entries(ai.ENGINES).map(([id, e]) => ({ id, label: e.label, paid: !!e.claude, cost: ai.ENGINE_COST[id] ?? 0 })),
+  claude: !!(await claudeKey(env, d)), claudeSecret: !!env.ANTHROPIC_API_KEY,
+});
 
 // Bình luận & đánh giá của một phim, mới nhất trước.
 async function listComments(d, url, user) {
@@ -1282,16 +1298,17 @@ async function handleApi(request, env, url) {
     if (!v) throw new HttpError(404, "Không tìm thấy phim");
     const arr = (x, n) => (Array.isArray(x) ? x : []).slice(0, n).map((y) => String(y ?? "").slice(0, 300));
     const title = v.series ? `${v.series} (tập ${v.episode ?? "?"}: ${v.title})` : v.title, from = String(b.lang || "").slice(0, 10);
+    const engine = await studioEngine(env, d, b.engine);
     if (path === "/api/ai/bible") {
       const ser = v.series && await d.prepare("SELECT description FROM series WHERE name = ?").bind(v.series).first();
-      return json(await ai.subtitleBible(env, { title, from, description: ser?.description || v.description, lines: arr(b.lines, 3000) }).catch(asHttp));
+      return json(await ai.subtitleBible(env, { title, from, description: ser?.description || v.description, lines: arr(b.lines, 3000), engine }).catch(asHttp));
     }
     const lines = arr(b.lines, b.step === "review" ? 60 : 40), bible = String(b.bible || "").slice(0, 4500), before = arr(b.before, 12), after = arr(b.after, 6);
     if (!lines.length && !(b.step === "review" && Array.isArray(b.vi) && b.vi.length)) throw new HttpError(400, "Thiếu câu thoại");
-    if (b.step === "polish") return json(await ai.studioPolish(env, { lines, draft: arr(b.draft, 40), before, bible, title, from }).catch(asHttp));
-    if (b.step === "upgrade") return json(await ai.studioUpgrade(env, { lines, before, after, bible, title }).catch(asHttp));
-    if (b.step === "review") return json(await ai.studioReview(env, { lines: arr(b.lines, 60), vi: arr(b.vi, 60), before, bible, title, from }).catch(asHttp));
-    return json(await ai.studioDraft(env, { lines, before, after, bible, title, from }).catch(asHttp));
+    if (b.step === "polish") return json(await ai.studioPolish(env, { lines, draft: arr(b.draft, 40), before, bible, title, from, engine }).catch(asHttp));
+    if (b.step === "upgrade") return json(await ai.studioUpgrade(env, { lines, before, after, bible, title, engine }).catch(asHttp));
+    if (b.step === "review") return json(await ai.studioReview(env, { lines: arr(b.lines, 60), vi: arr(b.vi, 60), before, bible, title, from, engine }).catch(asHttp));
+    return json(await ai.studioDraft(env, { lines, before, after, bible, title, from, engine }).catch(asHttp));
   }
   // Dịch lại phụ đề AI sát nghĩa từ lời gốc đã có (không phải nghe lại): { id, lines, context, after, glossary, lang }
   if (path === "/api/ai/translate" && method === "POST") {
@@ -1920,7 +1937,7 @@ async function handleApi(request, env, url) {
   if (path === "/api/series" && method === "GET") return json(await seriesList(d));
   if (path === "/api/settings" && method === "GET") {
     return json({ publicCatalog: await publicCatalogOn(env), tmdb: !!(await tmdbKey(env, d)), tmdbSecret: !!env.TMDB_KEY,
-      omdb: !!(await omdbKey(env, d)), omdbSecret: !!env.OMDB_KEY });
+      omdb: !!(await omdbKey(env, d)), omdbSecret: !!env.OMDB_KEY, ...(await enginesInfo(env, d)) });
   }
   if (path === "/api/settings" && method === "PUT") {
     const body = await readJson(request);
@@ -1940,8 +1957,23 @@ async function handleApi(request, env, url) {
         await setSetting(d, "omdb_key", key);
       } else await setSetting(d, "omdb_key", "");
     }
+    if ("anthropicKey" in body) {
+      const key = String(body.anthropicKey || "").trim();
+      if (key) {
+        // Kiểm tra khoá bằng danh sách model (không tốn tiền)
+        const { default: Anthropic } = await import("@anthropic-ai/sdk");
+        await new Anthropic({ apiKey: key, maxRetries: 1 }).models.list({ limit: 1 })
+          .catch((e) => { throw new HttpError(400, e?.status === 401 ? "Khoá API Claude không đúng" : `Không kiểm tra được khoá Claude: ${String(e?.message || e).slice(0, 120)}`); });
+        await setSetting(d, "anthropic_key", key);
+        message = "Khoá Claude hợp lệ";
+      } else await setSetting(d, "anthropic_key", "");
+    }
+    if ("studioEngine" in body) {
+      if (!ai.ENGINES[body.studioEngine]) throw new HttpError(400, "Model không hợp lệ");
+      await setSetting(d, "studio_engine", body.studioEngine);
+    }
     return json({ publicCatalog: await publicCatalogOn(env), tmdb: !!(await tmdbKey(env, d)), tmdbSecret: !!env.TMDB_KEY,
-      omdb: !!(await omdbKey(env, d)), omdbSecret: !!env.OMDB_KEY, message });
+      omdb: !!(await omdbKey(env, d)), omdbSecret: !!env.OMDB_KEY, ...(await enginesInfo(env, d)), message });
   }
 
   // ----- Tự tìm thông tin phim (TMDB) -----

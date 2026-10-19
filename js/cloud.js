@@ -450,7 +450,7 @@ window.Cloud = (() => {
   // thì sau bấm "Làm tiếp" là chạy tiếp từ chỗ đã dừng. Xong → vào Kho sub chờ quản trị viên duyệt; duyệt mới thành phụ đề cho mọi người.
   // kind: studio (nghe + dịch từ đầu) | retr (dịch lại từ lời gốc đã có) | upgrade (biên tập lại phụ đề tiếng Việt có sẵn)
   let aiBusy = false;
-  function startAiSub(ids, { best = true, kind = "studio" } = {}) {
+  function startAiSub(ids, { best = true, kind = "studio", engine = null } = {}) {
     let n = 0;
     for (const id of ids) {
       const v = videos.find((x) => x.id === id);
@@ -458,7 +458,7 @@ window.Cloud = (() => {
       for (let i = queue.length - 1; i >= 0; i--) if (queue[i].ai && queue[i].aiFor === id && queue[i].error) queue.splice(i, 1);
       if (!v || (kind === "studio" && v.storage === "link") || queue.some((j) => j.ai && j.aiFor === id)) continue;
       queue.push({ key: Math.random().toString(36).slice(2), ai: true, kind, aiFor: id, title: v.title, file: { name: v.title, size: v.size || 0 },
-        src: new URL(v.video, location.href).href, pct: 0, state: "Chờ làm phụ đề…", best });
+        src: new URL(v.video, location.href).href, pct: 0, state: "Chờ làm phụ đề…", best, engine });
       n++;
     }
     paintUploads();
@@ -471,7 +471,8 @@ window.Cloud = (() => {
   // Hộp chọn trước khi làm phụ đề → { best } hoặc null nếu huỷ
   // pick: hiện danh sách phim / tập (gom theo bộ) để chọn đúng phim cần làm — kết quả có ids đã chọn
   function aiSubDialog(ids, kind = "studio", { pick = ids.length > 1 } = {}) {
-    return new Promise((resolve) => {
+    return new Promise(async (resolve) => {
+      if (!aiEng) await loadSettings();
       const list = ids.map((id) => videos.find((v) => v.id === id)).filter(Boolean);
       const mins = Math.round(list.reduce((n, v) => n + (v.duration || 0), 0) / 60);
       const what = { studio: "Phụ đề studio", retr: "Dịch lại bằng phụ đề studio", upgrade: "Nâng cấp phụ đề" }[kind];
@@ -482,6 +483,11 @@ window.Cloud = (() => {
           <p class="muted small">${kind === "upgrade"
             ? "AI đọc hết phụ đề tiếng Việt có sẵn để nắm nhân vật & cách xưng hô, rồi <b>biên tập lại từng câu</b>: sửa câu cứng kiểu máy dịch, sai chính tả, xưng hô lộn xộn — giữ nguyên ý. Duyệt xong mới thay phụ đề cũ."
             : "AI nghe cả phim, nắm nhân vật & cách xưng hô rồi mới dịch theo cẩm nang phụ đề Việt; bản chất lượng cao có thêm <b>biên tập soát từng câu</b> và <b>đọc lại cả phim</b> cho thống nhất."}</p>
+          ${aiEng ? `<fieldset class="sq-box ai-eng"><legend>Model dịch</legend>${aiEng.engines.map((e) => `
+            <label class="ai-eng-row${e.paid && !aiEng.claude ? " off" : ""}"><input type="radio" name="engine" value="${e.id}" ${e.id === aiEng.studioEngine && (!e.paid || aiEng.claude) ? "checked" : ""} ${e.paid && !aiEng.claude ? "disabled" : ""} />
+              <span><b>${esc(e.label.split(" · ")[0])}${e.id === "claude-opus" ? ` <em class="ai-eng-best">Hay nhất</em>` : ""}</b>
+              <small class="muted">${esc(e.label.split(" · ").slice(1).join(" · "))}${e.paid ? (aiEng.claude ? ` · ~${e.cost < 0.1 ? e.cost.toFixed(2) : e.cost.toFixed(1)} USD / tập 45 phút` : " · cần khoá API Claude (Cài đặt → Phụ đề studio)") : ""}</small></span></label>`).join("")}
+            </fieldset>` : ""}
           ${kind === "upgrade" ? "" : `<fieldset class="sq-box"><legend>Chất lượng</legend><div class="seg">
             <label><input type="radio" name="q" value="best" checked /><b>Cao nhất <small>dịch + biên tập soát lại</small></b></label>
             <label><input type="radio" name="q" value="fast" /><b>Nhanh <small>1 lượt dịch, ít tốn lượt AI hơn</small></b></label></div></fieldset>`}
@@ -498,7 +504,7 @@ window.Cloud = (() => {
         e.preventDefault();
         const chosen = pick ? (form.dataset.ids || "").split(",").filter(Boolean) : ids;
         if (!chosen.length) return;
-        const o = { best: form.q ? form.q.value === "best" : true, kind, ids: chosen };
+        const o = { best: form.q ? form.q.value === "best" : true, kind, ids: chosen, engine: form.querySelector('input[name="engine"]:checked')?.value || null };
         F().closeModal(); finish(o);
       });
       const obs = new MutationObserver(() => { if (!document.body.contains(form)) { obs.disconnect(); finish(null); } });
@@ -516,7 +522,7 @@ window.Cloud = (() => {
   const postRetry = async (path, body, method) => {
     for (let attempt = 0; ; attempt++) {
       try { return await post(path, body, method); } catch (e) {
-        if (e.quota || attempt >= 2 || [400, 403, 404, 413].includes(e.status)) throw e;
+        if (e.quota || attempt >= 2 || [400, 402, 403, 404, 413, 422].includes(e.status)) throw e;
         await new Promise((res) => setTimeout(res, 3000 * (attempt + 1)));
       }
     }
@@ -549,6 +555,8 @@ window.Cloud = (() => {
       if (open.resumed) job.best = open.best;
       st = open.state || { phase: job.kind === "studio" ? "listen" : "load", until: 0, src: [], old: null, bible: null, out: [], lang: null };
       job.pct = open.state ? open.state.pct || 0 : 0;
+      // Model dịch đã chọn lúc bắt đầu được lưu cùng tiến độ: bấm "Làm tiếp" vẫn dịch bằng đúng model đó
+      if (job.engine && !open.state?.engine) st.engine = job.engine;
       const W = { listen: 40, translate: 57 }; // phần thanh tiến độ: nghe 0–40%, hồ sơ 40–43%, dịch 43–100%
       // ---- Bước 1: nghe lời thoại (chỉ khi làm từ đầu); lưu sau mỗi đoạn liền mạch ----
       if (st.phase === "listen") {
@@ -589,7 +597,7 @@ window.Cloud = (() => {
       if (st.phase === "bible") {
         stop();
         step(`${name} · đọc cả phim để nắm nhân vật, xưng hô, thuật ngữ…`, W.listen + 1);
-        st.bible = (await postRetry("/api/ai/bible", { id: job.aiFor, lang: st.lang, lines })).bible;
+        st.bible = (await postRetry("/api/ai/bible", { id: job.aiFor, lang: st.lang, lines, engine: st.engine })).bible;
         st.phase = "translate"; await save(true);
       }
       // ---- Bước 3: dịch nháp + biên tập soát lại (hoặc biên tập phụ đề Việt có sẵn), lưu sau mỗi lô 30 câu ----
@@ -597,7 +605,7 @@ window.Cloud = (() => {
         const B = 30;
         for (let i = st.out.length; i < lines.length; i += B) {
           stop();
-          const part = lines.slice(i, i + B), ctx = { id: job.aiFor, lang: st.lang, bible: st.bible, before: st.out.slice(-10), after: lines.slice(i + B, i + B + 4) };
+          const part = lines.slice(i, i + B), ctx = { id: job.aiFor, lang: st.lang, bible: st.bible, engine: st.engine, before: st.out.slice(-10), after: lines.slice(i + B, i + B + 4) };
           const pct = (k) => W.listen + 3 + ((i + part.length * k) / lines.length) * W.translate * (job.best !== false ? 0.8 : 1);
           let fin;
           if (job.kind === "upgrade") {
@@ -628,7 +636,7 @@ window.Cloud = (() => {
           stop();
           step(`${name} · đọc lại toàn phim ${Math.min(i + R, st.out.length)}/${st.out.length} câu`, W.listen + 3 + W.translate * (0.8 + (0.2 * (i + R)) / st.out.length));
           const vi = st.out.slice(i, i + R);
-          const r = await postRetry("/api/ai/studio", { id: job.aiFor, lang: st.lang, bible: st.bible, step: "review", before: st.rev.slice(-8),
+          const r = await postRetry("/api/ai/studio", { id: job.aiFor, lang: st.lang, bible: st.bible, engine: st.engine, step: "review", before: st.rev.slice(-8),
             vi, lines: job.kind === "upgrade" ? [] : lines.slice(i, i + R) });
           st.rev.push(...(r.lines?.length === vi.length ? r.lines : vi));
           await save(true);
@@ -2398,6 +2406,23 @@ window.Cloud = (() => {
             ${keyForm("omdb-form", "Dán khoá OMDb")}`}
           <p class="form-error" id="omdb-error"></p>
         </div>`}
+        ${aiEng ? `<h2 class="section conn-head" style="margin-top:32px">Phụ đề studio · model dịch ${connPill(aiEng.claude)}</h2>
+        <div class="tmdb-box">
+          <p class="muted small" style="max-width:760px">Model dùng mặc định khi làm phụ đề studio (đổi được cho từng lần làm). <b>Claude</b> (Anthropic) viết tiếng Việt
+            tự nhiên nhất — xưng hô, tiểu từ, thành ngữ như người Việt dịch; trả phí theo lượng dùng. Các model <b>Workers AI</b> miễn phí trong hạn mức hằng ngày.</p>
+          <label class="field"><span>Model mặc định</span><select class="select" data-studio-engine style="max-width:520px">
+            ${aiEng.engines.map((e) => `<option value="${e.id}" ${e.id === aiEng.studioEngine ? "selected" : ""} ${e.paid && !aiEng.claude ? "disabled" : ""}>${esc(e.label)}${e.paid && !aiEng.claude ? " — cần khoá API" : ""}</option>`).join("")}
+          </select></label>
+          ${aiEng.claudeSecret ? `<p class="muted small">Đang dùng khoá Claude cố định trên Cloudflare (Secret <code>ANTHROPIC_API_KEY</code>).</p>`
+            : aiEng.claude ? keyChange("claude-form", "Dán khoá API Claude mới (để trống + Lưu để xoá)") : `
+            <ol class="steps">
+              <li>Tạo tài khoản tại <a href="https://console.anthropic.com" target="_blank" rel="noopener">console.anthropic.com</a>, nạp tiền (Plans &amp; Billing).</li>
+              <li>Vào <b>API Keys</b> → <b>Create Key</b>, dán khoá vào ô dưới. Khoá được giữ trên máy chủ của bạn, không lộ ra trình duyệt.
+                Hoặc đặt Secret <code>ANTHROPIC_API_KEY</code> cho Worker trên Cloudflare.</li>
+            </ol>
+            ${keyForm("claude-form", "Dán khoá API Claude (sk-ant-…)")}`}
+          <p class="form-error" id="claude-error"></p>
+        </div>` : ""}
         <h2 class="section" style="margin-top:32px">Nguồn lưu phim</h2>
         <p class="muted" style="max-width:760px;margin:-8px 0 24px">
           Phim tải lên được lưu vào Cloudflare R2. Có thể thêm nhiều bucket R2 để tăng dung lượng; khi đó phim
@@ -2601,8 +2626,10 @@ window.Cloud = (() => {
 
   // ----- Tự tìm thông tin phim (TMDB) -----
   let tmdbOn = null, tmdbSecret = false, omdbOn = false, omdbSecret = false;
+  // Model dịch phụ đề studio: { engines: [{ id, label, paid, cost }], studioEngine, claude, claudeSecret }
+  let aiEng = null;
   const loadSettings = async () => {
-    try { const r = await api("/api/settings"); tmdbOn = r.tmdb; tmdbSecret = r.tmdbSecret; omdbOn = r.omdb; omdbSecret = r.omdbSecret; } catch { tmdbOn = false; }
+    try { const r = await api("/api/settings"); tmdbOn = r.tmdb; tmdbSecret = r.tmdbSecret; omdbOn = r.omdb; omdbSecret = r.omdbSecret; aiEng = r.engines ? r : null; } catch { tmdbOn = false; }
     return tmdbOn;
   };
   const autoLookupOn = () => { try { return localStorage.getItem("fimll:autoLookup") !== "0"; } catch { return true; } };
@@ -2974,6 +3001,17 @@ window.Cloud = (() => {
         F().closeModal();
         F().toast("Đã đổi mật khẩu");
       } catch (e2) { err.textContent = e2.message; }
+      return;
+    }
+    if (form.id === "claude-form") {
+      e.preventDefault();
+      const btn = form.querySelector("button"); btn.disabled = true;
+      try {
+        const r = await post("/api/settings", { anthropicKey: form.elements.key.value.trim() }, "PUT");
+        aiEng = r.engines ? r : aiEng;
+        F().toast(r.message || (r.claude ? "Đã lưu" : "Đã xoá khoá Claude"));
+        F().rerender();
+      } catch (err) { document.getElementById("claude-error").textContent = err.message; btn.disabled = false; }
       return;
     }
     if (form.id === "omdb-form") {
@@ -3491,6 +3529,14 @@ window.Cloud = (() => {
         await post(`/api/users/${e.target.dataset.userRole}`, { role: e.target.value }, "PATCH");
         F().toast(e.target.value === "admin" ? "Đã chuyển thành Quản Trị Viên" : "Đã chuyển thành Thành Viên");
         F().rerender();
+      } catch (err) { F().toast(err.message, { error: true }); }
+      return;
+    }
+    if (e.target.matches("[data-studio-engine]")) {
+      try {
+        const r = await post("/api/settings", { studioEngine: e.target.value }, "PUT");
+        aiEng = r.engines ? r : aiEng;
+        F().toast("Đã đặt model mặc định cho phụ đề studio");
       } catch (err) { F().toast(err.message, { error: true }); }
       return;
     }

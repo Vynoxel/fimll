@@ -2434,3 +2434,12 @@ a, button, summary, .acc-item, .chip, .btn { -webkit-tap-highlight-color: transp
 .prem-at { flex: 1 1 200px; min-width: 0; background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.12); color: inherit; border-radius: 8px; padding: 7px 10px; font: inherit; }
 @media (min-width: 860px) { .prem-item { grid-template-columns: 140px 1fr auto; } .prem-acts { grid-column: auto; flex-wrap: nowrap; } .prem-at { flex: 0 0 200px; } }
 .prem-form [hidden] { display: none !important; }
+
+/* Chọn model dịch phụ đề studio */
+.ai-eng { display: grid; gap: 6px; }
+.ai-eng-row { display: flex; gap: 10px; align-items: flex-start; padding: 8px 10px; border-radius: 10px; background: rgba(255,255,255,.04); cursor: pointer; }
+.ai-eng-row:has(input:checked) { background: color-mix(in srgb, var(--accent) 16%, transparent); outline: 1px solid var(--accent); }
+.ai-eng-row.off { opacity: .55; cursor: not-allowed; }
+.ai-eng-row input { margin-top: 3px; }
+.ai-eng-row span { display: flex; flex-direction: column; gap: 2px; }
+.ai-eng-best { font-style: normal; font-size: .7rem; font-weight: 800; padding: 1px 7px; border-radius: 8px; background: linear-gradient(90deg, #f5b301, #ffd85a); color: #1a1300; margin-left: 4px; }

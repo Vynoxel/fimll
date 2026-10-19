@@ -170,6 +170,11 @@ Phim tải dở: chọn lại file (hoặc *Tải tiếp tất cả* nhiều fil
   - *Nãy giờ có gì?*: trình phát → ⋮ → AI tóm tắt 5 / 10 phút vừa qua, từ đầu tới chỗ đang xem hoặc tập trước — chỉ dựa trên lời thoại
     đã qua (cần phụ đề tải lên hoặc phụ đề AI). Giới hạn 40 lượt / 6 giờ mỗi tài khoản.
   - Chi phí: gói miễn phí Workers AI 10.000 neuron/ngày; vượt thì tính theo dùng (phụ đề ~1 tập 1 giờ chỉ vài trăm đồng).
+  - *Model dịch phụ đề studio*: chọn khi bắt đầu làm phụ đề (mặc định đặt ở Cài đặt → Phụ đề studio). Workers AI (GPT-OSS 120B,
+    Llama 3.3 70B, Llama 4 Scout) miễn phí; **Claude** (Opus 5.5 hay nhất, Sonnet 5.5, Haiku 5.5) dịch tự nhiên như người Việt, trả phí
+    theo lượng dùng (Opus ~1 USD / tập 45 phút). Cần khoá API từ [console.anthropic.com](https://console.anthropic.com): dán vào
+    Cài đặt, hoặc thêm Secret `ANTHROPIC_API_KEY` cho Worker (Settings → Variables and Secrets). Thư viện `@anthropic-ai/sdk`
+    khai báo trong `package.json` — Cloudflare tự cài khi deploy.
 - **Dò quảng cáo**: Phim của tôi → **Dò quảng cáo** (hoặc trong trang phim / Chọn nhiều). AI xem khung hình khắp phim tìm đoạn
   quảng cáo bị chèn (web cờ bạc, nhà cái, casino…), rồi bấm **Xem & cắt** để xem thử, sửa giờ và cắt. Phim được ghép lại không nén
   (giữ nguyên chất lượng), phụ đề tự dời giờ; có thể cắt cả bản chất lượng cao. Chữ quảng cáo đè lên hình suốt phim thì không cắt được (chỉ báo).

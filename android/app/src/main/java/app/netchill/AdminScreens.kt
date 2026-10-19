@@ -241,11 +241,18 @@ fun AdminVideoScreen(state: AppState, id: String) {
                 } }, confirmButton = { TextButton(onClick = { compressing = false; AdminJobs.compress(ctx, v, h, drop); say(ctx, "Đang nén — xem tiến độ ở Quản trị") }) { Text("Nén") } },
                     dismissButton = { TextButton(onClick = { compressing = false }) { Text("Huỷ") } })
             }
+            var subKind by remember { mutableStateOf<String?>(null) }
             Text("Phụ đề AI (vào Kho sub chờ duyệt)", color = Gold, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 18.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { AdminJobs.subtitle(ctx, v, "studio"); say(ctx, "Đang làm phụ đề studio — xem tiến độ ở Quản trị") }) { Text("Phụ đề studio") }
-                if (v.aiSrc != null) OutlinedButton(onClick = { AdminJobs.subtitle(ctx, v, "retr"); say(ctx, "Đang dịch lại") }) { Text("Dịch lại") }
-                if (v.subtitle != null || v.aiSub != null) OutlinedButton(onClick = { AdminJobs.subtitle(ctx, v, "upgrade"); say(ctx, "Đang nâng cấp phụ đề") }) { Text("Nâng cấp") }
+                OutlinedButton(onClick = { subKind = "studio" }) { Text("Phụ đề studio") }
+                if (v.aiSrc != null) OutlinedButton(onClick = { subKind = "retr" }) { Text("Dịch lại") }
+                if (v.subtitle != null || v.aiSub != null) OutlinedButton(onClick = { subKind = "upgrade" }) { Text("Nâng cấp") }
+            }
+            subKind?.let { k ->
+                EngineDialog(state, onDismiss = { subKind = null }) { eng ->
+                    subKind = null; AdminJobs.subtitle(ctx, v, k, engine = eng)
+                    say(ctx, when (k) { "retr" -> "Đang dịch lại"; "upgrade" -> "Đang nâng cấp phụ đề"; else -> "Đang làm phụ đề studio — xem tiến độ ở Quản trị" })
+                }
             }
             var confirm by remember { mutableStateOf(false) }
             OutlinedButton(onClick = { confirm = true }, modifier = Modifier.fillMaxWidth().padding(top = 24.dp)) { Text("Xoá phim này", color = Color(0xFFFF8A80)) }
@@ -269,6 +276,8 @@ fun AdminSubsScreen(state: AppState) {
     var tab by remember { mutableStateOf("pending") }
     suspend fun load() { data = runCatching { state.api.getObj("/api/subs") }.getOrNull() }
     LaunchedEffect(Unit) { load() }
+    var reqFor by remember { mutableStateOf<Video?>(null) }
+    reqFor?.let { v -> EngineDialog(state, onDismiss = { reqFor = null }) { eng -> reqFor = null; AdminJobs.subtitle(ctx, v, "studio", engine = eng); say(ctx, "Đang làm phụ đề studio") } }
     val subs = data?.optJSONArray("subs")?.objs().orEmpty()
     val running = AdminJobs.list.filter { !it.done && it.error == null && it.kind == "sub" }.map { it.title }
     Column(Modifier.fillMaxSize()) {
@@ -279,7 +288,7 @@ fun AdminSubsScreen(state: AppState) {
             items(req, key = { "r" + it.optString("video") }) { r ->
                 Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Card).padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) { Text(r.optString("title"), fontWeight = FontWeight.Bold); Text("${r.optInt("n")} người xin", color = Color.Gray, fontSize = 12.sp) }
-                    state.library?.video(r.optString("video"))?.let { v -> Button(onClick = { AdminJobs.subtitle(ctx, v, "studio"); say(ctx, "Đang làm phụ đề studio") }, colors = ButtonDefaults.buttonColors(containerColor = Red)) { Text("Làm sub") } }
+                    state.library?.video(r.optString("video"))?.let { v -> Button(onClick = { reqFor = v }, colors = ButtonDefaults.buttonColors(containerColor = Red)) { Text("Làm sub") } }
                 }
             }
             item {

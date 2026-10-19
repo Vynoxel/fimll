@@ -529,3 +529,40 @@ private fun naturalCmp(a: String, b: String): Int {
     }
     return ra.size - rb.size
 }
+
+// ===================== Chọn model dịch phụ đề studio =====================
+/** Hộp chọn model trước khi làm phụ đề: Workers AI (miễn phí) hoặc Claude (trả phí, cần khoá API trong Cài đặt trên web) */
+@Composable
+fun EngineDialog(state: AppState, onDismiss: () -> Unit, onPick: (String) -> Unit) {
+    var info by remember { mutableStateOf<JSONObject?>(null) }
+    var err by remember { mutableStateOf<String?>(null) }
+    var pick by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) {
+        runCatching { JSONObject(state.api.get("/api/settings")) }
+            .onSuccess { info = it; pick = it.optString("studioEngine") }.onFailure { err = it.message }
+    }
+    AlertDialog(onDismissRequest = onDismiss, title = { Text("Model dịch") }, text = {
+        Column(Modifier.verticalScroll(rememberScrollState())) {
+            val i = info
+            if (i == null) { if (err != null) Text(err!!, color = Danger) else CircularProgressIndicator(color = Red); return@Column }
+            val claude = i.optBoolean("claude")
+            for (e in i.optJSONArray("engines")?.list().orEmpty()) {
+                val id = e.optString("id"); val paid = e.optBoolean("paid"); val ok = !paid || claude
+                val parts = e.optString("label").split(" · ")
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(if (pick == id) Red.copy(alpha = .18f) else Color.Transparent)
+                    .clickable(enabled = ok) { pick = id }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    RadioButton(pick == id, { pick = id }, enabled = ok)
+                    Column(Modifier.weight(1f)) {
+                        Text(parts[0] + if (id == "claude-opus") "  ★ Hay nhất" else "", fontWeight = FontWeight.Bold, color = if (ok) Color.White else Color.Gray)
+                        Text(parts.drop(1).joinToString(" · ") + when {
+                            !paid -> ""; !claude -> " · cần khoá API Claude (Cài đặt trên web)"
+                            else -> " · ~" + (if (e.optDouble("cost") < .1) "%.2f" else "%.1f").format(e.optDouble("cost")) + " USD / tập 45 phút"
+                        }, color = Color.Gray, fontSize = 12.sp)
+                    }
+                }
+            }
+            Text("Làm xong phụ đề vào Kho sub chờ duyệt. Tiến độ được lưu sau từng bước.", color = Color.Gray, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
+        }
+    }, confirmButton = { TextButton(enabled = pick != null, onClick = { pick?.let(onPick) }) { Text("Bắt đầu") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Huỷ") } })
+}

@@ -298,12 +298,14 @@ object AdminJobs {
     // ======================= Phụ đề studio (Kho sub) =======================
     // Cùng quy trình với web: nghe → hồ sơ phim → dịch nháp + biên tập → tổng biên tập đọc lại → canh giờ → Kho sub chờ duyệt.
     // Lưu tiến độ sau mỗi bước: hết lượt AI / tắt ứng dụng thì "Làm tiếp" chạy tiếp đúng chỗ (cả trên web lẫn ứng dụng).
-    fun subtitle(ctx: Context, v: Video, kind: String, best: Boolean = true) = run(ctx, AdminJob((if (kind == "upgrade") "Nâng cấp phụ đề · " else if (kind == "retr") "Dịch lại · " else "Phụ đề studio · ") + v.title, "sub")) { j ->
+    fun subtitle(ctx: Context, v: Video, kind: String, best: Boolean = true, engine: String? = null) = run(ctx, AdminJob((if (kind == "upgrade") "Nâng cấp phụ đề · " else if (kind == "retr") "Dịch lại · " else "Phụ đề studio · ") + v.title, "sub")) { j ->
         val api = Net.api(ctx)
         val open = JSONObject(api.post("/api/subs", JSONObject().put("video", v.id).put("kind", kind).put("best", best)))
         val sid = open.getString("id")
         val good = if (open.optBoolean("resumed")) open.optBoolean("best", best) else best
         val st = open.optJSONObject("state") ?: JSONObject().put("phase", if (kind == "studio") "listen" else "load").put("until", 0).put("src", JSONArray()).put("out", JSONArray())
+        // Model dịch chọn lúc bắt đầu được lưu cùng tiến độ → "Làm tiếp" vẫn dịch bằng đúng model đó
+        if (engine != null && !st.has("engine")) st.put("engine", engine)
         var lastSave = 0L
         suspend fun save(force: Boolean = false, status: String? = null, note: String? = null) {
             if (!force && System.currentTimeMillis() - lastSave < 4000) return
@@ -312,8 +314,8 @@ object AdminJobs {
         }
         suspend fun ai(body: JSONObject, path: String = "/api/ai/studio"): JSONObject {
             for (attempt in 0..2) {
-                try { return JSONObject(api.post(path, body.put("id", v.id))) }
-                catch (e: ApiError) { if (e.status == 429 || e.status in 400..404 || attempt == 2) throw e; delay(3000L * (attempt + 1)) }
+                try { return JSONObject(api.post(path, body.put("id", v.id).apply { st.optString("engine").ifEmpty { null }?.let { put("engine", it) } })) }
+                catch (e: ApiError) { if (e.status == 429 || e.status in 400..404 || e.status == 422 || attempt == 2) throw e; delay(3000L * (attempt + 1)) }
             }
             error("unreachable")
         }

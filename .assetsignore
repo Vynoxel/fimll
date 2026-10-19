@@ -9,3 +9,5 @@ README.md
 .assetsignore
 .gitignore
 android/
+package.json
+package-lock.json
