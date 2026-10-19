@@ -2486,3 +2486,7 @@ a, button, summary, .acc-item, .chip, .btn { -webkit-tap-highlight-color: transp
 .ai-eng-best.free { background: linear-gradient(90deg, #4e8bf5, #7fb2ff); color: #061633; }
 .ai-key-h { display: flex; align-items: center; gap: 8px; margin: 18px 0 6px; font-size: 1rem; }
 .sub-dl { align-items: center; margin-top: 10px; }
+.app-crashes { margin: 12px 0 0; }
+.crash-row { margin: 8px 0; padding: 8px 10px; border-radius: 10px; background: rgba(255,255,255,.04); }
+.crash-row summary { cursor: pointer; }
+.crash-text { white-space: pre-wrap; word-break: break-all; font-size: .72rem; max-height: 320px; overflow: auto; background: #0d0d0d; padding: 8px; border-radius: 8px; }

@@ -11,6 +11,7 @@ import android.os.Looper
 import android.util.Rational
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
 import android.annotation.SuppressLint
@@ -201,7 +202,9 @@ class PlayerActivity : ComponentActivity() {
         val item = MediaItem.Builder().setUri(url).setMediaId(v.id).setCustomCacheKey(v.id).setSubtitleConfigurations(subs)
             .apply { if (type.isNotEmpty()) setMimeType(type) }.build()
         val ds = Offline.playbackFactory(this)
-        val p = ExoPlayer.Builder(this).setMediaSourceFactory(DefaultMediaSourceFactory(ds)).setSeekBackIncrementMs(10_000).setSeekForwardIncrementMs(10_000).build()
+        // Giải mã phần cứng lỗi (máy lạ: LineageOS cho Switch, TV box…) → tự thử bộ giải mã khác thay vì văng
+        val renderers = androidx.media3.exoplayer.DefaultRenderersFactory(this).setEnableDecoderFallback(true)
+        val p = ExoPlayer.Builder(this, renderers).setMediaSourceFactory(DefaultMediaSourceFactory(ds)).setSeekBackIncrementMs(10_000).setSeekForwardIncrementMs(10_000).build()
         p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setPreferredTextLanguage("vi").build()
         player = p
         view.player = p
@@ -426,6 +429,33 @@ class PlayerActivity : ComponentActivity() {
         saveNow()
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N || !isInPictureInPictureMode) player?.pause()
     }
+
+    // ---------- Tay cầm / bàn phím / điều khiển TV ----------
+    // A / Space / Play-Pause: phát – dừng · ◀ ▶ (khi đang ẩn nút): tua 10 giây · L / R: tua 30 giây · ZR: tập tiếp
+    // Y / Menu: bảng chọn ⋯ · X: hiện nút điều khiển · B: thoát trình phát
+    @android.annotation.SuppressLint("RestrictedApi") // lint báo nhầm khi ghi đè dispatchKeyEvent của ComponentActivity
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val p = player ?: return super.dispatchKeyEvent(event)
+        if (event.action != KeyEvent.ACTION_DOWN) {
+            return if (event.keyCode in HANDLED) true else super.dispatchKeyEvent(Gamepad.remap(event) ?: event)
+        }
+        val hidden = !view.isControllerFullyVisible
+        when (event.keyCode) {
+            KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_SPACE, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
+                if (p.isPlaying) { p.pause(); flash("⏸") } else { p.play(); flash("▶") }; return true }
+            KeyEvent.KEYCODE_DPAD_LEFT -> if (hidden) { p.seekTo((p.currentPosition - 10_000).coerceAtLeast(0)); flash("⏪ 10 giây"); return true }
+            KeyEvent.KEYCODE_DPAD_RIGHT -> if (hidden) { p.seekTo(p.currentPosition + 10_000); flash("10 giây ⏩"); return true }
+            KeyEvent.KEYCODE_BUTTON_L1, KeyEvent.KEYCODE_MEDIA_REWIND -> { p.seekTo((p.currentPosition - 30_000).coerceAtLeast(0)); flash("⏪ 30 giây"); return true }
+            KeyEvent.KEYCODE_BUTTON_R1, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> { p.seekTo(p.currentPosition + 30_000); flash("30 giây ⏩"); return true }
+            KeyEvent.KEYCODE_BUTTON_R2, KeyEvent.KEYCODE_MEDIA_NEXT -> { if (nextEpisode() != null) playNext() else flash("Đã là tập cuối"); return true }
+            KeyEvent.KEYCODE_BUTTON_Y, KeyEvent.KEYCODE_MENU -> { extras.menu = !extras.menu; return true }
+            KeyEvent.KEYCODE_BUTTON_X -> { view.showController(); return true }
+        }
+        return super.dispatchKeyEvent(Gamepad.remap(event) ?: event)
+    }
+    private val HANDLED = setOf(KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_SPACE, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_BUTTON_L1,
+        KeyEvent.KEYCODE_BUTTON_R1, KeyEvent.KEYCODE_BUTTON_R2, KeyEvent.KEYCODE_BUTTON_Y, KeyEvent.KEYCODE_BUTTON_X, KeyEvent.KEYCODE_MENU,
+        KeyEvent.KEYCODE_MEDIA_REWIND, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD, KeyEvent.KEYCODE_MEDIA_NEXT)
 
     // ---------- Chế độ đêm: nghe rõ lời thoại ----------
     // Nén âm (tiếng nói nhỏ to lên, tiếng nổ / nhạc lớn nhỏ lại) + giới hạn đỉnh; Android 9+ dùng DynamicsProcessing, máy cũ dùng LoudnessEnhancer

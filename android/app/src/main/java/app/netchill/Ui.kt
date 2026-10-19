@@ -404,7 +404,7 @@ fun PosterRow(state: AppState, title: String, list: List<Title>) {
 
 @Composable
 fun Poster(state: AppState, t: Title, modifier: Modifier = Modifier) {
-    Box(modifier.aspectRatio(2f / 3f).clip(RoundedCornerShape(6.dp)).background(Card).clickable { state.go(Screen.Detail(t.key)) }) {
+    Box(modifier.aspectRatio(2f / 3f).focusRing(6).clip(RoundedCornerShape(6.dp)).background(Card).clickable { state.go(Screen.Detail(t.key)) }) {
         AsyncImage(state.api.abs(t.poster ?: t.backdrop), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         if (t.poster == null) Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xCC000000))))) {
             Text(t.name, Modifier.align(Alignment.BottomStart).padding(8.dp), fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)

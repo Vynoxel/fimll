@@ -79,7 +79,7 @@ async function alter(env, sql) {
 let schemaReady = false, schemaRun = null;
 // Phiên bản cấu trúc cơ sở dữ liệu — TĂNG mỗi khi thêm bảng / cột bên dưới.
 // Máy chủ mới khởi động chỉ cần 1 câu lệnh đọc phiên bản (thay vì ~30 câu kiểm tra) nếu đã đúng phiên bản.
-const SCHEMA_V = "2026-10-22a";
+const SCHEMA_V = "2026-10-23a";
 async function db(env) {
   if (!env.DB) throw new HttpError(503, "Chưa gắn cơ sở dữ liệu D1 (binding DB). Xem README.");
   if (!schemaReady) {
@@ -116,6 +116,8 @@ async function migrate(env) {
         state TEXT, vtt TEXT, src TEXT, old TEXT, lines INTEGER, pct REAL, note TEXT, best INTEGER NOT NULL DEFAULT 1,
         user_id TEXT, username TEXT, reviewer TEXT, reviewed INTEGER, created INTEGER NOT NULL, updated INTEGER NOT NULL)`),
       env.DB.prepare(`CREATE INDEX IF NOT EXISTS subs_video ON subs (video)`),
+      // Báo lỗi văng ứng dụng Android (gửi ở lần mở sau) — quản trị viên xem ở Cài đặt
+      env.DB.prepare(`CREATE TABLE IF NOT EXISTS app_crashes (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, username TEXT, device TEXT, text TEXT)`),
       // Link chia sẻ xem riêng: khách không cần tài khoản xem được đúng một phim tới khi link hết hạn
       env.DB.prepare(`CREATE TABLE IF NOT EXISTS shares (token TEXT PRIMARY KEY, video TEXT NOT NULL, created INTEGER NOT NULL, expires INTEGER NOT NULL,
         views INTEGER NOT NULL DEFAULT 0, by_user TEXT)`),
@@ -1139,6 +1141,23 @@ async function handleApi(request, env, url) {
   }
   if (path === "/api/account/push/remove" && method === "POST") {
     await d.prepare("DELETE FROM push_subs WHERE endpoint = ? AND user_id = ?").bind(String((await readJson(request)).endpoint || ""), user.id).run();
+    return json({ ok: true });
+  }
+  // Ứng dụng Android: báo lỗi văng lần trước (giữ 100 bản gần nhất)
+  if (path === "/api/account/app/crash" && method === "POST") {
+    const b = await readJson(request);
+    await d.prepare("INSERT INTO app_crashes (at, username, device, text) VALUES (?, ?, ?, ?)")
+      .bind(Date.now(), user.username || user.id, String(b.device || "").slice(0, 300), String(b.text || "").slice(0, 12_000)).run();
+    await d.prepare("DELETE FROM app_crashes WHERE id NOT IN (SELECT id FROM app_crashes ORDER BY id DESC LIMIT 100)").run();
+    return json({ ok: true });
+  }
+  if (path === "/api/app/crashes" && method === "GET") {
+    if (user.role !== "admin") throw new HttpError(403, "Chỉ quản trị viên");
+    return json((await d.prepare("SELECT id, at, username, device, text FROM app_crashes ORDER BY id DESC LIMIT 30").all()).results);
+  }
+  if (path === "/api/app/crashes" && method === "DELETE") {
+    if (user.role !== "admin") throw new HttpError(403, "Chỉ quản trị viên");
+    await d.prepare("DELETE FROM app_crashes").run();
     return json({ ok: true });
   }
   // Ứng dụng Android hỏi định kỳ: tin tập mới / phim mới dành cho người này kể từ lần hỏi trước (theo dõi bộ, theo dõi mọi phim)

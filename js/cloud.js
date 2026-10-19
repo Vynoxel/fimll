@@ -2553,6 +2553,8 @@ window.Cloud = (() => {
                 : "Trình duyệt này chưa bật được (cần mở lại trang một lần)."} Máy không hỗ trợ sẽ tự phát cách thường.</small></span>
         </label>
         <div id="dl-blocks" class="dl-blocks"><p class="muted small">Đang tải…</p></div>
+        <details class="mine-storage app-crashes" id="app-crashes"><summary>${F().icon("info")} Báo lỗi ứng dụng Android <small class="muted" data-crash-n></small></summary>
+          <div data-crash-list><p class="muted small">Đang tải…</p></div></details>
         <h2 class="section conn-head" style="margin-top:32px">Tự tìm thông tin phim ${connPill(tmdbOn)}</h2>
         <div class="tmdb-box">
           ${tmdbOn ? `
@@ -2631,7 +2633,31 @@ window.Cloud = (() => {
         </div>
       </div>`;
     paintDlBlocks();
+    paintCrashes();
   }
+
+  // Báo lỗi văng ứng dụng Android (máy gửi ở lần mở sau): máy, bản Android, phiên bản app, dòng lỗi
+  async function paintCrashes() {
+    const box = document.getElementById("app-crashes");
+    if (!box) return;
+    const rows = await api("/api/app/crashes").catch(() => null);
+    const list = box.querySelector("[data-crash-list]");
+    box.querySelector("[data-crash-n]").textContent = rows?.length ? `(${rows.length})` : "";
+    if (!rows) { list.innerHTML = `<p class="muted small">Không tải được.</p>`; return; }
+    if (!rows.length) { list.innerHTML = `<p class="muted small">${F().icon("check")} Chưa có lỗi nào được báo.</p>`; return; }
+    list.innerHTML = rows.map((r) => {
+      const lines = String(r.text || "").split("\n"), cause = lines.find((l) => /Exception|Error/.test(l)) || lines[3] || "";
+      return `<details class="crash-row"><summary><b>${esc(cause.slice(0, 140))}</b><br><small class="muted">${new Date(r.at).toLocaleString("vi-VN")} · ${esc(r.username || "")} · ${esc(r.device || "")}</small></summary>
+        <pre class="crash-text">${esc(r.text || "")}</pre></details>`;
+    }).join("") + `<div class="btns"><button class="btn btn-gray btn-sm" data-copy="${esc(rows.map((r) => r.text).join("\n\n-----\n\n"))}">${F().icon("link")} Sao chép tất cả</button>
+      <button class="btn btn-gray btn-sm" data-crash-clear>Xoá hết</button></div>`;
+  }
+  document.addEventListener("click", async (e) => {
+    if (!e.target.closest("[data-crash-clear]")) return;
+    if (!confirm("Xoá hết báo lỗi ứng dụng?")) return;
+    await api("/api/app/crashes", { method: "DELETE" }).catch(() => {});
+    paintCrashes();
+  });
 
   // Nhật ký chặn tải phim (Cài đặt)
   async function paintDlBlocks() {

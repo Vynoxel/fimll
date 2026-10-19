@@ -23,21 +23,46 @@ class MainActivity : ComponentActivity() {
         Coil.setImageLoader(ImageLoader.Builder(this).okHttpClient(api.http).crossfade(180)
             .memoryCache { coil.memory.MemoryCache.Builder(this).maxSizePercent(0.25).build() }
             .diskCache { coil.disk.DiskCache.Builder().directory(cacheDir.resolve("images")).maxSizeBytes(300L * 1024 * 1024).build() }
-            .respectCacheHeaders(false).build())
+            .respectCacheHeaders(false)
+            // Máy ít RAM: ảnh 16-bit (nhẹ gấp đôi), tránh văng vì hết bộ nhớ khi cuộn nhiều poster
+            .allowRgb565(getSystemService(android.app.ActivityManager::class.java).let { it.isLowRamDevice || it.memoryClass < 192 })
+            .build())
         Notify.schedule(this)
         setContent {
             val s = remember { AppState(api).also { state = it } }
             LaunchedEffect(Unit) {
                 // Mở tức thì bằng thư viện lần trước, cập nhật bản mới ngầm ngay sau đó
                 s.warm()
+                kotlinx.coroutines.yield()
                 Offline.manager(this@MainActivity)
                 s.boot()
                 openFromIntent(intent)
+                if (s.user != null) sendCrash(api)
                 // Bản tải bị dừng (link 6 giờ hết hạn, mất mạng) → xin link mới, tải tiếp
                 if (!s.offline && s.user?.chillx == true) runCatching { Offline.resumeFailed(this@MainActivity) }
             }
             NetChillApp(s)
         }
+    }
+
+    // Tay cầm: A = chọn, B = quay lại (Nintendo Switch / Android TV)
+    @android.annotation.SuppressLint("RestrictedApi") // lint báo nhầm khi ghi đè dispatchKeyEvent của ComponentActivity
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        if (event.keyCode == android.view.KeyEvent.KEYCODE_BUTTON_X && event.action == android.view.KeyEvent.ACTION_UP) {
+            state?.let { if (it.library != null) it.tab(Screen.Search) }; return true
+        }
+        return super.dispatchKeyEvent(Gamepad.remap(event) ?: event)
+    }
+
+    // Lần trước ứng dụng bị văng → gửi báo cáo lỗi về máy chủ (quản trị viên xem ở Cài đặt trên web)
+    private suspend fun sendCrash(api: Api) {
+        val f = java.io.File(filesDir, "crash.txt")
+        if (!f.exists()) return
+        val text = runCatching { f.readText() }.getOrNull()
+        f.delete()
+        if (text.isNullOrBlank()) return
+        runCatching { api.post("/api/account/app/crash", org.json.JSONObject().put("text", text).put("device", NetChillApp.deviceInfo())) }
+        android.widget.Toast.makeText(this, "Lần trước ứng dụng bị lỗi — đã gửi báo cáo để sửa", android.widget.Toast.LENGTH_LONG).show()
     }
 
     // Bấm thông báo tập mới → mở thẳng tập đó
