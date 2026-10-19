@@ -3109,11 +3109,7 @@
               : !Cloud.chillx() && Cloud.user()?.chillxReq ? `<b class="acc-badge gold">Chờ duyệt</b>` : "") : ""}
           ${P.online() && P.list().length > 1 ? btnRow('data-switch-profile=""', "user", "Đổi hồ sơ") : ""}
           ${row("#/history", "clock", "Đang xem")}
-          ${/Android/i.test(navigator.userAgent) || !isTouch ? `<details class="acc-dl">
-            <summary class="acc-item">${icon("download")}<span>Tải xuống</span><b class="acc-badge">APK</b>${icon("down")}</summary>
-            <a class="acc-item" href="app/NetChill.apk" download>${icon("phone")}<span>Android<small>Điện thoại, máy tính bảng, TV box</small></span>${icon("right")}</a>
-            <a class="acc-item" href="app/NetChill-Switch.apk" download>${icon("gamepad")}<span>Nintendo Switch<small>Tối ưu cho LineageOS · Joy&#8209;Con</small></span>${icon("right")}</a>
-          </details>` : ""}
+          ${row("#/download", "download", "Tải ứng dụng", `<b class="acc-badge">${APP_VER}</b>`)}
           ${authed && !P.isKids() ? row("#/notebook", "cc", "Sổ tay & từ điển ngoại ngữ", `<b class="acc-badge gold">ChillX</b>`) : ""}
           ${authed && !P.isKids() ? row("#/schedule", "clock", "Lịch chiếu") : ""}
           ${P.isKids() ? "" : row("#/stats", "star", "Thống kê xem phim", `<b class="acc-badge gold">ChillX</b>`)}
@@ -3122,7 +3118,6 @@
           ${Explore.available() && !P.isKids() ? row("#/explore/want", "film", "Muốn xem (tra cứu)") : ""}
           ${btnRow("data-random", "dice", "Xem ngẫu nhiên")}
           ${authed ? btnRow("data-ai-pick", "spark", "Tối nay xem gì? (AI gợi ý)") : ""}
-          ${appInstalled() ? "" : btnRow("data-install-app", "download", "Cài ứng dụng (xem toàn màn hình)")}
         </nav>
         <nav class="acc-list">
           ${admin ? row("#/mine", "upload", "Phim của tôi") : ""}
@@ -3181,6 +3176,60 @@
   addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); installEvt = e; });
   addEventListener("appinstalled", () => { installEvt = null; toast("Đã cài Net & Chill — mở từ biểu tượng trên màn hình chính để xem toàn màn hình", { type: "party" }); });
   const isIOS = () => /iP(hone|od|ad)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  // ---------- Trang Tải ứng dụng ----------
+  const APP_VER = "1.9.0", APP_SIZE = "2,9 MB"; // đổi cùng lúc với app/NetChill*.apk
+  const isSwitch = () => /Nintendo|Switch|icosa|\bnx\b/i.test(navigator.userAgent);
+  function renderDownload() {
+    const ua = navigator.userAgent;
+    const pick = isSwitch() ? "switch" : /Android/i.test(ua) ? "android" : "web";
+    const installed = appInstalled();
+    const card = (id, ic, name, sub, feats, action) => `
+      <article class="dl-card${pick === id ? " pick" : ""}" data-dl="${id}">
+        ${pick === id ? `<span class="dl-pick">${icon("star")} Gợi ý cho máy này</span>` : ""}
+        <div class="dl-ico">${icon(ic)}</div>
+        <h2>${name}</h2>
+        <p class="muted">${sub}</p>
+        <ul>${feats.map((f) => `<li>${icon("check")}<span>${f}</span></li>`).join("")}</ul>
+        ${action}
+      </article>`;
+    const apk = (file) => `<a class="btn btn-red dl-btn" href="app/${file}" download>${icon("download")} Tải APK<small> · ${APP_SIZE}</small></a>`;
+    app.innerHTML = `
+      <div class="page dl-page">
+        <section class="dl-hero">
+          <img src="icons/icon-192.png" alt="" width="84" height="84" />
+          <h1>Net & Chill trên mọi màn hình</h1>
+          <p class="muted">Xem phim mượt hơn, toàn màn hình, nhận thông báo tập mới — chọn bản hợp với máy của bạn.</p>
+          <span class="dl-ver">Phiên bản ${APP_VER}</span>
+        </section>
+        <div class="dl-grid">
+          ${card("android", "phone", "Android", "Điện thoại · máy tính bảng · TV box", [
+            "Tải phim về xem khi không có mạng", "Thông báo tập mới kể cả khi đóng app",
+            "Điều khiển bằng remote Android TV", "Chế độ đêm, hình trong hình"], apk("NetChill.apk"))}
+          ${card("switch", "gamepad", "Nintendo Switch", "LineageOS (Android) cho Switch", [
+            "Joy‑Con: A phát/dừng · L/R tua 30s · ZR tập tiếp", "Luôn màn ngang, cầm tay hay cắm dock đều không gián đoạn",
+            "Nhẹ RAM, tối đa 1080p — mát máy, ít giật", "Văng app tự gửi báo lỗi để sửa nhanh"],
+            apk("NetChill-Switch.apk") + `<button class="dl-link" data-dl-copy="app/NetChill-Switch.apk">${icon("link")} Sao chép link mở trên Switch</button>`)}
+          ${card("web", "expand", "Ứng dụng web", "iPhone · iPad · máy tính · mọi trình duyệt", [
+            "Không cần tải file, cài trong 1 chạm", "Toàn màn hình, không còn thanh trình duyệt",
+            "Luôn là bản mới nhất"],
+            installed ? `<button class="btn btn-gray dl-btn" disabled>${icon("check")} Đã cài trên máy này</button>`
+              : `<button class="btn btn-red dl-btn" data-install-app>${icon("plus")} Cài ngay</button>`)}
+        </div>
+        <section class="dl-steps">
+          <h2>Cài file APK</h2>
+          <ol>
+            <li><b>Tải file</b><span class="muted">Bấm “Tải APK” ở bản bạn chọn.</span></li>
+            <li><b>Mở file vừa tải</b><span class="muted">Nếu máy hỏi, cho phép “Cài ứng dụng không rõ nguồn”.</span></li>
+            <li><b>Cài đè lên bản cũ</b><span class="muted">Không cần gỡ — đăng nhập và phim đã tải vẫn giữ nguyên.</span></li>
+          </ol>
+        </section>
+      </div>`;
+    app.querySelector("[data-dl-copy]")?.addEventListener("click", (e) => {
+      const url = new URL(e.currentTarget.dataset.dlCopy, location.href).href;
+      navigator.clipboard?.writeText(url).then(() => toast("Đã sao chép đường dẫn"), () => prompt("Sao chép đường dẫn:", url));
+    });
+  }
+
   async function installApp() {
     if (appInstalled()) { toast("Bạn đang dùng ứng dụng Net & Chill rồi"); return; }
     if (installEvt) {
@@ -4225,6 +4274,7 @@
     else if (page === "playback") renderPlayback();
     else if (page === "account") renderAccount();
     else if (page === "history") renderHistory();
+    else if (page === "download") renderDownload();
     else if (page === "notices") { renderNotices(); paintPushCard(); }
     else if (page === "schedule") renderSchedule();
     else if (page === "notebook") renderNotebook();
