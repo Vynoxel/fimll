@@ -238,6 +238,9 @@ Phim tải dở: chọn lại file (hoặc *Tải tiếp tất cả* nhiều fil
 ### Nguồn lưu phim: Cloudflare R2
 Phim tải lên được lưu trong **Cloudflare R2** (10 GB miễn phí, xem phim không tính phí băng thông).
 
+- **Chuyển kho**: Phim của tôi → *Chuyển kho* (hoặc Cài đặt → thẻ nguồn lưu → *Chuyển phim ra*, hoặc trong app: sửa phim → *Chuyển kho…*).
+  Chọn tập / cả bộ và kho đích; máy chủ tự chép từng đoạn 20 MB sang kho mới (không đi qua máy bạn), chép xong mới đổi file
+  và xoá bản ở kho cũ. Phim giữ nguyên lượt xem, tiến độ, bình luận, phụ đề; lỗi giữa chừng thì phim vẫn nằm nguyên ở kho cũ.
 - **Nguồn lưu miễn phí khác** (Cài đặt → Thêm nguồn lưu, có hướng dẫn từng bước). **Tự cài**: R2 (dán 1 API token Cloudflare),
   Backblaze B2 (dán khoá chính, 10 GB, không cần thẻ), Tigris / Synology C2 (dán khoá truy cập) — máy chủ tự tạo bucket và khoá riêng.
   Synology C2 (15 GB), Tigris (5 GB, không tính phí băng thông), Google Drive (15 GB, **đăng nhập Google là tự cài**: tạo OAuth client

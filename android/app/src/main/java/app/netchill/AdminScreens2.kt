@@ -566,3 +566,40 @@ fun EngineDialog(state: AppState, onDismiss: () -> Unit, onPick: (String) -> Uni
     }, confirmButton = { TextButton(enabled = pick != null, onClick = { pick?.let(onPick) }) { Text("Bắt đầu") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Huỷ") } })
 }
+
+// ===================== Chuyển kho =====================
+/** Chọn kho đích cho một tập (hoặc cả bộ); máy chủ tự chép, xong mới xoá bản ở kho cũ */
+@Composable
+fun MoveDialog(state: AppState, v: Video, onDismiss: () -> Unit) {
+    val ctx = LocalContext.current
+    var list by remember { mutableStateOf<List<JSONObject>?>(null) }
+    var to by remember { mutableStateOf<String?>(null) }
+    val show = state.titles.firstOrNull { t -> t.isShow && t.episodes.any { it.id == v.id } }
+    var whole by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { list = runCatching { state.api.getArr("/api/storages").list() }.getOrDefault(emptyList()) }
+    val items = (if (whole && show != null) show.episodes else listOf(v)).filter { it.storage != null && it.storage != "link" && it.storage != to }
+    val total = items.sumOf { it.size }
+    fun free(s: JSONObject) = s.optJSONObject("usage")?.let { u -> if (u.optLong("limit") > 0) maxOf(0, u.optLong("limit") - u.optLong("used")) else Long.MAX_VALUE } ?: Long.MAX_VALUE
+    fun gb(b: Long) = if (b == Long.MAX_VALUE) "không giới hạn" else "%.1f GB".format(b / 1e9)
+    AlertDialog(onDismissRequest = onDismiss, title = { Text("Chuyển kho") }, text = {
+        Column(Modifier.verticalScroll(rememberScrollState())) {
+            Text("Máy chủ tự chép phim sang kho mới (không tốn mạng điện thoại), chép xong mới xoá bản ở kho cũ. Lượt xem, tiến độ, bình luận, phụ đề giữ nguyên.",
+                color = Color.Gray, fontSize = 12.sp)
+            if (show != null) Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(whole, { whole = it }); Text("Chuyển cả bộ “${show.name}” (${show.episodes.size} tập)", fontSize = 13.sp) }
+            val l = list
+            if (l == null) CircularProgressIndicator(color = Red)
+            else for (s in l.filter { it.optString("id") != v.storage || whole }) {
+                val id = s.optString("id")
+                Row(Modifier.fillMaxWidth().clickable { to = id }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    RadioButton(to == id, { to = id })
+                    Column { Text(s.optString("name"), fontWeight = FontWeight.Bold); Text("Còn trống ${gb(free(s))}", color = Color.Gray, fontSize = 12.sp) }
+                }
+            }
+            Text("Sẽ chuyển ${items.size} phim · ${"%.2f".format(total / 1e9)} GB", color = Color.LightGray, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
+        }
+    }, confirmButton = { TextButton(enabled = to != null && items.isNotEmpty(), onClick = {
+        val dest = to ?: return@TextButton
+        for (e in items) AdminJobs.move(ctx, e.id, dest, if (show != null) "${show.name} · Tập ${e.episode ?: "?"}" else e.title)
+        toast(ctx, "Đang chuyển ${items.size} phim — xem tiến độ ở Quản trị"); onDismiss()
+    }) { Text("Chuyển") } }, dismissButton = { TextButton(onClick = onDismiss) { Text("Huỷ") } })
+}

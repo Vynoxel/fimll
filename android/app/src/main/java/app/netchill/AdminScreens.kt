@@ -231,6 +231,11 @@ fun AdminVideoScreen(state: AppState, id: String) {
                 OutlinedButton(onClick = { state.go(Screen.AdminCut(id)) }) { Text("Cắt thủ công") }
                 OutlinedButton(enabled = v.hqId == null, onClick = { compressing = true }) { Text(if (v.hqId == null) "Nén phim" else "Đã có bản gốc") }
             }
+            var moving by remember { mutableStateOf(false) }
+            if (v.storage != null && v.storage != "link") OutlinedButton(onClick = { moving = true }, modifier = Modifier.padding(top = 8.dp)) { Text("Chuyển kho…") }
+            if (moving) MoveDialog(state, v, onDismiss = { moving = false })
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            }
             if (compressing) {
                 var h by remember { mutableIntStateOf(720) }
                 var drop by remember { mutableStateOf(false) }

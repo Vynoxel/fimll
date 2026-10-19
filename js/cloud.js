@@ -412,6 +412,106 @@ window.Cloud = (() => {
     pump();
   }
 
+  // ---------- Chuyển kho ----------
+  // Máy chủ tự chép từng đoạn 20 MB từ kho cũ sang kho mới (dữ liệu không đi qua máy này), chép xong mới đổi file
+  // và xoá bản ở kho cũ → phim giữ nguyên mã, lượt xem, tiến độ, bình luận, phụ đề; trong lúc chép vẫn xem bình thường.
+  let moving = false;
+  function startMove(ids, to, { withHq = false } = {}) {
+    const st = storages?.find((x) => x.id === to);
+    let n = 0;
+    for (const id of ids) {
+      const v = videos.find((x) => x.id === id);
+      if (!v || v.storage === "link" || v.storage === to || queue.some((j) => j.move?.id === id)) continue;
+      const label = v.series ? `${v.series} · Tập ${v.episode ?? "?"}` : v.title;
+      queue.push({ key: Math.random().toString(36).slice(2), move: { id, to, toName: st?.name || "" }, title: label, file: { name: label, size: v.size || 0 },
+        pct: 0, state: "Chờ chuyển kho…" });
+      if (withHq && v.hq?.id) queue.push({ key: Math.random().toString(36).slice(2), move: { id: v.hq.id, to, toName: st?.name || "" },
+        title: `${label} (bản chất lượng cao)`, file: { name: label, size: v.hq.size || 0 }, pct: 0, state: "Chờ chuyển kho…" });
+      n++;
+    }
+    paintUploads();
+    pump();
+    return n;
+  }
+  function pumpMove() {
+    if (moving) return;
+    const job = queue.find((j) => j.move && !j.error && !j.cancelled && !j.begun);
+    if (!job) return;
+    job.begun = moving = true;
+    runMove(job).finally(() => { moving = false; pumpMove(); });
+  }
+  async function runMove(job) {
+    keepAwake();
+    const remove = () => { const i = queue.indexOf(job); if (i >= 0) queue.splice(i, 1); paintUploads(); keepAwake(); };
+    let r = null;
+    try {
+      job.state = "Chuẩn bị chuyển kho…"; paintUploads();
+      r = await post(`/api/videos/${job.move.id}/move`, { to: job.move.to });
+      job.start = { uploadId: r.uploadId };
+      let next = 1, done = 0, failed = null;
+      const t0 = Date.now(), size = job.file.size || r.total * r.chunkSize;
+      const worker = async () => {
+        while (!failed && !job.cancelled && next <= r.total) {
+          const n = next++;
+          for (let attempt = 0; ; attempt++) {
+            try { await post(`/api/upload/${r.uploadId}/copy?n=${n}`); break; } catch (e) {
+              if (job.cancelled || attempt >= 3 || [400, 404, 409].includes(e.status)) { failed ||= e; return; }
+              await new Promise((res) => setTimeout(res, 2000 * (attempt + 1)));
+            }
+          }
+          done++;
+          job.pct = (done / r.total) * 97;
+          const sec = (Date.now() - t0) / 1000, bytes = Math.min(size, done * r.chunkSize);
+          job.state = `Chuyển sang ${r.to} · ${job.pct.toFixed(0)}% · ${fmtSize(bytes)} / ${fmtSize(size)}` + (sec > 3 ? ` · ${(bytes / 1e6 / sec).toFixed(1)} MB/s` : "");
+          paintUploads();
+        }
+      };
+      await Promise.all(Array.from({ length: r.parallel ? 3 : 1 }, worker));
+      if (job.cancelled) throw Object.assign(new Error("Đã huỷ"), { cancelled: true });
+      if (failed) throw failed;
+      job.state = "Đang hoàn tất…"; paintUploads();
+      await post(`/api/upload/${r.uploadId}/complete`);
+      job.state = "Đổi sang kho mới, xoá bản ở kho cũ…"; paintUploads();
+      await post(`/api/videos/${job.move.id}/swap`, { with: r.copyId, dropOriginal: true });
+      remove();
+      await Promise.all([loadVideos(), loadStorages()]);
+      emit();
+      if (!queue.some((j) => j.move && !j.error)) F().toast(`Đã chuyển xong sang ${r.to}`);
+    } catch (e) {
+      if (r?.uploadId) await post(`/api/upload/${r.uploadId}/abort`).catch(() => {}); // không để bản sao dở dang trên kho mới
+      if (e.cancelled || job.cancelled) return remove();
+      job.error = true;
+      job.state = "Lỗi: " + e.message + " — phim vẫn nằm nguyên ở kho cũ";
+      paintUploads();
+    }
+  }
+  function moveDialog({ from = null, ids = null } = {}) {
+    const others = (storages || []).filter((x) => x.id !== from);
+    const list = videos.filter((v) => v.storage !== "link" && (!from || v.storage === from) && (!ids || ids.includes(v.id)));
+    if (!list.length) return F().toast(from ? "Kho này không có phim nào" : "Không có phim nào để chuyển", { error: true });
+    if (!others.length) return F().toast("Cần ít nhất 2 nguồn lưu. Thêm nguồn lưu trong Cài đặt.", { error: true });
+    const free = (x) => (x.usage?.limit ? Math.max(0, x.usage.limit - x.usage.used) : Infinity);
+    const best = others.slice().sort((a, b) => free(b) - free(a))[0];
+    const src = from && storages.find((x) => x.id === from);
+    F().openModal(`
+      <form class="form-pad" id="move-form" data-from="${from || ""}">
+        <h2>${F().icon("upload")} Chuyển kho${src ? ` · từ ${esc(src.name)}` : ""}</h2>
+        <p class="muted">Máy chủ tự chép phim sang kho mới (không tốn mạng của máy này), chép xong mới xoá bản ở kho cũ.
+          Phim giữ nguyên lượt xem, tiến độ, bình luận, phụ đề; trong lúc chuyển vẫn xem được bình thường.</p>
+        <fieldset class="sq-box"><legend>Chọn phim / tập / cả bộ</legend>${squeezePickHtml(list, { all: true })}</fieldset>
+        <label class="field"><span>Chuyển sang kho</span><select name="to" class="select">
+          ${others.map((x) => `<option value="${x.id}" ${x.id === best.id ? "selected" : ""}>${esc(x.name)} — ${free(x) === Infinity ? "không giới hạn" : `còn trống ${fmtSize(free(x)) || "0 GB"}`}</option>`).join("")}
+        </select></label>
+        ${list.some((v) => v.hq) ? `<label class="toggle-row slim"><input type="checkbox" name="withHq" checked /><span>Chuyển cả bản chất lượng cao (4K) đi kèm</span></label>` : ""}
+        <p class="muted small" data-move-sum></p>
+        <p class="form-error" id="move-error"></p>
+        <div class="btns"><button class="btn btn-red btn-sm">Chuyển</button><button type="button" class="btn btn-gray btn-sm" data-close>Huỷ</button></div>
+      </form>`);
+    const form = document.getElementById("move-form");
+    if (!from) form.querySelectorAll('.sq-pick input[type="checkbox"]').forEach((b) => { b.checked = false; });
+    syncSqueezePick(form);
+  }
+
   // ---------- Nén phim trong trình duyệt ----------
   // Mỗi lần nén một phim (nén dùng nhiều CPU / chip đồ hoạ); phim nén xong vào hàng tải lên ngay,
   // trong lúc đó phim sau tiếp tục được nén → nén và tải lên chạy song song.
@@ -1120,9 +1220,10 @@ window.Cloud = (() => {
     if (starting) return;
     pumpSqueeze();
     pumpAi();
+    pumpMove();
     const parallel = Math.max(1, storages?.length || 1);
     while (running < parallel) {
-      const job = queue.find((j) => !j.ai && !j.adscan && !j.error && !j.cancelled && !j.begun && (!j.squeeze || j.squeezed));
+      const job = queue.find((j) => !j.ai && !j.adscan && !j.move && !j.error && !j.cancelled && !j.begun && (!j.squeeze || j.squeezed));
       if (!job) break;
       job.begun = true;
       running++;
@@ -1579,7 +1680,8 @@ window.Cloud = (() => {
     if (box) box.innerHTML = pendingHtml();
   }
   document.addEventListener("change", (e) => {
-    if (["squeeze-form", "adscan-form", "aisub-form", "sched-form"].includes(e.target.form?.id) && e.target.closest(".sq-pick")) {
+    if (e.target.form?.id === "move-form" && !e.target.closest(".sq-pick")) { syncSqueezePick(e.target.form); return; }
+    if (["squeeze-form", "adscan-form", "aisub-form", "sched-form", "move-form"].includes(e.target.form?.id) && e.target.closest(".sq-pick")) {
       const t = e.target, form = t.form;
       if (t.matches("[data-sq-all]")) form.querySelectorAll('.sq-pick input[name="v"]').forEach((b) => { b.checked = t.checked; });
       if (t.matches("[data-sq-group]")) t.closest(".sq-pick-group").querySelectorAll('input[name="v"]').forEach((b) => { b.checked = t.checked; });
@@ -1635,8 +1737,8 @@ window.Cloud = (() => {
     return (active ? `<p class="upload-hint">${F().icon("info")} Giữ trang này mở và màn hình sáng cho tới khi tải xong.
       Nếu bị gián đoạn, phim sẽ nằm ở mục “Phim tải dở” để tải tiếp — không mất phần đã tải.</p>` : "") + queue.map((j) => `
       <div class="upload-item ${j.error ? "failed" : ""}" data-up="${j.key}">
-        <div class="upload-name">${esc(j.parent || j.ai || j.adscan ? j.title : j.file.name)} ${j.ai || j.adscan ? "" : `<span class="muted">· ${fmtSize(j.file.size)}</span>`}
-          ${j.adscan ? `<span class="up-tag red">Dò quảng cáo</span>` : j.squeeze?.cut ? `<span class="up-tag red">Cắt quảng cáo</span>` : j.ai ? `<span class="up-tag gold">Phụ đề AI</span>` : j.hqOf ? `<span class="up-tag gold">Bản gốc · ChillX</span>` : j.publishAt ? `<span class="up-tag">Công chiếu ${premWhen(j.publishAt)}</span>` : j.squeeze && !j.squeezeSkipped ? `<span class="up-tag">Nén ${j.squeeze.preset}p</span>` : ""}</div>
+        <div class="upload-name">${esc(j.parent || j.ai || j.adscan || j.move ? j.title : j.file.name)} ${j.ai || j.adscan ? "" : `<span class="muted">· ${fmtSize(j.file.size)}</span>`}
+          ${j.move ? `<span class="up-tag">Chuyển kho → ${esc(j.move.toName)}</span>` : j.adscan ? `<span class="up-tag red">Dò quảng cáo</span>` : j.squeeze?.cut ? `<span class="up-tag red">Cắt quảng cáo</span>` : j.ai ? `<span class="up-tag gold">Phụ đề AI</span>` : j.hqOf ? `<span class="up-tag gold">Bản gốc · ChillX</span>` : j.publishAt ? `<span class="up-tag">Công chiếu ${premWhen(j.publishAt)}</span>` : j.squeeze && !j.squeezeSkipped ? `<span class="up-tag">Nén ${j.squeeze.preset}p</span>` : ""}</div>
         <span class="pending-btns">
           ${j.error && j.resumable && j.file.slice ? `<button class="btn btn-red btn-sm" data-cloud="retry" data-job="${j.key}">Tải tiếp</button>` : ""}
           ${j.review ? `<button class="btn btn-red btn-sm" data-cloud="ad-review" data-job="${j.key}">Xem &amp; cắt</button>` : ""}
@@ -2095,6 +2197,7 @@ window.Cloud = (() => {
             ['href="#/subs"', "cc", "gold", "Kho sub", "Duyệt, sửa & đăng phụ đề AI; làm tiếp khi hết lượt", subsBadge],
             ...(noSub ? [['data-cloud="ai-sub-missing"', "spark", "violet", "Phụ đề cho phim chưa có sub", "Chọn phim / tập để làm phụ đề studio", noSub]] : []),
             ...(canSqueeze() ? [['data-cloud="squeeze-pick"', "film", "blue", "Nén phim", "Giảm dung lượng, giữ bản gốc cho ChillX"]] : []),
+            ...(storages.length > 1 ? [['data-cloud="move-pick"', "upload", "blue", "Chuyển kho", "Dời tập / cả bộ sang nguồn lưu khác, giữ nguyên mọi thứ"]] : []),
             ['data-cloud="cut-log"', "clock", "teal", "Lịch sử cắt", backups ? `${backups} phim còn bản gốc để khôi phục` : "Mọi lần cắt quảng cáo, khôi phục khi cắt nhầm"],
             ...(backups ? [['data-cloud="cuts-review"', "check", "green", "Xem lại đoạn đã cắt", "Phát lại đúng đoạn đã cắt từ bản gốc", backups]] : []),
             ['href="#/check"', "search", "orange", "Dò tập lỗi", "Tìm tập thiếu, trùng, file hỏng", gapCount],
@@ -2384,6 +2487,7 @@ window.Cloud = (() => {
         <div class="btns">
           <button class="btn btn-gray btn-sm" data-cloud="test" data-id="${s.id}">Kiểm tra</button>
           <button class="btn btn-gray btn-sm" data-cloud="edit" data-id="${s.id}">Sửa</button>
+          ${(storages || []).length > 1 && videos.some((v) => v.storage === s.id) ? `<button class="btn btn-gray btn-sm" data-cloud="move-from" data-id="${s.id}">${F().icon("upload")} Chuyển phim ra</button>` : ""}
           <button class="btn btn-gray btn-sm" data-cloud="remove-storage" data-id="${s.id}">Xoá</button>
         </div>
       </div>`;
@@ -3114,6 +3218,15 @@ window.Cloud = (() => {
       enqueue(files, series, { single: to === "single", squeeze: sq && sq !== "off" ? { mode: sq, preset: Number(form.elements.sqPreset.value) || 720 } : null });
       return;
     }
+    if (form.id === "move-form") {
+      e.preventDefault();
+      const ids = (form.dataset.ids || "").split(",").filter(Boolean);
+      if (!ids.length) return;
+      const n = startMove(ids, form.elements.to.value, { withHq: !!form.elements.withHq?.checked });
+      F().closeModal();
+      F().toast(n ? `Đang chuyển ${n} phim sang kho mới — xem tiến độ ở Phim của tôi` : "Các phim đã chọn đã nằm ở kho này", { error: !n });
+      return;
+    }
     if (form.id === "premiere-form") {
       e.preventDefault();
       const files = [...form.elements.files.files], at = new Date(form.elements.at.value).getTime(), err = document.getElementById("prem-error");
@@ -3423,6 +3536,8 @@ window.Cloud = (() => {
         return;
       }
       if (action === "prem-pick") { premPickDialog(); return; }
+      if (action === "move-pick") { moveDialog(); return; }
+      if (action === "move-from") { moveDialog({ from: id }); return; }
       if (action === "prem-now" || action === "prem-save") {
         const at = action === "prem-now" ? null : new Date(btn.closest(".prem-item").querySelector("[data-prem-at]").value).getTime();
         if (action === "prem-save" && !(at > Date.now() + 60_000)) { F().toast("Giờ công chiếu phải sau bây giờ ít nhất 1 phút", { error: true }); return; }
@@ -3570,7 +3685,7 @@ window.Cloud = (() => {
         queue.splice(queue.indexOf(job), 1);
         paintUploads();
         keepAwake();
-        F().toast(`Đã huỷ tải “${fileTitle(job.file.name)}”`);
+        F().toast(job.move ? `Đã huỷ chuyển kho “${job.title}” — phim vẫn ở kho cũ` : `Đã huỷ tải “${fileTitle(job.file.name)}”`);
         if (job.bg) await job.bg.abort().catch(() => {});
         if (job.start?.uploadId && (job.bg || job.error || !job.begun)) {
           await post(`/api/upload/${job.start.uploadId}/abort`).catch(() => {});
@@ -4279,8 +4394,16 @@ window.Cloud = (() => {
     form.dataset.ids = on.map((b) => b.value).join(",");
     form._sqItems = on.map((b) => videos.find((v) => v.id === b.value)).filter(Boolean).map((v) => ({ size: v.size || 0, seconds: v.duration || null }));
     const btn = form.querySelector("button.btn-red");
-    if (btn) { btn.disabled = !on.length; btn.innerHTML = form.id === "sched-form" ? `${F().icon("clock")} Hẹn giờ ${on.length} phim` : form.id === "adscan-form" ? `${F().icon("search")} Dò ${on.length} phim` : form.id === "aisub-form" ? `${F().icon("spark")} Làm phụ đề ${on.length} phim` : `${F().icon("film")} Nén ${on.length} phim`; }
+    if (btn) { btn.disabled = !on.length; btn.innerHTML = form.id === "move-form" ? `${F().icon("upload")} Chuyển ${on.length} phim` : form.id === "sched-form" ? `${F().icon("clock")} Hẹn giờ ${on.length} phim` : form.id === "adscan-form" ? `${F().icon("search")} Dò ${on.length} phim` : form.id === "aisub-form" ? `${F().icon("spark")} Làm phụ đề ${on.length} phim` : `${F().icon("film")} Nén ${on.length} phim`; }
     if (form.id === "aisub-form") { const m = form.querySelector("[data-sub-mins]"); if (m) m.textContent = Math.round(on.reduce((n, b) => n + (videos.find((v) => v.id === b.value)?.duration || 0), 0) / 60) || "?"; }
+    if (form.id === "move-form") {
+      const sum = form.querySelector("[data-move-sum]"), to = storages?.find((x) => x.id === form.elements.to.value);
+      const total = on.reduce((n, b) => { const v = videos.find((x) => x.id === b.value); return n + (v?.size || 0) + (form.elements.withHq?.checked ? v?.hq?.size || 0 : 0); }, 0);
+      const room = to?.usage?.limit ? Math.max(0, to.usage.limit - to.usage.used) : Infinity;
+      sum.innerHTML = on.length ? `Tổng <b>${fmtSize(total) || "0 MB"}</b>${room !== Infinity ? ` · kho đích còn trống ${fmtSize(room) || "0 GB"}` : ""}` +
+        (total > room ? ` — <b style="color:#ff8a80">không đủ chỗ, bỏ bớt phim hoặc chọn kho khác</b>` : "") : "";
+      return;
+    }
     if (form.id === "adscan-form" || form.id === "sched-form") return;
     if (form.elements.sq) paintSqueezeEstimate(form, form._sqItems).catch(() => {});
   }

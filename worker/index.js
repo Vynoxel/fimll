@@ -1933,7 +1933,7 @@ async function handleApi(request, env, url) {
     const names = Object.fromEntries((await d.prepare("SELECT id, name FROM storages").all()).results.map((x) => [x.id, x.name]));
     const partsOf = {};
     for (const p of (await d.prepare("SELECT upload, n FROM upload_parts").all()).results) (partsOf[p.upload] ||= []).push(p.n);
-    return json(rows.map((r) => {
+    return json(rows.filter((r) => !JSON.parse(r.state).src).map((r) => { // bỏ lượt chuyển kho (không phải phim tải dở)
       const st = JSON.parse(r.state);
       const done = [...new Set([...(st.done || []), ...(st.parts || []).map((x) => x.n), ...(partsOf[r.uploadId] || [])])].sort((a, b) => a - b);
       return { uploadId: r.uploadId, id: r.id, title: r.title, series: r.series, episode: r.episode, size: r.size, source: r.source || null,
@@ -1942,7 +1942,7 @@ async function handleApi(request, env, url) {
     }));
   }
 
-  const um = path.match(/^\/api\/upload\/([a-z0-9]{12})\/(part|complete|abort)$/);
+  const um = path.match(/^\/api\/upload\/([a-z0-9]{12})\/(part|complete|abort|copy)$/);
   if (um) {
     const [, uploadId, action] = um;
     const up = await d.prepare("SELECT * FROM uploads WHERE id = ?").bind(uploadId).first();
@@ -1964,6 +1964,35 @@ async function handleApi(request, env, url) {
     const storage = await loadStorage(d, state.storage);
     const provider = providerFor(storage.kind, env);
 
+    // Chuyển kho: máy chủ đọc đoạn thứ n từ kho cũ rồi ghi thẳng vào kho mới
+    if (action === "copy" && method === "POST") {
+      if (!state.src) throw new HttpError(400, "Không phải phiên chuyển kho");
+      const n = Number(url.searchParams.get("n"));
+      const chunk = chunkOf(state), total = Math.ceil(state.size / chunk);
+      if (!(Number.isInteger(n) && n >= 1 && n <= total)) throw new HttpError(400, "Số thứ tự phần không hợp lệ");
+      const offset = (n - 1) * chunk, length = Math.min(chunk, state.size - offset);
+      const from = await loadStorage(d, state.src.storage);
+      const res = await providerFor(from.kind, env).serve(from.config, state.src.ref,
+        new Request("https://copy.local/", { headers: { range: `bytes=${offset}-${offset + length - 1}` } })).catch((e) => { throw new HttpError(502, "Đọc kho cũ: " + e.message); });
+      if (res.status !== 206 && !(res.status === 200 && offset === 0 && length === state.size)) {
+        res.body?.cancel?.();
+        throw new HttpError(502, `Kho cũ không trả đúng đoạn phim (${res.status})`);
+      }
+      if (Array.isArray(state.parts)) {
+        const next = await provider.part(storage.config, { ...state, parts: [] }, { n, offset, length, body: sized(res.body, length) })
+          .catch((e) => { throw new HttpError(502, e.message); });
+        const info = next.parts.find((x) => x.n === n);
+        const w = await d.prepare(`INSERT INTO upload_parts (upload, n, info) SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM uploads WHERE id = ?)
+            ON CONFLICT(upload, n) DO UPDATE SET info = excluded.info`).bind(uploadId, n, JSON.stringify(info), uploadId).run();
+        if (!w.meta?.changes) throw new HttpError(404, "Lượt chuyển kho đã bị huỷ");
+        return json({ ok: true });
+      }
+      const next = await provider.part(storage.config, state, { n, offset, length, body: sized(res.body, length) })
+        .catch((e) => { throw new HttpError(502, e.message); });
+      next.done = [...new Set([...(state.done || []), n])].sort((a, b) => a - b);
+      await d.prepare("UPDATE uploads SET state = ? WHERE id = ?").bind(JSON.stringify(next), uploadId).run();
+      return json({ ok: true });
+    }
     if (action === "part" && method === "PUT") {
       const n = Number(url.searchParams.get("n"));
       const chunk = chunkOf(state);
@@ -2166,7 +2195,7 @@ async function handleApi(request, env, url) {
     return json({ ok: true });
   }
 
-  const vm = path.match(/^\/api\/videos\/([a-z0-9]{12})(?:\/(thumb|subtitle|vposter|hq|swap|aisub|replace|restore|backup|marks|publish))?$/);
+  const vm = path.match(/^\/api\/videos\/([a-z0-9]{12})(?:\/(thumb|subtitle|vposter|hq|swap|aisub|replace|restore|backup|marks|publish|move))?$/);
   if (vm && ID_RE.test(vm[1])) {
     const [, id, sub] = vm;
     const v = await d.prepare("SELECT id, storage, ref FROM videos WHERE id = ?").bind(id).first();
@@ -2207,6 +2236,41 @@ async function handleApi(request, env, url) {
       mediaVideo.clear();
       if (b.dropOriginal) await deleteVideos(d, env, [c.id]);
       return json({ ok: true, hq: b.dropOriginal ? null : c.id });
+    }
+    // Chuyển kho: tạo bản sao (đang tải) trên kho đích, gắn tạm vào phim này; trình duyệt gọi /api/upload/:uid/copy cho từng đoạn
+    // (máy chủ tự chép từ kho cũ sang kho mới, dữ liệu không đi qua máy người dùng) → complete → swap { dropOriginal } là xong.
+    if (sub === "move" && method === "POST") {
+      const b = await readJson(request);
+      const src = await d.prepare("SELECT id, title, duration, size, type, storage, ref, res, status FROM videos WHERE id = ?").bind(id).first();
+      if (!src || src.status !== "ready") throw new HttpError(404, "Không tìm thấy phim");
+      if (src.storage === "link") throw new HttpError(400, "Phim dạng liên kết không nằm trong kho nào để chuyển");
+      if (!src.size || !src.ref) throw new HttpError(400, "Phim chưa có thông tin dung lượng, không chuyển được");
+      if (b.to === src.storage) throw new HttpError(400, "Phim đã nằm ở kho này");
+      const rows = (await d.prepare("SELECT * FROM storages ORDER BY created").all()).results.map((r) => ({ ...r, config: JSON.parse(r.config) }));
+      const ti = rows.findIndex((r) => r.id === b.to);
+      if (ti < 0) throw new HttpError(404, "Không tìm thấy kho đích");
+      const stats = await storageStats(d, env, rows);
+      if (stats[ti].free < src.size) throw new HttpError(507, `Kho “${rows[ti].name}” không còn đủ chỗ (cần ${(src.size / 1e9).toFixed(2)} GB)`);
+      // Đang có lượt chuyển dở của phim này → huỷ lượt cũ trước
+      for (const old of (await d.prepare(`SELECT u.id, u.state FROM uploads u JOIN videos v ON v.id = u.video WHERE v.hq_of = ? AND v.status = 'uploading'`).bind(id).all()).results) {
+        const st = JSON.parse(old.state);
+        if (!st.src) continue;
+        try { const o = await loadStorage(d, st.storage); await providerFor(o.kind, env).abort(o.config, st); } catch {}
+        await d.batch([d.prepare("DELETE FROM videos WHERE id = (SELECT video FROM uploads WHERE id = ?)").bind(old.id),
+          d.prepare("DELETE FROM uploads WHERE id = ?").bind(old.id), d.prepare("DELETE FROM upload_parts WHERE upload = ?").bind(old.id)]);
+      }
+      const dest = rows[ti], provider = providerFor(dest.kind, env);
+      const ext = (String(src.ref).match(/\.([a-z0-9]{2,5})$/i)?.[1] || String(src.type || "").split("/")[1] || "mp4").toLowerCase().replace(/[^a-z0-9]/g, "") || "mp4";
+      const copyId = newId(), uploadId = newId(), now = Date.now();
+      const key = provider.keyFor(dest.config, copyId, ext);
+      const st0 = await provider.start(dest.config, { key, type: src.type || "video/mp4", size: src.size }).catch((e) => { throw new HttpError(502, e.message); });
+      await d.batch([
+        d.prepare(`INSERT INTO videos (id, title, duration, size, type, storage, ref, status, created, updated, hq_of, res)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 'uploading', ?, ?, ?, ?)`).bind(copyId, `${src.title} (chuyển kho)`.slice(0, MAX_TITLE), src.duration, src.size, src.type, dest.id, key, now, now, id, src.res),
+        d.prepare("INSERT INTO uploads (id, video, state, created) VALUES (?, ?, ?, ?)")
+          .bind(uploadId, copyId, JSON.stringify({ ...st0, size: src.size, storage: dest.id, chunk: CHUNK, src: { storage: src.storage, ref: src.ref } }), now),
+      ]);
+      return json({ copyId, uploadId, chunkSize: CHUNK, total: Math.ceil(src.size / CHUNK), parallel: Array.isArray(st0.parts), to: dest.name });
     }
     // Lịch công chiếu: { at: ms (hẹn giờ) | null (chiếu ngay), vip? } — chỉ đổi giờ, không đụng tên / mô tả
     if (sub === "publish" && method === "PUT") {

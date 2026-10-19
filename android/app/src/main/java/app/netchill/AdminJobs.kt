@@ -65,6 +65,49 @@ object AdminJobs {
         }
     }
 
+    // ======================= Chuyển kho =======================
+    // Máy chủ tự chép từng đoạn từ kho cũ sang kho mới (không tốn mạng điện thoại), xong thì đổi file và xoá bản ở kho cũ
+    private val moveLock = kotlinx.coroutines.sync.Mutex() // chuyển lần lượt từng phim (cả bộ không chạy dồn một lúc)
+    fun move(ctx: Context, videoId: String, to: String, title: String) = run(ctx, AdminJob("Chuyển kho · $title", "move", videoId)) { j ->
+        j.state = "Chờ chuyển kho…"
+        moveLock.lock()
+        try { moveOne(ctx, j, videoId, to) } finally { moveLock.unlock() }
+    }
+    private suspend fun moveOne(ctx: Context, j: AdminJob, videoId: String, to: String) {
+        val api = Net.api(ctx)
+        j.state = "Chuẩn bị chuyển kho…"
+        val r = JSONObject(api.post("/api/videos/$videoId/move", JSONObject().put("to", to)))
+        val uploadId = r.getString("uploadId"); val total = r.getInt("total")
+        try {
+            val sem = Semaphore(if (r.optBoolean("parallel")) 3 else 1)
+            var done = 0
+            kotlinx.coroutines.coroutineScope {
+                (1..total).map { n ->
+                    async {
+                        sem.withPermit {
+                            ensureActive()
+                            for (attempt in 0..3) {
+                                try { api.post("/api/upload/$uploadId/copy?n=$n"); break }
+                                catch (e: ApiError) { if (e.status in listOf(400, 404, 409) || attempt == 3) throw e; delay(2000L * (attempt + 1)) }
+                                catch (e: java.io.IOException) { if (attempt == 3) throw e; delay(2000L * (attempt + 1)) }
+                            }
+                            synchronized(j) { done++ }
+                            j.pct = done * 97f / total
+                            j.state = "Chuyển sang ${r.optString("to")} · ${"%.0f".format(j.pct)}%"
+                        }
+                    }
+                }.awaitAll()
+            }
+            j.state = "Đổi sang kho mới, xoá bản ở kho cũ…"
+            api.post("/api/upload/$uploadId/complete")
+            api.post("/api/videos/$videoId/swap", JSONObject().put("with", r.getString("copyId")).put("dropOriginal", true))
+            j.state = "Đã chuyển sang ${r.optString("to")}"
+        } catch (e: Throwable) {
+            withContext(kotlinx.coroutines.NonCancellable) { runCatching { api.post("/api/upload/$uploadId/abort") } } // phim vẫn nằm ở kho cũ
+            throw e
+        }
+    }
+
     // ======================= Tải phim lên =======================
     data class UploadInfo(val uri: Uri, val title: String, val series: String?, val episode: Int?, val description: String?,
                           val publishAt: Long? = null, val vip: Boolean = false)

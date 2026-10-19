@@ -28,6 +28,9 @@ data class Video(
     val hqId: String? = null, val hqRes: Int? = null, val aiSrc: String? = null,
     /** Hẹn giờ công chiếu (chỉ quản trị viên nhận được phim chưa tới giờ) */
     val publishAt: Long? = null,
+    /** Mã nguồn lưu đang chứa phim ("link" = liên kết ngoài) */
+    val storage: String? = null,
+    val size: Long = 0,
 ) {
     companion object {
         fun parse(j: JSONObject) = Video(
@@ -41,6 +44,7 @@ data class Video(
             hqId = j.optJSONObject("hq")?.optString("id")?.ifEmpty { null }, hqRes = j.optJSONObject("hq")?.optInt("res")?.takeIf { it > 0 },
             aiSrc = j.optJSONObject("aiSub")?.str("src"),
             publishAt = j.optLong("publishAt").takeIf { it > 0 },
+            storage = j.str("storage"), size = j.optLong("size"),
         )
     }
 }
