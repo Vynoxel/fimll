@@ -24,6 +24,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -65,7 +66,7 @@ fun NetChillApp(state: AppState) {
         Surface(Modifier.fillMaxSize(), color = Bg) {
             BackHandler(enabled = state.stack.size > 1) { state.back() }
             when (val s = state.screen) {
-                Screen.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Red) }
+                Screen.Loading -> LoadingScreen(state)
                 Screen.Login -> LoginScreen(state)
                 Screen.Profiles -> ProfilesScreen(state)
                 is Screen.Detail -> DetailScreen(state, s.key)
@@ -102,11 +103,65 @@ fun Logo() {
     }
 }
 
+// ---------- Màn hình đang tải (mở app) ----------
+// Nền: ảnh bìa phim trong kho (nhớ từ lần trước để hiện ngay), làm mờ + tối; giữa: logo, tên, khẩu hiệu; dưới: vòng xoay "Đang tải".
+private fun savePosters(ctx: android.content.Context, list: List<String>) =
+    ctx.getSharedPreferences("app", android.content.Context.MODE_PRIVATE).edit().putString("posters", list.take(24).joinToString("\n")).apply()
+private fun loadPosters(ctx: android.content.Context) =
+    ctx.getSharedPreferences("app", android.content.Context.MODE_PRIVATE).getString("posters", null)?.split("\n")?.filter { it.isNotBlank() }.orEmpty()
+
+@Composable
+fun LoadingScreen(state: AppState) {
+    val ctx = LocalContext.current
+    var posters by remember { mutableStateOf(loadPosters(ctx)) }
+    LaunchedEffect(Unit) {
+        if (posters.isEmpty()) runCatching {
+            val a = org.json.JSONArray(state.api.get("/api/public/videos"))
+            (0 until a.length()).mapNotNull { i -> a.getJSONObject(i).let { o -> listOf("vposter", "thumb").firstNotNullOfOrNull { k -> o.optString(k).takeIf { it.isNotEmpty() && it != "null" } } } }
+                .distinct().shuffled().take(24).mapNotNull { state.api.abs(it) }
+        }.getOrNull()?.takeIf { it.isNotEmpty() }?.let { posters = it; savePosters(ctx, it) }
+    }
+    val anim = androidx.compose.animation.core.rememberInfiniteTransition(label = "load")
+    val drift by anim.animateFloat(0f, 1f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(30000, easing = androidx.compose.animation.core.LinearEasing)), label = "drift")
+    val spin by anim.animateFloat(0f, 360f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(900, easing = androidx.compose.animation.core.LinearEasing)), label = "spin")
+    val pulse by anim.animateFloat(0.92f, 1.04f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(1400), androidx.compose.animation.core.RepeatMode.Reverse), label = "pulse")
+    Box(Modifier.fillMaxSize().background(Color(0xFF0B0B0F))) {
+        // Ảnh bìa phim xếp lệch, trôi chậm, làm mờ và tối
+        if (posters.isNotEmpty()) Box(Modifier.fillMaxSize().graphicsLayer { rotationZ = -8f; scaleX = 1.35f; scaleY = 1.35f; translationY = -drift * 400f; alpha = 0.5f }
+            .then(if (android.os.Build.VERSION.SDK_INT >= 31) Modifier.blur(3.dp) else Modifier)) {
+            Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                for (col in 0 until 3) Column(Modifier.weight(1f).offset(y = if (col == 1) (-60).dp else 0.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for (k in 0 until 7) AsyncImage(posters[(col * 5 + k * 2) % posters.size], null,
+                        Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(6.dp)).background(Card), contentScale = ContentScale.Crop)
+                }
+            }
+        }
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xB30B0B0F), Color(0xD90B0B0F), Color(0xF20B0B0F)))))
+        Column(Modifier.align(Alignment.Center).padding(horizontal = 24.dp).padding(bottom = 40.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Image(painterResource(R.drawable.ic_mark), "Net & Chill", Modifier.size(96.dp).graphicsLayer { scaleX = pulse; scaleY = pulse })
+            Spacer(Modifier.height(14.dp))
+            Row(verticalAlignment = Alignment.Bottom) {
+                Text("NET", fontWeight = FontWeight.Black, fontSize = 32.sp, color = Color.White, letterSpacing = 2.sp)
+                Text(" & ", fontWeight = FontWeight.Light, fontSize = 28.sp, color = Color(0xFFFF4D57))
+                Text("CHILL", fontWeight = FontWeight.Light, fontSize = 32.sp, color = Color.White, letterSpacing = 2.sp)
+            }
+            Text("Phim hay mỗi tối", color = Color(0xFFB8B8B8), fontSize = 16.sp, modifier = Modifier.padding(top = 8.dp))
+        }
+        Column(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 56.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Box(Modifier.size(38.dp), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(progress = { 0.75f }, Modifier.fillMaxSize().graphicsLayer { rotationZ = spin }, color = Color.White, strokeWidth = 4.dp, trackColor = Color(0x33FFFFFF))
+            }
+            Text("Đang tải", color = Color(0xFFCFCFCF), fontSize = 15.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 14.dp))
+        }
+    }
+}
+
 // ---------- Đăng nhập ----------
 // Nền: tường poster phim trong kho (nghiêng, trôi chậm) + ánh đỏ chuyển động; thẻ kính mờ ở giữa.
 @Composable
 fun LoginScreen(state: AppState) {
     val scope = rememberCoroutineScope()
+    val ctx = LocalContext.current
     var user by remember { mutableStateOf("") }
     var pass by remember { mutableStateOf("") }
     var showPass by remember { mutableStateOf(false) }
@@ -117,6 +172,7 @@ fun LoginScreen(state: AppState) {
             (0 until a.length()).mapNotNull { i -> a.getJSONObject(i).let { o -> listOf("vposter", "thumb").firstNotNullOfOrNull { k -> o.optString(k).takeIf { it.isNotEmpty() && it != "null" } } } }
                 .distinct().shuffled().take(24).mapNotNull { state.api.abs(it) }
         }.getOrDefault(emptyList())
+        if (posters.isNotEmpty()) savePosters(ctx, posters)
     }
     val submit: () -> Unit = {
         scope.launch {
@@ -497,8 +553,6 @@ fun AccountScreen(state: AppState) {
         OutlinedButton(onClick = { scope.launch { state.api.logout(); state.library = null; state.user = null; state.tab(Screen.Login) } }, modifier = Modifier.fillMaxWidth()) {
             Text("Đăng xuất", color = Color(0xFFFF8A80))
         }
-        Spacer(Modifier.height(20.dp))
-        Text("Ứng dụng gốc Android ${BuildConfig.VERSION_NAME} — phát phim trực tiếp từ kho lưu trữ, không dùng WebView.", color = Color.Gray, fontSize = 12.sp)
     }
 }
 

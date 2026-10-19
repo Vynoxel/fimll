@@ -21,8 +21,8 @@ android {
         applicationId = "app.netchill"
         minSdk = 24
         targetSdk = 35
-        versionCode = 12
-        versionName = "1.7.0"
+        versionCode = 13
+        versionName = "1.7.1"
         // Địa chỉ web mặc định (đổi được trong ứng dụng)
         buildConfigField("String", "DEFAULT_SERVER", "\"https://fimll.dov77471.workers.dev\"")
     }
