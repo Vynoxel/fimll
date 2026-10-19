@@ -11,6 +11,7 @@ import coil.Coil
 import coil.ImageLoader
 import kotlinx.coroutines.launch
 
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class MainActivity : ComponentActivity() {
     private var state: AppState? = null
 
@@ -22,7 +23,12 @@ class MainActivity : ComponentActivity() {
         Coil.setImageLoader(ImageLoader.Builder(this).okHttpClient(api.http).crossfade(true).build())
         setContent {
             val s = remember { AppState(api).also { state = it } }
-            LaunchedEffect(Unit) { s.boot() }
+            LaunchedEffect(Unit) {
+                Offline.manager(this@MainActivity)
+                s.boot()
+                // Bản tải bị dừng (link 6 giờ hết hạn, mất mạng) → xin link mới, tải tiếp
+                if (!s.offline && s.user?.chillx == true) runCatching { Offline.resumeFailed(this@MainActivity) }
+            }
             NetChillApp(s)
         }
     }

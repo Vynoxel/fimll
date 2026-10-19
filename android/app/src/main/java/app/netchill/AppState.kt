@@ -23,6 +23,7 @@ sealed interface Screen {
     data object Home : Screen
     data object Search : Screen
     data object Account : Screen
+    data object Downloads : Screen
     data class Detail(val key: String) : Screen
 }
 
@@ -40,6 +41,7 @@ class AppState(val api: Api) {
     var progress by mutableStateOf<Map<String, Progress>>(emptyMap())
     var error by mutableStateOf<String?>(null)
     var busy by mutableStateOf(false)
+    var offline by mutableStateOf(false)
 
     val screen get() = stack.last()
     val profile get() = library?.profiles?.firstOrNull { it.id == api.profileId }
@@ -55,14 +57,23 @@ class AppState(val api: Api) {
             val (st, lib) = api.boot()
             if (!st.optBoolean("authed") || lib == null) { tab(Screen.Login); return }
             user = User.parse(st.optJSONObject("user"))
-            library = lib
+            library = lib; offline = false
             Net.library = lib; Net.user = user
+            Offline.markChecked(api.ctx, user?.chillx == true)
             val p = lib.profiles
             if (p.size == 1) api.profileId = p[0].id
             if (api.profileId == null || p.none { it.id == api.profileId }) { if (p.size > 1) { tab(Screen.Profiles); return } }
             refreshProgress()
             if (screen == Screen.Loading || screen == Screen.Login || screen == Screen.Profiles) tab(Screen.Home)
         } catch (e: Exception) {
+            // Không có mạng: mở thư viện lần trước, vào thẳng mục Tải xuống để xem phim đã tải
+            val cached = if (e is ApiError) null else api.cachedBoot()
+            if (cached != null && cached.first.optBoolean("authed")) {
+                user = User.parse(cached.first.optJSONObject("user")); library = cached.second; offline = true
+                Net.library = cached.second; Net.user = user
+                tab(Screen.Downloads)
+                return
+            }
             error = e.message ?: "Không kết nối được máy chủ"
             if (screen == Screen.Loading) tab(Screen.Login)
         }

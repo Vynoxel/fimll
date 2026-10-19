@@ -50,7 +50,7 @@ private class PrefsCookieJar(ctx: Context) : CookieJar {
 }
 
 /** Gọi API của web Net & Chill (cùng tài khoản, cùng thư viện phim). */
-class Api(ctx: Context) {
+class Api(val ctx: Context) {
     private val prefs = ctx.getSharedPreferences("app", Context.MODE_PRIVATE)
     private val jar = PrefsCookieJar(ctx)
     val http: OkHttpClient = OkHttpClient.Builder()
@@ -99,10 +99,19 @@ class Api(ctx: Context) {
 
     /** Trạng thái đăng nhập + toàn bộ thư viện (phim, bộ phim, hồ sơ) trong một lượt gọi. */
     suspend fun boot(): Pair<JSONObject, Library?> {
-        val j = JSONObject(call("GET", "/api/status?boot=1"))
+        val text = call("GET", "/api/status?boot=1")
+        val j = JSONObject(text)
         val b = j.optJSONObject("boot") ?: return j to null
+        // Bản sao thư viện trên máy → mở ứng dụng khi không có mạng vẫn xem được phim đã tải
+        withContext(Dispatchers.IO) { runCatching { java.io.File(ctx.filesDir, "library.json").writeText(text) } }
         return j to Library.parse(b)
     }
+
+    /** Thư viện lần gần nhất (khi không có mạng). */
+    fun cachedBoot(): Pair<JSONObject, Library>? = runCatching {
+        val j = JSONObject(java.io.File(ctx.filesDir, "library.json").readText())
+        j to Library.parse(j.getJSONObject("boot"))
+    }.getOrNull()
 
     /** Link phát: thẳng từ kho lưu trữ (link có chữ ký) hoặc qua máy chủ kèm vé phát. */
     suspend fun play(id: String): JSONObject = JSONObject(call("GET", "/api/account/app/play/$id"))

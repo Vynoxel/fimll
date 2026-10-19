@@ -13,7 +13,13 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
+import android.annotation.SuppressLint
+import android.content.Context
+import android.media.AudioManager
+import android.view.GestureDetector
+import android.view.MotionEvent
 import android.widget.FrameLayout
+import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -26,8 +32,6 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
-import androidx.media3.datasource.DefaultDataSource
-import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
@@ -48,6 +52,13 @@ class PlayerActivity : ComponentActivity() {
     private var nextShown = false
     private val ui = Handler(Looper.getMainLooper())
     private var lastSave = 0L
+    private var locked = false
+    private var sleepMode = 0 // 0 tắt · 1/2/3 = 15/30/60 phút · 4 = hết tập này
+    private var sleepAt = 0L
+    private lateinit var osd: TextView
+    private lateinit var topRight: LinearLayout
+    private lateinit var unlockBtn: TextView
+    private lateinit var back: TextView
 
     private fun dp(v: Int) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics).toInt()
 
@@ -85,17 +96,35 @@ class PlayerActivity : ComponentActivity() {
             setPadding(dp(56), dp(18), dp(24), dp(8)); maxLines = 1
         }
         root.addView(titleView, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
-        val back = TextView(this).apply {
+        back = TextView(this).apply {
             text = "✕"; setTextColor(Color.WHITE); textSize = 22f; setPadding(dp(18), dp(12), dp(18), dp(12))
             setOnClickListener { finish() }
         }
+        // Cử chỉ gắn thẳng vào trình phát: nút điều khiển (phát, thanh tua…) vẫn nhận chạm trước; chỗ trống → chạm đúp tua,
+        // vuốt dọc độ sáng / âm lượng, nhấn giữ 2x, chạm một lần ẩn / hiện nút
+        attachGestures(view)
         root.addView(back, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START))
+        topRight = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val icon = { t: String, f: (TextView) -> Unit -> TextView(this).apply { text = t; setTextColor(Color.WHITE); textSize = 19f; setPadding(dp(14), dp(12), dp(14), dp(12)); setOnClickListener { f(this) } } }
+        topRight.addView(icon("⏾") { b -> cycleSleep(b) })
+        topRight.addView(icon("🔒") { setLocked(true) })
+        root.addView(topRight, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END))
+        unlockBtn = pill("🔓  Mở khoá") { setLocked(false) }.apply { setTextColor(Color.WHITE); background = GradientDrawable().apply { setColor(0x99000000.toInt()); cornerRadius = dp(24).toFloat() } }
+        root.addView(unlockBtn, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dp(32) })
+        osd = TextView(this).apply {
+            setTextColor(Color.WHITE); textSize = 20f; setPadding(dp(18), dp(10), dp(18), dp(10)); visibility = View.GONE
+            background = GradientDrawable().apply { setColor(0x99000000.toInt()); cornerRadius = dp(12).toFloat() }
+        }
+        root.addView(osd, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
         skipBtn = pill("⏭  Bỏ qua phần mở đầu") { skipIntro() }
         nextBtn = pill("Tập tiếp theo  ▶") { playNext() }
         val lp = { FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, dp(28), dp(96)) } }
         root.addView(skipBtn, lp()); root.addView(nextBtn, lp())
         setContentView(root)
-        view.setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { v -> titleView.visibility = v; back.visibility = v })
+        view.setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { v ->
+            val show = if (locked) View.GONE else v
+            titleView.visibility = show; back.visibility = show; topRight.visibility = show
+        })
         load(intent.getStringExtra("id") ?: return finish())
     }
 
@@ -107,6 +136,13 @@ class PlayerActivity : ComponentActivity() {
         val t = title
         titleView.text = if (t?.isShow == true) "${t.name} · Tập ${v.episode ?: "?"}" else v.title
         skipBtn.visibility = View.GONE; nextBtn.visibility = View.GONE; nextShown = false; retried = false
+        // Đã tải về máy → phát từ bản tải (không cần mạng)
+        val dl = Offline.download(this, id)?.takeIf { it.state == androidx.media3.exoplayer.offline.Download.STATE_COMPLETED }
+        if (dl != null) {
+            if (!Offline.allowed(this)) { Toast.makeText(this, "Quá 30 ngày chưa kiểm tra ChillX — kết nối mạng và mở lại ứng dụng", Toast.LENGTH_LONG).show(); finish(); return }
+            start(v, dl.request.uri.toString(), dl.request.mimeType.orEmpty())
+            return
+        }
         lifecycleScope.launch {
             try {
                 val r = api.play(id)
@@ -121,15 +157,17 @@ class PlayerActivity : ComponentActivity() {
     private fun start(v: Video, url: String, type: String) {
         player?.release()
         // Phụ đề (VTT) tải qua cùng phiên đăng nhập; phụ đề AI chỉ tài khoản ChillX mới tải được
+        // Phụ đề đã tải kèm bản offline → đọc từ máy
+        val local = { kind: String, url: String? -> Offline.subFile(this, v.id, kind).takeIf { it.exists() }?.let { Uri.fromFile(it).toString() } ?: api.abs(url) }
         val subs = buildList {
-            api.abs(v.subtitle)?.let { add(MediaItem.SubtitleConfiguration.Builder(Uri.parse(it)).setMimeType(MimeTypes.TEXT_VTT)
+            local("sub", v.subtitle)?.let { add(MediaItem.SubtitleConfiguration.Builder(Uri.parse(it)).setMimeType(MimeTypes.TEXT_VTT)
                 .setLanguage("vi").setLabel("Tiếng Việt").setSelectionFlags(C.SELECTION_FLAG_DEFAULT).build()) }
-            if (Net.user?.chillx == true) api.abs(v.aiSub)?.let { add(MediaItem.SubtitleConfiguration.Builder(Uri.parse(it)).setMimeType(MimeTypes.TEXT_VTT)
+            if (Net.user?.chillx == true) local("ai", v.aiSub)?.let { add(MediaItem.SubtitleConfiguration.Builder(Uri.parse(it)).setMimeType(MimeTypes.TEXT_VTT)
                 .setLanguage("vi").setLabel("Phụ đề AI").setSelectionFlags(if (v.subtitle == null) C.SELECTION_FLAG_DEFAULT else 0).build()) }
         }
-        val item = MediaItem.Builder().setUri(url).setMediaId(v.id).setSubtitleConfigurations(subs)
+        val item = MediaItem.Builder().setUri(url).setMediaId(v.id).setCustomCacheKey(v.id).setSubtitleConfigurations(subs)
             .apply { if (type.isNotEmpty()) setMimeType(type) }.build()
-        val ds = DefaultDataSource.Factory(this, OkHttpDataSource.Factory(api.http))
+        val ds = Offline.playbackFactory(this)
         val p = ExoPlayer.Builder(this).setMediaSourceFactory(DefaultMediaSourceFactory(ds)).setSeekBackIncrementMs(10_000).setSeekForwardIncrementMs(10_000).build()
         p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setPreferredTextLanguage("vi").build()
         player = p
@@ -138,7 +176,11 @@ class PlayerActivity : ComponentActivity() {
         Net.progress[v.id]?.let { pr -> if (pr.time > 5 && pr.time < pr.duration - 5) p.seekTo((pr.time * 1000).toLong()) }
         p.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
-                if (state == Player.STATE_ENDED) { saveNow(); if (nextEpisode() != null) playNext() else finish() }
+                if (state == Player.STATE_ENDED) {
+                    saveNow()
+                    if (sleepMode == 4) { sleepMode = 0; toast("⏾ Hẹn giờ: đã dừng sau tập này"); return }
+                    if (nextEpisode() != null) playNext() else finish()
+                }
             }
             override fun onIsPlayingChanged(isPlaying: Boolean) { if (!isPlaying) saveNow() }
             override fun onPlayerError(error: PlaybackException) {
@@ -156,6 +198,86 @@ class PlayerActivity : ComponentActivity() {
         })
         p.prepare(); p.play()
         ui.removeCallbacks(tick); ui.post(tick)
+    }
+
+    private fun toast(t: String) = Toast.makeText(this, t, Toast.LENGTH_SHORT).show()
+    private val hideOsd = Runnable { osd.visibility = View.GONE }
+    private fun flash(t: String) { osd.text = t; osd.visibility = View.VISIBLE; ui.removeCallbacks(hideOsd); ui.postDelayed(hideOsd, 700) }
+
+    // Hẹn giờ tắt: 15 / 30 / 60 phút hoặc hết tập này
+    private fun cycleSleep(b: TextView) {
+        sleepMode = (sleepMode + 1) % 5
+        sleepAt = when (sleepMode) { 1 -> 15; 2 -> 30; 3 -> 60; else -> 0 }.let { if (it > 0) System.currentTimeMillis() + it * 60_000L else 0 }
+        val label = when (sleepMode) { 1 -> "15 phút"; 2 -> "30 phút"; 3 -> "60 phút"; 4 -> "hết tập này"; else -> "" }
+        b.text = if (sleepMode == 0) "⏾" else "⏾ $label"
+        toast(if (sleepMode == 0) "Đã tắt hẹn giờ" else "Hẹn giờ tắt: $label")
+    }
+
+    // Khoá màn hình: chạm không còn tác dụng (tránh lỡ tay khi nằm xem), chỉ còn nút mở khoá
+    private fun setLocked(on: Boolean) {
+        locked = on
+        view.useController = !on
+        if (on) view.hideController()
+        unlockBtn.visibility = if (on) View.VISIBLE else View.GONE
+        titleView.visibility = if (on) View.GONE else View.VISIBLE; back.visibility = titleView.visibility; topRight.visibility = titleView.visibility
+        if (on) { ui.postDelayed({ if (locked) unlockBtn.alpha = 0.35f }, 2500) } else unlockBtn.alpha = 1f
+        flash(if (on) "🔒 Đã khoá" else "🔓 Đã mở khoá")
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun attachGestures(layer: View) {
+        val audio = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val maxVol = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        var mode = 0 // 0 chưa rõ · 1 độ sáng · 2 âm lượng
+        var startVal = 0f
+        var holding = false
+        var rateBefore = 1f
+        val det = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
+            override fun onDown(e: MotionEvent): Boolean { mode = 0; return true }
+            override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
+                if (locked) { unlockBtn.alpha = 1f; ui.postDelayed({ if (locked) unlockBtn.alpha = 0.35f }, 2500); return true }
+                if (view.isControllerFullyVisible) view.hideController() else view.showController()
+                return true
+            }
+            override fun onDoubleTap(e: MotionEvent): Boolean {
+                val p = player ?: return true
+                if (locked) return true
+                val third = layer.width / 3f
+                when {
+                    e.x < third -> { p.seekTo((p.currentPosition - 10_000).coerceAtLeast(0)); flash("⏪ 10 giây") }
+                    e.x > third * 2 -> { p.seekTo(p.currentPosition + 10_000); flash("10 giây ⏩") }
+                    else -> { if (p.isPlaying) p.pause() else p.play(); flash(if (p.isPlaying) "▶" else "⏸") }
+                }
+                return true
+            }
+            override fun onLongPress(e: MotionEvent) {
+                val p = player ?: return
+                if (locked || !p.isPlaying) return
+                holding = true; rateBefore = p.playbackParameters.speed; p.setPlaybackSpeed(2f)
+                osd.text = "⏩ 2x"; osd.visibility = View.VISIBLE; ui.removeCallbacks(hideOsd)
+            }
+            override fun onScroll(e1: MotionEvent?, e2: MotionEvent, dx: Float, dy: Float): Boolean {
+                if (locked || e1 == null) return true
+                val tdx = e2.x - e1.x; val tdy = e2.y - e1.y
+                if (mode == 0) {
+                    if (kotlin.math.abs(tdy) < dp(16) || kotlin.math.abs(tdy) < kotlin.math.abs(tdx)) return true
+                    mode = if (e1.x < layer.width / 2f) 1 else 2
+                    startVal = if (mode == 1) window.attributes.screenBrightness.let { if (it < 0) 0.5f else it }
+                    else audio.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / maxVol
+                }
+                val v = (startVal - tdy / (layer.height * 0.8f)).coerceIn(0.01f, 1f)
+                if (mode == 1) { window.attributes = window.attributes.apply { screenBrightness = v }; flash("☀ ${(v * 100).toInt()}%") }
+                else { audio.setStreamVolume(AudioManager.STREAM_MUSIC, (v * maxVol).toInt(), 0); flash("🔊 ${(v * 100).toInt()}%") }
+                return true
+            }
+        })
+        layer.setOnTouchListener { _, ev ->
+            det.onTouchEvent(ev)
+            if ((ev.action == MotionEvent.ACTION_UP || ev.action == MotionEvent.ACTION_CANCEL) && holding) {
+                holding = false; player?.setPlaybackSpeed(rateBefore); osd.visibility = View.GONE
+            }
+            true
+        }
     }
 
     private fun introRange(): Pair<Double, Double>? = video?.intro ?: title?.introEnd?.let { 0.0 to it }
@@ -180,6 +302,7 @@ class PlayerActivity : ComponentActivity() {
             val atEnd = (credits != null && t >= credits) || (dur != null && dur - t < 20)
             nextBtn.visibility = if (atEnd && nextEpisode() != null && skipBtn.visibility != View.VISIBLE) View.VISIBLE else View.GONE
             if (System.currentTimeMillis() - lastSave > 15_000 && p.isPlaying) saveNow()
+            if (sleepAt > 0 && System.currentTimeMillis() >= sleepAt) { sleepAt = 0; sleepMode = 0; p.pause(); toast("⏾ Hết giờ hẹn — đã dừng phim") }
             ui.postDelayed(this, 500)
         }
     }

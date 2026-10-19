@@ -33,7 +33,13 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import android.Manifest
+import android.os.Build
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import coil.compose.AsyncImage
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 val Red = Color(0xFFE50914)
@@ -145,7 +151,7 @@ fun MainTabs(state: AppState) {
         bottomBar = {
             NavigationBar(containerColor = Color(0xFF0E0E0E)) {
                 listOf(Triple(Screen.Home, Icons.Filled.Home, "Trang chủ"), Triple(Screen.Search, Icons.Filled.Search, "Tìm kiếm"),
-                    Triple(Screen.Account, Icons.Filled.Person, "Tài khoản")).forEach { (s, ic, label) ->
+                    Triple(Screen.Downloads, Icons.Filled.DownloadForOffline, "Tải xuống"), Triple(Screen.Account, Icons.Filled.Person, "Tài khoản")).forEach { (s, ic, label) ->
                     NavigationBarItem(selected = state.screen == s, onClick = { state.tab(s) }, icon = { Icon(ic, null) }, label = { Text(label) },
                         colors = NavigationBarItemDefaults.colors(selectedIconColor = Color.White, selectedTextColor = Color.White, indicatorColor = Color(0xFF333333),
                             unselectedIconColor = Color.Gray, unselectedTextColor = Color.Gray))
@@ -157,6 +163,7 @@ fun MainTabs(state: AppState) {
             when (state.screen) {
                 Screen.Search -> SearchScreen(state)
                 Screen.Account -> AccountScreen(state)
+                Screen.Downloads -> DownloadsScreen(state)
                 else -> HomeScreen(state)
             }
         }
@@ -277,6 +284,10 @@ fun DetailScreen(state: AppState, key: String) {
                     }, fontWeight = FontWeight.Bold)
                 }
                 if (rp != null) LinearProgressIndicator(progress = { rp.pct }, Modifier.fillMaxWidth().padding(top = 6.dp).height(3.dp), color = Red, trackColor = Color(0x33FFFFFF))
+                if (!t.isShow) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
+                    DownloadButton(state, t.first, t)
+                    Text(when (Offline.states[t.first.id]?.done) { true -> "Đã tải — xem được khi không có mạng"; else -> "Tải về xem offline" }, color = Color.LightGray, fontSize = 13.sp)
+                }
                 if (t.description.isNotBlank()) Text(t.description, color = Color(0xFFDDDDDD), fontSize = 14.sp, lineHeight = 20.sp, modifier = Modifier.padding(top = 12.dp))
                 m?.genres?.takeIf { it.isNotEmpty() }?.let { Text("Thể loại: " + it.joinToString(", "), color = Color.Gray, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp)) }
                 m?.cast?.takeIf { it.isNotEmpty() }?.let { Text("Diễn viên: " + it.take(6).joinToString(", "), color = Color.Gray, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp)) }
@@ -297,6 +308,7 @@ fun DetailScreen(state: AppState, key: String) {
                     Text(v.title, color = Color.Gray, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     if (v.duration > 0) Text("${(v.duration / 60).toInt().coerceAtLeast(1)} phút", color = Color.Gray, fontSize = 12.sp)
                 }
+                DownloadButton(state, v, t)
             }
         }
         item { Spacer(Modifier.height(32.dp)) }
@@ -356,5 +368,89 @@ fun AccountScreen(state: AppState) {
         Spacer(Modifier.height(20.dp))
         Text("Máy chủ: ${state.api.server}", color = Color.Gray, fontSize = 12.sp)
         Text("Ứng dụng gốc Android ${BuildConfig.VERSION_NAME} — phát phim trực tiếp từ kho lưu trữ, không dùng WebView.", color = Color.Gray, fontSize = 12.sp)
+    }
+}
+
+
+// ---------- Tải về xem offline (ChillX, chỉ có trên ứng dụng) ----------
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+@Composable
+fun DownloadButton(state: AppState, v: Video, t: Title?) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val dl = Offline.states[v.id]
+    val askNotify = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    IconButton(onClick = {
+        when {
+            dl?.done == true -> Toast.makeText(ctx, "Đã tải — vào mục Tải xuống để xem / xoá", Toast.LENGTH_SHORT).show()
+            dl != null && !dl.failed -> Toast.makeText(ctx, "Đang tải… ${dl.pct.toInt()}%", Toast.LENGTH_SHORT).show()
+            state.user?.chillx != true -> Toast.makeText(ctx, "Tải về xem offline là đặc quyền ChillX", Toast.LENGTH_LONG).show()
+            state.offline -> Toast.makeText(ctx, "Cần có mạng để tải phim", Toast.LENGTH_SHORT).show()
+            else -> {
+                if (Build.VERSION.SDK_INT >= 33) askNotify.launch(Manifest.permission.POST_NOTIFICATIONS)
+                scope.launch {
+                    runCatching { Offline.start(ctx, v, t) }
+                        .onSuccess { Toast.makeText(ctx, "Bắt đầu tải — xem tiến độ ở mục Tải xuống", Toast.LENGTH_SHORT).show() }
+                        .onFailure { Toast.makeText(ctx, it.message ?: "Không tải được", Toast.LENGTH_LONG).show() }
+                }
+            }
+        }
+    }) {
+        when {
+            dl?.done == true -> Icon(Icons.Filled.DownloadDone, "Đã tải", tint = Gold)
+            dl != null && !dl.failed -> CircularProgressIndicator(progress = { dl.pct / 100f }, Modifier.size(22.dp), color = Gold, strokeWidth = 2.5.dp, trackColor = Color(0x33FFFFFF))
+            else -> Icon(Icons.Filled.Download, "Tải về xem offline", tint = Color.White)
+        }
+    }
+}
+
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+@Composable
+fun DownloadsScreen(state: AppState) {
+    val ctx = LocalContext.current
+    val list = Offline.states.entries.sortedByDescending { it.value.meta.optLong("at") }
+    // % tải chỉ đọc được bằng cách hỏi → cập nhật mỗi giây khi còn phim đang tải
+    LaunchedEffect(list.any { !it.value.done && !it.value.failed }) {
+        while (true) { Offline.refresh(ctx); delay(1000) }
+    }
+    val allowed = Offline.allowed(ctx)
+    Column(Modifier.fillMaxSize().statusBarsPadding()) {
+        Text("Tải xuống", fontSize = 26.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 16.dp, top = 16.dp))
+        if (state.offline) Text("Đang ngoại tuyến — chỉ xem được phim đã tải.", color = Gold, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+        Text("Phim lưu trong bộ nhớ riêng của ứng dụng, chỉ xem được trong Net & Chill. Mở ứng dụng có mạng ít nhất 30 ngày một lần để giữ quyền xem offline (ChillX).",
+            color = Color.Gray, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+        if (!allowed && list.isNotEmpty()) Text("Quá 30 ngày chưa kiểm tra ChillX — kết nối mạng và mở lại ứng dụng để xem tiếp.", color = Color(0xFFFF8A80),
+            fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp))
+        if (list.isEmpty()) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(32.dp)) {
+                Icon(Icons.Filled.DownloadForOffline, null, tint = Color.Gray, modifier = Modifier.size(56.dp))
+                Text("Chưa tải phim nào", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))
+                Text("Bấm biểu tượng tải ở trang phim / từng tập (ChillX).", color = Color.Gray, fontSize = 13.sp)
+            }
+        }
+        LazyColumn(contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            items(list, key = { it.key }) { (id, d) ->
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Card)
+                    .clickable(enabled = d.done && allowed) { ctx.startActivity(Intent(ctx, PlayerActivity::class.java).putExtra("id", id)) }.padding(8.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.width(120.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(6.dp)).background(Color.Black)) {
+                        AsyncImage(state.api.abs(d.meta.optString("thumb").ifEmpty { null }), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                        if (d.done) Icon(Icons.Filled.PlayCircleOutline, null, tint = Color.White, modifier = Modifier.align(Alignment.Center).size(34.dp))
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(d.meta.optString("title", "Phim"), fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        val mb = d.bytes / 1_000_000.0
+                        Text(when {
+                            d.done -> "Đã tải · " + if (mb >= 1000) "%.2f GB".format(mb / 1000) else "%.0f MB".format(mb)
+                            d.failed -> "Tải lỗi — mở lại ứng dụng khi có mạng để tải tiếp"
+                            else -> "Đang tải ${d.pct.toInt()}%"
+                        }, color = if (d.failed) Color(0xFFFF8A80) else Color.Gray, fontSize = 12.sp)
+                        if (!d.done && !d.failed) LinearProgressIndicator(progress = { d.pct / 100f }, Modifier.fillMaxWidth().padding(top = 4.dp).height(3.dp), color = Gold, trackColor = Color(0x33FFFFFF))
+                    }
+                    IconButton(onClick = { Offline.remove(ctx, id) }) { Icon(Icons.Filled.Delete, "Xoá bản tải", tint = Color.Gray) }
+                }
+            }
+        }
     }
 }
