@@ -28,7 +28,17 @@ private class PrefsCookieJar(ctx: Context) : CookieJar {
             val c = Cookie.parse(HttpUrl.Builder().scheme("https").host(host).build(), v as? String ?: continue) ?: continue
             if (c.expiresAt > System.currentTimeMillis()) mem[k] = c
         }
+        // Đổi tên miền (workers.dev → netchill.id.vn): chép phiên đăng nhập sang tên miền mới → không phải đăng nhập lại
+        val to = HttpUrl.Builder().scheme("https").host(java.net.URI(BuildConfig.DEFAULT_SERVER).host).build().host
+        for (old in OLD_HOSTS) if (old != to) for ((k, c) in mem.toMap()) {
+            if (k.substringBefore('|') != old || mem.containsKey("$to|${c.name}")) continue
+            val moved = Cookie.Builder().name(c.name).value(c.value).expiresAt(c.expiresAt).hostOnlyDomain(to).path(c.path)
+                .apply { if (c.secure) secure(); if (c.httpOnly) httpOnly() }.build()
+            mem["$to|${c.name}"] = moved
+            prefs.edit().putString("$to|${c.name}", moved.toString()).apply()
+        }
     }
+    private companion object { val OLD_HOSTS = listOf("fimll.dov77471.workers.dev") }
 
     @Synchronized
     override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {

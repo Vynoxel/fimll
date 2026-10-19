@@ -20,7 +20,7 @@
 #include <jansson.h>
 
 #ifndef SITE
-#define SITE "https://fimll.dov77471.workers.dev/"
+#define SITE "https://netchill.id.vn/"
 #endif
 #ifndef DATA_DIR
 #define DATA_DIR "sdmc:/switch/NetChill"
@@ -28,8 +28,8 @@
 #ifndef ASSET_DIR
 #define ASSET_DIR "romfs:/"
 #endif
-#define VERSION "1.4.0"
-#define VERSION_CODE 5
+#define VERSION "1.5.0"
+#define VERSION_CODE 6
 #define W 1280
 #define H 720
 

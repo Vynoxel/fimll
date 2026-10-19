@@ -1,7 +1,7 @@
 {
- "version": "1.9.3",
- "code": 20,
- "notes": "• Phim không phát được: tự thử lại qua máy chủ, vẫn lỗi thì hiện mã lỗi và tự gửi báo lỗi\n• Sửa lỗi nhỏ",
+ "version": "2.0.0",
+ "code": 21,
+ "notes": "• Chuyển sang tên miền mới netchill.id.vn (giữ nguyên đăng nhập)\n• Phim không phát được: tự thử lại qua máy chủ, báo mã lỗi",
  "size": {
   "NetChill.apk": "2,9 MB",
   "NetChill-Switch.apk": "2,9 MB",
@@ -13,19 +13,19 @@
   "NetChill.nro": 9757263
  },
  "nro": {
-  "version": "1.4.0",
-  "code": 5,
+  "version": "1.5.0",
+  "code": 6,
   "bytes": 9757263,
-  "notes": "• Giao diện mới kiểu TV: poster thật, Xem tiếp, Mới cập nhật, Phim bộ, Phim lẻ\n• Đăng nhập một lần trong app, mở phim không phải gõ lại\n• Sửa lỗi cập nhật \"Không thay được file cũ\""
+  "notes": "• Chuyển sang tên miền mới netchill.id.vn (giữ nguyên đăng nhập)\n• Phim Switch chưa phát được: báo rõ định dạng và lý do"
  },
  "updated": {
-  "NetChill-Switch.apk": 1792421885843,
-  "NetChill.apk": 1792421885843,
-  "NetChill.nro": 1792418360226
+  "NetChill-Switch.apk": 1792426017788,
+  "NetChill.apk": 1792426017788,
+  "NetChill.nro": 1792426017788
  },
  "sha256": {
-  "NetChill-Switch.apk": "8f8a963d5b4480e4d6952e95d7be3d9cc42a5b541eb5f3be4a22b5bb735edf15",
-  "NetChill.apk": "27c9a1a1daebbc66dd8bb15b451d32d1296978353ea783cc1a8cd3ea0bd0260f",
-  "NetChill.nro": "e614c289ea461cfeba0d40df35db6c68c1ef8676287a1078a92fa30948524af4"
+  "NetChill-Switch.apk": "9f439f42a39ab283865fc4b10372f1d6b1c12658bdc85895d8f3e697b2ffdeb4",
+  "NetChill.apk": "f5f9e3cb485f4a5f888d94a89aad6f074d677efd8ba619acbccebe81881cec6a",
+  "NetChill.nro": "555f8a18e537458a0b4634520bd0d846bfdebb6746b8dc99fdc1647dcb68dea8"
  }
 }

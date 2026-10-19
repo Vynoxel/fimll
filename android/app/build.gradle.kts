@@ -21,10 +21,10 @@ android {
         applicationId = "app.netchill"
         minSdk = 24
         targetSdk = 35
-        versionCode = 20
-        versionName = "1.9.3"
+        versionCode = 21
+        versionName = "2.0.0"
         // Địa chỉ web mặc định (đổi được trong ứng dụng)
-        buildConfigField("String", "DEFAULT_SERVER", "\"https://fimll.dov77471.workers.dev\"")
+        buildConfigField("String", "DEFAULT_SERVER", "\"https://netchill.id.vn\"")
     }
 
     // Hai bản: "phone" (điện thoại, máy tính bảng, TV box) và "switch" (LineageOS cho Nintendo Switch).
