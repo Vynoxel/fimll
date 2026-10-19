@@ -1578,6 +1578,12 @@
           </div>
         </div>
         <div class="vp-spin" hidden></div>
+        <div class="vp-net" hidden role="status" aria-live="polite">
+          <span class="vp-net-ic">${icon("info")}</span>
+          <span class="vp-net-txt"><b data-net-title></b><small data-net-sub></small></span>
+          <button data-net-retry>Thử lại</button>
+          <button data-net-low hidden>Xem bản thường</button>
+        </div>
         <div class="vp-menu" hidden role="menu">
           <button data-vp-speed>${icon("speed")}<span>Tốc độ chơi video (<b data-speed-label>1.0x</b>)</span></button>
           <button data-vp-sleep>${icon("timer")}<span>Hẹn giờ tắt<b data-sleep-label></b></span></button>
@@ -1682,6 +1688,51 @@
     let spinT;
     video.addEventListener("waiting", () => { clearTimeout(spinT); spinT = setTimeout(() => { spin.hidden = false; }, 250); });
     for (const ev of ["playing", "canplay", "pause", "seeked"]) video.addEventListener(ev, () => { clearTimeout(spinT); spin.hidden = true; });
+
+    // ---------- Báo khi phim dừng đột ngột (mạng yếu / mất mạng) ----------
+    // Khựng quá 5 giây → hiện thông báo + nút Thử lại; quá 20 giây → tự kết nối lại một lần; mất mạng → báo và tự phát tiếp khi có mạng.
+    const net = $p(".vp-net"), netTitle = $p("[data-net-title]"), netSub = $p("[data-net-sub]"), netLow = $p("[data-net-low]");
+    let stallAt = 0, stallTick = null, autoRetried = false, wasPlaying = false;
+    const netShow = (title, sub, { low = false } = {}) => {
+      netTitle.textContent = title; netSub.textContent = sub || ""; netLow.hidden = !low; net.hidden = false;
+    };
+    const netHide = () => { net.hidden = true; stallAt = 0; clearInterval(stallTick); stallTick = null; };
+    const reconnect = () => {
+      // Tải lại luồng phim tại đúng chỗ đang xem (kết nối cũ có thể đã treo)
+      const t = video.currentTime, src = (video.currentSrc || video.src).split("#")[0];
+      if (!src) return;
+      netShow("Đang kết nối lại…", "Phim sẽ phát tiếp ngay tại chỗ đang xem");
+      video.src = `${src}#t=${Math.floor(t)}`;
+      video.addEventListener("loadedmetadata", () => { if (Math.abs(video.currentTime - t) > 2) video.currentTime = t; }, { once: true });
+      video.play().catch(() => {});
+    };
+    video.addEventListener("waiting", () => {
+      if (stallTick || video.paused) return;
+      stallAt = Date.now();
+      stallTick = setInterval(() => {
+        if (video.paused || !stallAt) return netHide();
+        const sec = Math.round((Date.now() - stallAt) / 1000);
+        if (!navigator.onLine) return netShow("Mất kết nối mạng", "Phim sẽ tự phát tiếp khi có mạng lại");
+        if (sec >= 20 && !autoRetried) { autoRetried = true; reconnect(); stallAt = Date.now(); return; }
+        if (sec >= 5) netShow(sec >= 12 ? "Mạng rất yếu — phim đang dừng" : "Mạng yếu, đang tải phim…",
+          `Đã chờ ${sec} giây${hqOn ? " · bản chất lượng cao cần mạng mạnh" : " · thử chuyển Wi-Fi / 4G hoặc bấm Thử lại"}`, { low: hqOn });
+      }, 1000);
+    });
+    for (const ev of ["playing", "seeked", "pause"]) video.addEventListener(ev, () => {
+      if (ev === "playing" && !net.hidden && stallAt) toast("Phim đã phát tiếp");
+      if (ev === "playing") autoRetried = false;
+      netHide();
+    });
+    $p("[data-net-retry]").addEventListener("click", (e) => { e.stopPropagation(); reconnect(); });
+    netLow.addEventListener("click", (e) => { e.stopPropagation(); netHide(); switchQuality(false, "Đã chuyển về bản thường cho mạng yếu"); });
+    const onOffline = () => { wasPlaying = !video.paused; netShow("Mất kết nối mạng", "Phim sẽ tự phát tiếp khi có mạng lại"); };
+    const onOnline = () => {
+      if (net.hidden) return;
+      toast("Đã có mạng lại");
+      if (wasPlaying || stallAt) reconnect(); else netHide();
+    };
+    addEventListener("offline", onOffline);
+    addEventListener("online", onOnline);
 
     // ---------- Thanh tua ----------
     const range = $p(".vp-seek input"), played = $p(".vp-played"), buf = $p(".vp-buf"), knob = $p(".vp-knob"), tip = $p(".vp-tip");
@@ -2705,6 +2756,7 @@
     // stay = sang tập / phim khác ngay trong trình phát: giữ toàn màn hình và hướng xoay
     leaveWatch = (stay = false) => {
       cancelAnimationFrame(raf); clearTimeout(spinT); clearTimeout(learnTick); if (learn.on) stopLearn();
+      clearInterval(stallTick); removeEventListener("offline", onOffline); removeEventListener("online", onOnline);
       if (ms) {
         ms.metadata = null;
         for (const k of ["play", "pause", "seekbackward", "seekforward", "seekto", "previoustrack", "nexttrack"]) { try { ms.setActionHandler(k, null); } catch {} }

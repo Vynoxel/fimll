@@ -51,6 +51,8 @@ class PlayerExtras(private val act: PlayerActivity) {
     private val chillx get() = Net.user?.chillx == true
     private val myName get() = Net.library?.profiles?.firstOrNull { it.id == api.profileId }?.name ?: Net.user?.name ?: ""
     var menu by mutableStateOf(false)
+    /** Thông báo mạng yếu / mất mạng (tiêu đề to dòng phụ); null = ẩn */
+    var net by mutableStateOf<Pair<String, String>?>(null)
     var hq by mutableStateOf(false)
     var recap by mutableStateOf<String?>(null)
     var recapBusy by mutableStateOf(false)
@@ -238,6 +240,21 @@ fun PlayerOverlay(x: PlayerExtras, act: PlayerActivity) {
     LaunchedEffect(x.party) { while (x.party != null) { x.poll(); delay(1500) } }
     val pill = Modifier.clip(RoundedCornerShape(20.dp)).background(Color(0xCC141414))
     Box(Modifier.fillMaxSize()) {
+        x.net?.let { (title, sub) ->
+            Row(Modifier.align(Alignment.TopCenter).padding(top = 64.dp, start = 16.dp, end = 16.dp).widthIn(max = 520.dp)
+                .clip(RoundedCornerShape(12.dp)).background(Color(0xE6141414)).padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text("ⓘ", color = Gold, fontSize = 20.sp)
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f, fill = false)) {
+                    Text(title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    Text(sub, color = Color(0xFFBBBBBB), fontSize = 12.sp)
+                }
+                Spacer(Modifier.width(10.dp))
+                Button(onClick = { act.reconnect() }, colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color(0xFF111111)),
+                    contentPadding = PaddingValues(horizontal = 12.dp)) { Text("Thử lại", fontWeight = FontWeight.Bold) }
+            }
+        }
         // Nút ⋯ (góc trên phải, cạnh khoá / hẹn giờ) do Activity vẽ; ở đây là bảng chọn
         if (x.menu) Column(Modifier.align(Alignment.TopEnd).padding(top = 52.dp, end = 12.dp).width(280.dp).clip(RoundedCornerShape(14.dp)).background(Color(0xF01E1E20)).padding(6.dp)) {
             @Composable fun item(label: String, cx: Boolean = false, click: () -> Unit) = Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { x.menu = false; click() }.padding(12.dp)) {

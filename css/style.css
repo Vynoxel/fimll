@@ -2459,3 +2459,19 @@ a, button, summary, .acc-item, .chip, .btn { -webkit-tap-highlight-color: transp
 .auto-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .auto-head small.free { font-size: .8rem; color: #4ade80; font-weight: 700; }
 #auto-storage-form [data-cloud=storage-manual] { text-decoration: underline; }
+
+/* Thông báo mạng yếu / mất mạng trong trình phát */
+.vp-net { position: absolute; left: 50%; top: 18%; transform: translateX(-50%); z-index: 6; display: flex; align-items: center; gap: 10px;
+  max-width: min(560px, calc(100% - 24px)); padding: 10px 12px 10px 14px; border-radius: 12px; background: rgba(20,20,20,.88);
+  border: 1px solid rgba(255,255,255,.12); box-shadow: 0 8px 24px rgba(0,0,0,.5); backdrop-filter: blur(6px); animation: vp-net-in .2s ease-out; }
+.vp-net[hidden] { display: none; }
+@keyframes vp-net-in { from { opacity: 0; transform: translate(-50%, -6px); } }
+.vp-net-ic svg.i { width: 22px; height: 22px; color: #ffd85a; }
+.vp-net-txt { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.vp-net-txt b { font-size: .95rem; }
+.vp-net-txt small { color: #bbb; font-size: .78rem; }
+.vp-net button { flex: 0 0 auto; border: 0; border-radius: 8px; padding: 7px 12px; font: inherit; font-size: .85rem; font-weight: 700; cursor: pointer;
+  background: #fff; color: #111; }
+.vp-net button[data-net-low] { background: rgba(255,255,255,.14); color: #fff; }
+.vp-net button[hidden] { display: none; }
+@media (max-width: 520px) { .vp-net { flex-wrap: wrap; top: 12%; } .vp-net-txt { flex: 1 1 60%; } }

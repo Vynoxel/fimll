@@ -54,6 +54,9 @@ class PlayerActivity : ComponentActivity() {
     private var video: Video? = null
     private var title: Title? = null
     private var retried = false
+    // Khựng (đang tải) từ lúc nào; đã tự kết nối lại lần nào chưa — để báo mạng yếu / mất mạng
+    private var bufSince = 0L
+    private var autoReconnected = false
     private var nextShown = false
     private val ui = Handler(Looper.getMainLooper())
     private var lastSave = 0L
@@ -233,7 +236,8 @@ class PlayerActivity : ComponentActivity() {
                             p.setMediaItem(item.buildUpon().setUri(r.getString("url")).build(), at); p.prepare(); p.play()
                         }.onFailure { Toast.makeText(this@PlayerActivity, it.message, Toast.LENGTH_LONG).show() }
                     }
-                } else Toast.makeText(this@PlayerActivity, "Lỗi phát phim: ${error.errorCodeName}", Toast.LENGTH_LONG).show()
+                } else extras.net = (if (offline()) "Mất kết nối mạng" else "Phim bị dừng đột ngột") to
+                    (if (offline()) "Phim sẽ tự phát tiếp khi có mạng lại" else "Lỗi ${error.errorCodeName} — bấm Thử lại")
             }
         })
         p.prepare(); p.play()
@@ -342,8 +346,52 @@ class PlayerActivity : ComponentActivity() {
             val atEnd = (credits != null && t >= credits) || (dur != null && dur - t < 20)
             nextBtn.visibility = if (atEnd && nextEpisode() != null && skipBtn.visibility != View.VISIBLE) View.VISIBLE else View.GONE
             if (System.currentTimeMillis() - lastSave > 15_000 && p.isPlaying) saveNow()
+            watchNetwork(p)
             if (sleepAt > 0 && System.currentTimeMillis() >= sleepAt) { sleepAt = 0; sleepMode = 0; p.pause(); toast("⏾ Hết giờ hẹn — đã dừng phim") }
             ui.postDelayed(this, 500)
+        }
+    }
+
+    private fun offline() = getSystemService(android.net.ConnectivityManager::class.java)?.activeNetwork == null
+
+    // Báo khi phim dừng đột ngột: khựng > 5 giây → thông báo + Thử lại; > 20 giây → tự kết nối lại 1 lần;
+    // mất mạng → báo, có mạng lại thì tự phát tiếp
+    private fun watchNetwork(p: ExoPlayer) {
+        val now = System.currentTimeMillis()
+        val stuck = p.playWhenReady && (p.playbackState == Player.STATE_BUFFERING || (p.playbackState == Player.STATE_IDLE && p.playerError != null))
+        if (!stuck) {
+            if (p.isPlaying) {
+                if (extras.net != null && bufSince > 0) toast("Phim đã phát tiếp")
+                extras.net = null; bufSince = 0; autoReconnected = false
+            }
+            return
+        }
+        if (bufSince == 0L) bufSince = now
+        val sec = (now - bufSince) / 1000
+        when {
+            offline() -> extras.net = "Mất kết nối mạng" to "Phim sẽ tự phát tiếp khi có mạng lại"
+            p.playerError != null && extras.net?.first == "Mất kết nối mạng" -> reconnect() // vừa có mạng lại
+            p.playerError != null -> Unit // đang hiện lỗi, chờ bấm Thử lại
+            sec >= 20 && !autoReconnected -> { autoReconnected = true; reconnect() }
+            sec >= 5 -> extras.net = (if (sec >= 12) "Mạng rất yếu — phim đang dừng" else "Mạng yếu, đang tải phim…") to
+                "Đã chờ $sec giây · bấm Thử lại hoặc chuyển Wi-Fi / 4G"
+        }
+    }
+
+    /** Kết nối lại: xin link phát mới (link cũ có thể đã treo / hết hạn) rồi phát tiếp đúng chỗ đang xem */
+    fun reconnect() {
+        val p = player ?: return
+        val v = video ?: return
+        val item = lastItem ?: return
+        val at = p.currentPosition
+        extras.net = "Đang kết nối lại…" to "Phim sẽ phát tiếp ngay tại chỗ đang xem"
+        bufSince = System.currentTimeMillis()
+        val uri = item.localConfiguration?.uri
+        if (uri?.scheme == "file" || uri?.scheme == "content") { p.prepare(); p.play(); return } // phim đã tải về máy
+        lifecycleScope.launch {
+            runCatching { api.play(v.id) }.onSuccess { r ->
+                p.setMediaItem(item.buildUpon().setUri(r.getString("url")).build(), at); p.prepare(); p.play()
+            }.onFailure { extras.net = (if (offline()) "Mất kết nối mạng" else "Không kết nối được") to (it.message ?: "Kiểm tra mạng rồi bấm Thử lại") }
         }
     }
 
