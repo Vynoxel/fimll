@@ -230,12 +230,14 @@
     { n: "H.264 Main 480p", src: "media/test/e-main480.mp4" },
     { n: "H.264 High 1080p", src: "media/test/c-high1080.mp4" },
     { n: "Mục lục cuối file (480p)", src: "media/test/d-noFaststart.mp4" },
-    { n: "Phim thật — qua máy chủ", real: "proxy" },
-    { n: "Phim thật — thẳng từ kho lưu", real: "direct" }
+    { n: "Phim vừa mở — như khi xem bình thường", real: "?codec=1" },
+    { n: "Phim vừa mở — qua máy chủ, giữ nguyên file", real: "?proxy=1" },
+    { n: "Phim vừa mở — thẳng từ kho lưu", real: "" }
   ];
   var testRes = {};
   function renderTest() {
-    main.innerHTML = '<div class="acct"><h1>Thử phát video</h1><p class="muted">Bấm lần lượt từng mục. Xem xong 5 giây, chọn <b>Có hình</b> / <b>Chỉ có tiếng</b> / <b>Lỗi</b>. ' +
+    var lv = lastVideo();
+    main.innerHTML = '<div class="acct"><h1>Thử phát video</h1>' + (lv ? '<p>Phim vừa mở: <b>' + esc(lv.series ? lv.series + " · Tập " + lv.episode : lv.title) + "</b></p>" : "") + '<p class="muted">Bấm lần lượt từng mục. Xem xong 5 giây, chọn <b>Có hình</b> / <b>Chỉ có tiếng</b> / <b>Lỗi</b>. ' +
       "Cuối cùng bấm <b>Gửi kết quả</b> để quản trị viên biết Switch phát được kiểu nào.</p>" +
       TESTS.map(function (t, i) {
         return '<div class="trow"><a class="btn gray" href="javascript:void 0" data-t="' + i + '">▶ ' + (i + 1) + ". " + esc(t.n) + "</a>" +
@@ -245,7 +247,8 @@
     for (var i = 0; i < a.length; i++) a[i].onclick = function () { runTest(+this.getAttribute("data-t")); };
     document.getElementById("tsend").onclick = function () {
       var lines = TESTS.map(function (t, i) { return (i + 1) + ". " + t.n + ": " + (testRes[i] || "chưa thử"); });
-      report("[Thử phát video trên Switch]\n" + lines.join("\n"));
+      var lv2 = lastVideo();
+      report("[Thử phát video trên Switch]" + (lv2 ? " — phim vừa mở: " + (lv2.series ? lv2.series + " · Tập " + lv2.episode : lv2.title) + " (" + lv2.id + ")" : "") + "\n" + lines.join("\n"));
       this.textContent = "Đã gửi ✓";
     };
   }
@@ -277,10 +280,10 @@
       }, 6000);
       var pr = video.play && video.play(); if (pr && pr["catch"]) pr["catch"](function () {});
     };
-    if (!t.real) return go(t.src);
-    var v = boot.videos[0];
-    if (!v) { testRes[i] = "không có phim"; return renderTest(); }
-    api("GET", "/api/account/app/play/" + v.id + (t.real === "proxy" ? "?proxy=1&codec=1" : ""), null, function (e, r) {
+    if (t.real === undefined) return go(t.src);
+    var v = lastVideo();
+    if (!v) { testRes[i] = "chưa mở phim nào — mở phim bị lỗi trước rồi quay lại đây"; return renderTest(); }
+    api("GET", "/api/account/app/play/" + v.id + t.real, null, function (e, r) {
       if (e) { testRes[i] = "lỗi: " + e.message; return renderTest(); }
       go(r.url);
     });
@@ -315,7 +318,13 @@
     api("POST", "/api/account/app/crash", { text: text.slice(0, 4000), device: "Trình duyệt Switch · " + navigator.userAgent }, function () {});
   }
   // proxy: lần 1 phát link thẳng từ kho; lỗi → xin link đi qua máy chủ (?proxy=1), vẫn lỗi → báo lỗi + gửi chi tiết
+  function lastVideo() {
+    var id = store("nx:last");
+    for (var i = 0; i < boot.videos.length; i++) if (boot.videos[i].id === id) return boot.videos[i];
+    return null;
+  }
   function play(id, proxy, at, force) {
+    store("nx:last", id);
     var v = null;
     for (var i = 0; i < boot.videos.length; i++) if (boot.videos[i].id === id) v = boot.videos[i];
     if (!v) { location.hash = "#/"; return; }

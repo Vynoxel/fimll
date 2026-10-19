@@ -2790,27 +2790,32 @@ async function serveFaststart(request, env, v, storage, plan) {
     const from = Math.max(a, s) - s + off, to = Math.min(b + 1, e) - s + off - 1;
     return { src, from, to };
   });
-  // FixedLengthStream: gửi kèm Content-Length chuẩn (trình phát Switch cần biết độ dài đoạn)
-  const { readable, writable } = typeof FixedLengthStream === "function" && request.method !== "HEAD" ? new FixedLengthStream(b - a + 1) : new TransformStream();
-  (async () => {
-    const w = writable.getWriter();
-    try {
-      for (const p of parts) {
-        const r = p.src === "moov"
-          ? await env.MEDIA.get(key, { range: { offset: p.from, length: p.to - p.from + 1 } })
-          : await prov.serve(storage.config, v.ref, new Request("https://fs.invalid/", { headers: { range: `bytes=${p.from}-${p.to}` } }));
-        const body = r?.body;
-        if (!body || (r.status && !r.ok)) throw new Error("nguồn lỗi");
-        const rd = body.getReader();
-        for (;;) { const { done, value } = await rd.read(); if (done) break; await w.write(value); }
-      }
-      await w.close();
-    } catch (e) { await w.abort(e).catch(() => {}); }
-  })();
+  const open = async (p) => {
+    const r = p.src === "moov"
+      ? await env.MEDIA.get(key, { range: { offset: p.from, length: p.to - p.from + 1 } })
+      : await prov.serve(storage.config, v.ref, new Request("https://fs.invalid/", { headers: { range: `bytes=${p.from}-${p.to}` } }));
+    if (!r?.body || (r.status && !r.ok)) throw new HttpError(502, "Nguồn lưu trả về lỗi");
+    return r.body;
+  };
   const headers = new Headers({ "content-type": "video/mp4", "accept-ranges": "bytes", "content-length": String(b - a + 1),
     "cache-control": "private, max-age=3600", "x-content-type-options": "nosniff", "content-disposition": "inline" });
   if (m) headers.set("content-range", `bytes ${a}-${b}/${total}`);
-  return new Response(request.method === "HEAD" ? null : readable, { status: m ? 206 : 200, headers });
+  const status = m ? 206 : 200;
+  if (request.method === "HEAD") return new Response(null, { status, headers });
+  // Một đoạn (phần lớn yêu cầu khi đang xem / tua): trả thẳng luồng của nguồn — không tốn CPU của Worker
+  if (parts.length === 1) return new Response(await open(parts[0]), { status, headers });
+  // Nhiều đoạn (lần đầu đọc từ byte 0): nối bằng pipeTo — trình chạy tự chuyển dữ liệu, không lặp từng mẩu bằng JavaScript
+  // (gói miễn phí chỉ cho ~10 ms CPU mỗi yêu cầu; vòng lặp đọc/ghi bằng JS với phim dài sẽ bị cắt giữa chừng)
+  const { readable, writable } = typeof FixedLengthStream === "function" ? new FixedLengthStream(b - a + 1) : new TransformStream();
+  const first = await open(parts[0]);
+  (async () => {
+    try {
+      await first.pipeTo(writable, { preventClose: true });
+      for (const p of parts.slice(1)) await (await open(p)).pipeTo(writable, { preventClose: true });
+      await writable.close();
+    } catch (e) { await writable.abort(e).catch(() => {}); }
+  })();
+  return new Response(readable, { status, headers });
 }
 
 // Đọc định dạng file phim: 512 KB đầu (MKV / MP4 có moov ở đầu), không thấy thì 4 MB cuối (MP4 moov ở cuối). Nhớ kết quả theo lần sửa file.
