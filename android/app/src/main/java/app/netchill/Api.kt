@@ -79,6 +79,16 @@ class Api(val ctx: Context) {
     suspend fun post(path: String, body: JSONObject = JSONObject()): String = call("POST", path, body)
     suspend fun put(path: String, body: JSONObject): String = call("PUT", path, body)
     suspend fun delete(path: String): String = call("DELETE", path)
+    suspend fun patch(path: String, body: JSONObject): String = call("PATCH", path, body)
+    /** Gửi dữ liệu thô (ảnh bìa, phần phim khi tải lên, phụ đề) */
+    suspend fun putBytes(path: String, bytes: ByteArray, type: String): String = withContext(Dispatchers.IO) {
+        val req = Request.Builder().url(server + path).put(bytes.toRequestBody(type.toMediaType())).build()
+        http.newCall(req).execute().use { res ->
+            val text = res.body?.string().orEmpty()
+            if (!res.isSuccessful) throw ApiError(runCatching { JSONObject(text).optString("error") }.getOrNull().orEmpty().ifEmpty { "Lỗi máy chủ (${res.code})" }, res.code)
+            text
+        }
+    }
     suspend fun getObj(path: String) = JSONObject(get(path))
     suspend fun getArr(path: String) = JSONArray(get(path))
 

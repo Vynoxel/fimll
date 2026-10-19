@@ -1,3 +1,5 @@
+@file:androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+
 package app.netchill
 
 import android.content.Intent
@@ -64,6 +66,14 @@ fun NetChillApp(state: AppState) {
                 Screen.ChillX -> ChillXScreen(state)
                 Screen.Notebook -> NotebookScreen(state)
                 Screen.AiPick -> AiPickScreen(state)
+                Screen.Admin -> AdminScreen(state)
+                Screen.AdminVideos -> AdminVideosScreen(state)
+                is Screen.AdminVideo -> AdminVideoScreen(state, s.id)
+                Screen.AdminSubs -> AdminSubsScreen(state)
+                is Screen.AdminSub -> AdminSubScreen(state, s.id)
+                Screen.AdminUsers -> AdminUsersScreen(state)
+                Screen.AdminPay -> AdminPayScreen(state)
+                Screen.AdminCuts -> AdminCutsScreen(state)
                 else -> MainTabs(state)
             }
         }
@@ -398,6 +408,7 @@ fun AccountScreen(state: AppState) {
                 badge?.let { Text(it, color = Color.Black, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clip(RoundedCornerShape(4.dp)).background(Gold).padding(horizontal = 6.dp, vertical = 1.dp)) }
                 Icon(Icons.Filled.ChevronRight, null, tint = Color.Gray)
             }
+        if (u?.admin == true && !state.offline) row(Icons.Filled.AdminPanelSettings, "Quản trị", "Admin") { state.go(Screen.Admin) }
         row(Icons.Filled.List, "Danh sách của tôi") { state.go(Screen.MyList) }
         row(Icons.Filled.History, "Đang xem") { state.go(Screen.History) }
         if (!state.offline) {

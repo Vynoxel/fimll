@@ -1,3 +1,5 @@
+@file:androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+
 package app.netchill
 
 import android.content.Context
@@ -31,6 +33,14 @@ sealed interface Screen {
     data object ChillX : Screen
     data object Notebook : Screen
     data object AiPick : Screen
+    data object Admin : Screen
+    data object AdminVideos : Screen
+    data class AdminVideo(val id: String) : Screen
+    data object AdminSubs : Screen
+    data class AdminSub(val id: String) : Screen
+    data object AdminUsers : Screen
+    data object AdminPay : Screen
+    data object AdminCuts : Screen
     data class Detail(val key: String) : Screen
 }
 

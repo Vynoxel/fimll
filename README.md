@@ -338,7 +338,11 @@ Mã nguồn ở `android/` (Kotlin + Jetpack Compose + Media3 ExoPlayer). File c
   **ChillX**: gói, ví Coin (nạp bằng QR ngân hàng, tự kiểm tra đã nhận tiền), mua / gia hạn bằng Coin, đổi giftcode; **Sổ tay ngoại ngữ** (ôn tập che nghĩa).
   Trình phát (nút ⋯): **Chất lượng 4K**, **Nãy giờ có gì?**, **Lưu khoảnh khắc**, **Học ngoại ngữ** (song ngữ, chạm từ để tra từ điển IELTS, lưu từ / câu),
   **Xem chung** (tạo / vào phòng bằng mã, đồng bộ phát – dừng – tua – đổi tập với người xem trên web, chat, thả cảm xúc).
-  Công cụ quản trị (tải lên, nén, dò quảng cáo, Kho sub…) cần trình duyệt → ứng dụng mở trang web.
+- **Quản trị trong ứng dụng (1.3.0, Tài khoản → Quản trị)**: tải phim lên từ điện thoại (tự lấy thời lượng / độ phân giải / ảnh bìa, tải từng phần song song);
+  quản lý phim (tên, bộ, tập, mô tả, độc quyền ChillX, hẹn giờ công chiếu, ảnh bìa, file phụ đề, xoá); **Kho sub** (duyệt, sửa từng câu, đăng / từ chối,
+  **làm phụ đề studio ngay trên điện thoại** — giải mã tiếng bằng MediaCodec, cùng quy trình & cùng điểm lưu với web; dịch lại; nâng cấp; làm tiếp khi hết lượt AI);
+  lịch sử cắt quảng cáo (khôi phục / xoá bản gốc); tài khoản (tạo, quyền, khoá, ChillX, Coin, mật khẩu, xoá); ChillX (duyệt đơn nạp, tạo / tắt giftcode); báo tập mới ngay.
+  Nén phim, dò & cắt quảng cáo, nguồn lưu vẫn làm trên trang web (ứng dụng mở đúng trang).
 - **Chỉ có trên ứng dụng (1.1.0)**:
   - **Tải về xem offline** (ChillX): Media3 DownloadManager, lưu trong bộ nhớ riêng của ứng dụng (ứng dụng khác không mở được), tải kèm phụ đề;
     mở ứng dụng không có mạng → vào thẳng mục **Tải xuống**. Phải mở có mạng với ChillX còn hạn ít nhất 30 ngày / lần. Link tải hết hạn giữa chừng → tự xin link mới, tải tiếp.
