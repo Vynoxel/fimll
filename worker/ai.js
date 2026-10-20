@@ -386,8 +386,11 @@ export async function transcribeChunk(env, { audio, bin = null, start = 0, lang,
     r = await env.AI.run(WHISPER, { audio, task: "transcribe", vad_filter: !deep, ...(lang ? { language: lang } : {}), ...(prompt ? { initial_prompt: prompt } : {}) })
       .catch((e) => { throw isQuota(e) ? quotaErr() : httpErr(503, "Không nhận diện được giọng nói lúc này: " + (e?.message || "").slice(0, 80)); });
   } catch (e) {
-    if (!hearWith?.gemini || !(e.quota || e.status === 503)) throw e;
-    r = await geminiHear(env, hearWith, { audio, lang, context });
+    if (!(e.quota || e.status === 503)) throw e;
+    // Workers AI hết lượt → Gemini nghe thay; Gemini cũng hết lượt / không có khoá → OpenAI Whisper (khoá trả phí) nếu có
+    if (hearWith?.gemini) r = await geminiHear(env, hearWith, { audio, lang, context }).catch((g) => { if (!openaiKey || !(g.quota || g.status === 503)) throw g; return null; });
+    else if (!openaiKey) throw e;
+    if (!r) r = await openaiHear(openaiKey, { audio, bin, lang, prompt });
   }
   const detected0 = r?.transcription_info?.language || lang || "", detected = LANG_CODE[detected0] || detected0;
   const segs = (r?.segments || [])

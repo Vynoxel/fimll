@@ -928,9 +928,13 @@ window.Cloud = (() => {
       if (st.phase === "listen") {
         const A = await import(new URL("js/aisub.js", document.baseURI).href);
         const done = new Map(); let nextN = 0;
+        // Claude / ChatGPT không nghe được tiếng → đã chọn model trả phí mà có khoá OpenAI thì nghe bằng OpenAI Whisper
+        // (không phụ thuộc lượt miễn phí của Workers AI / Gemini); máy chủ vẫn tự dùng OpenAI khi các model miễn phí hết lượt
+        const paid = aiEng?.engines?.find((x) => x.id === st.engine)?.paid;
+        const hear = paid && aiEng?.openai ? "openai" : null;
         step(st.until ? `Phụ đề studio · nghe tiếp từ ${clock(st.until)}…` : "Phụ đề studio · đọc tiếng phim…");
         const res = await A.generate({
-          url: job.src, signal: job.abort.signal, startAt: st.until || 0, lang: st.lang || undefined, deep: !!st.deep,
+          url: job.src, signal: job.abort.signal, startAt: st.until || 0, lang: st.lang || undefined, deep: !!st.deep, hear,
           send: (chunk, o) => post("/api/ai/transcribe", { id: job.aiFor, ...chunk, translate: false }, "POST", o),
           onChunk: (c) => {
             if (job.dead) return;
