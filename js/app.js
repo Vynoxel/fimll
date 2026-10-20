@@ -225,10 +225,9 @@
       const letters = chars.map((ch, i) => (ch === " " ? `<i class="sp"></i>`
         : `<b style="--i:${i};--dy:${Math.round(Math.sin(i * 1.3) * 130)}%;--dx:${Math.round((i - mid) * 14)}%;--r:${Math.round(Math.cos(i * 1.7) * 25)}deg">${esc(ch)}</b>`)).join("");
       el.style.setProperty("--n", chars.length);
-      const burst = f.name === "ultimate" ? `<span class="fx-burst"><svg viewBox="-100 -100 200 200" aria-hidden="true"><polygon points="100.0,0.0 57.6,6.5 97.5,22.3 66.1,23.1 90.1,43.4 49.1,30.9 78.2,62.3 49.5,49.5 62.3,78.2 30.9,49.1 43.4,90.1 23.1,66.1 22.3,97.5 6.5,57.6 0.0,100.0 -7.8,69.6 -22.3,97.5 -19.2,54.7 -43.4,90.1 -37.2,59.3 -62.3,78.2 -41.0,41.0 -78.2,62.3 -59.3,37.2 -90.1,43.4 -54.7,19.2 -97.5,22.3 -69.6,7.8 -100.0,0.0 -57.6,-6.5 -97.5,-22.3 -66.1,-23.1 -90.1,-43.4 -49.1,-30.9 -78.2,-62.3 -49.5,-49.5 -62.3,-78.2 -30.9,-49.1 -43.4,-90.1 -23.1,-66.1 -22.3,-97.5 -6.5,-57.6 -0.0,-100.0 7.8,-69.6 22.3,-97.5 19.2,-54.7 43.4,-90.1 37.2,-59.3 62.3,-78.2 41.0,-41.0 78.2,-62.3 59.3,-37.2 90.1,-43.4 54.7,-19.2 97.5,-22.3 69.6,-7.8"/></svg></span>` : "";
       // Tia sáng bắn ra dọc theo chữ + vòng sóng năng lượng lúc chữ xếp xong
       const sparks = Array.from({ length: 16 }, (_, k) => `<i style="--x:${((k / 15 - 0.5) * chars.length * 0.55).toFixed(2)}em;--a:${Math.round(-90 + Math.sin(k * 2.1) * 75 + (k % 2 ? 180 : 0))}deg;--d:${(1.1 + ((k * 7) % 5) * 0.28).toFixed(2)}em;--k:${k}"></i>`).join("");
-      el.innerHTML = `${FX_BADGE[f.name] ? `<span class="fx-badge">${FX_BADGE[f.name]}</span>` : ""}${burst}<span class="fx-ring"></span><span class="fx-text">${letters}</span>`
+      el.innerHTML = `${FX_BADGE[f.name] ? `<span class="fx-badge">${FX_BADGE[f.name]}</span>` : ""}<span class="fx-ring"></span><span class="fx-text">${letters}</span>`
         + `<span class="fx-flash"></span><span class="fx-sparks">${sparks}</span>`;
       box.appendChild(el);
     }
