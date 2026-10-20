@@ -31,6 +31,10 @@ data class Video(
     /** Mã nguồn lưu đang chứa phim ("link" = liên kết ngoài) */
     val storage: String? = null,
     val size: Long = 0,
+    /** Phim Góc 18+: đã mở khoá xem / phụ đề chưa, giá Coin, độc quyền ("coin" | "chillx") */
+    val adult: Boolean = false,
+    val unlockWatch: Boolean = true, val unlockSub: Boolean = true,
+    val priceWatch: Int = 0, val priceSub: Int = 0, val excl: String? = null,
 ) {
     companion object {
         fun parse(j: JSONObject) = Video(
@@ -45,6 +49,11 @@ data class Video(
             aiSrc = j.optJSONObject("aiSub")?.str("src"),
             publishAt = j.optLong("publishAt").takeIf { it > 0 },
             storage = j.str("storage"), size = j.optLong("size"),
+            adult = j.optBoolean("adult"),
+            unlockWatch = j.optJSONObject("unlock")?.optBoolean("watch", true) ?: true,
+            unlockSub = j.optJSONObject("unlock")?.optBoolean("sub", true) ?: true,
+            priceWatch = j.optJSONObject("price")?.optInt("watch") ?: 0, priceSub = j.optJSONObject("price")?.optInt("sub") ?: 0,
+            excl = j.str("excl"),
         )
     }
 }
@@ -60,6 +69,7 @@ data class Title(
     /** Mã phim giống web (bình luận, danh sách, đánh giá dùng chung): phim bộ "s-<tên không dấu>", phim lẻ "u-<id>" */
     val webId: String get() = if (isShow) "s-" + slug(name) else "u-" + episodes.first().id
     val vip get() = episodes.any { it.vip }
+    val adult get() = episodes.any { it.adult }
 }
 
 class Library(val titles: List<Title>, val profiles: List<Profile>) {
@@ -67,11 +77,15 @@ class Library(val titles: List<Title>, val profiles: List<Profile>) {
     fun titleOf(videoId: String) = byVideo[videoId]
     fun video(id: String) = byVideo[id]?.episodes?.firstOrNull { it.id == id }
 
-    /** Hồ sơ trẻ em: chỉ phim từ 13 tuổi trở xuống hoặc hoạt hình / gia đình (giống web). */
-    fun forProfile(p: Profile?): List<Title> = if (p?.kids != true) titles else titles.filter { t ->
+    /** Phim Góc 18+ (chỉ tài khoản được cấp quyền mới nhận được từ máy chủ) */
+    val adultTitles by lazy { titles.filter { it.adult } }
+
+    /** Danh sách thường không bao giờ lẫn phim 18+ (xem riêng trong Góc 18+).
+     *  Hồ sơ trẻ em: chỉ phim từ 13 tuổi trở xuống hoặc hoạt hình / gia đình (giống web). */
+    fun forProfile(p: Profile?): List<Title> = titles.filter { !it.adult }.let { all -> if (p?.kids != true) all else all.filter { t ->
         val age = t.meta?.age?.filter { it.isDigit() }?.toIntOrNull() ?: 0
         age <= 13 || t.meta?.genres?.any { Regex("hoạt hình|gia đình|animation|family", RegexOption.IGNORE_CASE).containsMatchIn(it) } == true
-    }
+    } }
 
     companion object {
         fun parse(b: JSONObject): Library {

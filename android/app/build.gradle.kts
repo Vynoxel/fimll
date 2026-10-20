@@ -21,8 +21,8 @@ android {
         applicationId = "app.netchill"
         minSdk = 24
         targetSdk = 35
-        versionCode = 22
-        versionName = "2.1.0"
+        versionCode = 23
+        versionName = "2.2.0"
         // Địa chỉ web mặc định (đổi được trong ứng dụng)
         buildConfigField("String", "DEFAULT_SERVER", "\"https://netchill.id.vn\"")
     }
@@ -100,4 +100,5 @@ dependencies {
     implementation("androidx.work:work-runtime-ktx:2.10.0")
     implementation("androidx.profileinstaller:profileinstaller:1.4.1")
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303") // JSONObject thật cho kiểm thử (bản Android chỉ là khung rỗng)
 }

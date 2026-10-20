@@ -29,14 +29,18 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 data class Cue(val s: Double, val e: Double, val t: String)
+/** Câu phụ đề vừa hiện trên màn (để báo lỗi đúng câu): track "sub" = phụ đề Việt, "ai" = phụ đề AI */
+data class SeenCue(val s: Double, val e: Double?, val t: String, val track: String)
+val SUB_REPORT_KINDS = listOf("meaning" to "Sai nghĩa", "spelling" to "Chính tả", "name" to "Tên riêng", "timing" to "Lệch thời gian", "missing" to "Thiếu câu", "other" to "Khác")
 
-fun parseVtt(text: String): List<Cue> {
+/** keepTags: giữ thẻ hiệu ứng (<c.fx-…>) để lưu lại không mất hiệu ứng */
+fun parseVtt(text: String, keepTags: Boolean = false): List<Cue> {
     val sec = { x: String -> val p = x.trim().split(" ")[0].replace(',', '.').split(':').map { it.toDoubleOrNull() ?: 0.0 }; if (p.size == 3) p[0] * 3600 + p[1] * 60 + p[2] else p[0] * 60 + p.getOrElse(1) { 0.0 } }
     return text.replace("\r", "").split(Regex("\n\n+")).mapNotNull { b ->
         val lines = b.split("\n"); val k = lines.indexOfFirst { "-->" in it }
         if (k < 0) return@mapNotNull null
         val (a, z) = lines[k].split("-->")
-        val t = lines.drop(k + 1).joinToString(" ").replace(Regex("<[^>]+>"), "").trim()
+        val t = lines.drop(k + 1).joinToString(" ").let { if (keepTags) it else it.replace(Regex("<[^>]+>"), "") }.trim()
         if (t.isEmpty()) null else Cue(sec(a), sec(z), t)
     }.sortedBy { it.s }
 }
@@ -68,6 +72,14 @@ class PlayerExtras(private val act: PlayerActivity) {
     var partyOpen by mutableStateOf(false)
     var msgs by mutableStateOf<List<JSONObject>>(emptyList())
     var members by mutableStateOf<List<JSONObject>>(emptyList())
+    // Báo lỗi / chấm điểm phụ đề
+    var recentCues by mutableStateOf<List<SeenCue>>(emptyList())
+    var reportOpen by mutableStateOf(false)
+    var rateOpen by mutableStateOf(false)
+    var rates by mutableStateOf<JSONObject?>(null)
+    private var resumeAfter = false
+    /** Đang mở hộp nhập chữ → phím cách / phím điều hướng để cho ô nhập, không điều khiển phim */
+    val modal get() = reportOpen || rateOpen || (party != null && partyOpen)
     private var since = 0L
     private var seq = 0L
     private var applyingUntil = 0L
@@ -75,7 +87,7 @@ class PlayerExtras(private val act: PlayerActivity) {
     private fun toast(t: String?) = Toast.makeText(act, t ?: "Lỗi", Toast.LENGTH_SHORT).show()
     private val v get() = act.currentVideo()
 
-    fun onVideoChanged() { hq = false; learn = false; src = emptyList(); vi = emptyList(); cur = -1; dict = null; if (party != null) pushState() }
+    fun onVideoChanged() { recentCues = emptyList(); rates = null; hq = false; learn = false; src = emptyList(); vi = emptyList(); cur = -1; dict = null; if (party != null) pushState() }
 
     // ---------- Chất lượng ----------
     fun toggleQuality() {
@@ -158,6 +170,44 @@ class PlayerExtras(private val act: PlayerActivity) {
         act.scope().launch {
             runCatching { api.post("/api/account/phrases", JSONObject().put("video", v?.id).put("t", c.s).put("e", c.e).put("src", c.t).put("vi", viFor(c)).put("lang", v?.aiLang)) }
                 .onSuccess { toast("Đã lưu câu vào sổ tay ⭐") }.onFailure { toast(it.message) }
+        }
+    }
+
+    // ---------- Báo lỗi & chấm điểm phụ đề ----------
+    fun onCues(text: String, pos: Double, track: String) {
+        val last = recentCues.lastOrNull()
+        if (text.isEmpty()) { if (last != null && last.e == null) recentCues = recentCues.dropLast(1) + last.copy(e = pos); return }
+        if (last?.t == text) return
+        recentCues = (recentCues.map { if (it.e == null) it.copy(e = pos) else it } + SeenCue(pos, null, text, track)).takeLast(6)
+    }
+    private fun pauseForDialog() { resumeAfter = act.player?.isPlaying == true; act.player?.pause() }
+    fun closeDialog() { reportOpen = false; rateOpen = false; if (resumeAfter) act.player?.play(); resumeAfter = false }
+    fun openReport() {
+        if (v?.subtitle == null && v?.aiSub == null) return toast("Phim này chưa có phụ đề")
+        pauseForDialog(); reportOpen = true
+    }
+    fun sendReport(c: SeenCue?, kind: String, fix: String, note: String) {
+        val video = v ?: return
+        val t = c?.s ?: ((act.player?.currentPosition ?: 0) / 1000.0)
+        val body = JSONObject().put("video", video.id).put("track", c?.track ?: if (video.subtitle == null) "ai" else "sub").put("t", t).put("kind", kind)
+            .put("text", c?.t ?: "").put("fix", fix.trim()).put("note", note.trim())
+        c?.e?.let { body.put("e", it) }
+        act.scope().launch {
+            runCatching { api.post("/api/account/subreport", body) }
+                .onSuccess { toast("Đã gửi báo lỗi — cảm ơn bạn!"); closeDialog() }.onFailure { toast(it.message) }
+        }
+    }
+    fun openRate() {
+        val video = v ?: return
+        if (video.subtitle == null && video.aiSub == null) return toast("Phim này chưa có phụ đề")
+        pauseForDialog(); rateOpen = true
+        act.scope().launch { runCatching { api.getObj("/api/account/subrate?video=${video.id}") }.onSuccess { rates = it }.onFailure { rates = JSONObject() } }
+    }
+    fun rate(track: String, stars: Int) {
+        val video = v ?: return
+        act.scope().launch {
+            runCatching { JSONObject(api.post("/api/account/subrate", JSONObject().put("video", video.id).put("track", track).put("stars", stars))) }
+                .onSuccess { rates = it; toast("Đã chấm $stars★ — cảm ơn bạn!") }.onFailure { toast(it.message) }
         }
     }
 
@@ -269,7 +319,14 @@ fun PlayerOverlay(x: PlayerExtras, act: PlayerActivity) {
             if (v?.aiSrc != null && v.aiLang != "vi") item(if (x.learn) "Tắt chế độ học ngoại ngữ" else "Học ngoại ngữ qua phim (song ngữ)", true) { x.toggleLearn() }
             item(if (x.party != null) "Phòng xem chung ${x.party}" else "Xem chung với bạn bè", false) { x.createParty() }
             if (x.party != null) item("Rời phòng xem chung") { x.leave() }
+            if (v?.subtitle != null || v?.aiSub != null) {
+                item("Báo lỗi phụ đề") { x.openReport() }
+                item("Chấm điểm phụ đề ★") { x.openRate() }
+            }
+            item(if (act.sharpOn) "Làm nét hình ảnh ✓" else "Làm nét hình ảnh (nâng cấp video mờ)") { act.toggleSharp() }
         }
+        if (x.reportOpen) ReportCard(x)
+        if (x.rateOpen) RateCard(x, act)
         // "Nãy giờ có gì?"
         x.recap?.let { text ->
             Box(Modifier.fillMaxSize().background(Color(0x99000000)).clickable { x.recap = null }, contentAlignment = Alignment.Center) {
@@ -355,5 +412,77 @@ private fun DictCard(x: PlayerExtras, d: JSONObject) {
         d.optJSONArray("synonyms")?.takeIf { it.length() > 0 }?.let { a -> Text("Đồng nghĩa: " + (0 until a.length()).joinToString(", ") { a.optString(it) }, color = Color.LightGray, fontSize = 12.sp) }
         d.optString("ielts").takeIf { it.isNotEmpty() }?.let { Text("IELTS: $it", color = Color.LightGray, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp)) }
         TextButton(onClick = { x.saveWord() }) { Text("★ Lưu từ vào sổ tay", color = Gold) }
+    }
+}
+
+@UnstableApi
+@Composable
+private fun DialogBox(x: PlayerExtras, content: @Composable ColumnScope.() -> Unit) {
+    Box(Modifier.fillMaxSize().background(Color(0x99000000)).clickable { x.closeDialog() }, contentAlignment = Alignment.Center) {
+        Column(Modifier.widthIn(max = 560.dp).padding(16.dp).clip(RoundedCornerShape(18.dp)).background(Color(0xFF1E1E20)).clickable(enabled = false) {}
+            .verticalScroll(rememberScrollState()).padding(16.dp), content = content)
+    }
+}
+
+/** Báo lỗi một câu phụ đề: chọn câu vừa hiện, loại lỗi, đề xuất sửa → quản trị viên xem & sửa trong Kho sub */
+@UnstableApi
+@Composable
+private fun ReportCard(x: PlayerExtras) {
+    val cues = x.recentCues.reversed()
+    var pick by remember { mutableIntStateOf(0) }
+    var kind by remember { mutableStateOf(if (cues.isEmpty()) "missing" else "meaning") }
+    var fix by remember { mutableStateOf("") }
+    var note by remember { mutableStateOf("") }
+    DialogBox(x) {
+        Text("Báo lỗi phụ đề", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+        Text(if (cues.isEmpty()) "Chưa có câu nào vừa hiện — sẽ báo tại thời điểm đang dừng." else "Chọn câu bị lỗi:", color = Color.Gray, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
+        cues.forEachIndexed { i, c ->
+            Row(Modifier.fillMaxWidth().padding(top = 6.dp).clip(RoundedCornerShape(8.dp)).background(if (i == pick) Color(0x33F5B301) else Color(0xFF2A2A2D))
+                .clickable { pick = i }.padding(10.dp)) {
+                Text(fmtTime(c.s), color = Gold, fontSize = 12.sp, modifier = Modifier.width(52.dp))
+                Text(c.t + if (c.track == "ai") "  · AI" else "", color = Color.White, fontSize = 14.sp)
+            }
+        }
+        @OptIn(ExperimentalLayoutApi::class)
+        FlowRow(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            for ((k, label) in SUB_REPORT_KINDS) FilterChip(selected = kind == k, onClick = { kind = k }, label = { Text(label, fontSize = 12.sp) })
+        }
+        OutlinedTextField(fix, { fix = it }, label = { Text(if (kind == "missing") "Câu bị thiếu (nếu nghe được)" else "Đề xuất sửa thành (không bắt buộc)") },
+            modifier = Modifier.fillMaxWidth().padding(top = 6.dp), maxLines = 3)
+        OutlinedTextField(note, { note = it }, label = { Text("Ghi chú (không bắt buộc)") }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp), maxLines = 3)
+        Row(Modifier.padding(top = 12.dp).align(Alignment.End), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextButton(onClick = { x.closeDialog() }) { Text("Huỷ", color = Color.LightGray) }
+            Button(onClick = { x.sendReport(cues.getOrNull(pick), kind, fix, note) }, colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Color.Black)) {
+                Text("Gửi báo lỗi", fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+/** Chấm 1–5 sao cho bản dịch (mỗi tài khoản một phiếu / phim / loại phụ đề) */
+@UnstableApi
+@Composable
+private fun RateCard(x: PlayerExtras, act: PlayerActivity) {
+    val v = act.currentVideo()
+    DialogBox(x) {
+        Text("Chấm điểm phụ đề", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+        Text("Điểm giúp đội dịch biết bản nào cần sửa.", color = Color.Gray, fontSize = 13.sp)
+        val r = x.rates
+        if (r == null) CircularProgressIndicator(Modifier.padding(16.dp).size(22.dp), color = Gold, strokeWidth = 2.dp)
+        else for ((track, label) in listOfNotNull(("sub" to "Phụ đề tiếng Việt").takeIf { v?.subtitle != null }, ("ai" to "Phụ đề AI").takeIf { v?.aiSub != null && Net.user?.chillx == true })) {
+            val o = r.optJSONObject(track)
+            val mine = o?.optInt("mine") ?: 0
+            Text(label, color = Color.White, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 12.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                for (n in 1..5) Text(if (n <= mine) "★" else "☆", color = if (n <= mine) Gold else Color.Gray, fontSize = 34.sp,
+                    modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable { x.rate(track, n) }.padding(horizontal = 4.dp))
+                Spacer(Modifier.width(10.dp))
+                Text(if (o != null && o.optInt("n") > 0) "TB ${o.optDouble("avg")}★ · ${o.optInt("n")} lượt" else "Chưa ai chấm", color = Color.Gray, fontSize = 12.sp)
+            }
+        }
+        Row(Modifier.padding(top = 12.dp).align(Alignment.End)) {
+            TextButton(onClick = { x.rateOpen = false; x.reportOpen = true }) { Text("Báo lỗi một câu", color = Gold) }
+            TextButton(onClick = { x.closeDialog() }) { Text("Xong", color = Color.LightGray) }
+        }
     }
 }

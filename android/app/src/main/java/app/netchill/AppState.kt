@@ -17,6 +17,9 @@ object Net {
     @Volatile var progress: Map<String, Progress> = emptyMap()
     @Volatile var marks: JSONObject = JSONObject()
     fun api(ctx: Context): Api = inst ?: synchronized(this) { inst ?: Api(ctx.applicationContext).also { inst = it } }
+    /** Tải ảnh cần đăng nhập (ảnh diễn viên Góc 18+): dùng chung phiên cookie của Api */
+    @Volatile private var loader: coil.ImageLoader? = null
+    fun images(ctx: Context): coil.ImageLoader = loader ?: synchronized(this) { loader ?: coil.ImageLoader.Builder(ctx.applicationContext).okHttpClient(api(ctx).http).build().also { loader = it } }
 }
 
 sealed interface Screen {
@@ -45,11 +48,13 @@ sealed interface Screen {
     data object AdminStorage : Screen
     data object AdminPremiere : Screen
     data class Detail(val key: String) : Screen
+    data object Adult : Screen
 }
 
-data class User(val name: String, val admin: Boolean, val chillx: Boolean, val chillxUntil: Long?) {
+data class User(val name: String, val admin: Boolean, val chillx: Boolean, val chillxUntil: Long?, val adult: Boolean = false) {
     companion object {
-        fun parse(j: JSONObject?) = j?.let { User(it.optString("username"), it.optString("role") == "admin", it.optBoolean("chillx"), if (it.isNull("chillxUntil")) null else it.optLong("chillxUntil")) }
+        fun parse(j: JSONObject?) = j?.let { User(it.optString("username"), it.optString("role") == "admin", it.optBoolean("chillx"), if (it.isNull("chillxUntil")) null else it.optLong("chillxUntil"),
+            it.optBoolean("adult") || it.optString("role") == "admin") }
     }
 }
 
@@ -72,6 +77,15 @@ class AppState(val api: Api) {
     val screen get() = stack.last()
     val profile get() = library?.profiles?.firstOrNull { it.id == api.profileId }
     val titles get() = library?.forProfile(profile) ?: emptyList()
+    /** Quản trị: toàn bộ kho (cả phim 18+) */
+    val allTitles get() = library?.titles ?: emptyList()
+    /** Góc 18+: chỉ tài khoản được cấp quyền, không mở trong hồ sơ trẻ em; đã nhập PIN trong lần mở ứng dụng này */
+    val adultAllowed get() = user?.adult == true && profile?.kids != true
+    var adultOpen by mutableStateOf(false)
+    /** Lọc Góc 18+ theo diễn viên (bấm tên diễn viên ở trang phim) */
+    var adultCast by mutableStateOf<String?>(null)
+    /** Tìm phim theo khoá — cả phim 18+ khi được phép */
+    fun titleByKey(key: String) = titles.firstOrNull { it.key == key } ?: library?.adultTitles?.takeIf { adultAllowed }?.firstOrNull { it.key == key }
 
     fun go(s: Screen) { stack.add(s) }
     fun tab(s: Screen) { stack.clear(); stack.add(s) }

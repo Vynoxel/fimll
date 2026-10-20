@@ -345,17 +345,17 @@ fun AdminPremiereScreen(state: AppState) {
             // Đoán tên bộ từ tên file (vd "Ha.Canh.S01E03.mkv" → "Ha Canh")
             val n = nameOf(ctx, list.first())
             Regex("""^(.+?)[ ._-]+(?:S\d+)?E(?:P)?\d+""", RegexOption.IGNORE_CASE).find(n)?.groupValues?.get(1)?.replace(Regex("[._]+"), " ")?.trim()?.let { guess ->
-                series = state.titles.firstOrNull { it.isShow && it.name.equals(guess, true) }?.name ?: guess
+                series = state.allTitles.firstOrNull { it.isShow && it.name.equals(guess, true) }?.name ?: guess
             }
         }
     }
-    val upcoming = state.titles.flatMap { t -> t.episodes.map { t to it } }.filter { (it.second.publishAt ?: 0) > now }.sortedBy { it.second.publishAt }
+    val upcoming = state.allTitles.flatMap { t -> t.episodes.map { t to it } }.filter { (it.second.publishAt ?: 0) > now }.sortedBy { it.second.publishAt }
     val jobs = AdminJobs.list.filter { it.kind == "upload" && !it.done && it.error == null }
     // Đồng hồ đếm ngược; tới giờ thì tải lại thư viện để phim hiện ra
     LaunchedEffect(Unit) {
         while (true) {
             delay(1000); now = System.currentTimeMillis()
-            if (state.titles.any { t -> t.episodes.any { (it.publishAt ?: Long.MAX_VALUE) in (now - 1000)..now } }) { delay(3000); state.boot() }
+            if (state.allTitles.any { t -> t.episodes.any { (it.publishAt ?: Long.MAX_VALUE) in (now - 1000)..now } }) { delay(3000); state.boot() }
         }
     }
     val doneUploads = AdminJobs.list.count { it.kind == "upload" && it.done }
@@ -378,7 +378,7 @@ fun AdminPremiereScreen(state: AppState) {
                 Text("Chọn nhiều file để đăng cả loạt tập", color = Color.Gray, fontSize = 12.sp)
             }
             OutlinedTextField(series, { series = it }, label = { Text("Thuộc bộ phim (để trống nếu là phim lẻ)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            val shows = state.titles.filter { it.isShow }.map { it.name }
+            val shows = state.allTitles.filter { it.isShow }.map { it.name }
             if (series.isEmpty() && shows.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 shows.take(8).forEach { n -> AssistChip(onClick = { series = n }, label = { Text(n, fontSize = 12.sp, maxLines = 1) }) }
             }
@@ -395,7 +395,7 @@ fun AdminPremiereScreen(state: AppState) {
                 if (time < System.currentTimeMillis() + 60_000) { toast(ctx, "Giờ công chiếu phải sau bây giờ ít nhất 1 phút"); return@Button }
                 val show = series.trim().ifEmpty { null }
                 val sorted = files.map { it to nameOf(ctx, it) }.sortedWith { a, b -> naturalCmp(a.second, b.second) }
-                var ep = show?.let { s -> (state.titles.firstOrNull { it.isShow && it.name.equals(s, true) }?.episodes?.mapNotNull { it.episode }?.maxOrNull() ?: 0) + 1 }
+                var ep = show?.let { s -> (state.allTitles.firstOrNull { it.isShow && it.name.equals(s, true) }?.episodes?.mapNotNull { it.episode }?.maxOrNull() ?: 0) + 1 }
                 sorted.forEachIndexed { i, (uri, n) ->
                     val title = n.substringBeforeLast('.').ifBlank { "Phim" }
                     AdminJobs.upload(ctx, AdminJobs.UploadInfo(uri, if (show != null) "Tập $ep" else title, show, ep, null, publishAt = time + i * every, vip = vip))
@@ -477,7 +477,7 @@ fun AdminPremiereScreen(state: AppState) {
 private fun PickToSchedule(state: AppState, onClose: () -> Unit, onDone: (List<String>, Long, Long) -> Unit) {
     val ctx = LocalContext.current
     val now = System.currentTimeMillis()
-    val groups = state.titles.map { t -> t to t.episodes.filter { (it.publishAt ?: 0) <= now }.sortedBy { it.episode ?: Int.MAX_VALUE } }.filter { it.second.isNotEmpty() }
+    val groups = state.allTitles.map { t -> t to t.episodes.filter { (it.publishAt ?: 0) <= now }.sortedBy { it.episode ?: Int.MAX_VALUE } }.filter { it.second.isNotEmpty() }
     val picked = remember { mutableStateListOf<String>() }
     var time by remember { mutableLongStateOf(presets().firstOrNull { it.first.contains("20:00") }?.second ?: at(1, 20)) }
     var every by remember { mutableLongStateOf(0L) }
@@ -576,7 +576,7 @@ fun MoveDialog(state: AppState, v: Video, onDismiss: () -> Unit) {
     val ctx = LocalContext.current
     var list by remember { mutableStateOf<List<JSONObject>?>(null) }
     var to by remember { mutableStateOf<String?>(null) }
-    val show = state.titles.firstOrNull { t -> t.isShow && t.episodes.any { it.id == v.id } }
+    val show = state.allTitles.firstOrNull { t -> t.isShow && t.episodes.any { it.id == v.id } }
     var whole by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { list = runCatching { state.api.getArr("/api/storages").list() }.getOrDefault(emptyList()) }
     val items = (if (whole && show != null) show.episodes else listOf(v)).filter { it.storage != null && it.storage != "link" && it.storage != to }

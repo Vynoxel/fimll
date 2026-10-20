@@ -109,7 +109,7 @@ fun AdminScreen(state: AppState) {
 @Composable
 private fun UploadDialog(state: AppState, uri: Uri, close: () -> Unit) {
     val ctx = LocalContext.current
-    val series = state.titles.filter { it.isShow }.map { it.name }
+    val series = state.allTitles.filter { it.isShow }.map { it.name }
     var title by remember { mutableStateOf(uri.lastPathSegment?.substringAfterLast('/')?.substringBeforeLast('.') ?: "") }
     var show by remember { mutableStateOf("") }
     var ep by remember { mutableStateOf("") }
@@ -117,7 +117,7 @@ private fun UploadDialog(state: AppState, uri: Uri, close: () -> Unit) {
     LaunchedEffect(uri) {
         ctx.contentResolver.query(uri, null, null, null, null)?.use { c -> if (c.moveToFirst()) c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME).takeIf { it >= 0 }?.let { title = c.getString(it).substringBeforeLast('.') } }
     }
-    LaunchedEffect(show) { if (show.isNotBlank() && ep.isEmpty()) state.titles.firstOrNull { it.isShow && it.name.equals(show.trim(), true) }?.let { t -> ep = ((t.episodes.mapNotNull { it.episode }.maxOrNull() ?: 0) + 1).toString() } }
+    LaunchedEffect(show) { if (show.isNotBlank() && ep.isEmpty()) state.allTitles.firstOrNull { it.isShow && it.name.equals(show.trim(), true) }?.let { t -> ep = ((t.episodes.mapNotNull { it.episode }.maxOrNull() ?: 0) + 1).toString() } }
     AlertDialog(onDismissRequest = close, title = { Text("Tải phim lên") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState())) {
             OutlinedTextField(title, { title = it }, label = { Text("Tên phim / tên tập") }, singleLine = true)
@@ -138,7 +138,7 @@ private fun UploadDialog(state: AppState, uri: Uri, close: () -> Unit) {
 @Composable
 fun AdminVideosScreen(state: AppState) {
     var q by remember { mutableStateOf("") }
-    val all = state.titles.flatMap { t -> t.episodes.map { t to it } }
+    val all = state.allTitles.flatMap { t -> t.episodes.map { t to it } }
     val k = q.trim().lowercase()
     val list = if (k.isEmpty()) all else all.filter { (t, v) -> t.name.lowercase().contains(k) || v.title.lowercase().contains(k) }
     Column(Modifier.fillMaxSize()) {
@@ -271,20 +271,49 @@ fun AdminVideoScreen(state: AppState, id: String) {
 }
 
 // ---------- Kho sub ----------
-private val SUB_ST = mapOf("pending" to "Chờ duyệt", "working" to "Đang làm", "paused" to "Tạm dừng", "approved" to "Đã duyệt", "replaced" to "Đã thay", "rejected" to "Từ chối")
-private val SUB_KIND = mapOf("studio" to "Phụ đề studio", "retr" to "Dịch lại", "upgrade" to "Nâng cấp")
+private val SUB_ST = mapOf("pending" to "Chờ duyệt", "working" to "Đang làm", "paused" to "Tạm dừng", "approved" to "Đã duyệt", "replaced" to "Đã thay",
+    "archived" to "Lưu trữ", "rejected" to "Từ chối")
+private val SUB_KIND = mapOf("studio" to "Phụ đề studio", "retr" to "Dịch lại", "upgrade" to "Nâng cấp", "import" to "Phụ đề đang dùng", "file" to "Nhập từ file")
+private val QA_KINDS = mapOf("meaning" to "Sai nghĩa", "missing" to "Thiếu / thừa ý", "pronoun" to "Xưng hô", "name" to "Tên riêng", "grammar" to "Chính tả",
+    "unnatural" to "Câu cứng", "untranslated" to "Chưa dịch")
+private val SUB_TABS = listOf("pending" to "Chờ duyệt", "work" to "Đang làm", "approved" to "Đã duyệt", "archive" to "Lưu trữ", "rejected" to "Từ chối", "reports" to "Báo lỗi")
+private fun subTabOf(st: String) = when (st) { "working", "paused" -> "work"; "archived", "replaced" -> "archive"; else -> st }
+
+/** Dựng VTT ngay trên máy (máy chủ chỉ kiểm tra rồi lưu → bản dài không bị quá tải 503) */
+fun buildVtt(cues: List<Cue>): String {
+    fun ts(x: Double): String { val ms = (x * 1000).toLong().coerceAtLeast(0); return "%02d:%02d:%02d.%03d".format(ms / 3_600_000, ms / 60_000 % 60, ms / 1000 % 60, ms % 1000) }
+    return "WEBVTT\n\n" + cues.filter { it.t.isNotBlank() }.joinToString("\n") { "${ts(it.s)} --> ${ts(maxOf(it.e, it.s + 0.5))}\n${it.t.trim()}\n" }
+}
+
+@Composable
+private fun QaBadge(score: Double, n: Int) {
+    val c = when { score >= 8 -> Color(0xFF8BC34A); score >= 6 -> Gold; else -> Color(0xFFFF8A80) }
+    Text("AI chấm %.1f/10".format(score) + if (n > 0) " · $n câu nghi lỗi" else "", color = c, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+}
 
 @Composable
 fun AdminSubsScreen(state: AppState) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var data by remember { mutableStateOf<JSONObject?>(null) }
+    var reports by remember { mutableStateOf<JSONObject?>(null) }
     var tab by remember { mutableStateOf("pending") }
     suspend fun load() { data = runCatching { state.api.getObj("/api/subs") }.getOrNull() }
-    LaunchedEffect(Unit) { load() }
+    suspend fun loadReports() { reports = runCatching { state.api.getObj("/api/subreports?status=open") }.getOrNull() }
+    LaunchedEffect(Unit) { load(); loadReports() }
     var reqFor by remember { mutableStateOf<Video?>(null) }
+    var reopen by remember { mutableStateOf<JSONObject?>(null) }
     reqFor?.let { v -> EngineDialog(state, onDismiss = { reqFor = null }) { eng -> reqFor = null; AdminJobs.subtitle(ctx, v, "studio", engine = eng); say(ctx, "Đang làm phụ đề studio") } }
+    reopen?.let { s -> ReopenDialog(onDismiss = { reopen = null }) { takedown ->
+        reopen = null
+        scope.launch {
+            runCatching { state.api.post("/api/subs/${s.optString("id")}/reopen", JSONObject().put("takedown", takedown)) }
+                .onSuccess { say(ctx, if (takedown) "Đã hoàn lại và gỡ khỏi phim" else "Đã hoàn lại — phim vẫn dùng bản này tới khi duyệt lại"); load(); state.boot() }
+                .onFailure { say(ctx, it.message) }
+        }
+    } }
     val subs = data?.optJSONArray("subs")?.objs().orEmpty()
+    val reps = reports?.optJSONArray("reports")?.objs().orEmpty()
     val running = AdminJobs.list.filter { !it.done && it.error == null && it.kind == "sub" }.map { it.title }
     Column(Modifier.fillMaxSize()) {
         PageHead(state, "Kho sub")
@@ -298,29 +327,72 @@ fun AdminSubsScreen(state: AppState) {
                 }
             }
             item {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    for ((k, l) in listOf("pending" to "Chờ duyệt", "work" to "Đang làm", "approved" to "Đã duyệt", "rejected" to "Từ chối"))
-                        FilterChip(tab == k, { tab = k }, { Text("$l ${subs.count { s -> when (k) { "work" -> s.optString("status") in listOf("working", "paused"); "approved" -> s.optString("status") in listOf("approved", "replaced"); else -> s.optString("status") == k } }}") })
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for ((k, l) in SUB_TABS) FilterChip(tab == k, { tab = k }, { Text("$l ${if (k == "reports") reps.size else subs.count { subTabOf(it.optString("status")) == k }}") })
                 }
             }
-            val shown = subs.filter { s -> when (tab) { "work" -> s.optString("status") in listOf("working", "paused"); "approved" -> s.optString("status") in listOf("approved", "replaced"); else -> s.optString("status") == tab } }
+            if (tab == "reports") {
+                if (reps.isEmpty()) item { Text("Không có báo lỗi nào đang mở.", color = Color.Gray) }
+                items(reps, key = { "p" + it.optString("id") }) { r -> ReportRow(state, r) { scope.launch { loadReports() } } }
+                return@LazyColumn
+            }
+            val shown = subs.filter { subTabOf(it.optString("status")) == tab }
             if (shown.isEmpty()) item { Text("Không có bản nào.", color = Color.Gray) }
             items(shown, key = { it.optString("id") }) { s ->
                 val st = s.optString("status")
                 Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Card).clickable(enabled = st != "working" && st != "paused") { state.go(Screen.AdminSub(s.optString("id"))) }.padding(10.dp)) {
                     Text(s.optString("title"), fontWeight = FontWeight.Bold)
-                    Text("${SUB_KIND[s.optString("kind")]} · ${SUB_ST[st] ?: st}" + (if (s.optInt("lines") > 0) " · ${s.optInt("lines")} câu" else "") +
+                    Text("${SUB_KIND[s.optString("kind")] ?: s.optString("kind")} · ${SUB_ST[st] ?: st}" + (if (s.optInt("lines") > 0) " · ${s.optInt("lines")} câu" else "") +
                         (if (st == "working" || st == "paused") " · đã làm ${s.optDouble("pct").toInt()}%" else "") + " · " + dt.format(Date(s.optLong("updated"))), color = Color.Gray, fontSize = 12.sp)
+                    if (!s.isNull("qa_score")) QaBadge(s.optDouble("qa_score"), s.optInt("qa_n"))
                     s.optString("note").takeIf { it.isNotEmpty() && it != "null" }?.let { Text(it, color = Color(0xFFFF8A80), fontSize = 12.sp) }
                     Row {
                         if ((st == "paused" || st == "working") && running.none { it.endsWith(s.optString("title")) }) state.library?.video(s.optString("video"))?.let { v ->
                             TextButton(onClick = { AdminJobs.subtitle(ctx, v, s.optString("kind"), s.optInt("best", 1) == 1); say(ctx, "Đang làm tiếp từ chỗ đã lưu") }) { Text("▶ Làm tiếp") }
                         }
                         if (st == "pending") TextButton(onClick = { state.go(Screen.AdminSub(s.optString("id"))) }) { Text("Xem & duyệt") }
-                        TextButton(onClick = { scope.launch { runCatching { state.api.delete("/api/subs/${s.optString("id")}") }; load() } }) { Text("Xoá", color = Color.Gray) }
+                        if (st == "approved") TextButton(onClick = { reopen = s }) { Text("↩ Hoàn lại") }
+                        if (st in listOf("archived", "replaced", "rejected")) TextButton(onClick = {
+                            scope.launch { runCatching { state.api.post("/api/subs/${s.optString("id")}/restore") }.onSuccess { say(ctx, "Đã đưa về Chờ duyệt"); tab = "pending" }.onFailure { say(ctx, it.message) }; load() }
+                        }) { Text("Khôi phục") }
+                        if (st != "approved") TextButton(onClick = { scope.launch { runCatching { state.api.delete("/api/subs/${s.optString("id")}") }; load() } }) { Text("Xoá", color = Color.Gray) }
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ReopenDialog(onDismiss: () -> Unit, go: (Boolean) -> Unit) {
+    AlertDialog(onDismissRequest = onDismiss, title = { Text("Hoàn lại để sửa") }, text = {
+        Text("Bản này về lại Chờ duyệt để sửa. Trong lúc sửa, phim vẫn dùng bản này — hoặc gỡ khỏi phim và dùng lại phụ đề trước đó.")
+    }, confirmButton = { TextButton(onClick = { go(false) }) { Text("Giữ trên phim") } },
+        dismissButton = { Row { TextButton(onClick = { go(true) }) { Text("Gỡ khỏi phim", color = Color(0xFFFF8A80)) }; TextButton(onClick = onDismiss) { Text("Huỷ") } } })
+}
+
+/** Một báo lỗi của thành viên: xem câu, sửa / áp dụng ngay vào phụ đề đang đăng, hoặc bỏ qua */
+@Composable
+private fun ReportRow(state: AppState, r: JSONObject, reload: () -> Unit) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var fix by remember(r.optString("id")) { mutableStateOf(r.optString("fix").takeIf { it != "null" }.orEmpty()) }
+    val kind = SUB_REPORT_KINDS.toMap()[r.optString("kind")] ?: "Khác"
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Card).padding(10.dp)) {
+        Text(r.optString("title"), fontWeight = FontWeight.Bold)
+        Text("$kind · ${if (r.optString("track") == "ai") "Phụ đề AI" else "Phụ đề"} · ${fmtTime(r.optDouble("t"))} · ${r.optString("username").takeIf { it != "null" } ?: "?"} · ${dt.format(Date(r.optLong("created")))}",
+            color = Color.Gray, fontSize = 12.sp, modifier = Modifier.clickable {
+                ctx.startActivity(Intent(ctx, PlayerActivity::class.java).putExtra("id", r.optString("video")).putExtra("t", (r.optDouble("t") - 1).coerceAtLeast(0.0)))
+            })
+        r.optString("text").takeIf { it.isNotEmpty() && it != "null" }?.let { Text("“$it”", color = Color(0xFFEE8888), fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp)) }
+        r.optString("note").takeIf { it.isNotEmpty() && it != "null" }?.let { Text("Ghi chú: $it", color = Color.LightGray, fontSize = 12.sp) }
+        OutlinedTextField(fix, { fix = it }, label = { Text("Sửa thành") }, modifier = Modifier.fillMaxWidth().padding(top = 4.dp), textStyle = LocalTextStyle.current.copy(fontSize = 14.sp))
+        Row {
+            TextButton(enabled = fix.isNotBlank(), onClick = {
+                scope.launch { runCatching { state.api.post("/api/subreports/${r.optString("id")}/apply", JSONObject().put("text", fix.trim())) }
+                    .onSuccess { say(ctx, "Đã sửa câu trên phim"); reload() }.onFailure { say(ctx, it.message) } }
+            }) { Text("✓ Áp dụng") }
+            TextButton(onClick = { scope.launch { runCatching { state.api.put("/api/subreports/${r.optString("id")}", JSONObject().put("status", "dismissed")) }; reload() } }) { Text("Bỏ qua", color = Color.Gray) }
         }
     }
 }
@@ -333,33 +405,69 @@ fun AdminSubScreen(state: AppState, sid: String) {
     var lines by remember { mutableStateOf<List<Cue>>(emptyList()) }
     val edits = remember { mutableStateMapOf<Int, String>() }
     var onlyChanged by remember { mutableStateOf(false) }
-    LaunchedEffect(sid) {
+    var onlyQa by remember { mutableStateOf(false) }
+    var reopen by remember { mutableStateOf(false) }
+    suspend fun load() {
         x = runCatching { state.api.getObj("/api/subs/$sid") }.getOrNull()
-        lines = parseVtt(x?.optString("vtt").orEmpty())
+        lines = parseVtt(x?.optString("vtt").orEmpty(), keepTags = true); edits.clear()
     }
+    LaunchedEffect(sid) { load() }
     val src = remember(x) { parseVtt(x?.optString("src").takeIf { it != "null" }.orEmpty()) }
     val old = remember(x) { parseVtt(x?.optString("old").takeIf { it != "null" }.orEmpty()) }
+    // AI tự chấm: câu nghi lỗi gắn vào câu gần thời điểm nhất
+    val qa = remember(x) { x?.optString("qa")?.takeIf { it.startsWith("{") }?.let { runCatching { JSONObject(it) }.getOrNull() } }
+    val qaAt = remember(qa, lines) {
+        val m = mutableMapOf<Int, JSONObject>()
+        qa?.optJSONArray("issues")?.objs()?.filter { it.isNull("done") || !it.has("done") }?.forEach { it2 ->
+            val t = it2.optDouble("s"); val i = lines.indices.minByOrNull { k -> kotlin.math.abs(lines[k].s - t) }
+            if (i != null && kotlin.math.abs(lines[i].s - t) < 3) m[i] = it2
+        }
+        m
+    }
     val norm = { s: String -> s.replace(Regex("\\s+"), " ").trim() }
-    val pending = x?.optString("status") == "pending"
-    fun cues() = JSONArray(lines.mapIndexed { i, c -> JSONObject().put("s", c.s).put("e", c.e).put("t", edits[i] ?: c.t) })
+    val st = x?.optString("status")
+    val pending = st == "pending"
+    // Câu có hiệu ứng (<c.fx-…>) → sửa chữ nhưng giữ hiệu ứng
+    val tagRe = Regex("<[^>]+>")
+    fun shown(c: Cue) = c.t.replace(tagRe, "")
+    fun vtt() = buildVtt(lines.mapIndexed { i, c -> edits[i]?.let { e -> c.copy(t = Regex("^<c\\.fx-[a-z.]+>").find(c.t)?.let { "${it.value}$e</c>" } ?: e) } ?: c })
+    if (reopen) ReopenDialog(onDismiss = { reopen = false }) { takedown ->
+        reopen = false
+        scope.launch {
+            runCatching { state.api.post("/api/subs/$sid/reopen", JSONObject().put("takedown", takedown)) }
+                .onSuccess { say(ctx, "Đã hoàn lại — sửa rồi duyệt lại"); load(); state.boot() }.onFailure { say(ctx, it.message) }
+        }
+    }
     Column(Modifier.fillMaxSize()) {
         PageHead(state, x?.optString("title") ?: "Kho sub")
-        val changed = if (old.size == lines.size) lines.indices.count { norm(old[it].t) != norm(lines[it].t) } else 0
-        Text("${SUB_KIND[x?.optString("kind")] ?: ""} · ${SUB_ST[x?.optString("status")] ?: ""} · ${lines.size} câu" + if (old.isNotEmpty()) " · AI sửa $changed câu" else "",
-            color = Color.Gray, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp))
-        if (pending) Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Button(onClick = {
-                scope.launch {
-                    runCatching { state.api.put("/api/subs/$sid/lines", JSONObject().put("cues", cues())); state.api.post("/api/subs/$sid/approve") }
-                        .onSuccess { say(ctx, "Đã duyệt — mọi tài khoản đã xem được"); state.boot(); state.back() }.onFailure { say(ctx, it.message) }
-                }
-            }, colors = ButtonDefaults.buttonColors(containerColor = Red)) { Text("Duyệt & đăng") }
-            OutlinedButton(onClick = { scope.launch { runCatching { state.api.put("/api/subs/$sid/lines", JSONObject().put("cues", cues())) }.onSuccess { say(ctx, "Đã lưu") }.onFailure { say(ctx, it.message) } } }) { Text("Lưu") }
-            TextButton(onClick = { scope.launch { runCatching { state.api.post("/api/subs/$sid/reject", JSONObject()) }.onSuccess { say(ctx, "Đã từ chối"); state.back() } } }) { Text("Từ chối") }
+        val changed = if (old.size == lines.size) lines.indices.count { norm(old[it].t) != norm(shown(lines[it])) } else 0
+        Text("${SUB_KIND[x?.optString("kind")] ?: ""} · ${SUB_ST[st] ?: ""} · ${lines.size} câu" + (if (old.isNotEmpty()) " · AI sửa $changed câu" else "") +
+            (if (edits.isNotEmpty()) " · bạn sửa ${edits.size} câu" else ""), color = Color.Gray, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp))
+        qa?.let { Box(Modifier.padding(horizontal = 16.dp)) { QaBadge(it.optDouble("score"), qaAt.size) } }
+        x?.optString("note")?.takeIf { it.isNotEmpty() && it != "null" }?.let { Text(it, color = Color(0xFFFF8A80), fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp)) }
+        Row(Modifier.padding(horizontal = 12.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (pending) {
+                Button(onClick = {
+                    scope.launch {
+                        runCatching { if (edits.isNotEmpty()) state.api.put("/api/subs/$sid/lines", JSONObject().put("vtt", vtt())); state.api.post("/api/subs/$sid/approve") }
+                            .onSuccess { say(ctx, "Đã duyệt — mọi tài khoản đã xem được"); state.boot(); state.back() }.onFailure { say(ctx, it.message) }
+                    }
+                }, colors = ButtonDefaults.buttonColors(containerColor = Red)) { Text("Duyệt & đăng") }
+                OutlinedButton(onClick = { scope.launch { runCatching { state.api.put("/api/subs/$sid/lines", JSONObject().put("vtt", vtt())) }
+                    .onSuccess { say(ctx, "Đã lưu"); load() }.onFailure { say(ctx, it.message) } } }, enabled = edits.isNotEmpty()) { Text("Lưu") }
+                TextButton(onClick = { scope.launch { runCatching { state.api.post("/api/subs/$sid/reject", JSONObject()) }.onSuccess { say(ctx, "Đã từ chối"); state.back() } } }) { Text("Từ chối") }
+            }
+            if (st == "approved") OutlinedButton(onClick = { reopen = true }) { Text("↩ Hoàn lại để sửa") }
+            if (st in listOf("archived", "replaced", "rejected")) OutlinedButton(onClick = {
+                scope.launch { runCatching { state.api.post("/api/subs/$sid/restore") }.onSuccess { say(ctx, "Đã đưa về Chờ duyệt"); load() }.onFailure { say(ctx, it.message) } }
+            }) { Text("Khôi phục về Chờ duyệt") }
         }
-        if (old.isNotEmpty()) Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) { Checkbox(onlyChanged, { onlyChanged = it }); Text("Chỉ hiện câu AI đã sửa", fontSize = 13.sp) }
+        Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (old.isNotEmpty()) { Checkbox(onlyChanged, { onlyChanged = it; if (it) onlyQa = false }); Text("Câu AI đã sửa", fontSize = 13.sp) }
+            if (qaAt.isNotEmpty()) { Checkbox(onlyQa, { onlyQa = it; if (it) onlyChanged = false }); Text("Câu AI nghi lỗi (${qaAt.size})", fontSize = 13.sp) }
+        }
         LazyColumn(contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            val idx = lines.indices.filter { !onlyChanged || (old.size == lines.size && norm(old[it].t) != norm(lines[it].t)) }
+            val idx = lines.indices.filter { (!onlyChanged || (old.size == lines.size && norm(old[it].t) != norm(shown(lines[it])))) && (!onlyQa || it in qaAt) }
             items(idx, key = { it }) { i ->
                 val c = lines[i]
                 Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(Card).padding(8.dp)) {
@@ -369,9 +477,17 @@ fun AdminSubScreen(state: AppState, sid: String) {
                         })
                         src.getOrNull(i)?.takeIf { src.size == lines.size }?.let { Text("  " + it.t, color = Color(0xFF99AABB), fontSize = 12.sp) }
                     }
-                    old.getOrNull(i)?.takeIf { old.size == lines.size && norm(it.t) != norm(c.t) }?.let { Text("Cũ: " + it.t, color = Color(0xFFEE8888), fontSize = 12.sp) }
-                    if (pending) OutlinedTextField(edits[i] ?: c.t, { edits[i] = it }, modifier = Modifier.fillMaxWidth(), textStyle = LocalTextStyle.current.copy(fontSize = 14.sp))
-                    else Text(c.t, fontSize = 14.sp)
+                    old.getOrNull(i)?.takeIf { old.size == lines.size && norm(it.t) != norm(shown(c)) }?.let { Text("Cũ: " + it.t, color = Color(0xFFEE8888), fontSize = 12.sp) }
+                    qaAt[i]?.let { q ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("🧪 ${QA_KINDS[q.optString("kind")] ?: "Nghi lỗi"}" + q.optString("note").takeIf { it.isNotEmpty() }?.let { ": $it" }.orEmpty(),
+                                color = Gold, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                            q.optString("fix").takeIf { it.isNotEmpty() && pending }?.let { f -> TextButton(onClick = { edits[i] = f }) { Text("Dùng gợi ý", fontSize = 12.sp) } }
+                        }
+                        q.optString("fix").takeIf { it.isNotEmpty() }?.let { Text("Gợi ý: $it", color = Color(0xFF8BC34A), fontSize = 12.sp) }
+                    }
+                    if (pending) OutlinedTextField(edits[i] ?: shown(c), { edits[i] = it }, modifier = Modifier.fillMaxWidth(), textStyle = LocalTextStyle.current.copy(fontSize = 14.sp))
+                    else Text(shown(c), fontSize = 14.sp)
                 }
             }
         }

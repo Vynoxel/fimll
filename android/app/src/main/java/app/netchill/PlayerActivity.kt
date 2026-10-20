@@ -194,7 +194,9 @@ class PlayerActivity : ComponentActivity() {
         // Phụ đề (VTT) tải qua cùng phiên đăng nhập; phụ đề AI chỉ tài khoản ChillX mới tải được
         // Phụ đề đã tải kèm bản offline → đọc từ máy
         val local = { kind: String, url: String? -> Offline.subFile(this, v.id, kind).takeIf { it.exists() }?.let { Uri.fromFile(it).toString() } ?: api.abs(url) }
-        val subs = buildList {
+        // Phim 18+ chưa mở khoá phụ đề → máy chủ trả 402, không gắn phụ đề (tránh lỗi tải)
+        val subOk = !v.adult || v.unlockSub
+        val subs = if (!subOk) emptyList() else buildList {
             local("sub", v.subtitle)?.let { add(MediaItem.SubtitleConfiguration.Builder(Uri.parse(it)).setMimeType(MimeTypes.TEXT_VTT)
                 .setLanguage("vi").setLabel("Tiếng Việt").setSelectionFlags(C.SELECTION_FLAG_DEFAULT).build()) }
             if (Net.user?.chillx == true) local("ai", v.aiSub)?.let { add(MediaItem.SubtitleConfiguration.Builder(Uri.parse(it)).setMimeType(MimeTypes.TEXT_VTT)
@@ -213,6 +215,7 @@ class PlayerActivity : ComponentActivity() {
         else if (api.dataSaver && api.metered()) b.setLoadControl(androidx.media3.exoplayer.DefaultLoadControl.Builder()
             .setBufferDurationsMs(15_000, 30_000, 2_000, 4_000).build())
         val p = b.build()
+        if (sharpOn) runCatching { p.setVideoEffects(Sharpen.effects(this)) }.onFailure { setSharp(false) }
         p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setPreferredTextLanguage("vi").build()
         player = p
         capRes()
@@ -232,6 +235,11 @@ class PlayerActivity : ComponentActivity() {
                 }
             }
             override fun onIsPlayingChanged(isPlaying: Boolean) { if (!isPlaying) saveNow() }
+            override fun onCues(cueGroup: androidx.media3.common.text.CueGroup) {
+                val text = cueGroup.cues.mapNotNull { it.text?.toString()?.trim() }.filter { it.isNotEmpty() }.joinToString(" ")
+                val label = p.currentTracks.groups.firstOrNull { it.type == C.TRACK_TYPE_TEXT && it.isSelected }?.let { g -> (0 until g.length).firstOrNull { g.isTrackSelected(it) }?.let { g.getTrackFormat(it).label } }
+                extras.onCues(text, p.currentPosition / 1000.0, if (label == "Phụ đề AI") "ai" else "sub")
+            }
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                 if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) extras.pushState()
             }
@@ -250,6 +258,12 @@ class PlayerActivity : ComponentActivity() {
                             p.setMediaItem(item.buildUpon().setUri(r.getString("url")).build(), at); p.prepare(); p.play()
                         }.onFailure { Toast.makeText(this@PlayerActivity, it.message, Toast.LENGTH_LONG).show() }
                     }
+                    return
+                }
+                // Máy không chạy được hiệu ứng làm nét → tắt và phát lại bình thường
+                if (sharpOn && error.errorCode == PlaybackException.ERROR_CODE_VIDEO_FRAME_PROCESSING_FAILED) {
+                    setSharp(false); toast("Máy không hỗ trợ làm nét — đã tắt")
+                    startOverride = p.currentPosition / 1000.0; extras.hq = false; load(v.id)
                     return
                 }
                 reportPlayback(error, v, p)
@@ -487,6 +501,8 @@ class PlayerActivity : ComponentActivity() {
     @android.annotation.SuppressLint("RestrictedApi") // lint báo nhầm khi ghi đè dispatchKeyEvent của ComponentActivity
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val p = player ?: return super.dispatchKeyEvent(event)
+        // Đang gõ (báo lỗi phụ đề, chat xem chung) → phím để cho ô nhập
+        if (::extras.isInitialized && extras.modal) return super.dispatchKeyEvent(event)
         if (event.action != KeyEvent.ACTION_DOWN) {
             return if (event.keyCode in HANDLED) true else super.dispatchKeyEvent(Gamepad.remap(event) ?: event)
         }
@@ -510,6 +526,19 @@ class PlayerActivity : ComponentActivity() {
         KeyEvent.KEYCODE_BUTTON_R1, KeyEvent.KEYCODE_BUTTON_R2, KeyEvent.KEYCODE_BUTTON_Y, KeyEvent.KEYCODE_BUTTON_X, KeyEvent.KEYCODE_MENU,
         KeyEvent.KEYCODE_MEDIA_REWIND, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD, KeyEvent.KEYCODE_MEDIA_NEXT,
         KeyEvent.KEYCODE_BUTTON_L2, KeyEvent.KEYCODE_MEDIA_PREVIOUS, KeyEvent.KEYCODE_BUTTON_SELECT)
+
+    // ---------- Làm nét hình ảnh (phim độ phân giải thấp / mờ) ----------
+    val sharpOn get() = getSharedPreferences("app", MODE_PRIVATE).getBoolean("sharp", false)
+    private fun setSharp(on: Boolean) = getSharedPreferences("app", MODE_PRIVATE).edit().putBoolean("sharp", on).apply()
+    fun toggleSharp() {
+        val v = video ?: return
+        setSharp(!sharpOn)
+        // Đổi chuỗi hiệu ứng → dựng lại trình phát ở đúng chỗ đang xem (xin link mới)
+        startOverride = (player?.currentPosition ?: 0) / 1000.0
+        extras.hq = false
+        load(v.id)
+        toast(if (sharpOn) "Đã bật làm nét hình ảnh" else "Đã tắt làm nét hình ảnh")
+    }
 
     // ---------- Chế độ đêm: nghe rõ lời thoại ----------
     // Nén âm (tiếng nói nhỏ to lên, tiếng nổ / nhạc lớn nhỏ lại) + giới hạn đỉnh; Android 9+ dùng DynamicsProcessing, máy cũ dùng LoudnessEnhancer

@@ -33,4 +33,29 @@ class LogicTest {
         assertTrue(out[1].second <= 5.5 - 0.05 + 1e-9)
         assertEquals(9.0, out[2].second, 1e-9)
     }
+
+    @Test fun dungVttTrenMay() {
+        val cues = listOf(Cue(1.0, 3.5, "Xin chào"), Cue(62.25, 62.3, "<c.fx-shout>Đi!</c>"), Cue(70.0, 72.0, "  "))
+        val vtt = buildVtt(cues)
+        assertTrue(vtt.startsWith("WEBVTT\n\n00:00:01.000 --> 00:00:03.500\nXin chào\n"))
+        val back = parseVtt(vtt, keepTags = true)
+        assertEquals(2, back.size) // câu trống bị bỏ
+        assertEquals("<c.fx-shout>Đi!</c>", back[1].t)
+        assertEquals(62.75, back[1].e, 1e-9) // câu quá ngắn kéo đủ 0,5 giây
+        assertEquals("Đi!", parseVtt(vtt)[1].t)
+    }
+
+    @Test fun phim18KhongLanVaoDanhSachThuong() {
+        val b = org.json.JSONObject("""{"videos":[
+            {"id":"a1","title":"Phim thường","created":2},
+            {"id":"b2","title":"ABC-123","created":3,"adult":true,"unlock":{"watch":false,"sub":true},"price":{"watch":5000,"sub":2000},"excl":"coin"}
+        ],"series":[],"profiles":[{"id":"p","name":"Bé","kids":true}]}""")
+        val lib = Library.parse(b)
+        assertEquals(listOf("Phim thường"), lib.forProfile(null).map { it.name })
+        assertEquals(listOf("Phim thường"), lib.forProfile(lib.profiles[0]).map { it.name })
+        val x = lib.adultTitles.single().first
+        assertTrue(x.adult && !x.unlockWatch && x.unlockSub)
+        assertEquals(5000, x.priceWatch); assertEquals("coin", x.excl)
+        assertTrue(lib.video("a1")!!.unlockWatch)
+    }
 }

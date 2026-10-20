@@ -88,6 +88,7 @@ fun NetChillApp(state: AppState) {
                 is Screen.AdminCut -> AdminCutScreen(state, s.id)
                 Screen.AdminStorage -> AdminStorageScreen(state)
                 Screen.AdminPremiere -> AdminPremiereScreen(state)
+                Screen.Adult -> AdultScreen(state)
                 else -> MainTabs(state)
             }
         }
@@ -410,6 +411,8 @@ fun Poster(state: AppState, t: Title, modifier: Modifier = Modifier) {
         if (t.poster == null) Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xCC000000))))) {
             Text(t.name, Modifier.align(Alignment.BottomStart).padding(8.dp), fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
         }
+        if (t.adult) Text(when (t.first.excl) { null -> "18+"; else -> "Độc quyền" }, Modifier.align(Alignment.TopStart).padding(4.dp).clip(RoundedCornerShape(4.dp))
+            .background(AdultGold).padding(horizontal = 5.dp, vertical = 1.dp), color = Color.Black, fontSize = 10.sp, fontWeight = FontWeight.Bold)
         if (t.vip) Text("ChillX", Modifier.align(Alignment.TopEnd).padding(4.dp).clip(RoundedCornerShape(4.dp)).background(Gold).padding(horizontal = 5.dp, vertical = 1.dp),
             color = Color.Black, fontSize = 10.sp, fontWeight = FontWeight.Bold)
         if (t.isShow) Text("${t.episodes.size} tập", Modifier.align(Alignment.BottomEnd).padding(4.dp).clip(RoundedCornerShape(4.dp)).background(Color(0xCC000000))
@@ -421,7 +424,7 @@ fun Poster(state: AppState, t: Title, modifier: Modifier = Modifier) {
 @Composable
 fun DetailScreen(state: AppState, key: String) {
     val ctx = LocalContext.current
-    val t = state.titles.firstOrNull { it.key == key } ?: run { state.back(); return }
+    val t = state.titleByKey(key) ?: run { state.back(); return }
     val (resume, rp) = state.resumeOf(t)
     LazyColumn(Modifier.fillMaxSize()) {
         item {
@@ -439,10 +442,13 @@ fun DetailScreen(state: AppState, key: String) {
                     m?.countries?.firstOrNull()).joinToString("  ·  ")
                 if (line.isNotEmpty()) Text(line, color = Color.LightGray, fontSize = 13.sp, modifier = Modifier.padding(vertical = 6.dp))
                 Spacer(Modifier.height(8.dp))
-                Button(onClick = { playVideo(ctx, resume) }, modifier = Modifier.fillMaxWidth().height(48.dp), shape = RoundedCornerShape(6.dp),
+                // Phim độc quyền 18+ chưa mở khoá → nút mở khoá nằm ở khung 18+ bên dưới
+                val locked = t.adult && !resume.unlockWatch
+                Button(onClick = { playVideo(ctx, resume) }, enabled = !locked, modifier = Modifier.fillMaxWidth().height(48.dp), shape = RoundedCornerShape(6.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black)) {
-                    Icon(Icons.Filled.PlayArrow, null)
+                    Icon(if (locked) Icons.Filled.Lock else Icons.Filled.PlayArrow, null)
                     Text(when {
+                        locked -> "Chưa mở khoá"
                         rp != null && t.isShow -> "Xem tiếp tập ${resume.episode ?: "?"}"
                         rp != null -> "Xem tiếp"
                         t.isShow -> "Phát tập ${resume.episode ?: 1}"
@@ -454,10 +460,11 @@ fun DetailScreen(state: AppState, key: String) {
                     DownloadButton(state, t.first, t)
                     Text(when (Offline.states[t.first.id]?.done) { true -> "Đã tải — xem được khi không có mạng"; else -> "Tải về xem offline" }, color = Color.LightGray, fontSize = 13.sp)
                 }
+                if (t.adult) AdultDetailPanel(state, t)
                 TitleActions(state, t)
                 if (t.description.isNotBlank()) Text(t.description, color = Color(0xFFDDDDDD), fontSize = 14.sp, lineHeight = 20.sp, modifier = Modifier.padding(top = 12.dp))
                 m?.genres?.takeIf { it.isNotEmpty() }?.let { Text("Thể loại: " + it.joinToString(", "), color = Color.Gray, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp)) }
-                m?.cast?.takeIf { it.isNotEmpty() }?.let { Text("Diễn viên: " + it.take(6).joinToString(", "), color = Color.Gray, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp)) }
+                if (!t.adult) m?.cast?.takeIf { it.isNotEmpty() }?.let { Text("Diễn viên: " + it.take(6).joinToString(", "), color = Color.Gray, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp)) }
                 if (t.isShow) Text("Các tập", fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 20.dp, bottom = 8.dp))
             }
         }
@@ -555,6 +562,7 @@ fun AccountScreen(state: AppState) {
                 Icon(Icons.Filled.ChevronRight, null, tint = Color.Gray)
             }
         if (u?.admin == true && !state.offline) row(Icons.Filled.AdminPanelSettings, "Quản trị", "Admin") { state.go(Screen.Admin) }
+        if (state.adultAllowed && !state.offline) row(Icons.Filled.Whatshot, "Góc 18+", "18+") { state.go(Screen.Adult) }
         // Thông báo tập mới về máy (bộ đang theo dõi / Nhắc tôi), chạy nền kể cả khi đóng ứng dụng
         var notifyOn by remember { mutableStateOf(Notify.enabled(ctx) && Notify.allowed(ctx)) }
         val askNotify = rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { ok ->
