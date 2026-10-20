@@ -2745,7 +2745,7 @@ button.adm-tile { width: 100%; text-align: left; font: inherit; cursor: pointer;
 
 /* ===== Phụ đề tự vẽ: cỡ chữ (--sub-scale) · phông · kiểu; cỡ theo chiều cao khung hình (--vh) ===== */
 video.cue-custom::cue { color: transparent; background: transparent; text-shadow: none; }
-.cue-layer { position: absolute; left: 4%; right: 4%; bottom: calc(var(--vh, 360px) * .07); z-index: 1; text-align: center; pointer-events: none;
+.cue-layer { position: absolute; left: 4%; right: 4%; bottom: calc(var(--vpad, 0px) + var(--vh, 360px) * .07); z-index: 1; text-align: center; pointer-events: none;
   font-family: Arial, "Helvetica Neue", Helvetica, sans-serif; font-weight: 700; line-height: 1.32; color: #fff; letter-spacing: .005em;
   font-size: max(13px, calc(var(--vh, 360px) * .052 * var(--sub-scale, 1))); transition: bottom .2s ease; }
 .cue-layer span { display: inline; padding: .04em .28em; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
@@ -2754,12 +2754,12 @@ video.cue-custom::cue { color: transparent; background: transparent; text-shadow
 .cue-yellow { color: #ffe14d; }
 .cue-box span { background: rgba(0,0,0,.72); border-radius: .2em; font-weight: 600; text-shadow: none; }
 /* Trình phát: thanh điều khiển đang hiện → đẩy phụ đề lên khỏi thanh */
-.player-page.vp > video + .cue-layer { bottom: calc(var(--vh, 360px) * .07); }
-.player-page.vp:not(.idle) > video + .cue-layer { bottom: calc(var(--vh, 360px) * .07 + 84px); }
+.player-page.vp > video + .cue-layer { bottom: calc(var(--vpad, 0px) + var(--vh, 360px) * .07); }
+.player-page.vp:not(.idle) > video + .cue-layer { bottom: max(calc(var(--vpad, 0px) + var(--vh, 360px) * .07), calc(var(--vh, 360px) * .04 + 84px)); }
 /* Khung xem thử ở Kho sub: chừa chỗ cho thanh điều khiển của trình duyệt */
 .sub-vid { position: relative; }
 .sub-vid video { display: block; }
-.sub-vid .cue-layer { bottom: calc(var(--vh, 240px) * .06 + 46px); }
+.sub-vid .cue-layer { bottom: max(calc(var(--vpad, 0px) + var(--vh, 240px) * .06), calc(var(--vh, 240px) * .04 + 46px)); }
 .sub-look { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .sub-look b { font-family: Georgia, serif; font-size: 1.1rem; padding: 0 4px; color: #f5b301; }
 .sub-look .select { padding: 6px 28px 6px 10px; font-size: .85rem; min-width: 0; }

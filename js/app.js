@@ -87,7 +87,7 @@
   const getPrefs = () => ({ ...PREF_DEFAULTS, ...store.get("fimll:prefs", {}) });
 
   // ---------- Phụ đề tự vẽ (thay cho phụ đề mặc định của trình duyệt): chọn cỡ chữ, phông, kiểu như phụ đề phim ----------
-  const SUB_SIZES = { s: ["Nhỏ", 0.8], m: ["Vừa", 1], l: ["Lớn", 1.25], xl: ["Rất lớn", 1.55] };
+  const SUB_SIZES = { auto: ["Tự động", 0], s: ["Nhỏ", 0.8], m: ["Vừa", 1], l: ["Lớn", 1.25], xl: ["Rất lớn", 1.55] };
   const SUB_FONTS = {
     film: ["Kiểu phim (Arial đậm)", 'Arial, "Helvetica Neue", Helvetica, sans-serif'],
     system: ["Mặc định của máy", 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif'],
@@ -97,7 +97,7 @@
   const SUB_STYLES = { outline: "Chữ trắng viền đen", box: "Nền đen mờ", yellow: "Chữ vàng viền đen" };
   const subLook = () => {
     const p = getPrefs();
-    return { size: SUB_SIZES[p.subSize] ? p.subSize : "m", font: SUB_FONTS[p.subFont] ? p.subFont : "film", style: SUB_STYLES[p.subStyle] ? p.subStyle : "outline" };
+    return { size: SUB_SIZES[p.subSize] ? p.subSize : "auto", font: SUB_FONTS[p.subFont] ? p.subFont : "film", style: SUB_STYLES[p.subStyle] ? p.subStyle : "outline" };
   };
   // Be Vietnam Pro chỉ tải khi được chọn
   const loadSubFont = (font) => {
@@ -114,9 +114,23 @@
     document.querySelectorAll(".cue-layer").forEach((el) => {
       el.classList.remove("cue-outline", "cue-box", "cue-yellow");
       el.classList.add("cue-" + k.style);
-      el.style.setProperty("--sub-scale", SUB_SIZES[k.size][1]);
       el.style.fontFamily = SUB_FONTS[k.font][1];
+      if (k.size === "auto") autoSubScale(el); else el.style.setProperty("--sub-scale", SUB_SIZES[k.size][1]);
     });
+  }
+  // Cỡ chữ tự động: theo cỡ khung hình (khung nhỏ → chữ to hơn tương đối cho dễ đọc; màn lớn / TV xem xa → nhỉnh hơn),
+  // hồ sơ trẻ em to hơn, câu dài thì thu nhỏ để không quá 2 dòng
+  function autoSubScale(el) {
+    const h = parseFloat(el.style.getPropertyValue("--vh")) || 360, w = parseFloat(el.style.getPropertyValue("--vw")) || el.clientWidth || 640;
+    let k = h < 240 ? 1.3 : h < 360 ? 1.15 : h < 560 ? 1.05 : 1;
+    if (w >= 1800 && !isTouch) k *= 1.08;                           // TV / màn lớn: thường ngồi xa
+    if (P.isKids()) k *= 1.12;
+    const longest = Math.max(0, ...el.innerText.split("\n").map((l) => l.length));
+    if (longest) {
+      const px = Math.max(13, h * 0.052 * k), lineW = longest * px * 0.53, room = w * 0.9 * 2; // ~0,53em mỗi ký tự, tối đa 2 dòng
+      if (lineW > room) k *= Math.max(0.78, room / lineW);
+    }
+    el.style.setProperty("--sub-scale", k.toFixed(3));
   }
   function setSubLook(patch) { store.set("fimll:prefs", { ...getPrefs(), ...patch }); paintSubLook(); }
   // Gắn lớp phụ đề lên một thẻ video: đọc câu đang hiện của track "showing" rồi tự vẽ; chữ mặc định của trình duyệt bị ẩn
@@ -134,7 +148,10 @@
       const cues = t?.activeCues ? [...t.activeCues] : [];
       const html = cues.map((c) => esc(String(c.text || "").replace(/<[^>]+>/g, "")).replace(/\n/g, "<br>"))
         .filter(Boolean).map((x) => `<span>${x}</span>`).join("<br>");
-      if (layer.innerHTML !== html) layer.innerHTML = html;
+      if (layer.innerHTML !== html) {
+        layer.innerHTML = html;
+        if (html && subLook().size === "auto") autoSubScale(layer);
+      }
       layer.hidden = !html;
     };
     const hook = (t) => { if (!t._cueHooked) { t._cueHooked = true; t.addEventListener("cuechange", render); } };
@@ -143,7 +160,16 @@
     video.textTracks.addEventListener?.("change", render);
     video.addEventListener("seeked", render);
     // Cỡ chữ theo chiều cao khung hình (vd 5% chiều cao × cỡ đã chọn)
-    const fit = () => layer.style.setProperty("--vh", (video.clientHeight || 360) + "px");
+    // Phần hình phim thật trong khung (dọc màn hình: hình chỉ là dải giữa, trên dưới là viền đen) → cỡ chữ & vị trí theo phần hình đó
+    const fit = () => {
+      const H = video.clientHeight || 360, W = video.clientWidth || 640, vw = video.videoWidth, vh = video.videoHeight;
+      const contain = !["cover", "fill"].includes(getComputedStyle(video).objectFit);
+      const ch = contain && vw && vh ? Math.min(H, (W * vh) / vw) : H, cw = contain && vw && vh ? Math.min(W, (H * vw) / vh) : W;
+      layer.style.setProperty("--vh", ch + "px"); layer.style.setProperty("--vw", cw + "px"); layer.style.setProperty("--vpad", (H - ch) / 2 + "px");
+      if (subLook().size === "auto") autoSubScale(layer);
+    };
+    video.addEventListener("loadedmetadata", fit);
+    video._cueFit = fit;
     if (typeof ResizeObserver === "function") new ResizeObserver(fit).observe(video);
     fit(); paintSubLook(); render();
     return layer;
@@ -2496,7 +2522,7 @@
 
     // ---------- Thanh dưới: Khoá, Xoay, Tỷ lệ, Tập, Toàn màn hình ----------
     let fit = store.get("fimll:fit", store.get("fimll:fill", false) ? "cover" : "contain");
-    const applyFit = () => { video.style.objectFit = fit; };
+    const applyFit = () => { video.style.objectFit = fit; video._cueFit?.(); }; // phụ đề tính lại theo phần hình mới
     applyFit();
     $p("[data-fit]").addEventListener("click", () => {
       const i = FITS.findIndex(([k]) => k === fit);
