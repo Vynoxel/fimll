@@ -142,11 +142,29 @@ window.Cloud = (() => {
     if (!res.ok) throw Object.assign(new Error(data.error || (busy ? `Máy chủ đang quá tải (${res.status}) — thử lại sau ít phút` : "Lỗi " + res.status)), { status: res.status, quota: !!data.quota });
     return data;
   }
+  // Dựng sẵn file VTT trên máy trước khi lưu phụ đề (giống hệt cách máy chủ dựng) → máy chủ chỉ việc lưu, không phải xử lý cả nghìn câu
+  // (bản phim dài làm máy chủ vượt giới hạn CPU → lỗi 503 khi Lưu chỉnh sửa / Duyệt)
+  const vttTime = (t) => {
+    const ms = Math.max(0, Math.round(t * 1000)), p2 = (n, k = 2) => String(n).padStart(k, "0");
+    return `${p2(Math.floor(ms / 3_600_000))}:${p2(Math.floor((ms % 3_600_000) / 60_000))}:${p2(Math.floor((ms % 60_000) / 1000))}.${p2(ms % 1000, 3)}`;
+  };
+  const buildVtt = (cues, key) => {
+    const list = cues.filter((c) => Number.isFinite(c?.s) && Number.isFinite(c?.e) && typeof c[key] === "string" && c[key].trim())
+      .map((c) => ({ s: c.s, e: Math.max(c.e, c.s + 0.5), t: c[key].trim().slice(0, 400) })).sort((x, y) => x.s - y.s);
+    if (!list.length) return null;
+    const text = (t) => t.replace(/\r/g, "").replace(/\n\s*\n+/g, "\n").replace(/-->/g, "→").trim();
+    return "WEBVTT\n\n" + list.map((c) => `${vttTime(c.s)} --> ${vttTime(Math.max(c.e, c.s + 0.1))}\n${text(c.t)}`).join("\n\n") + "\n";
+  };
+  const packSubs = (path, body) => {
+    if (!body || !Array.isArray(body.cues) || !/^\/api\/subs\/(?:[a-z0-9]{12}\/(?:lines|result)|import)$/.test(path)) return body;
+    const { cues, ...rest } = body;
+    return { ...rest, vtt: buildVtt(cues, "t"), srcVtt: buildVtt(cues, "src"), oldVtt: buildVtt(cues, "old") };
+  };
   // Gửi WAV nhị phân cho GPT / OpenAI nghe (không qua JSON / base64)
   const hearBin = (vid) => (bytes, meta, o = {}) => api(`/api/ai/transcribe-bin?${new URLSearchParams({ id: vid, start: String(meta.start || 0), lang: meta.lang || "", hear: meta.hear, hint: (meta.hint || "").slice(0, 500) })}`,
     { method: "POST", headers: { "content-type": "audio/wav" }, body: bytes, ...o });
   const post = (path, body, method = "POST", opts = {}) =>
-    api(path, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body ?? {}), ...opts });
+    api(path, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(packSubs(path, body ?? {})), ...opts });
 
   // Khách (chưa đăng nhập) chỉ thấy danh sách khi chủ trang bật "danh sách phim công khai".
   const canEdit = () => !!status?.authed && status?.user?.role === "admin";
@@ -840,7 +858,7 @@ window.Cloud = (() => {
       const onCancel = () => ac?.abort();
       signal?.addEventListener("abort", onCancel, { once: true });
       try {
-        return await api(path, { method: method || "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body ?? {}), ...(ac ? { signal: ac.signal } : {}) })
+        return await api(path, { method: method || "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(packSubs(path, body ?? {})), ...(ac ? { signal: ac.signal } : {}) })
           .catch((e) => { throw e?.name !== "AbortError" ? e : signal?.aborted ? cancelled() : Object.assign(new Error(`AI không trả lời sau ${Math.round(timeout / 1000)} giây`), { status: 504 }); });
       } catch (e) {
         if (e.cancelled || e.quota || attempt >= 2 || [400, 402, 403, 404, 409, 413, 422].includes(e.status)) throw e;

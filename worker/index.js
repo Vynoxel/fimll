@@ -1530,16 +1530,18 @@ async function handleApi(request, env, url) {
     const b = await readJson(request), now = Date.now();
     const v = ID_RE.test(String(b.video || "")) && await d.prepare("SELECT id FROM videos WHERE id = ?").bind(b.video).first();
     if (!v) throw new HttpError(404, "Không tìm thấy phim");
-    const list = (Array.isArray(b.cues) ? b.cues : []).slice(0, 20000)
+    // VTT dựng sẵn từ trình duyệt (nhẹ cho máy chủ); không có thì dựng từ câu
+    const pre = typeof b.vtt === "string" && b.vtt.startsWith("WEBVTT") && b.vtt.length < 3_000_000 && b.vtt.includes("-->") ? b.vtt : null;
+    const list = pre ? [] : (Array.isArray(b.cues) ? b.cues : []).slice(0, 20000)
       .filter((c) => Number.isFinite(c?.s) && Number.isFinite(c?.e) && typeof c.t === "string" && c.t.trim())
       .map((c) => ({ s: Math.max(0, c.s), e: Math.max(c.e, c.s + 0.3), t: c.t.trim().slice(0, 400) })).sort((x, y) => x.s - y.s);
-    if (!list.length) throw new HttpError(400, "File phụ đề không có câu nào đọc được");
-    const vtt = ai.toVtt(list), id = newId(), lang = /^[a-z]{2,3}$/.test(String(b.lang || "")) ? b.lang : "vi";
+    if (!pre && !list.length) throw new HttpError(400, "File phụ đề không có câu nào đọc được");
+    const vtt = pre || ai.toVtt(list), id = newId(), lang = /^[a-z]{2,3}$/.test(String(b.lang || "")) ? b.lang : "vi";
     const name = String(b.name || "").slice(0, 120);
     await d.prepare(`INSERT INTO subs (id, video, kind, status, lang, vtt, lines, pct, note, best, user_id, username, created, updated)
         VALUES (?, ?, 'file', 'pending', ?, ?, ?, 100, ?, 1, ?, ?, ?, ?)`)
-      .bind(id, v.id, lang, vtt, list.length, name ? `Nhập từ file: ${name}` : "Nhập từ file", user.id, user.username, now, now).run();
-    return json({ id, lines: list.length });
+      .bind(id, v.id, lang, vtt, (vtt.match(/-->/g) || []).length, name ? `Nhập từ file: ${name}` : "Nhập từ file", user.id, user.username, now, now).run();
+    return json({ id, lines: (vtt.match(/-->/g) || []).length });
   }
   // Sửa phụ đề đang dùng của phim (từ báo lỗi): bản đã duyệt → mở lại; đang có bản chờ duyệt → dùng bản đó;
   // phụ đề tải lên bằng file (không có trong Kho sub) → nhập vào Kho sub thành bản chờ duyệt. { video, track: "sub" | "ai" } → { id }
@@ -1586,6 +1588,8 @@ async function handleApi(request, env, url) {
       if (!w.meta?.changes) throw new HttpError(409, "Bản phụ đề này đã xong hoặc đã được duyệt — dừng lượt làm cũ");
       return json({ ok: true });
     }
+    // VTT dựng sẵn từ trình duyệt (nhẹ cho máy chủ): chỉ kiểm tra đầu file và kích thước
+    const vttIn = (x) => (typeof x === "string" && x.startsWith("WEBVTT") && x.length < 3_000_000 && x.includes("-->") ? x : null);
     const vttOf = (cues, key) => {
       const list = (Array.isArray(cues) ? cues : []).filter((c) => Number.isFinite(c?.s) && Number.isFinite(c?.e) && typeof c[key] === "string" && c[key].trim())
         .map((c) => ({ s: c.s, e: Math.max(c.e, c.s + 0.5), t: c[key].trim().slice(0, 400) })).sort((x, y) => x.s - y.s);
@@ -1606,9 +1610,10 @@ async function handleApi(request, env, url) {
     }
     // Xong: bản dịch cuối vào Kho sub, chờ quản trị viên duyệt
     if (act === "result" && method === "PUT") {
-      const vtt = vttOf(b.cues, "t");
+      const pre = vttIn(b.vtt);
+      const vtt = pre || vttOf(b.cues, "t");
       if (!vtt) throw new HttpError(400, "Phụ đề trống");
-      const src = vttOf(b.cues, "src"), old = vttOf(b.cues, "old");
+      const src = pre ? vttIn(b.srcVtt) : vttOf(b.cues, "src"), old = pre ? vttIn(b.oldVtt) : vttOf(b.cues, "old");
       const n = (vtt.match(/-->/g) || []).length;
       const w = await d.prepare("UPDATE subs SET vtt = ?, src = ?, old = ?, lines = ?, qa = ?, lang = COALESCE(?, lang), status = 'pending', pct = 100, state = NULL, note = NULL, lock = NULL, updated = ? WHERE id = ? AND status IN ('working', 'paused')")
         .bind(vtt, src, old, n, qaOf(b.qa), b.lang ? String(b.lang).slice(0, 20) : null, now, sid).run();
@@ -1617,10 +1622,11 @@ async function handleApi(request, env, url) {
     }
     // Quản trị viên sửa từng câu khi duyệt
     if (act === "lines" && method === "PUT") {
-      const vtt = vttOf(b.cues, "t");
+      const pre = vttIn(b.vtt);
+      const vtt = pre || vttOf(b.cues, "t");
       if (!vtt) throw new HttpError(400, "Phụ đề trống");
       // Kèm lời gốc (câu nghe lại) / mã ngôn ngữ gốc đã sửa → lưu luôn; không gửi thì giữ như cũ
-      const src = vttOf(b.cues, "src"), lang = /^[a-z]{2,3}(-[a-z]{2})?$/i.test(String(b.lang || "")) ? String(b.lang).toLowerCase() : null;
+      const src = pre ? vttIn(b.srcVtt) : vttOf(b.cues, "src"), lang = /^[a-z]{2,3}(-[a-z]{2})?$/i.test(String(b.lang || "")) ? String(b.lang).toLowerCase() : null;
       await d.prepare("UPDATE subs SET vtt = ?, src = COALESCE(?, src), lang = COALESCE(?, lang), lines = ?, updated = ? WHERE id = ?")
         .bind(vtt, src, lang, (vtt.match(/-->/g) || []).length, now, sid).run();
       return json({ ok: true });
