@@ -287,8 +287,8 @@ Không chắc có chữ thì KHÔNG chọn speech, không bịa lời.`;
 }
 
 // OpenAI Whisper (khoá trả phí): nghe rất tốt trong tiếng ồn, có mốc giờ từng câu; prompt = từ vựng gợi ý (tên riêng…)
-async function openaiHear(key, { audio, lang, prompt }) {
-  const bin = Uint8Array.from(atob(audio), (c) => c.charCodeAt(0));
+async function openaiHear(key, { audio, bin = null, lang, prompt }) {
+  bin ||= fromB64(audio);
   const fd = new FormData();
   fd.append("file", new Blob([bin], { type: "audio/wav" }), "clip.wav");
   fd.append("model", "whisper-1");
@@ -311,9 +311,11 @@ async function openaiHear(key, { audio, lang, prompt }) {
 }
 // GPT nghe (gpt-4o-transcribe-diarize, khoá OpenAI): chính xác hơn Whisper, trả từng đoạn kèm giờ bắt đầu / kết thúc.
 // Tài khoản chưa dùng được bản diarize → gpt-4o-transcribe (chỉ có chữ, không có giờ) → chia câu theo độ dài chữ trong đoạn
+// base64 → byte nhanh (vòng lặp thường; Uint8Array.from + hàm map chậm, đoạn dài dễ vượt giới hạn CPU của Worker)
+const fromB64 = (s) => { const t = atob(s), out = new Uint8Array(t.length); for (let i = 0; i < t.length; i++) out[i] = t.charCodeAt(i); return out; };
 let noDiarize = false; // tài khoản không dùng được bản diarize → các đoạn sau gọi thẳng bản thường (không tốn 1 lượt thử mỗi đoạn)
-async function gptHear(key, { audio, lang, prompt = "" }) {
-  const bin = Uint8Array.from(atob(audio), (c) => c.charCodeAt(0));
+async function gptHear(key, { audio, bin = null, lang, prompt = "" }) {
+  bin ||= fromB64(audio);
   const dur = Math.max(0.5, (bin.length - 44) / 32000); // WAV 16 kHz, 16-bit, mono
   const call = async (model, format) => {
     const fd = new FormData();
@@ -356,16 +358,24 @@ const LANG_CODE = { english: "en", vietnamese: "vi", korean: "ko", japanese: "ja
 // deep: nghe chuyên sâu — Whisper không lọc VAD (giữ câu hét lẫn trong nhạc / tiếng nổ)
 // hear: "openai" | "gemini" | null (Workers AI); hint: từ vựng gợi ý (tên nhân vật, tên dạng biến hình…) để AI nghe đúng tên riêng
 // strict: đã chọn đích danh GPT / OpenAI / Gemini → lỗi thì báo lỗi, không lặng lẽ nghe bằng Workers AI (model đã nghe sai từ đầu)
-export async function transcribeChunk(env, { audio, start = 0, lang, title, context, glossary, translate: doTranslate = true, hearWith = null, deep = false, hear = null, hint = "", openaiKey = "", strict = false }) {
-  if (typeof audio !== "string" || audio.length < 1000) throw httpErr(400, "Thiếu dữ liệu âm thanh");
-  if (audio.length > 4_000_000) throw httpErr(413, "Đoạn âm thanh quá dài");
+// bin: WAV gửi thẳng dạng nhị phân (chỉ cho GPT / OpenAI) — máy chủ chuyển nguyên cho OpenAI, không phải giải mã base64
+export async function transcribeChunk(env, { audio, bin = null, start = 0, lang, title, context, glossary, translate: doTranslate = true, hearWith = null, deep = false, hear = null, hint = "", openaiKey = "", strict = false }) {
+  if (bin) {
+    if (bin.length < 1000) throw httpErr(400, "Thiếu dữ liệu âm thanh");
+    if (bin.length > 6_000_000) throw httpErr(413, "Đoạn âm thanh quá dài");
+    if (!["gpt", "openai"].includes(hear)) throw httpErr(400, "Gửi tiếng dạng nhị phân chỉ dùng cho GPT / OpenAI");
+    strict = true;
+  } else {
+    if (typeof audio !== "string" || audio.length < 1000) throw httpErr(400, "Thiếu dữ liệu âm thanh");
+    if (audio.length > 4_000_000) throw httpErr(413, "Đoạn âm thanh quá dài");
+  }
   // Lời thoại ngay trước làm "gợi ý" cho Whisper → tên riêng, cách viết giữ nhất quán giữa các đoạn
   const prompt = [hint ? `Names: ${hint}.` : "", !doTranslate && context?.length ? context.join(" ").slice(-220) : ""].filter(Boolean).join(" ").slice(-400);
   // Whisper (Workers AI) trước — mốc giờ chuẩn nhất; hết lượt / chưa bật Workers AI mà có khoá Gemini thì Gemini nghe thay
   let r;
   if ((hear === "openai" || hear === "gpt") && strict && !openaiKey) throw httpErr(400, "Chưa có khoá API OpenAI — thêm trong Cài đặt → Phụ đề studio");
-  if (hear === "openai" && openaiKey) r = await openaiHear(openaiKey, { audio, lang, prompt }).catch((e) => { if (e.status === 400 || e.quota || strict) throw e; return null; });
-  if (hear === "gpt" && openaiKey) r = await gptHear(openaiKey, { audio, lang, prompt }).catch((e) => { if (e.status === 400 || e.quota || strict) throw e; return null; });
+  if (hear === "openai" && openaiKey) r = await openaiHear(openaiKey, { audio, bin, lang, prompt }).catch((e) => { if (e.status === 400 || e.quota || strict) throw e; return null; });
+  if (hear === "gpt" && openaiKey) r = await gptHear(openaiKey, { audio, bin, lang, prompt }).catch((e) => { if (e.status === 400 || e.quota || strict) throw e; return null; });
   // Chọn đích danh Gemini mà hết lượt → báo hết lượt (không lặng lẽ nghe bằng model khác)
   if (hear === "gemini" && strict && !hearWith?.gemini) throw httpErr(400, "Chưa có khoá Gemini — thêm trong Cài đặt → Phụ đề studio");
   if (hear === "gemini" && hearWith?.gemini) r = await geminiHear(env, hearWith, { audio, lang, context, deep: true, hint }).catch((e) => { if (e.status === 400 || e.quota || strict) throw e; return null; });

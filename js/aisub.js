@@ -223,7 +223,7 @@ export async function generate({ url, send, onProgress, signal, lang, startAt = 
 // "Bằng mọi giá": mỗi khoảng thử lần lượt các cách nghe (order) tới khi nghe ra: OpenAI → Gemini → Workers AI (giọng đã làm rõ)
 // → Workers AI (âm thanh gốc, khung rộng thêm 1,5 giây mỗi bên). Khoảng nào vẫn không ra → trả trong `unheard`.
 // shouldStop(): dừng "mềm" — nghe xong khoảng đang nghe (đã trả tiền) rồi mới dừng, không huỷ ngang yêu cầu
-export async function transcribeRanges({ url, ranges, send, lang, signal, onProgress, order = ["gemini", "whisper", "raw"], hint = "", shouldStop = null, strict = false, pad = 0.4 }) {
+export async function transcribeRanges({ url, ranges, send, lang, signal, onProgress, order = ["gemini", "whisper", "raw"], hint = "", shouldStop = null, strict = false, pad = 0.4, sendBin = null }) {
   const MB = await import(LIB);
   const input = new MB.Input({ source: new MB.UrlSource(url, { requestInit: { credentials: "same-origin", headers: { "x-fimll-tool": "1" } }, parallelism: 4 }), formats: MB.ALL_FORMATS });
   try {
@@ -271,9 +271,17 @@ export async function transcribeRanges({ url, ranges, send, lang, signal, onProg
           let tm; // tối đa 60 giây mỗi lần nghe — không trả lời thì huỷ yêu cầu, thử cách nghe kế tiếp
           const ac = new AbortController(), kill = () => ac.abort();
           signal?.addEventListener("abort", kill, { once: true });
-          const r = await Promise.race([send({ audio: b64(wav(how === "raw" || cloud ? pcm : enhance(pcm))), start: s, lang, deep: true, hint,
-            hear: ["openai", "gemini", "gpt"].includes(how) ? how : null, ...(strict ? { strict: true } : {}) }, { signal: ac.signal }),
-            new Promise((_, rej) => { tm = setTimeout(() => { ac.abort(); rej(new Error("AI không trả lời")); }, 60_000); })])
+          // GPT / OpenAI: gửi thẳng WAV nhị phân (sendBin) — nhẹ cho máy chủ; máy chủ quá tải (502/503/504) → thử lại 1 lần sau 2 giây
+          const bytes = wav(how === "raw" || cloud ? pcm : enhance(pcm));
+          const once = () => (sendBin && (how === "gpt" || how === "openai")
+            ? sendBin(bytes, { start: s, lang, hear: how, hint }, { signal: ac.signal })
+            : send({ audio: b64(bytes), start: s, lang, deep: true, hint, hear: ["openai", "gemini", "gpt"].includes(how) ? how : null, ...(strict ? { strict: true } : {}) }, { signal: ac.signal }));
+          const r = await Promise.race([once().catch(async (e) => {
+              if (![502, 503, 504].includes(e?.status) || signal?.aborted) throw e;
+              await new Promise((res) => setTimeout(res, 2000));
+              return once();
+            }),
+            new Promise((_, rej) => { tm = setTimeout(() => { ac.abort(); rej(new Error("AI không trả lời")); }, 90_000); })])
             .finally(() => { clearTimeout(tm); signal?.removeEventListener("abort", kill); });
           tried++; answered = true;
           got = (r.cues || []).filter((c) => String(c.src || c.t || "").trim() && inside(c, r0));

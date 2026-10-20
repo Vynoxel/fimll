@@ -137,9 +137,14 @@ window.Cloud = (() => {
   async function api(path, opts = {}) {
     const res = await fetch(path, { credentials: "same-origin", ...opts });
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw Object.assign(new Error(data.error || "Lỗi " + res.status), { status: res.status, quota: !!data.quota });
+    // 502/503/504 không kèm lời báo: Cloudflare chặn (máy chủ quá tải / vượt giới hạn xử lý) — nói rõ thay vì "Lỗi 503"
+    const busy = !data.error && [502, 503, 504].includes(res.status);
+    if (!res.ok) throw Object.assign(new Error(data.error || (busy ? `Máy chủ đang quá tải (${res.status}) — thử lại sau ít phút` : "Lỗi " + res.status)), { status: res.status, quota: !!data.quota });
     return data;
   }
+  // Gửi WAV nhị phân cho GPT / OpenAI nghe (không qua JSON / base64)
+  const hearBin = (vid) => (bytes, meta, o = {}) => api(`/api/ai/transcribe-bin?${new URLSearchParams({ id: vid, start: String(meta.start || 0), lang: meta.lang || "", hear: meta.hear, hint: (meta.hint || "").slice(0, 500) })}`,
+    { method: "POST", headers: { "content-type": "audio/wav" }, body: bytes, ...o });
   const post = (path, body, method = "POST", opts = {}) =>
     api(path, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body ?? {}), ...opts });
 
@@ -933,7 +938,7 @@ window.Cloud = (() => {
         const ranges = speechGaps(st.src, vad);
         let found = 0;
         if (ranges.length) {
-          const extra = await A.transcribeRanges({ url: job.src, ranges, lang: st.lang || undefined, signal: job.abort.signal, order: hearOrder(), hint: hearHint(v, st.src.map((c) => c.t)),
+          const extra = await A.transcribeRanges({ url: job.src, ranges, lang: st.lang || undefined, signal: job.abort.signal, order: hearOrder(), sendBin: hearBin(job.aiFor), hint: hearHint(v, st.src.map((c) => c.t)),
             send: (chunk, o) => post("/api/ai/transcribe", { id: job.aiFor, ...chunk, translate: false }, "POST", o),
             onProgress: (p) => step(`Phụ đề studio · nghe lại ${ranges.length} chỗ bị sót ${Math.round(p)}%`, W.listen) });
           // Chỉ nhận câu mới không trùng câu đã có
@@ -1153,7 +1158,7 @@ window.Cloud = (() => {
       const known = [...cues, ...found];
       const ranges = speechGaps(known, vad);
       if (ranges.length) {
-        const extra = await A.transcribeRanges({ url: new URL(v.video, location.href).href, ranges, lang, order: hearOrder(), hint: hearHint(v, cues.map((c) => c.src || c.t)),
+        const extra = await A.transcribeRanges({ url: new URL(v.video, location.href).href, ranges, lang, order: hearOrder(), sendBin: hearBin(v.id), hint: hearHint(v, cues.map((c) => c.src || c.t)),
           send: (chunk, o) => post("/api/ai/transcribe", { id: v.id, ...chunk, translate: false }, "POST", o), onProgress: (p) => onProgress?.(`Nghe lại ${ranges.length} chỗ thiếu (nhiều lớp)… ${Math.round(p)}%`) });
         for (const q of extra) { const t = String(q.src || q.t || "").trim(); if (ok(q) && free(q, [...cues, ...found])) found.push({ s: q.s, e: Math.max(q.e, q.s + 0.8), src: t }); }
         // Chắc chắn có người nói (≥ 0,8 giây) mà mọi cách đều không nghe ra → vẫn đặt câu "[không nghe rõ]" để điền tay, không bỏ trống
@@ -5919,7 +5924,7 @@ window.Cloud = (() => {
           const ranges = batch.map((g) => ({ s: Math.max(0, g.s - 0.25), e: g.e + 0.25 }));
           let got;
           try {
-            got = await A.transcribeRanges({ url: new URL(v.video, location.href).href, ranges, lang, shouldStop: () => stopReq, strict: true, order: hearOrderOf(pick.hear), hint: hearHint(v, all.slice(0, 2000).split(/\s+/)),
+            got = await A.transcribeRanges({ url: new URL(v.video, location.href).href, ranges, lang, shouldStop: () => stopReq, strict: true, order: hearOrderOf(pick.hear), sendBin: hearBin(v.id), hint: hearHint(v, all.slice(0, 2000).split(/\s+/)),
               send: (chunk, o) => post("/api/ai/transcribe", { id: v.id, ...chunk, translate: false }, "POST", o), onProgress: (p) => show((bEls.length * p) / 100) });
           } catch (err) {
             // Hết credit / bấm Dừng giữa đợt: giữ phần đã nghe của các khoảng đã xong (đã trả tiền nghe → không bỏ)
@@ -5994,7 +5999,7 @@ window.Cloud = (() => {
           let got = null;
           const r0 = { s: Number(el.dataset.s), e: Number(el.dataset.e) };
           try {
-            const heard = await A.transcribeRanges({ url: new URL(v.video, location.href).href, ranges: [r0], lang: cls ? lang : undefined, strict: true, pad: 1.2, order: hearOrderOf(pick.hear),
+            const heard = await A.transcribeRanges({ url: new URL(v.video, location.href).href, ranges: [r0], lang: cls ? lang : undefined, strict: true, pad: 1.2, order: hearOrderOf(pick.hear), sendBin: cls ? null : hearBin(v.id),
               send: async (chunk, o) => {
                 const r = await post("/api/ai/transcribe", { id: v.id, ...chunk, translate: false, ...(cls ? { classify: true, lang } : {}) }, "POST", o);
                 if (cls) { got = r; return { cues: [] }; }

@@ -1396,6 +1396,20 @@ async function handleApi(request, env, url) {
   }
   // ----- ChillX AI -----
   // Chép lời + dịch một đoạn tiếng của phim (chỉ quản trị viên — tốn lượt Workers AI)
+  // Nghe bằng GPT / OpenAI: trình duyệt gửi thẳng file WAV (nhị phân) — không đọc JSON / giải mã base64 cả MB trên Worker (vượt giới hạn CPU → lỗi 503)
+  // ?id&start&lang&hear=gpt|openai&hint ; thân = audio/wav
+  if (path === "/api/ai/transcribe-bin" && method === "POST") {
+    const q = url.searchParams, vid = q.get("id") || "";
+    const v = ID_RE.test(vid) && await d.prepare("SELECT title, series, episode FROM videos WHERE id = ?").bind(vid).first();
+    if (!v) throw new HttpError(404, "Không tìm thấy phim");
+    const len = Number(request.headers.get("content-length") || 0);
+    if (len > 6_000_000) throw new HttpError(413, "Đoạn âm thanh quá dài");
+    const bin = new Uint8Array(await request.arrayBuffer());
+    const hear = ["gpt", "openai"].includes(q.get("hear")) ? q.get("hear") : null;
+    const lang = /^[a-z]{2}$/.test(q.get("lang") || "") ? q.get("lang") : null;
+    return json(await ai.transcribeChunk(env, { bin, start: Number(q.get("start")) || 0, lang, translate: false, hear, hint: String(q.get("hint") || "").slice(0, 600),
+      openaiKey: hear ? await openaiKey(env, d) : "", title: v.series ? `${v.series} (tập ${v.episode ?? "?"}: ${v.title})` : v.title, context: [] }).catch(asHttp));
+  }
   if (path === "/api/ai/transcribe" && method === "POST") {
     const b = await readJson(request);
     const v = ID_RE.test(String(b.id || "")) && await d.prepare("SELECT title, series, episode FROM videos WHERE id = ?").bind(b.id).first();
