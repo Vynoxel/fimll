@@ -2737,3 +2737,8 @@ button.adm-tile { width: 100%; text-align: left; font: inherit; cursor: pointer;
   .ac-main { gap: 20px; }
 }
 @media (max-width: 420px) { .ac-card { padding: 18px; } .ac-pic { width: 64px; height: 64px; font-size: 1.7rem; } .ac-id b { font-size: 1.2rem; } }
+
+/* Ô dán khoá API ngay trong hộp chọn model phụ đề */
+.ai-key-inline { display: flex; gap: 8px; margin: 2px 0 10px 30px; }
+.ai-key-inline input { flex: 1; min-width: 0; padding: 8px 12px; border-radius: 10px; border: 1px solid rgba(255,255,255,.18); background: #111; color: #fff; font: inherit; font-size: .88rem; }
+@media (max-width: 480px) { .ai-key-inline { margin-left: 0; } }

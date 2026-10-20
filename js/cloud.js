@@ -632,6 +632,8 @@ window.Cloud = (() => {
   const noSubIds = () => videos.filter((v) => !v.hqOf && v.storage !== "link" && !v.subtitle && !v.aiSub).map((v) => v.id);
   // Hộp chọn trước khi làm phụ đề → { best } hoặc null nếu huỷ
   // pick: hiện danh sách phim / tập (gom theo bộ) để chọn đúng phim cần làm — kết quả có ids đã chọn
+  const KEY_NAMES = { openai: "API OpenAI (sk-…)", claude: "API Claude (sk-ant-…)", gemini: "Gemini (AIza…, miễn phí)" };
+  const KEY_FIELDS = { openai: "openaiKey", claude: "anthropicKey", gemini: "geminiKey" };
   function aiSubDialog(ids, kind = "studio", { pick = ids.length > 1 } = {}) {
     return new Promise(async (resolve) => {
       if (!aiEng) await loadSettings();
@@ -645,13 +647,17 @@ window.Cloud = (() => {
           <p class="muted small">${kind === "upgrade"
             ? "AI đọc hết phụ đề tiếng Việt có sẵn để nắm nhân vật & cách xưng hô, rồi <b>biên tập lại từng câu</b>: sửa câu cứng kiểu máy dịch, sai chính tả, xưng hô lộn xộn — giữ nguyên ý. Duyệt xong mới thay phụ đề cũ."
             : "AI nghe cả phim, nắm nhân vật & cách xưng hô rồi mới dịch theo cẩm nang phụ đề Việt; bản chất lượng cao có thêm <b>biên tập soát từng câu</b> và <b>đọc lại cả phim</b> cho thống nhất."}</p>
-          ${aiEng ? `<fieldset class="sq-box ai-eng"><legend>Model dịch</legend>${aiEng.engines.map((e) => {
+          ${aiEng ? `<fieldset class="sq-box ai-eng"><legend>Model dịch</legend>${aiEng.engines.map((e, i) => {
             const off = e.needs && !aiEng[e.needs];
+            // Model cần khoá mà chưa có: ô dán khoá ngay dưới model đầu tiên của hãng đó (không phải sang Cài đặt)
+            const keyBox = off && aiEng.engines.findIndex((x) => x.needs === e.needs) === i ? `
+            <div class="ai-key-inline" data-key-box="${e.needs}"><input type="password" autocomplete="off" placeholder="Dán khoá ${KEY_NAMES[e.needs]} để dùng"
+              data-key-for="${e.needs}" /><button type="button" class="btn btn-red btn-sm" data-key-save="${e.needs}">Lưu khoá</button></div>` : "";
             return `
             <label class="ai-eng-row${off ? " off" : ""}"><input type="radio" name="engine" value="${e.id}" ${e.id === aiEng.studioEngine && !off ? "checked" : ""} ${off ? "disabled" : ""} />
               <span><b>${esc(e.label.split(" · ")[0])}${e.id === "claude-opus" ? ` <em class="ai-eng-best">Hay nhất</em>` : e.id === "gemini-flash" ? ` <em class="ai-eng-best free">Miễn phí tốt nhất</em>` : ""}</b>
-              <small class="muted">${esc(e.label.split(" · ").slice(1).join(" · "))}${off ? ` · cần khoá ${e.needs === "gemini" ? "Gemini (miễn phí)" : e.needs === "openai" ? "API OpenAI" : "API Claude"} — Cài đặt → Phụ đề studio`
-                : e.paid ? ` · ~${e.cost < 0.1 ? e.cost.toFixed(2) : e.cost.toFixed(1)} USD / tập 45 phút` : ""}</small></span></label>`;
+              <small class="muted">${esc(e.label.split(" · ").slice(1).join(" · "))}${off ? ` · cần khoá ${KEY_NAMES[e.needs]}`
+                : e.paid ? ` · ~${e.cost < 0.1 ? e.cost.toFixed(2) : e.cost.toFixed(1)} USD / tập 45 phút` : ""}</small></span></label>${keyBox}`;
           }).join("")}
             </fieldset>` : ""}
           ${kind === "upgrade" ? "" : `<fieldset class="sq-box"><legend>Chất lượng</legend><div class="seg">
@@ -666,6 +672,31 @@ window.Cloud = (() => {
       let done = false;
       const finish = (v) => { if (!done) { done = true; resolve(v); } };
       if (pick) syncSqueezePick(form);
+      // Dán khoá ngay trong hộp: lưu lên máy chủ (kiểm tra khoá) → bật luôn các model của hãng đó và chọn model đầu
+      form.addEventListener("click", async (e) => {
+        const b = e.target.closest("[data-key-save]");
+        if (!b) return;
+        const need = b.dataset.keySave, inp = form.querySelector(`[data-key-for="${need}"]`), key = inp?.value.trim();
+        if (!key) { inp?.focus(); return; }
+        b.disabled = true; b.textContent = "Đang kiểm tra…";
+        try {
+          const r = await post("/api/settings", { [KEY_FIELDS[need]]: key }, "PUT");
+          aiEng = r.engines ? r : aiEng;
+          if (!aiEng[need]) throw new Error("Khoá chưa được lưu");
+          form.querySelector(`[data-key-box="${need}"]`)?.remove();
+          let first = null;
+          for (const en of aiEng.engines.filter((x) => x.needs === need)) {
+            const radio = form.querySelector(`input[name="engine"][value="${en.id}"]`);
+            if (!radio) continue;
+            radio.disabled = false; radio.closest(".ai-eng-row")?.classList.remove("off");
+            const sm = radio.closest(".ai-eng-row")?.querySelector("small");
+            if (sm) sm.textContent = en.label.split(" · ").slice(1).join(" · ") + (en.paid ? ` · ~${en.cost < 0.1 ? en.cost.toFixed(2) : en.cost.toFixed(1)} USD / tập 45 phút` : "");
+            first ||= radio;
+          }
+          if (first) first.checked = true;
+          F().toast(r.message || "Đã lưu khoá");
+        } catch (err) { F().toast(err.message, { error: true }); b.disabled = false; b.textContent = "Lưu khoá"; }
+      });
       form.addEventListener("submit", (e) => {
         e.preventDefault();
         const chosen = pick ? (form.dataset.ids || "").split(",").filter(Boolean) : ids;
