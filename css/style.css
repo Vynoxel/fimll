@@ -3134,3 +3134,11 @@ body.adult-zone .az-code { border-color: #ffa31a; color: #ffa31a; font-weight: 8
 .vp-sheet-extra { border-top: 1px solid rgba(255,255,255,.12) !important; }
 .player-page.cmp-on .vp-ui, .player-page.cmp-on .cue-layer { opacity: 0 !important; pointer-events: none; }
 .ai-eng-best.now { background: rgba(70,211,105,.18); color: #46d369; }
+/* Hoàn lại phụ đề đã duyệt */
+.reopen-opts { display: grid; gap: 10px; margin: 14px 0; }
+.reopen-opt { display: flex; flex-direction: column; gap: 4px; text-align: left; padding: 14px 16px; border-radius: 10px; border: 1px solid #333;
+  background: var(--surface-2); color: #fff; font: inherit; cursor: pointer; }
+.reopen-opt:hover { border-color: var(--accent); }
+.reopen-opt small { color: #aaa; font-size: 13px; line-height: 1.45; }
+.rp-group h3 { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.rp-group h3 .rp-fix { margin-left: auto; }

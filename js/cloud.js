@@ -4524,6 +4524,37 @@ window.Cloud = (() => {
         const n = startAiSub([id], { kind: btn.dataset.kind, engine: o.engine });
         F().toast(n ? "Đang làm tiếp từ chỗ đã lưu — giữ trang mở" : "Phim này đang được làm", { error: !n });
         renderSubs(document.getElementById("app"));
+      } else if (action === "sub-reopen") {
+        // Hoàn lại bản đã duyệt: giữ phim dùng bản này trong lúc sửa, hoặc gỡ khỏi phim (trả phụ đề trước đó)
+        F().openModal(`
+          <div class="form-pad">
+            <h2>↩ Hoàn lại phụ đề để sửa</h2>
+            <p class="muted">Bản này quay về <b>Chờ duyệt</b> để bạn sửa các câu bị báo sai, sửa xong bấm <b>Duyệt & đăng</b> lại.</p>
+            <div class="reopen-opts">
+              <button class="reopen-opt" data-cloud="sub-reopen-go" data-sid="${btn.dataset.sid}" data-take="0">
+                <b>Mở để sửa — phim vẫn dùng bản này</b><small>Người xem vẫn có phụ đề trong lúc bạn sửa. Nên chọn khi chỉ sai vài câu.</small></button>
+              <button class="reopen-opt" data-cloud="sub-reopen-go" data-sid="${btn.dataset.sid}" data-take="1">
+                <b>Gỡ khỏi phim & mở để sửa</b><small>Phim dùng lại phụ đề trước khi duyệt bản này (không có thì tạm không có phụ đề). Chọn khi bản này sai nhiều.</small></button>
+            </div>
+            <div class="btns"><button class="btn btn-gray btn-sm" data-close>Huỷ</button></div>
+          </div>`, { narrow: true });
+      } else if (action === "sub-reopen-go") {
+        const sid = btn.dataset.sid, take = btn.dataset.take === "1";
+        btn.disabled = true;
+        const r = await post(`/api/subs/${sid}/reopen`, { takedown: take });
+        F().closeModal();
+        subsBadge = null;
+        F().toast(!take ? "Đã hoàn lại để sửa — phim vẫn dùng bản này tới khi bạn duyệt lại"
+          : r.restored ? "Đã gỡ khỏi phim — phim dùng lại phụ đề trước đó. Sửa xong bấm Duyệt & đăng" : "Đã gỡ khỏi phim (trước đó phim chưa có phụ đề). Sửa xong bấm Duyệt & đăng");
+        await loadVideos().catch(() => {});
+        if (location.hash === `#/subs/${sid}`) renderSubReview(document.getElementById("app"), sid); else location.hash = `#/subs/${sid}`;
+      } else if (action === "sub-fix-video") {
+        btn.disabled = true;
+        const r = await post("/api/subs/fix", { video: btn.dataset.vid, track: btn.dataset.track });
+        subsBadge = null;
+        F().toast({ reopened: "Đã hoàn lại bản phụ đề đang dùng để sửa — phim vẫn dùng nó tới khi duyệt lại", imported: "Đã đưa phụ đề đang dùng vào Kho sub để sửa",
+          pending: "Phim này đang có bản chờ duyệt — mở bản đó" }[r.how] || "Mở phụ đề để sửa");
+        location.hash = `#/subs/${r.id}`;
       } else if (action === "sub-del") {
         if (!confirm("Xoá bản phụ đề này khỏi Kho sub? (Phụ đề đã đăng của phim không bị ảnh hưởng)")) return;
         await api(`/api/subs/${btn.dataset.sid}`, { method: "DELETE" });
@@ -4850,7 +4881,7 @@ window.Cloud = (() => {
       if (subsBadge && location.hash.startsWith("#/mine")) F().rerender();
     }).catch(() => { subsBadge = 0; }).finally(() => { subsBadgeBusy = false; });
   }
-  const SUB_KIND = { studio: ["Phụ đề studio", "gold"], retr: ["Dịch lại", ""], upgrade: ["Nâng cấp", "red"] };
+  const SUB_KIND = { studio: ["Phụ đề studio", "gold"], retr: ["Dịch lại", ""], upgrade: ["Nâng cấp", "red"], import: ["Phụ đề đang dùng", ""] };
   const SUB_ST = { pending: "Chờ duyệt", working: "Đang làm", paused: "Tạm dừng", approved: "Đã duyệt", replaced: "Đã thay bằng bản mới", rejected: "Từ chối" };
   async function renderSubs(app, arg) {
     if (await gate(app)) return;
@@ -4889,6 +4920,7 @@ window.Cloud = (() => {
               ${x.status === "pending" ? `<a class="btn btn-red btn-sm" href="#/subs/${x.id}">${F().icon("check")} Xem & duyệt</a>` : ""}
               ${(x.status === "paused" || x.status === "working") && !running ? `<button class="btn btn-red btn-sm" data-cloud="sub-resume" data-id="${x.video}" data-sid="${x.id}" data-kind="${x.kind}">${F().icon("play")} Làm tiếp</button>` : ""}
               ${x.status === "approved" || x.status === "replaced" || x.status === "rejected" ? `<a class="btn btn-gray btn-sm" href="#/subs/${x.id}">Xem</a>` : ""}
+              ${x.status === "approved" ? `<button class="btn btn-gray btn-sm" data-cloud="sub-reopen" data-sid="${x.id}">↩ Hoàn lại để sửa</button>` : ""}
               ${running ? "" : `<button class="btn btn-gray btn-sm" data-cloud="sub-del" data-sid="${x.id}" aria-label="Xoá">${F().icon("trash")}</button>`}
             </div></div>`;
         }).join("") : `<p class="empty">${{ pending: "Không có bản nào chờ duyệt.", work: "Không có bản nào đang làm.", approved: "Chưa duyệt bản nào.", rejected: "Không có bản bị từ chối." }[tab[0]]}</p>`}
@@ -4906,7 +4938,8 @@ window.Cloud = (() => {
     return `<div class="chips rp-st">${[["open", "Chưa xử lý"], ["fixed", "Đã sửa"], ["dismissed", "Bỏ qua"]].map(([k, l]) =>
         `<button class="chip${reportSt === k ? " active" : ""}" data-cloud="report-st" data-st="${k}">${l} <small>${rep.counts[k] || 0}</small></button>`).join("")}</div>
       <p class="muted small">Thành viên bấm <b>⚑ Báo lỗi câu đang hiện</b> trong nút Phụ đề khi xem phim. <b>Áp dụng</b> sửa ngay câu đó trong phụ đề đang đăng.</p>
-      ${groups.size ? [...groups].map(([video, list]) => `<section class="rp-group"><h3>${esc(list[0].title)} <small class="muted">${list.length} báo lỗi${rateOf(video) ? " · " + rateOf(video) : ""}</small></h3>
+      ${groups.size ? [...groups].map(([video, list]) => `<section class="rp-group"><h3>${esc(list[0].title)} <small class="muted">${list.length} báo lỗi${rateOf(video) ? " · " + rateOf(video) : ""}</small>
+          <button class="btn btn-gray btn-sm rp-fix" data-cloud="sub-fix-video" data-vid="${esc(video)}" data-track="${esc(list[0].track || "sub")}">✎ Mở phụ đề để sửa</button></h3>
         ${list.map((r) => `<div class="rp-item" data-rid="${r.id}">
           <div class="rp-meta"><a class="sub-time" href="#/watch/u-${esc(r.video)}?t=${Math.floor(r.t)}">${clock(r.t)}</a>
             <span class="up-tag ${r.kind === "meaning" ? "red" : r.kind === "timing" ? "" : "gold"}">${REPORT_KINDS[r.kind] || r.kind}</span>${r.track === "ai" ? `<span class="up-tag">Phụ đề AI</span>` : ""}
@@ -4933,7 +4966,9 @@ window.Cloud = (() => {
     const changed = cur.filter((c, i) => old.length && !same(near(old, c, i), c.t)).length;
     app.innerHTML = `
       <div class="page sub-review" data-sid="${sid}" data-vid="${esc(v?.id || "")}" data-lang="${esc(x.lang && x.lang !== "vi" ? x.lang : "")}">
-        <div class="page-head"><h1>${esc(x.title)}</h1><a class="btn btn-gray btn-sm" href="#/subs">← Kho sub</a></div>
+        <div class="page-head"><h1>${esc(x.title)}</h1><div class="btns">${x.status === "approved" ? `<button class="btn btn-white btn-sm" data-cloud="sub-reopen" data-sid="${sid}">↩ Hoàn lại để sửa</button>` : ""}
+          <a class="btn btn-gray btn-sm" href="#/subs">← Kho sub</a></div></div>
+        ${x.note && x.status === "pending" && /^Hoàn lại|^Phụ đề đang dùng/.test(x.note) ? `<div class="callout"><span>↩ ${esc(x.note)}. Sửa xong bấm <b>Duyệt & đăng</b>.</span></div>` : ""}
         <p><span class="up-tag ${kc}">${kl}</span> <span class="up-tag">${SUB_ST[x.status] || x.status}</span>
           <span class="muted small">${cur.length} câu${x.lang && x.lang !== "vi" ? ` · dịch từ ${esc(x.lang)}` : ""}${old.length ? ` · AI đã sửa ${changed} / ${old.length} câu` : ""}
           ${x.has_sub && editable ? " · duyệt sẽ <b>thay</b> phụ đề hiện tại của phim" : ""}</span></p>
