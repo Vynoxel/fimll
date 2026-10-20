@@ -695,6 +695,18 @@ ${vi.map((t, i) => `${i + 1}. ${lines[i] ? `GỐC: ${lines[i]}\n   VIỆT: ` : "
   return countLines(env, [{ role: "system", content: sys }, { role: "user", content: user }], n, vi, engine);
 }
 
+// Rút gọn câu phụ đề đọc không kịp: giữ ý chính, đúng xưng hô / tên riêng, mỗi câu không quá số ký tự cho phép
+export async function studioShorten(env, { lines, max, title, engine }) {
+  if (!keyed(engine)) needAi(env);
+  const n = lines.length;
+  const sys = `Bạn là biên tập viên phụ đề tiếng Việt. Mỗi câu dưới đây hiện quá ngắn so với độ dài chữ nên người xem đọc không kịp.
+Viết lại từng câu NGẮN GỌN hơn, không vượt quá số ký tự cho phép ghi trong [tối đa N]: giữ ý chính, giữ xưng hô, tên riêng, sắc thái; bỏ từ thừa, từ đệm, lặp ý.
+Không đổi nghĩa, không thêm ý. Câu đã đủ ngắn thì giữ nguyên.
+Chỉ trả về JSON: {"lines":["<câu 1>", …]} — ĐÚNG ${n} phần tử, cùng thứ tự.`;
+  const user = `Phim: ${title || "?"}\n${lines.map((t, i) => `${i + 1}. [tối đa ${max[i] || 42}] ${String(t).replace(/\n/g, " ")}`).join("\n")}`;
+  return countLines(env, [{ role: "system", content: sys }, { role: "user", content: user }], n, lines, engine);
+}
+
 // AI tự chấm bản dịch: điểm 0–10 cho đoạn này + danh sách câu nghi lỗi (kèm lý do, câu sửa đề xuất). Không sửa bản dịch.
 export const GRADE_KINDS = ["meaning", "missing", "pronoun", "name", "grammar", "unnatural", "untranslated"];
 export async function studioGrade(env, { lines, vi, before, bible, title, from, engine }) {

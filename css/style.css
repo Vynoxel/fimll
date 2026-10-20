@@ -2960,6 +2960,20 @@ video.cue-custom::cue { color: transparent; background: transparent; text-shadow
 .up-tag.green { background: rgba(61,220,132,.16); color: #3ddc84; }
 .sub-line.ai-flag { box-shadow: inset 3px 0 0 #a777ff; }
 .sub-line.relistened { box-shadow: inset 3px 0 0 #3ddc84; }
+/* Kiểm tra chất lượng: tóm tắt + từng loại lỗi (tới câu trước / sau, sửa tự động), lọc chỉ câu lỗi */
+.sub-qa { display: grid; gap: 8px; }
+.qa-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.qa-pct { font-weight: 800; padding: 1px 10px; border-radius: 999px; font-size: .82rem; }
+.qa-pct.green { background: rgba(61,220,132,.16); color: #3ddc84; } .qa-pct.gold { background: rgba(245,179,1,.16); color: #f5b301; } .qa-pct.red { background: rgba(229,9,20,.18); color: #ff6b6b; }
+.qa-sel { width: auto; min-width: 0; max-width: 100%; padding: 5px 30px 5px 10px; font-size: .82rem; }
+.qa-rows { display: grid; gap: 4px; max-height: 44vh; overflow: auto; }
+.qa-row { display: grid; grid-template-columns: minmax(130px, auto) 1fr auto; align-items: center; gap: 4px 10px; padding: 6px 8px; border-radius: 8px; background: rgba(255,255,255,.04); }
+.qa-name { font-weight: 700; color: #ffb4b8; white-space: nowrap; }
+.qa-name b { color: #fff; margin-left: 2px; }
+.qa-acts { display: flex; flex-wrap: wrap; gap: 4px; justify-content: flex-end; }
+.qa-acts .btn { padding: 3px 10px; font-size: .78rem; }
+@media (max-width: 700px) { .qa-row { grid-template-columns: 1fr; } .qa-acts { justify-content: flex-start; } }
+.sub-review.qa-filter .sub-line:not(.qa-match) { display: none; }
 .ai-lang { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 12px 0; }
 .ai-lang > span { display: grid; gap: 2px; }
 .ai-lang .select { flex: none; width: auto; min-width: 150px; }

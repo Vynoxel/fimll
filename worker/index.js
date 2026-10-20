@@ -1724,6 +1724,7 @@ async function handleApi(request, env, url) {
     if (!lines.length && !(big && Array.isArray(b.vi) && b.vi.length)) throw new HttpError(400, "Thiếu câu thoại");
     if (b.step === "polish") return json(await ai.studioPolish(env, { lines, draft: arr(b.draft, 40), before, bible, title, from, engine }).catch(asHttp));
     if (b.step === "upgrade") return json(await ai.studioUpgrade(env, { lines, before, after, bible, title, engine }).catch(asHttp));
+    if (b.step === "shorten") return json(await ai.studioShorten(env, { lines, max: (Array.isArray(b.max) ? b.max : []).slice(0, 40).map((n) => Math.max(8, Math.min(120, Number(n) || 42))), title, engine }).catch(asHttp));
     if (b.step === "grade") return json(await ai.studioGrade(env, { lines, vi: arr(b.vi, 60), before, bible, title, from, engine }).catch(asHttp));
     if (b.step === "review") return json(await ai.studioReview(env, { lines: arr(b.lines, 60), vi: arr(b.vi, 60), before, bible, title, from, engine }).catch(asHttp));
     return json(await ai.studioDraft(env, { lines, before, after, bible, title, from, engine }).catch(asHttp));
