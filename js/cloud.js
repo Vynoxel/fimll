@@ -4812,6 +4812,13 @@ window.Cloud = (() => {
         F().toast({ reopened: "Đã hoàn lại bản phụ đề đang dùng để sửa — phim vẫn dùng nó tới khi duyệt lại", imported: "Đã đưa phụ đề đang dùng vào Kho sub để sửa",
           pending: "Phim này đang có bản chờ duyệt — mở bản đó" }[r.how] || "Mở phụ đề để sửa");
         location.hash = `#/subs/${r.id}`;
+      } else if (action === "sub-import") {
+        subImportDialog();
+      } else if (action === "sub-restore") {
+        await post(`/api/subs/${btn.dataset.sid}/restore`);
+        subsBadge = null; emit();
+        F().toast("Đã đưa về Chờ duyệt — xem lại rồi Duyệt & đăng nếu muốn dùng bản này");
+        location.hash = "#/subs/" + btn.dataset.sid;
       } else if (action === "sub-del") {
         if (!confirm("Xoá bản phụ đề này khỏi Kho sub? (Phụ đề đã đăng của phim không bị ảnh hưởng)")) return;
         await api(`/api/subs/${btn.dataset.sid}`, { method: "DELETE" });
@@ -4922,7 +4929,7 @@ window.Cloud = (() => {
         const page = document.querySelector(".sub-review");
         await post(`/api/subs/${btn.dataset.sid}/lines`, { cues: page._cues(), ...(page.dataset.langSet ? { lang: page.dataset.lang } : {}) }, "PUT");
         if (action === "sub-save") { F().toast("Đã lưu chỉnh sửa"); return; }
-        if (!confirm("Duyệt & đăng? Phụ đề này sẽ thành phụ đề chính của phim cho mọi tài khoản.")) return;
+        if (!confirm("Duyệt & đăng? Phụ đề này sẽ thành phụ đề chính của phim cho mọi tài khoản.\nBản đang dùng và các bản khác của phim đang chờ duyệt / tạm dừng sẽ chuyển vào Lưu trữ (khôi phục được).")) return;
         await post(`/api/subs/${btn.dataset.sid}/approve`);
         subsBadge = null; await loadVideos(); emit();
         F().toast("Đã duyệt — mọi tài khoản đã xem được phụ đề mới");
@@ -5155,8 +5162,89 @@ window.Cloud = (() => {
       if (subsBadge && location.hash.startsWith("#/mine")) F().rerender();
     }).catch(() => { subsBadge = 0; }).finally(() => { subsBadgeBusy = false; });
   }
-  const SUB_KIND = { studio: ["Phụ đề studio", "gold"], retr: ["Dịch lại", ""], upgrade: ["Nâng cấp", "red"], import: ["Phụ đề đang dùng", ""] };
-  const SUB_ST = { pending: "Chờ duyệt", working: "Đang làm", paused: "Tạm dừng", approved: "Đã duyệt", replaced: "Đã thay bằng bản mới", rejected: "Từ chối" };
+  const SUB_KIND = { studio: ["Phụ đề studio", "gold"], retr: ["Dịch lại", ""], upgrade: ["Nâng cấp", "red"], import: ["Phụ đề đang dùng", ""], file: ["Nhập từ file", "green"] };
+  const SUB_ST = { pending: "Chờ duyệt", working: "Đang làm", paused: "Tạm dừng", approved: "Đã duyệt", replaced: "Lưu trữ · đã thay bằng bản mới", rejected: "Từ chối", archived: "Lưu trữ" };
+  // Đọc file phụ đề → [{ s, e, t }]: .srt / .vtt (thẻ <i>, {\an8} bỏ đi) và .ass / .ssa (dòng Dialogue, \N xuống dòng, bỏ thẻ {\...})
+  async function readSubFile(file) {
+    const buf = new Uint8Array(await file.arrayBuffer());
+    let text;
+    if (buf[0] === 0xff && buf[1] === 0xfe) text = new TextDecoder("utf-16le").decode(buf);
+    else if (buf[0] === 0xfe && buf[1] === 0xff) text = new TextDecoder("utf-16be").decode(buf);
+    else try { text = new TextDecoder("utf-8", { fatal: true }).decode(buf); } catch { text = new TextDecoder("windows-1258").decode(buf); } // file cũ của Việt Nam (không phải UTF-8)
+    text = text.replace(/^\uFEFF/, "").replace(/\r/g, "");
+    const clean = (t) => t.replace(/\{[^}]*\}/g, "").replace(/<[^>]+>/g, "").replace(/\\[Nn]/g, "\n").replace(/\\h/g, " ").split("\n").map((x) => x.trim()).filter(Boolean).join("\n");
+    if (/^\s*\[Script Info\]/i.test(text) || /^Dialogue:/m.test(text)) {
+      const fmt = (text.match(/^\[Events\][\s\S]*?^Format:\s*(.+)$/im)?.[1] || "Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text").split(",").map((x) => x.trim().toLowerCase());
+      const iS = fmt.indexOf("start"), iE = fmt.indexOf("end"), iT = fmt.indexOf("text");
+      const sec = (x) => { const [h, m, s2] = x.trim().split(":"); return Number(h) * 3600 + Number(m) * 60 + Number(s2); };
+      return text.split("\n").filter((l) => /^Dialogue:/i.test(l)).map((l) => {
+        const parts = l.replace(/^Dialogue:\s*/i, "").split(",");
+        const t = clean(parts.slice(iT).join(","));
+        return { s: sec(parts[iS]), e: sec(parts[iE]), t };
+      }).filter((c) => c.t && Number.isFinite(c.s) && Number.isFinite(c.e)).sort((a, b) => a.s - b.s);
+    }
+    return vttCues(text).map((c) => ({ s: c.s, e: c.e, t: clean(c.t) })).filter((c) => c.t && Number.isFinite(c.s) && Number.isFinite(c.e));
+  }
+  // 📥 Nhập phụ đề từ file vào Kho sub (chờ duyệt): chọn phim, chọn file, xem trước rồi gửi
+  function subImportDialog(videoId = "") {
+    const list = videos.map((v) => ({ id: v.id, name: v.series ? `${v.series} · Tập ${v.episode ?? "?"}` : v.title }))
+      .sort((a, b) => a.name.localeCompare(b.name, "vi", { numeric: true }));
+    F().openModal(`
+      <form class="form-pad" id="subimp-form">
+        <h2>📥 Nhập phụ đề từ file</h2>
+        <p class="muted small">File <b>.srt</b>, <b>.vtt</b>, <b>.ass</b> / <b>.ssa</b> (UTF-8, UTF-16 hoặc mã tiếng Việt cũ). Bản nhập vào <b>Chờ duyệt</b> — duyệt rồi mới thành phụ đề của phim;
+          khi duyệt, bản đang dùng và các bản khác của phim đang chờ duyệt sẽ chuyển vào <b>Lưu trữ</b> (khôi phục được).</p>
+        <label class="field"><span>Phim</span><input class="input" data-imp-q placeholder="Gõ để tìm phim…" autocomplete="off" />
+          <select class="select" name="video" size="6" required>${list.map((v) => `<option value="${v.id}"${v.id === videoId ? " selected" : ""}>${esc(v.name)}</option>`).join("")}</select></label>
+        <label class="field"><span>File phụ đề</span><input type="file" name="file" accept=".srt,.vtt,.ass,.ssa,.txt" required /></label>
+        <label class="field"><span>Ngôn ngữ của phụ đề</span><select class="select" name="lang">${SRC_LANGS.filter(([k]) => k).map(([k, l]) => `<option value="${k}"${k === "vi" ? " selected" : ""}>${l}</option>`).join("")}</select></label>
+        <div class="imp-preview muted small" data-imp-prev></div>
+        <div class="btns"><button class="btn btn-red btn-sm" disabled data-imp-go>📥 Nhập vào Kho sub</button><button type="button" class="btn btn-gray btn-sm" data-close>Huỷ</button></div>
+      </form>`);
+    const form = document.getElementById("subimp-form"), sel = form.elements.video, prev = form.querySelector("[data-imp-prev]"), go = form.querySelector("[data-imp-go]");
+    let cues = null;
+    const clockT = (t) => { t = Math.floor(t); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`; };
+    const ready = () => { go.disabled = !(cues?.length && sel.value); };
+    form.querySelector("[data-imp-q]").addEventListener("input", (e) => {
+      const q = e.target.value.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+      [...sel.options].forEach((o) => { o.hidden = !!q && !o.textContent.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").includes(q); });
+      const shown = [...sel.options].filter((o) => !o.hidden);
+      if (shown.length === 1) sel.value = shown[0].value; // tìm ra đúng 1 phim → chọn luôn
+      ready();
+    });
+    sel.addEventListener("change", ready);
+    form.elements.file.addEventListener("change", async () => {
+      const f = form.elements.file.files[0];
+      cues = null; ready();
+      if (!f) return;
+      if (f.size > 8 * 1024 * 1024) { prev.textContent = "File quá lớn (tối đa 8 MB)"; return; }
+      try { cues = await readSubFile(f); } catch (err) { prev.textContent = "Không đọc được file: " + err.message; return; }
+      if (!cues.length) { prev.textContent = "Không tìm thấy câu phụ đề nào trong file — kiểm tra lại định dạng"; return; }
+      // đoán phim theo tên file nếu chưa chọn: so không dấu, bỏ ký tự lạ; tên phim dài nhất nằm trọn trong tên file (hoặc ngược lại) mới nhận
+      if (!sel.value) {
+        const norm = (x) => x.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/g, "d").replace(/[^a-z0-9]+/g, " ").trim();
+        const n = norm(fileTitle(f.name));
+        const hit = list.map((v) => ({ v, k: norm(v.name) })).filter(({ k }) => k.length >= 4 && n.length >= 4 && (n.includes(k) || k.includes(n)))
+          .sort((a, b) => b.k.length - a.k.length)[0];
+        if (hit) sel.value = hit.v.id;
+      }
+      const end = cues[cues.length - 1].e, vv = videos.find((x) => x.id === sel.value);
+      prev.innerHTML = `✓ Đọc được <b>${cues.length}</b> câu, dài tới ${clockT(end)}${vv?.duration && end > vv.duration + 60 ? ` — <b style="color:#ff6b6b">dài hơn phim (${clockT(vv.duration)}), có thể sai file / sai bản phim</b>` : ""}.<br>
+        ${cues.slice(0, 3).map((c) => `<code>${clockT(c.s)}</code> ${esc(c.t.replace(/\n/g, " / "))}`).join("<br>")}`;
+      ready();
+    });
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (!cues?.length || !sel.value) return;
+      go.disabled = true; go.textContent = "Đang nhập…";
+      try {
+        const r = await post("/api/subs/import", { video: sel.value, cues, lang: form.elements.lang.value, name: form.elements.file.files[0]?.name || "" });
+        F().closeModal(); subsBadge = null; emit();
+        F().toast(`Đã nhập ${r.lines} câu vào Kho sub — xem lại rồi Duyệt & đăng`);
+        location.hash = "#/subs/" + r.id;
+      } catch (err) { F().toast(err.message, { error: true }); go.disabled = false; go.textContent = "📥 Nhập vào Kho sub"; }
+    });
+  }
   async function renderSubs(app, arg) {
     if (await gate(app)) return;
     if (arg) return renderSubReview(app, arg);
@@ -5167,13 +5255,15 @@ window.Cloud = (() => {
     subsBadge = data.subs.filter((x) => x.status === "pending" || x.status === "paused").length + data.requests.length;
     const busy = new Set(queue.filter((j) => j.ai && !j.error && !j.cancelled).map((j) => j.aiFor));
     const TABS = [["pending", "Chờ duyệt", (x) => x.status === "pending"], ["work", "Đang làm / tạm dừng", (x) => x.status === "working" || x.status === "paused"],
-      ["approved", "Đã duyệt", (x) => x.status === "approved" || x.status === "replaced"], ["rejected", "Từ chối", (x) => x.status === "rejected"]];
+      ["approved", "Đã duyệt", (x) => x.status === "approved"], ["archive", "Lưu trữ", (x) => x.status === "archived" || x.status === "replaced"],
+      ["rejected", "Từ chối", (x) => x.status === "rejected"]];
     const tab = subsTab === "reports" ? ["reports"] : TABS.find((t) => t[0] === subsTab) || TABS[0];
     const rows = tab[2] ? data.subs.filter(tab[2]) : [];
     const when = (t) => new Date(t).toLocaleString("vi-VN", { hour: "2-digit", minute: "2-digit", day: "2-digit", month: "2-digit" });
     app.innerHTML = `
       <div class="page subs-page">
-        <div class="page-head"><h1>Kho sub</h1><a class="btn btn-gray btn-sm" href="#/mine">${F().icon("film")} Phim của tôi</a></div>
+        <div class="page-head"><h1>Kho sub</h1><div class="btns"><button class="btn btn-red btn-sm" data-cloud="sub-import">📥 Nhập phụ đề từ file</button>
+          <a class="btn btn-gray btn-sm" href="#/mine">${F().icon("film")} Phim của tôi</a></div></div>
         <p class="muted" style="max-width:780px;margin-top:-8px">Phụ đề AI (studio, dịch lại, nâng cấp) làm xong nằm ở đây <b>chờ bạn duyệt</b>; duyệt rồi mới thành phụ đề cho mọi tài khoản.
           Tiến độ được lưu sau từng bước — hết lượt AI giữa chừng thì bấm <b>Làm tiếp</b> (sau 7:00 sáng), không mất phần đã làm.</p>
         ${data.requests.length ? `<section class="subs-req"><h2 class="section">${F().icon("bell")} Thành viên đang xin phụ đề</h2>
@@ -5193,11 +5283,13 @@ window.Cloud = (() => {
             <div class="btns">
               ${x.status === "pending" ? `<a class="btn btn-red btn-sm" href="#/subs/${x.id}">${F().icon("check")} Xem & duyệt</a>` : ""}
               ${(x.status === "paused" || x.status === "working") && !running ? `<button class="btn btn-red btn-sm" data-cloud="sub-resume" data-id="${x.video}" data-sid="${x.id}" data-kind="${x.kind}">${F().icon("play")} Làm tiếp</button>` : ""}
-              ${x.status === "approved" || x.status === "replaced" || x.status === "rejected" ? `<a class="btn btn-gray btn-sm" href="#/subs/${x.id}">Xem</a>` : ""}
+              ${x.status === "approved" || x.status === "replaced" || x.status === "rejected" || x.status === "archived" ? `<a class="btn btn-gray btn-sm" href="#/subs/${x.id}">Xem</a>` : ""}
+              ${x.status === "archived" || x.status === "replaced" || x.status === "rejected" ? `<button class="btn btn-gray btn-sm" data-cloud="sub-restore" data-sid="${x.id}" title="Đưa về Chờ duyệt để xem lại / duyệt thay bản đang dùng">↺ Đưa về chờ duyệt</button>` : ""}
               ${x.status === "approved" ? `<button class="btn btn-gray btn-sm" data-cloud="sub-reopen" data-sid="${x.id}">↩ Hoàn lại để sửa</button>` : ""}
               ${running ? "" : `<button class="btn btn-gray btn-sm" data-cloud="sub-del" data-sid="${x.id}" aria-label="Xoá">${F().icon("trash")}</button>`}
             </div></div>`;
-        }).join("") : `<p class="empty">${{ pending: "Không có bản nào chờ duyệt.", work: "Không có bản nào đang làm.", approved: "Chưa duyệt bản nào.", rejected: "Không có bản bị từ chối." }[tab[0]]}</p>`}
+        }).join("") : `<p class="empty">${{ pending: "Không có bản nào chờ duyệt.", work: "Không có bản nào đang làm.", approved: "Chưa duyệt bản nào.", rejected: "Không có bản bị từ chối.",
+          archive: "Lưu trữ trống — khi duyệt một bản, các bản khác của cùng phim đang chờ duyệt / tạm dừng và bản đang dùng trước đó sẽ vào đây." }[tab[0]]}</p>`}
       </div>`;
   }
   // Báo lỗi bản dịch của thành viên: gom theo phim, mỗi báo lỗi có câu gốc, loại lỗi, câu đề xuất → Áp dụng / Đã sửa / Bỏ qua
@@ -5246,6 +5338,7 @@ window.Cloud = (() => {
     app.innerHTML = `
       <div class="page sub-review" data-sid="${sid}" data-vid="${esc(v?.id || "")}" data-lang="${esc(x.lang && x.lang !== "vi" ? x.lang : "")}">
         <div class="page-head"><h1>${esc(x.title)}</h1><div class="btns">${x.status === "approved" ? `<button class="btn btn-white btn-sm" data-cloud="sub-reopen" data-sid="${sid}">↩ Hoàn lại để sửa</button>` : ""}
+          ${["archived", "replaced", "rejected"].includes(x.status) ? `<button class="btn btn-white btn-sm" data-cloud="sub-restore" data-sid="${sid}">↺ Đưa về chờ duyệt</button>` : ""}
           <a class="btn btn-gray btn-sm" href="#/subs">← Kho sub</a></div></div>
         ${x.note && x.status === "pending" && /^Hoàn lại|^Phụ đề đang dùng/.test(x.note) ? `<div class="callout"><span>↩ ${esc(x.note)}. Sửa xong bấm <b>Duyệt & đăng</b>.</span></div>` : ""}
         <p><span class="up-tag ${kc}">${kl}</span> <span class="up-tag">${SUB_ST[x.status] || x.status}</span>

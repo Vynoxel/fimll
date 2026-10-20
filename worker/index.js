@@ -1510,6 +1510,23 @@ async function handleApi(request, env, url) {
       .bind(id, b.video, kind, b.best === false ? 0 : 1, user.id, user.username, now, now, tab).run();
     return json({ id, state: null, best: b.best !== false });
   }
+  // Nhập phụ đề từ file (.srt / .vtt / .ass, đã đọc thành câu trên máy) → bản chờ duyệt trong Kho sub
+  // { video, cues: [{ s, e, t }], lang, name } → { id, lines }
+  if (path === "/api/subs/import" && method === "POST") {
+    const b = await readJson(request), now = Date.now();
+    const v = ID_RE.test(String(b.video || "")) && await d.prepare("SELECT id FROM videos WHERE id = ?").bind(b.video).first();
+    if (!v) throw new HttpError(404, "Không tìm thấy phim");
+    const list = (Array.isArray(b.cues) ? b.cues : []).slice(0, 20000)
+      .filter((c) => Number.isFinite(c?.s) && Number.isFinite(c?.e) && typeof c.t === "string" && c.t.trim())
+      .map((c) => ({ s: Math.max(0, c.s), e: Math.max(c.e, c.s + 0.3), t: c.t.trim().slice(0, 400) })).sort((x, y) => x.s - y.s);
+    if (!list.length) throw new HttpError(400, "File phụ đề không có câu nào đọc được");
+    const vtt = ai.toVtt(list), id = newId(), lang = /^[a-z]{2,3}$/.test(String(b.lang || "")) ? b.lang : "vi";
+    const name = String(b.name || "").slice(0, 120);
+    await d.prepare(`INSERT INTO subs (id, video, kind, status, lang, vtt, lines, pct, note, best, user_id, username, created, updated)
+        VALUES (?, ?, 'file', 'pending', ?, ?, ?, 100, ?, 1, ?, ?, ?, ?)`)
+      .bind(id, v.id, lang, vtt, list.length, name ? `Nhập từ file: ${name}` : "Nhập từ file", user.id, user.username, now, now).run();
+    return json({ id, lines: list.length });
+  }
   // Sửa phụ đề đang dùng của phim (từ báo lỗi): bản đã duyệt → mở lại; đang có bản chờ duyệt → dùng bản đó;
   // phụ đề tải lên bằng file (không có trong Kho sub) → nhập vào Kho sub thành bản chờ duyệt. { video, track: "sub" | "ai" } → { id }
   if (path === "/api/subs/fix" && method === "POST") {
@@ -1531,7 +1548,7 @@ async function handleApi(request, env, url) {
       .bind(id, v.id, v.ai_lang || null, vtt, (vtt.match(/-->/g) || []).length, "Phụ đề đang dùng của phim — sửa rồi duyệt lại", user.id, user.username, now, now).run();
     return json({ id, how: "imported" });
   }
-  const sbm = path.match(/^\/api\/subs\/([a-z0-9]{12})(?:\/(state|result|lines|qa|approve|reject|reopen))?$/);
+  const sbm = path.match(/^\/api\/subs\/([a-z0-9]{12})(?:\/(state|result|lines|qa|approve|reject|reopen|restore))?$/);
   if (sbm) {
     const sid = sbm[1], act = sbm[2];
     const row = await d.prepare("SELECT * FROM subs WHERE id = ?").bind(sid).first();
@@ -1604,6 +1621,9 @@ async function handleApi(request, env, url) {
         d.prepare("UPDATE videos SET subtitle = ?, ai_sub = ?, ai_src = COALESCE(?, ai_src), ai_lang = COALESCE(?, ai_lang), updated = ? WHERE id = ?")
           .bind(row.vtt, row.vtt, row.src, row.lang, now, row.video),
         d.prepare("UPDATE subs SET status = 'replaced', updated = ? WHERE video = ? AND status = 'approved' AND id <> ?").bind(now, row.video, sid),
+        // Các bản khác của phim đang chờ duyệt / tạm dừng → Lưu trữ (không còn chờ duyệt; khôi phục được)
+        d.prepare("UPDATE subs SET status = 'archived', note = ?, lock = NULL, updated = ? WHERE video = ? AND status IN ('pending', 'paused') AND id <> ?")
+          .bind(`Lưu trữ — đã duyệt bản khác (${user.username || "quản trị viên"})`, now, row.video, sid),
         d.prepare("UPDATE subs SET status = 'approved', reviewer = ?, reviewed = ?, updated = ? WHERE id = ?").bind(user.username, now, now, sid),
         d.prepare("DELETE FROM sub_requests WHERE video = ?").bind(row.video),
       ]);
@@ -1625,6 +1645,12 @@ async function handleApi(request, env, url) {
       await d.batch(ops);
       mediaVideo.clear();
       return json({ ok: true, takedown: !!b.takedown, restored: !!(b.takedown && row.prev_sub) });
+    }
+    // Lưu trữ / đã thay / từ chối → đưa về chờ duyệt (để xem lại, duyệt thay bản đang dùng)
+    if (act === "restore" && method === "POST") {
+      if (!["archived", "replaced", "rejected"].includes(row.status) || !row.vtt) throw new HttpError(409, "Bản này không ở trong Lưu trữ");
+      await d.prepare("UPDATE subs SET status = 'pending', note = ?, updated = ? WHERE id = ?").bind("Khôi phục từ Lưu trữ", now, sid).run();
+      return json({ ok: true });
     }
     if (act === "reject" && method === "POST") {
       if (row.status === "approved") throw new HttpError(409, "Bản này đang dùng trên phim — bấm Hoàn lại để sửa, hoặc gỡ khỏi phim trước");
