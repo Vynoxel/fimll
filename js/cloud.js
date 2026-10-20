@@ -2607,9 +2607,10 @@ window.Cloud = (() => {
           const backups = videos.filter((v) => v.backup).length, noSub = noSubIds().length;
           const used = storages.reduce((n, st) => n + (st.usage?.used || 0), 0), cap = storages.reduce((n, st) => n + (st.usage?.limit || 0), 0);
           // Thẻ công cụ: [thuộc tính bấm, biểu tượng, màu, tên, mô tả, số đếm]
-          const fzTodo = adult ? fanzaTodo() : [];
+          // Số đỏ: chỉ phim 18+ chưa dò lần nào (đã dò mà còn thiếu thông tin thì vẫn bấm được để bổ sung, nhưng không báo số)
+          const fzNew = adult ? fanzaTodo().filter((v) => !v.meta?.code) : [];
           const tools = [
-            ...(adult ? [['data-cloud="fz-bulk"', "search", "gold", "Dò mã phim 18+", "Tự điền / bổ sung diễn viên, thể loại, hãng, ngày phát hành, ảnh bìa theo mã", fzTodo.length]] : []),
+            ...(adult ? [['data-cloud="fz-bulk"', "search", "gold", "Dò mã phim 18+", "Tự điền / bổ sung diễn viên, thể loại, hãng, ngày phát hành, ảnh bìa theo mã", fzNew.length]] : []),
             ['href="#/premiere"', "clock", "red", "Công chiếu hẹn giờ", "Đăng phim, hẹn giờ — tới giờ tự lên sóng & báo người xem", videos.filter((v) => v.publishAt > Date.now()).length],
             ['data-cloud="adscan-pick"', "search", "red", "Dò quảng cáo", "AI tìm đoạn quảng cáo cờ bạc chèn trong phim & cắt bỏ"],
             ['href="#/subs"', "cc", "gold", "Kho sub", "Duyệt, sửa & đăng phụ đề AI; làm tiếp khi hết lượt", subsBadge],
