@@ -719,7 +719,7 @@ window.Cloud = (() => {
     return t ? { s: sec(a), e: sec(z), t, ...(fx ? { fx: fx[1].toLowerCase(), fxPos: fx[2].split(".").find((x) => ["top", "mid", "bot"].includes(x)) || "bot" } : {}) } : null;
   }).filter(Boolean);
   const withFx = (c) => (c.fx ? `<c.fx-${c.fx}.${c.fxPos || "bot"}>${String(c.t).replace(/\n/g, " ")}</c>` : c.t);
-  const FX_NAMES = { "": "Thường", omni: "✨ Biến hình (Omnitrix)", gold: "✨ Thẻ vàng", impact: "✨ Hét / va chạm" };
+  const FX_NAMES = { "": "Thường", omni: "✨ Biến hình (Omnitrix)", ultimate: "✨ Biến hình Ultimate", gold: "✨ Thẻ vàng", impact: "✨ Hét / va chạm" };
   const FX_POS = { bot: "Dưới (như phụ đề)", mid: "Giữa", top: "Trên" };
   // Câu Ben hô biến hình: tên người ngoài hành tinh (có thể kèm "Ultimate"), ngắn, thường có "!"
   const ALIENS = ["humungousaur", "swampfire", "echo echo", "big chill", "chromastone", "spidermonkey", "spider monkey", "goop", "jetray", "brainstorm", "way big",
@@ -4540,7 +4540,9 @@ window.Cloud = (() => {
         const c = cur[el.dataset.i], s0 = src.length ? near(src, c, Number(el.dataset.i)) : "";
         const sel = el.querySelector("[data-sub-fx]");
         if (!sel || sel.value || !(isTransform(el.querySelector("textarea")?.value || c.t) || isTransform(s0))) return;
-        sel.value = "omni"; el.querySelector("[data-sub-fxpos]").hidden = false; el.querySelector(".sub-fx").classList.add("on"); n++;
+        // "Ultimate …" / "… tối thượng" → hiệu ứng Ultimatrix, còn lại Omnitrix
+        sel.value = /ultimate|tối thượng/i.test((el.querySelector("textarea")?.value || c.t) + " " + s0) ? "ultimate" : "omni";
+        el.querySelector("[data-sub-fxpos]").hidden = false; el.querySelector(".sub-fx").classList.add("on"); n++;
       });
       attach();
       F().toast(n ? `Đã gắn hiệu ứng biến hình cho ${n} câu — xem thử rồi bấm Lưu chỉnh sửa / Duyệt & đăng` : "Không thấy câu biến hình nào", { error: !n });
