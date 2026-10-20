@@ -8,13 +8,15 @@ export const PRESETS = {
   1080: { height: 1080, video: 2_500_000, label: "1080p" },
   720: { height: 720, video: 1_300_000, label: "720p" },
   480: { height: 480, video: 700_000, label: "480p" },
+  // Bản 720p phụ (Switch + tiết kiệm dữ liệu 4G): xem trên màn nhỏ nên bitrate thấp hơn, tiếng 96 kbps — nhẹ hơn ~25% so với 720p thường
+  lite: { height: 720, video: 1_000_000, audio: 96_000, label: "720p nhẹ" },
 };
 const AUDIO = 128_000;
 
 export const supported = () => typeof VideoEncoder === "function" && typeof VideoDecoder === "function" && typeof AudioEncoder === "function";
 
 // Ước lượng dung lượng bản nén (byte) theo độ dài phim
-export const estimate = (seconds, preset) => Math.round(((PRESETS[preset].video + AUDIO) / 8) * seconds * 1.03);
+export const estimate = (seconds, preset) => Math.round(((PRESETS[preset].video + (PRESETS[preset].audio || AUDIO)) / 8) * seconds * 1.03);
 
 export const opfs = async () => {
   try {
@@ -162,7 +164,7 @@ async function compressOnce(source, { preset = 720, name = "phim", onProgress, s
     hw = tryHw && await hwEncoder(dims.width, dims.height, P.video);
     // Tiếng gốc đã là AAC stereo / mono → chép thẳng, không giải mã rồi nén lại (đỡ CPU, nhanh hơn)
     const at = await input.getPrimaryAudioTrack().catch(() => null);
-    const keepAudio = at?.codec === "aac" && (at.numberOfChannels || 2) <= 2;
+    const keepAudio = !P.audio && at?.codec === "aac" && (at.numberOfChannels || 2) <= 2; // bản nhẹ: luôn nén tiếng xuống 96 kbps
     // Phim 50/60 khung hình/giây → 30 (nén nhẹ đi một nửa, Switch / TV cũ cũng chỉ cần 30)
     const fps = await track.computePacketStats(120).then((st) => st.averagePacketRate).catch(() => 0);
     // Mát máy: nén ~1,2 giây thì nghỉ một quãng (rút điện thì nghỉ lâu hơn) — chậm hơn chút nhưng máy không nóng ran
@@ -187,7 +189,7 @@ async function compressOnce(source, { preset = 720, name = "phim", onProgress, s
         ...(cool ? { process: breathe } : {}),
       },
       // (bitrate chỉ dùng khi phải nén lại; ép 2 kênh mới buộc nén lại → chỉ ép khi tiếng gốc nhiều hơn 2 kênh)
-      audio: { codec: keepAudio ? "aac" : audioCodec, quality: new MB.Quality({ bitrate: AUDIO }), ...(keepAudio ? {} : { numberOfChannels: 2 }) },
+      audio: { codec: keepAudio ? "aac" : audioCodec, quality: new MB.Quality({ bitrate: P.audio || AUDIO }), ...(keepAudio ? {} : { numberOfChannels: 2 }), ...(P.audio ? { forceTranscode: true } : {}) },
     });
     const lost = conversion.discardedTracks.filter((t) => t.reason !== "discarded_by_user");
     const lostVideo = lost.find((t) => t.track.type === "video"), lostAudio = lost.find((t) => t.track.type === "audio");

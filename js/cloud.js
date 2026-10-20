@@ -5026,7 +5026,7 @@ window.Cloud = (() => {
       n++;
       queue.push({
         key: Math.random().toString(36).slice(2), file: { name: v.title + ".mp4", size: v.size || 0 }, pct: 0, state: "Chờ nén bản Switch…",
-        single: true, squeeze: { preset: 720, force: true, mode: "nx" }, nxOf: id, title: v.series ? `${v.series} · Tập ${v.episode ?? "?"}` : v.title,
+        single: true, squeeze: { preset: "lite", force: true, mode: "nx" }, nxOf: id, title: v.series ? `${v.series} · Tập ${v.episode ?? "?"}` : v.title,
         src: { url: new URL(v.video, location.href).href, size: v.size || 0 },
         probe: { thumb: null, duration: v.duration || null, height: v.res || null },
       });

@@ -2,7 +2,7 @@
 // Khung giao diện (SHELL) lấy ngay từ bản lưu trên máy — mỗi lần triển khai đổi CACHE nên trình duyệt cài bản mới,
 // trang tự tải lại để dùng bản mới. File khác: lấy từ mạng trước, mất mạng thì dùng bản lưu.
 // Không bao giờ lưu /api/* và /media/* (dữ liệu riêng tư, phim, đăng nhập).
-const CACHE = "netchill-v110";
+const CACHE = "netchill-v111";
 const SHELL = ["./", "index.html", "css/style.css", "js/config.js", "js/storage-logos.js", "js/cloud.js", "js/profiles.js", "js/explore.js", "js/app.js",
   "manifest.webmanifest", "icons/icon-192.png", "icons/logo-header.png"];
 
@@ -35,9 +35,27 @@ function keyFor(id, fresh = false) {
   }
   return keys.get(id);
 }
+// Tiết kiệm dữ liệu: trang báo chỗ đang xem (postMessage) → chỉ cho tải trước ~90 giây phim; đoạn xa hơn chờ tới khi xem gần tới
+// (Chrome tự tải trước rất nhiều — xem 5 phút rồi thoát vẫn mất cả trăm MB). Đầu / cuối file (mục lục) và lúc chưa phát thì không chặn.
+const AHEAD = 90, TAIL = 16 * 1024 * 1024;
+const watchPos = new Map(); // id → { t, d, saver, at }
+const totals = new Map();   // id → tổng dung lượng file
+self.addEventListener("message", (e) => {
+  const m = e.data;
+  if (m?.type === "pos" && /^[a-z0-9]{12}$/.test(m.id)) watchPos.set(m.id, { t: +m.t || 0, d: +m.d || 0, saver: !!m.saver, at: Date.now() });
+});
+async function holdAhead(id, start) {
+  for (let waited = 0; waited < 180; waited++) {
+    const p = watchPos.get(id), total = totals.get(id);
+    if (!p?.saver || !total || !p.d || p.t <= 0 || Date.now() - p.at > 20_000 || start >= total - TAIL) return;
+    if (start <= total * Math.min(1, (p.t + AHEAD) / p.d)) return;
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+}
 async function encMedia(request, id, search) {
   const m = /bytes=(\d+)-(\d*)/.exec(request.headers.get("range") || "bytes=0-");
   const start = Number(m[1]);
+  await holdAhead(id, start);
   const end = Math.min(m[2] ? Number(m[2]) : Infinity, start + ENC_PIECE - 1);
   const from = start - (start % 16);
   const get = () => fetch(`/media/${id}/enc${search}`, { credentials: "same-origin", cache: "no-store", headers: { range: `bytes=${from}-${end}`, "x-fimll-sw": "1" } });
@@ -57,6 +75,7 @@ async function encMedia(request, id, search) {
   const plain = new Uint8Array(await crypto.subtle.decrypt({ name: "AES-CTR", counter, length: 64 }, k.key, await res.arrayBuffer()));
   const body = plain.subarray(start - got);
   const total = cr ? cr[3] : "*";
+  if (cr && cr[3] !== "*") totals.set(id, Number(cr[3]));
   return new Response(body, { status: 206, headers: {
     "content-type": res.headers.get("x-media-type") || "video/mp4", "accept-ranges": "bytes",
     "content-range": `bytes ${start}-${start + body.length - 1}/${total}`, "content-length": String(body.length), "cache-control": "no-store",

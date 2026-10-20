@@ -2543,6 +2543,18 @@
       saveProgress(m.id, video.currentTime, video.duration);
     });
     video.addEventListener("pause", () => saveProgress(m.id, video.currentTime, video.duration));
+    // Tiết kiệm dữ liệu: báo service worker chỗ đang xem → nó chỉ cho tải trước ~90 giây phim
+    let posAt = 0;
+    const postPos = (force) => {
+      const now = Date.now();
+      if (!force && now - posAt < 2000) return;
+      posAt = now;
+      const id = /\/media\/([a-z0-9]{12})\//.exec(video.currentSrc || video.src)?.[1];
+      if (id) navigator.serviceWorker?.controller?.postMessage({ type: "pos", id, t: video.currentTime, d: video.duration || 0, saver: dataSaver() });
+    };
+    video.addEventListener("timeupdate", () => postPos(false));
+    video.addEventListener("seeking", () => postPos(true));
+    video.addEventListener("playing", () => postPos(true));
     let encFallback = false;
     video.addEventListener("error", () => {
       // Phát qua mã hoá không được (máy không cho service worker xử lý video…) → phát cách thường, lần sau máy này không thử nữa nếu lặp lại
