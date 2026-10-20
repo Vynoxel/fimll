@@ -2961,7 +2961,8 @@ window.Cloud = (() => {
         </form>
         <h3 class="section-sub"><b class="tag-18">18+</b> Tự tìm thông tin phim 18+ theo mã (FANZA)</h3>
         <p class="muted" style="max-width:760px;margin:0 0 10px">Dùng API chính thức của FANZA (DMM Affiliate API — đăng ký miễn phí tại affiliate.dmm.com, lấy <b>API ID</b> và <b>Affiliate ID</b>).
-          Có khoá: phim tải lên ở “Phim 18+ của tôi” tự nhận mã trong tên file (vd <b>JUFD-832</b>) rồi điền tên, diễn viên, thể loại, hãng, ngày phát hành, ảnh bìa & poster.</p>
+          Phim tải lên ở “Phim 18+ của tôi” tự nhận mã trong tên file (vd <b>JUFD-832</b>). <b>Không có khoá vẫn dùng được</b>: lấy ảnh bìa & poster theo mã, tên lấy từ tên file.
+          Có khoá thì điền thêm tên gốc, diễn viên, thể loại, hãng, ngày phát hành. (Trang đăng ký của DMM chặn truy cập từ ngoài Nhật Bản.)</p>
         ${aiEng?.fanzaSecret ? `<p class="muted">${F().icon("check")} Đang dùng khoá FANZA trong Cloudflare Secrets.</p>` : `
         <form class="adult-price-form" id="fanza-form">
           <label class="field"><span>API ID ${aiEng?.fanza ? `<small class="gold">✓ đã lưu</small>` : ""}</span><input name="apiId" autocomplete="off" placeholder="${aiEng?.fanza ? "Để trống + Lưu để xoá khoá" : "API ID"}" /></label>
@@ -3380,8 +3381,11 @@ window.Cloud = (() => {
     const out = await new Promise((r) => c.toBlob(r, "image/jpeg", 0.92));
     return out && new File([out], "poster.jpg", { type: "image/jpeg" });
   }
+  // Tên phim trong tên file sau khi bỏ mã: "JUFD-832 Nô lệ nô lệ ….mp4" → "Nô lệ nô lệ …"
+  const nameAfterCode = (v) => fileTitle(String(v?.source || v?.title || "")).replace(/^.*?\b\d{0,3}[A-Za-z]{2,6}[-_]?\d{2,5}\b/, "").replace(/^[\s\-_.|:·]+/, "").replace(/[_.]+/g, " ").trim();
   async function fanzaApply(id, it, { rename = true, translate = true, cover = true } = {}) {
     let vi = null;
+    if (it.noKey) { translate = false; const n = nameAfterCode(videos.find((x) => x.id === id)); if (n) vi = { title: n, genres: [] }; }
     if (translate) {
       const t = await post("/api/ai/translate", { id, lines: [it.title, ...(it.genres || [])], lang: "ja" }).catch(() => null);
       if (t?.lines?.length) vi = { title: t.lines[0], genres: t.lines.slice(1) };
@@ -3423,24 +3427,24 @@ window.Cloud = (() => {
     try {
       const r = await api("/api/adult/lookup?q=" + encodeURIComponent(form.elements.q.value.trim()));
       form._items = r.items;
-      if (!r.items.length) { box.innerHTML = `<p class="muted">Không tìm thấy phim nào${r.code ? ` có mã ${esc(r.code)}` : ""} trên FANZA.</p>`; return; }
+      const note = r.noKey ? `<p class="muted small fz-note">Chưa có khoá FANZA → chỉ lấy được <b>ảnh bìa & poster</b> theo mã; tên phim lấy từ tên file. Có khoá sẽ điền thêm diễn viên, thể loại, hãng.</p>` : "";
+      if (!r.items.length) { box.innerHTML = note + `<p class="muted">Không tìm thấy phim nào${r.code ? ` có mã ${esc(r.code)}` : ""} trên FANZA.</p>`; return; }
+      if (r.noKey) { const n = nameAfterCode(videos.find((x) => x.id === form.dataset.id)); r.items.forEach((it) => { it.preview = n; }); }
       box.innerHTML = r.items.map((it, i) => `
         <div class="fz-item${it.code ? " exact" : ""}">
           ${it.image ? `<img src="/api/adult/img?u=${encodeURIComponent(it.image)}" alt="" loading="lazy" />` : `<span class="fz-noimg"></span>`}
           <div class="fz-info">
-            <b>${it.code ? `<span class="tag-18">${esc(it.code)}</span> ` : ""}${esc(it.title)}</b>
+            <b>${it.code ? `<span class="tag-18">${esc(it.code)}</span> ` : ""}${esc(it.title || it.preview || "")}</b>
             <small>${[it.date, it.maker, it.minutes && `${it.minutes} phút`].filter(Boolean).map(esc).join(" · ")}</small>
             ${it.cast.length ? `<small>${F().icon("user")} ${esc(it.cast.slice(0, 6).join(", "))}</small>` : ""}
             ${it.genres.length ? `<small class="muted">${esc(it.genres.slice(0, 6).join(", "))}</small>` : ""}
             <button type="button" class="btn btn-white btn-sm" data-cloud="fz-apply" data-i="${i}">Dùng thông tin này</button>
           </div>
-        </div>`).join("");
+        </div>`).join("") + note;
     } catch (e) { box.innerHTML = ""; err.textContent = e.message; }
   }
   // Tự dò: mã trong tên file → kết quả đúng mã đầu tiên → điền (sau khi tải lên ở Phim 18+ của tôi / công cụ Dò mã)
   async function fanzaAuto(id) {
-    if (aiEng == null) await loadSettings();
-    if (!aiEng?.fanza) return false;
     await loadVideos();
     const v = videos.find((x) => x.id === id), code = v && !v.meta?.code && codeOfVideo(v);
     if (!code) return false;
@@ -3451,8 +3455,6 @@ window.Cloud = (() => {
     return true;
   }
   async function fanzaBulk(btn) {
-    if (aiEng == null) await loadSettings();
-    if (!aiEng?.fanza) { F().toast("Chưa có khoá FANZA — thêm trong Cài đặt → Tự tìm thông tin phim 18+", { error: true }); location.hash = "#/settings"; return; }
     const list = fanzaTodo();
     if (!list.length) { F().toast("Không còn phim 18+ nào có mã trong tên mà chưa có thông tin"); return; }
     if (!confirm(`Dò thông tin cho ${list.length} phim 18+ theo mã trong tên file?`)) return;

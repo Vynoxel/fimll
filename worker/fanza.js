@@ -38,6 +38,19 @@ const pick = (it, code) => {
   };
 };
 
+// Không có khoá API (DMM không cho đăng ký từ ngoài Nhật): ảnh bìa vẫn có đường dẫn cố định theo mã.
+// Mã không có ảnh → DMM chuyển sang ảnh "now printing" → coi như không có
+export const missingImage = (u) => /now_printing|noimage/.test(String(u || ""));
+export async function coverByCode(code) {
+  const [p, n] = code.toLowerCase().split("-");
+  const urls = [...cidsOf(code).map((c) => `https://pics.dmm.co.jp/digital/video/${c}/${c}pl.jpg`), `https://pics.dmm.co.jp/mono/movie/adult/${p}${n}/${p}${n}pl.jpg`];
+  for (const u of urls) {
+    const res = await fetch(u, { method: "HEAD", cf: { cacheTtl: 86400, cacheEverything: true } }).catch(() => null);
+    if (res?.ok && !missingImage(res.url)) return u;
+  }
+  return null;
+}
+
 export function fanza(apiId, affiliateId) {
   const call = async (params) => {
     const q = new URLSearchParams({ api_id: apiId, affiliate_id: affiliateId, site: "FANZA", hits: "10", output: "json", ...params });

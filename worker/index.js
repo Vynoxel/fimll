@@ -10,7 +10,7 @@ import { omdb } from "./omdb.js";
 import { explore } from "./explore.js";
 import { moderateImage } from "./moderate.js";
 import * as chillx from "./chillx.js";
-import { fanza, IMG_RE as FANZA_IMG } from "./fanza.js";
+import { fanza, codeOf as fanzaCode, coverByCode, missingImage, IMG_RE as FANZA_IMG } from "./fanza.js";
 import * as auth from "./auth.js";
 import * as ai from "./ai.js";
 import * as probe from "./probe.js";
@@ -495,7 +495,7 @@ const fanzaKey = async (env, d) => {
 async function fanzaImage(u) {
   if (!FANZA_IMG.test(String(u || ""))) return null;
   const res = await fetch(u, { cf: { cacheTtl: 86400, cacheEverything: true } }).catch(() => null);
-  if (!res?.ok || !/^image\//.test(res.headers.get("content-type") || "")) return null;
+  if (!res?.ok || !/^image\//.test(res.headers.get("content-type") || "") || missingImage(res.url)) return null;
   const buf = new Uint8Array(await res.arrayBuffer());
   return buf.length > 1000 && buf.length < 3_000_000 ? buf : null; // ảnh "now printing" của DMM rất nhỏ → bỏ
 }
@@ -2646,9 +2646,15 @@ async function handleApi(request, env, url) {
   // ----- Phim 18+: tìm thông tin theo mã (FANZA) -----
   if (path === "/api/adult/lookup" && method === "GET") {
     const k = await fanzaKey(env, d);
-    if (!k) throw new HttpError(400, "Chưa có khoá FANZA. Thêm trong Quản trị → Cài đặt → Tự tìm thông tin phim 18+ theo mã.");
     const q = String(url.searchParams.get("q") || "").trim().slice(0, 100);
     if (!q) throw new HttpError(400, "Nhập mã phim, ví dụ JUFD-832");
+    // Chưa có khoá: chỉ lấy được ảnh bìa theo mã (tên phim lấy từ tên file ở trình duyệt)
+    if (!k) {
+      const code = fanzaCode(q);
+      if (!code) throw new HttpError(400, "Không thấy mã phim (vd JUFD-832) trong ô tìm");
+      const image = await coverByCode(code);
+      return json({ code, noKey: true, items: image ? [{ code, cid: null, title: "", image, cast: [], genres: [], noKey: true }] : [] });
+    }
     return json(await fanza(k.apiId, k.affiliateId).search(q).catch((e) => { throw new HttpError(502, e.message); }));
   }
   // Xem ảnh FANZA qua máy chủ (để trình duyệt cắt poster dọc từ ảnh bìa)
