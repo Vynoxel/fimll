@@ -1753,6 +1753,18 @@
     const $p = (sel) => page.querySelector(sel);
     const prefs = getPrefs();
     attachCueLayer(video); // phụ đề tự vẽ: cỡ chữ / phông / kiểu theo lựa chọn
+    // Lệch phụ đề (người xem tự chỉnh khi chữ hiện sớm / muộn hơn tiếng): dời giờ mọi câu, nhớ riêng từng phim trên máy này
+    const offKey = "fimll:subOff", subOff = () => Number(store.get(offKey, {})[m.id] || 0);
+    // Track nạp xong (cues có sẵn) mới dời được → mỗi track dời một lần theo lệch đã nhớ
+    const applyOff = () => { const d = subOff(); for (const t of video.textTracks) if (t.cues?.length && t._off !== d) { const by = d - (t._off || 0); t._off = d; if (by) for (const c of [...t.cues]) { c.startTime = Math.max(0, c.startTime + by); c.endTime = Math.max(c.startTime + 0.1, c.endTime + by); } } };
+    page.querySelectorAll("track").forEach((el) => el.addEventListener("load", applyOff));
+    video.textTracks.addEventListener?.("change", () => setTimeout(applyOff, 300));
+    const setSubOff = (d) => {
+      const all = store.get(offKey, {}), v = Math.round((Number(all[m.id] || 0) + d) * 10) / 10;
+      if (v) all[m.id] = v; else delete all[m.id];
+      store.set(offKey, all); applyOff();
+      return v;
+    };
 
     // ---------- Thông báo nhỏ giữa màn hình ----------
     const osd = $p(".osd");
@@ -1956,8 +1968,19 @@
         flash(v === "off" ? "Đã tắt phụ đề" : `Phụ đề: ${SUB_NAMES[v]}`);
       });
       // Cỡ chữ · phông · kiểu ngay trong bảng phụ đề
-      sheet.insertAdjacentHTML("beforeend", `<div class="vp-sheet-look">${subLookHtml()}</div>`);
-      sheet.querySelector(".vp-sheet-look").addEventListener("click", (ev) => ev.stopPropagation());
+      const offTxt = () => { const d = subOff(); return d ? `${d > 0 ? "+" : "−"}${Math.abs(d).toFixed(1).replace(".", ",")}s` : "0s"; };
+      sheet.insertAdjacentHTML("beforeend", `<div class="vp-sheet-look">${subLookHtml()}
+        <div class="sub-off"><span>Lệch phụ đề <small>(chữ sớm hơn tiếng → +)</small></span>
+          ${[-0.5, -0.1].map((d) => `<button data-off="${d}">${d === -0.5 ? "−0,5" : "−0,1"}</button>`).join("")}<b data-off-val>${offTxt()}</b>
+          ${[0.1, 0.5].map((d) => `<button data-off="${d}">+${String(d).replace(".", ",")}</button>`).join("")}<button data-off="reset">Về 0</button></div></div>`);
+      sheet.querySelector(".vp-sheet-look").addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        const b = ev.target.closest("[data-off]");
+        if (!b) return;
+        if (b.dataset.off === "reset") setSubOff(-subOff()); else setSubOff(Number(b.dataset.off));
+        sheet.querySelector("[data-off-val]").textContent = offTxt();
+        video._cueLayer && video.dispatchEvent(new Event("seeked")); // vẽ lại câu đang hiện
+      });
     });
 
     // ---------- Học ngoại ngữ qua phim (ChillX) ----------

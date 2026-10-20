@@ -4083,6 +4083,28 @@ window.Cloud = (() => {
         if (!confirm("Xoá bản phụ đề này khỏi Kho sub? (Phụ đề đã đăng của phim không bị ảnh hưởng)")) return;
         await api(`/api/subs/${btn.dataset.sid}`, { method: "DELETE" });
         subsBadge = null; renderSubs(document.getElementById("app"));
+      } else if (action === "sub-sync") {
+        const page = document.querySelector(".sub-review"), v = videos.find((x) => x.id === page?.dataset.vid);
+        if (!v) { F().toast("Không tìm thấy phim của phụ đề này", { error: true }); return; }
+        const S = await import(new URL("js/subsync.js", document.baseURI).href);
+        btn.disabled = true;
+        const label = btn.innerHTML;
+        try {
+          const vad = await S.speechMap(new URL(v.video, location.href).href, { onProgress: (p) => { btn.textContent = `Đang nghe tiếng phim… ${Math.round(p)}%`; } });
+          const r = S.align(page._cues(), vad);
+          await post(`/api/subs/${btn.dataset.sid}/lines`, { cues: fitTiming(r.cues) }, "PUT");
+          F().toast(`Đã căn khớp tiếng: ${r.offset ? `dời cả bộ ${r.offset > 0 ? "+" : ""}${r.offset.toFixed(1)} giây, ` : ""}chỉnh ${r.moved} / ${r.cues.length} câu. Xem thử rồi Duyệt & đăng`);
+          renderSubReview(document.getElementById("app"), btn.dataset.sid);
+        } catch (err) { F().toast("Không căn được: " + err.message, { error: true }); btn.disabled = false; btn.innerHTML = label; }
+      } else if (action === "sub-shift") {
+        const page = document.querySelector(".sub-review"), d = Number(btn.dataset.d);
+        const cues = page._cues().map((c) => ({ ...c, s: Math.max(0, +(c.s + d).toFixed(3)), e: Math.max(0.3, +(c.e + d).toFixed(3)) }));
+        await post(`/api/subs/${btn.dataset.sid}/lines`, { cues }, "PUT");
+        F().toast(`Đã dời cả bộ phụ đề ${d > 0 ? "+" : "−"}${Math.abs(d)} giây`);
+        const vid = page.querySelector("video"), at = vid?.currentTime || 0, playing = vid && !vid.paused;
+        await renderSubReview(document.getElementById("app"), btn.dataset.sid);
+        const nv = document.querySelector(".sub-review video");
+        if (nv && at) { nv.currentTime = at; if (playing) nv.play().catch(() => {}); }
       } else if (action === "sub-split") {
         const page = document.querySelector(".sub-review");
         const before = page._cues(), after = fitTiming(splitCues(before));
@@ -4378,7 +4400,7 @@ window.Cloud = (() => {
     const editable = x.status === "pending";
     const changed = cur.filter((c, i) => old.length && !same(near(old, c, i), c.t)).length;
     app.innerHTML = `
-      <div class="page sub-review" data-sid="${sid}">
+      <div class="page sub-review" data-sid="${sid}" data-vid="${esc(v?.id || "")}">
         <div class="page-head"><h1>${esc(x.title)}</h1><a class="btn btn-gray btn-sm" href="#/subs">← Kho sub</a></div>
         <p><span class="up-tag ${kc}">${kl}</span> <span class="up-tag">${SUB_ST[x.status] || x.status}</span>
           <span class="muted small">${cur.length} câu${x.lang && x.lang !== "vi" ? ` · dịch từ ${esc(x.lang)}` : ""}${old.length ? ` · AI đã sửa ${changed} / ${old.length} câu` : ""}
@@ -4392,7 +4414,14 @@ window.Cloud = (() => {
             ${editable ? `<div class="btns"><button class="btn btn-red btn-sm" data-cloud="sub-approve" data-sid="${sid}">${F().icon("check")} Duyệt & đăng</button>
               <button class="btn btn-gray btn-sm" data-cloud="sub-save" data-sid="${sid}">Lưu chỉnh sửa</button>
               <button class="btn btn-gray btn-sm" data-cloud="sub-reject" data-sid="${sid}">Từ chối</button></div>
-              <p class="muted small">Bấm giờ của câu để xem thử đúng đoạn đó với phụ đề mới. Sửa chữ trực tiếp trong ô; <b>Duyệt & đăng</b> sẽ lưu luôn chỉnh sửa.</p>` : ""}
+              <p class="muted small">Bấm giờ của câu để xem thử đúng đoạn đó với phụ đề mới. Sửa chữ trực tiếp trong ô; <b>Duyệt & đăng</b> sẽ lưu luôn chỉnh sửa.</p>
+              <div class="sub-sync">
+                <button class="btn btn-white btn-sm" data-cloud="sub-sync" data-sid="${sid}">${F().icon("spark")} Tự căn khớp tiếng</button>
+                <span class="sub-shift"><span class="muted small">Lệch cả bộ:</span>${[-0.5, -0.1, 0.1, 0.5].map((d) =>
+                  `<button class="chip" data-cloud="sub-shift" data-sid="${sid}" data-d="${d}">${d > 0 ? "+" : "−"}${Math.abs(d).toString().replace(".", ",")}s</button>`).join("")}</span>
+                <p class="muted small">Tự căn: nghe tiếng phim ngay trên máy (không tốn lượt AI), dời cả bộ cho khớp rồi kéo đầu / cuối từng câu về đúng lúc nhân vật nói.
+                  Chữ hiện <b>sớm</b> hơn tiếng → bấm <b>+</b>; hiện <b>muộn</b> → bấm <b>−</b>.</p>
+              </div>` : ""}
             <div class="btns sub-dl"><span class="muted small">Tải phụ đề về máy:</span>
               <button type="button" class="btn btn-white btn-sm" data-sub-dl="srt">${F().icon("download")} .srt</button>
               <button type="button" class="btn btn-gray btn-sm" data-sub-dl="vtt">${F().icon("download")} .vtt</button>

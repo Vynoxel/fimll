@@ -2771,3 +2771,11 @@ video.cue-custom::cue { color: transparent; background: transparent; text-shadow
 .sub-sample { position: relative; width: 100%; height: 120px; border-radius: 12px; overflow: hidden;
   background: linear-gradient(135deg, #3b4a5a, #6b5a3e 60%, #2c2c34); }
 .sub-sample .cue-layer { bottom: 16px; }
+/* Căn phụ đề khớp tiếng */
+.sub-sync { display: grid; gap: 8px; padding: 12px; border-radius: 12px; background: rgba(255,255,255,.04); }
+.sub-shift { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.sub-off { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; font-size: .88rem; }
+.sub-off > span { flex-basis: 100%; color: #ccc; }
+.sub-off small { color: #888; }
+.sub-off button { padding: 6px 10px; border-radius: 8px; border: 0; background: rgba(255,255,255,.1); color: #fff; font: inherit; cursor: pointer; }
+.sub-off b { min-width: 52px; text-align: center; color: #f5b301; }
