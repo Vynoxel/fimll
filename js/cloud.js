@@ -858,7 +858,7 @@ window.Cloud = (() => {
       stop();
       step(`${name} · canh giờ & lưu vào Kho sub…`, 99);
       const out = st.out.length === st.src.length ? st.out : st.src.map((c) => c.t);
-      const cues = fitTiming(st.src.map((c, k) => ({ s: c.s, e: c.e, t: out[k] || c.t, src: job.kind === "upgrade" ? undefined : c.t, old: st.old?.[k] })));
+      const cues = fitTiming(splitCues(st.src.map((c, k) => ({ s: c.s, e: c.e, t: out[k] || c.t, src: job.kind === "upgrade" ? undefined : c.t, old: st.old?.[k] }))));
       const r = await postRetry(`/api/subs/${job.subId}/result`, { cues, lang: job.kind === "upgrade" ? null : st.lang }, "PUT");
       remove();
       subsBadge = null; emit();
@@ -876,6 +876,44 @@ window.Cloud = (() => {
     } finally { job.abort = null; keepAwake(); }
   }
   // Canh giờ kiểu phụ đề rạp: đủ thời gian đọc (~15 ký tự / giây, 1–7 giây), không chồng câu sau; câu dài ngắt 2 dòng ở chỗ tự nhiên
+  // Chia câu quá dài: AI nghe đôi khi gộp 15 giây / nhiều lượt thoại thành một câu ("– A – B – C") → kín màn hình.
+  // Tách theo lượt thoại (–), rồi theo câu (. ! ? …), rồi dấu phẩy, cuối cùng theo chữ cho tới ≤ 2 dòng; chia giờ theo độ dài chữ;
+  // phần nào hiện quá lâu so với số chữ (vd 23 giây cho "Cậu không sao chứ?") thì cắt bớt đuôi.
+  const SUB_MAX = 84, SUB_MAX_DUR = 7;
+  const subTooLong = (c) => { const t = String(c.t).replace(/\n/g, " ").trim(); return t.length > SUB_MAX || /\S\s+[–—]\s/.test(t) || c.e - c.s > Math.max(SUB_MAX_DUR, 1.5 + t.length * 0.09); };
+  function splitText(t) {
+    if (t.length <= SUB_MAX) return [t];
+    for (const re of [/(?<=[.!?…])\s+/, /(?<=[,;:])\s+/]) {
+      const parts = t.split(re).filter(Boolean);
+      if (parts.length > 1) {
+        // gộp các mẩu nhỏ liền nhau lại cho đủ 1 câu phụ đề
+        const out = [];
+        for (const x of parts) { const l = out[out.length - 1]; if (l && (l + " " + x).length <= SUB_MAX) out[out.length - 1] = l + " " + x; else out.push(x); }
+        if (out.length > 1) return out.flatMap(splitText);
+      }
+    }
+    const words = t.split(" "), half = Math.ceil(t.length / Math.ceil(t.length / SUB_MAX));
+    const out = [""];
+    for (const w of words) { if (out[out.length - 1] && (out[out.length - 1] + " " + w).length > half) out.push(w); else out[out.length - 1] = (out[out.length - 1] + " " + w).trim(); }
+    return out;
+  }
+  function splitCues(cues) {
+    const res = [];
+    for (const c of cues) {
+      const text = String(c.t || "").replace(/\n/g, " ").replace(/\s+/g, " ").trim();
+      if (!subTooLong({ ...c, t: text })) { res.push(c); continue; }
+      const turns = text.split(/(?:^|\s+)[–—]\s+/).map((x) => x.trim()).filter(Boolean); // mỗi lượt thoại một câu, bỏ gạch đầu
+      const parts = (turns.length ? turns : [text]).flatMap(splitText).filter(Boolean);
+      const total = Math.max(0.5, c.e - c.s), weight = parts.map((x) => x.length + 6), sum = weight.reduce((a, b) => a + b, 0);
+      let at = c.s;
+      parts.forEach((t, k) => {
+        const slot = (total * weight[k]) / sum, show = Math.min(slot, Math.max(1.2, Math.min(SUB_MAX_DUR, 1.2 + t.length * 0.075)));
+        res.push({ ...c, s: +at.toFixed(3), e: +(at + show).toFixed(3), t, src: k === 0 ? c.src : undefined, old: k === 0 ? c.old : undefined });
+        at += slot;
+      });
+    }
+    return res;
+  }
   function fitTiming(cues) {
     const breakLine = (t) => {
       if (t.length <= 42 || t.includes("\n")) return t;
@@ -4045,6 +4083,12 @@ window.Cloud = (() => {
         if (!confirm("Xoá bản phụ đề này khỏi Kho sub? (Phụ đề đã đăng của phim không bị ảnh hưởng)")) return;
         await api(`/api/subs/${btn.dataset.sid}`, { method: "DELETE" });
         subsBadge = null; renderSubs(document.getElementById("app"));
+      } else if (action === "sub-split") {
+        const page = document.querySelector(".sub-review");
+        const before = page._cues(), after = fitTiming(splitCues(before));
+        await post(`/api/subs/${btn.dataset.sid}/lines`, { cues: after }, "PUT");
+        F().toast(`Đã chia lại: ${before.length} → ${after.length} câu. Xem thử rồi Duyệt & đăng`);
+        renderSubReview(document.getElementById("app"), btn.dataset.sid);
       } else if (action === "sub-save" || action === "sub-approve") {
         const page = document.querySelector(".sub-review");
         await post(`/api/subs/${btn.dataset.sid}/lines`, { cues: page._cues() }, "PUT");
@@ -4339,6 +4383,8 @@ window.Cloud = (() => {
         <p><span class="up-tag ${kc}">${kl}</span> <span class="up-tag">${SUB_ST[x.status] || x.status}</span>
           <span class="muted small">${cur.length} câu${x.lang && x.lang !== "vi" ? ` · dịch từ ${esc(x.lang)}` : ""}${old.length ? ` · AI đã sửa ${changed} / ${old.length} câu` : ""}
           ${x.has_sub && editable ? " · duyệt sẽ <b>thay</b> phụ đề hiện tại của phim" : ""}</span></p>
+        ${editable && cur.filter(subTooLong).length ? `<div class="callout"><span><b>${cur.filter(subTooLong).length} câu quá dài</b> (nhiều lượt thoại gộp một câu, hơn 2 dòng hoặc hiện quá lâu) — khó đọc khi xem.</span>
+          <button class="btn btn-white btn-sm" data-cloud="sub-split" data-sid="${sid}">Tự chia câu dài</button></div>` : ""}
         ${x.state && !x.vtt ? `<p class="muted">Bản này chưa xong (${Math.round(x.pct || 0)}%). ${esc(x.note || "")}</p>` : `
         <div class="sub-review-grid">
           <div class="sub-preview">${v ? `<div class="sub-vid"><video controlslist="nodownload" controls playsinline preload="metadata" src="${esc(v.video)}"></video></div>
