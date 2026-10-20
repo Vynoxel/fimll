@@ -509,7 +509,7 @@ async function fanzaImage(u) {
   return buf.length > 1000 && buf.length < 3_000_000 ? buf : null; // ảnh "now printing" của DMM rất nhỏ → bỏ
 }
 const omdbKey = async (env, d) => env.OMDB_KEY || (await getSetting(d, "omdb_key")) || "";
-// Khoá API Claude (Anthropic) cho phụ đề studio: Secret ANTHROPIC_API_KEY trên Cloudflare, hoặc nhập trong Cài đặt
+// Khoá API Claude (Anthropic) cho phụ đề studio (gọi qua proxy GEMINI_PROXY ở Mỹ vì Anthropic chặn trạm Hồng Kông): Secret ANTHROPIC_API_KEY trên Cloudflare, hoặc nhập trong Cài đặt
 const claudeKey = async (env, d) => env.ANTHROPIC_API_KEY || (await getSetting(d, "anthropic_key")) || "";
 // Khoá Gemini (Google AI Studio, miễn phí): Secret GEMINI_API_KEY hoặc nhập trong Cài đặt
 const geminiKey = async (env, d) => env.GEMINI_API_KEY || (await getSetting(d, "gemini_key")) || "";
@@ -2791,7 +2791,7 @@ async function handleApi(request, env, url) {
       if (key) {
         // Kiểm tra khoá bằng danh sách model (không tốn tiền)
         const { default: Anthropic } = await import("@anthropic-ai/sdk");
-        await new Anthropic({ apiKey: key, maxRetries: 1 }).models.list({ limit: 1 })
+        await ai.anthropicClient(Anthropic, env, { apiKey: key, maxRetries: 1 }).models.list({ limit: 1 })
           .catch((e) => { throw new HttpError(400, e?.status === 401 ? "Khoá API Claude không đúng" : `Không kiểm tra được khoá Claude: ${String(e?.message || e).slice(0, 120)}`); });
         await setSetting(d, "anthropic_key", key);
         message = "Khoá Claude hợp lệ";
@@ -3650,7 +3650,7 @@ import { DurableObject } from "cloudflare:workers";
 export class GeminiProxy extends DurableObject {
   async fetch(request) {
     const u = new URL(request.url);
-    if (u.hostname !== "generativelanguage.googleapis.com") return new Response("forbidden", { status: 403 });
+    if (u.hostname !== "generativelanguage.googleapis.com" && u.hostname !== "api.anthropic.com") return new Response("forbidden", { status: 403 });
     return fetch(request);
   }
 }

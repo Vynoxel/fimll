@@ -461,7 +461,9 @@
   const kidsOk = (m) => ["P", "K"].includes(m.age) || m.genres.some((g) => KIDS_GENRES.test(g));
   // Phim 18+ không lẫn vào trang chủ / tìm kiếm / gợi ý — chỉ nằm trong mục "Phim 18+" (tài khoản được cấp quyền)
   const general = () => Cloud.movies().filter((m) => !m.adult);
-  const adultOk = () => !P.isKids() && !!Cloud.user()?.adult;
+  // Góc 18+ đang tắt: ẩn khỏi mọi menu (kể cả quản trị viên), chặn luôn đường dẫn #/adult, #/adult-mine, #/people
+  const ADULT_ZONE = false;
+  const adultOk = () => ADULT_ZONE && !P.isKids() && !!Cloud.user()?.adult;
   const adultList = () => (adultOk() ? Cloud.movies().filter((m) => m.adult) : []);
   // Ảnh diễn viên Góc 18+ (quản trị viên đặt, dùng chung theo tên): { tên: phiên bản ảnh }
   let adultPeople = null, adultPeopleAt = 0;
@@ -3615,7 +3617,7 @@
         ${kids ? tile("#/playback", "play", "teal", "Cài đặt phát") : tile("#/notices", "bell", "amber", "Thông báo")}
         ${authed && !kids ? tile("#/schedule", "clock", "purple", "Lịch chiếu") : ""}
         ${authed && !kids ? tile("#/chillx", "spark", "gold", Cloud.chillx() ? "ChillX" : "Nâng cấp") : ""}
-        ${authed && !kids && u?.adult ? tile("#/adult", "lock", "red", "Góc 18+") : ""}
+        ${authed && !kids && adultOk() ? tile("#/adult", "lock", "red", "Góc 18+") : ""}
       </div>
       ${admin ? `<a class="pm-admin" href="#/admin" role="menuitem">${icon("lock")}<span>Trang quản trị</span><em class="rp-badge" data-rp-badge hidden></em>${icon("right")}</a>` : ""}
       <div class="pm-list">
@@ -3811,8 +3813,8 @@
         </div>
         ${sec("Phim", `
           ${tile("#/mine", "upload", "Phim của tôi", "Tải phim lên, sửa thông tin, gộp bộ, nén, dò quảng cáo, kiểm tra định dạng")}
-          ${tile("#/adult-mine", "lock", "Phim 18+", "Đăng & quản lý riêng phim 18+ — tải lên ở đây tự vào Góc 18+")}
-          ${tile("#/people", "users", "Diễn viên 18+", "Ảnh diễn viên, đổi tên / gộp tên viết khác nhau, xem phim của từng người")}
+          ${ADULT_ZONE ? tile("#/adult-mine", "lock", "Phim 18+", "Đăng & quản lý riêng phim 18+ — tải lên ở đây tự vào Góc 18+") : ""}
+          ${ADULT_ZONE ? tile("#/people", "users", "Diễn viên 18+", "Ảnh diễn viên, đổi tên / gộp tên viết khác nhau, xem phim của từng người") : ""}
           ${tile("#/premiere", "clock", "Đăng phim & hẹn giờ công chiếu", "Lên lịch tập mới, chọn ai được xem trước")}
           ${tile("#/subs", "cc", "Kho phụ đề", "Phụ đề AI, phụ đề studio, xuất / tải phụ đề")}
           ${tile("#/check", "search", "Dò tập lỗi", "Tìm tập hỏng, thiếu ảnh, thiếu phụ đề")}
@@ -4038,7 +4040,7 @@
             ${item("#/liked", "heart", "pink", "Yêu thích", "Phim bạn đã thả tim")}
             ${kids ? "" : item("#/notices", "bell", "amber", "Thông báo", "Tập mới, tin từ Net & Chill", notices ? ` <em class="rp-badge">${notices} mới</em>` : "")}
             ${authed && !kids ? item("#/schedule", "clock", "purple", "Lịch chiếu", "Tập mới sắp lên sóng") : ""}
-            ${authed && !kids && u?.adult ? item("#/adult", "lock", "red", "Góc 18+", "Phòng chiếu riêng · mở khoá bằng Coin") : ""}
+            ${authed && !kids && adultOk() ? item("#/adult", "lock", "red", "Góc 18+", "Phòng chiếu riêng · mở khoá bằng Coin") : ""}
             ${authed && !kids ? item("#/stats", "star", "teal", "Thống kê xem phim", "Giờ xem, thể loại, chuỗi ngày xem") : ""}
             ${authed && !kids ? item("#/notebook", "cc", "green", "Sổ tay ngoại ngữ", "Từ, câu thoại đã lưu khi học qua phim") : ""}
             ${Explore.available() && !kids ? item("#/explore/want", "film", "gray", "Muốn xem", "Phim đánh dấu từ Tra cứu") : ""}`)}
@@ -5244,6 +5246,7 @@
     paintBell();
     if (P.needsChoice() && page !== "profiles") { currentPage = "who"; renderWho(); return; }
     if (P.isKids() && ["mine", "settings", "new", "users", "premiere", "subs", "explore", "t", "check", "chillx-admin", "giftcode-admin", "admin", "reports", "shares", "adult", "adult-mine"].includes(page)) { location.replace("#/"); return; }
+    if (!ADULT_ZONE && ["adult", "adult-mine", "people"].includes(page)) { location.replace("#/"); return; }
     if (azOn && adultOk() && !azUnlocked()) { renderAdultLock(); return; }
     if (page === "login") Cloud.renderLoginPage(app, arg);
     else if (page === "playback") renderPlayback();
@@ -5939,7 +5942,7 @@
     if (currentPage !== "watch" && modal.hidden) rerender();
   });
 
-  window.Fimll = { encSetup, esc, icon, toast, card, openModal, closeModal, openInfo, rerender, byId, forget, scoreColor, scoreWord, scoreCard, updateSliders, paintBell, paintBadges, attachCueLayer, subLookHtml };
+  window.Fimll = { ADULT_ZONE, encSetup, esc, icon, toast, card, openModal, closeModal, openInfo, rerender, byId, forget, scoreColor, scoreWord, scoreCard, updateSliders, paintBell, paintBadges, attachCueLayer, subLookHtml };
   route();
 
   // Bản tĩnh (GitHub Pages) không có máy chủ → mời mở bản đầy đủ trên Cloudflare nếu đã cấu hình địa chỉ.
