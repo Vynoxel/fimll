@@ -140,8 +140,8 @@ window.Cloud = (() => {
     if (!res.ok) throw Object.assign(new Error(data.error || "Lỗi " + res.status), { status: res.status, quota: !!data.quota });
     return data;
   }
-  const post = (path, body, method = "POST") =>
-    api(path, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body ?? {}) });
+  const post = (path, body, method = "POST", opts = {}) =>
+    api(path, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body ?? {}), ...opts });
 
   // Khách (chưa đăng nhập) chỉ thấy danh sách khi chủ trang bật "danh sách phim công khai".
   const canEdit = () => !!status?.authed && status?.user?.role === "admin";
@@ -741,7 +741,7 @@ window.Cloud = (() => {
     const lines = b.split("\n"), k = lines.findIndex((l) => l.includes("-->"));
     if (k < 0) return null;
     const sec = (x) => { const p = x.trim().split(" ")[0].replace(",", ".").split(":").map(Number); return p.length === 3 ? p[0] * 3600 + p[1] * 60 + p[2] : p[0] * 60 + p[1]; };
-    const raw = lines.slice(k + 1).join(" "), fx = /<c\.fx-([a-z]+)((?:\.[a-z]+)*)>/i.exec(raw);
+    const raw = lines.slice(k + 1).join("\n"), fx = /<c\.fx-([a-z]+)((?:\.[a-z]+)*)>/i.exec(raw);
     const [a, z] = lines[k].split("-->"), t = raw.replace(/<[^>]+>/g, "").trim();
     // Hiệu ứng phụ đề: <c.fx-omni.mid>chữ</c> → { fx: "omni", fxPos: "mid" } (chữ giữ trơn để sửa)
     return t ? { s: sec(a), e: sec(z), t, ...(fx ? { fx: fx[1].toLowerCase(), fxPos: fx[2].split(".").find((x) => ["top", "mid", "bot"].includes(x)) || "bot" } : {}) } : null;
@@ -763,16 +763,23 @@ window.Cloud = (() => {
   };
   // Gọi AI có thử lại (mạng chập chờn / AI bận); hết lượt AI hoặc lỗi dữ liệu thì dừng ngay
   // timeout (ms): AI không trả lời kịp → huỷ yêu cầu, báo lỗi 504 để thử lại (không treo mãi)
-  const postRetry = async (path, body, method, { timeout = 0 } = {}) => {
+  // signal: huỷ việc (bấm Huỷ) → thôi chờ ngay, không thử lại
+  // Mã của tab này (giữ qua tải lại trang): máy chủ chặn 2 tab cùng làm một bản phụ đề
+  const tabId = () => { try { let t = sessionStorage.getItem("fimll:tab"); if (!t) sessionStorage.setItem("fimll:tab", (t = Math.random().toString(36).slice(2, 12))); return t; } catch { return ""; } };
+  const postRetry = async (path, body, method, { timeout = 0, signal = null } = {}) => {
+    const cancelled = () => Object.assign(new Error("Đã huỷ"), { cancelled: true });
     for (let attempt = 0; ; attempt++) {
-      const ac = timeout ? new AbortController() : null, tm = ac && setTimeout(() => ac.abort(), timeout);
+      if (signal?.aborted) throw cancelled();
+      const ac = timeout || signal ? new AbortController() : null, tm = timeout && setTimeout(() => ac.abort(), timeout);
+      const onCancel = () => ac?.abort();
+      signal?.addEventListener("abort", onCancel, { once: true });
       try {
         return await api(path, { method: method || "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body ?? {}), ...(ac ? { signal: ac.signal } : {}) })
-          .catch((e) => { throw e?.name === "AbortError" ? Object.assign(new Error(`AI không trả lời sau ${Math.round(timeout / 1000)} giây`), { status: 504 }) : e; });
+          .catch((e) => { throw e?.name !== "AbortError" ? e : signal?.aborted ? cancelled() : Object.assign(new Error(`AI không trả lời sau ${Math.round(timeout / 1000)} giây`), { status: 504 }); });
       } catch (e) {
-        if (e.quota || attempt >= 2 || [400, 402, 403, 404, 413, 422].includes(e.status)) throw e;
+        if (e.cancelled || e.quota || attempt >= 2 || [400, 402, 403, 404, 409, 413, 422].includes(e.status)) throw e;
         await new Promise((res) => setTimeout(res, 3000 * (attempt + 1)));
-      } finally { clearTimeout(tm); }
+      } finally { clearTimeout(tm); signal?.removeEventListener("abort", onCancel); }
     }
   };
   const getText = async (url) => { const r = await fetch(url, { credentials: "same-origin" }); if (!r.ok) throw new Error("Không tải được phụ đề"); return r.text(); };
@@ -788,9 +795,13 @@ window.Cloud = (() => {
     const remove = () => { const i = queue.indexOf(job); if (i >= 0) queue.splice(i, 1); paintUploads(); keepAwake(); };
     const v = videos.find((x) => x.id === job.aiFor);
     let st = null;
-    // Lưu tiến độ lên Kho sub (gộp: tối đa ~1 lần / 4 giây, trừ khi bắt buộc)
+    // Huỷ / lỗi: một tín hiệu chung cho mọi bước (nghe, dịch, đọc lại) → thôi chờ AI ngay
+    job.abort = new AbortController();
+    // Lưu tiến độ lên Kho sub (gộp: tối đa ~1 lần / 4 giây, trừ khi bắt buộc). Việc đã dừng (lỗi / huỷ) không lưu nữa
+    // — đoạn nghe về muộn không ghi đè trạng thái "tạm dừng" hay tiến độ của lượt Làm tiếp mới
     let lastSave = 0;
     const save = async (force = false, extra = {}) => {
+      if (job.dead && !extra.status) return;
       if (!job.subId || (!force && Date.now() - lastSave < 4000)) return;
       lastSave = Date.now();
       await post(`/api/subs/${job.subId}/state`, { state: st, pct: job.pct, lang: st.lang, ...extra }, "PUT").catch(() => {});
@@ -798,11 +809,11 @@ window.Cloud = (() => {
     const step = (txt, pct) => { if (pct != null) job.pct = Math.max(job.pct || 0, Math.min(99, pct)); job.state = txt; paintUploads(); };
     const stop = () => { if (job.cancelled) throw Object.assign(new Error("Đã huỷ"), { cancelled: true }); };
     try {
-      const open = await post("/api/subs", { video: job.aiFor, kind: job.kind, best: job.best });
+      const open = await post("/api/subs", { video: job.aiFor, kind: job.kind, best: job.best, tab: tabId() });
       job.subId = open.id;
       if (open.resumed) job.best = open.best;
       st = open.state || { phase: job.kind === "studio" ? "listen" : "load", until: 0, src: [], old: null, bible: null, out: [], lang: null };
-      job.pct = open.state ? open.state.pct || 0 : 0;
+      job.pct = open.state ? open.pct || 0 : 0;
       // Model dịch được lưu cùng tiến độ; bấm "Làm tiếp" và chọn model khác (vd hết lượt Gemini) → dùng model mới chọn
       if (job.engine) st.engine = job.engine;
       if (job.deep != null) st.deep = job.deep; // nghe chuyên sâu: nhớ cùng tiến độ (Làm tiếp vẫn nghe kỹ)
@@ -815,27 +826,27 @@ window.Cloud = (() => {
         try { return await aiPostOnce(path, body); } finally { clearInterval(tick); job.state = base; }
       };
       const aiPostOnce = async (path, body) => {
-        try { return await postRetry(path, { ...body, engine: st.engine }, "POST", { timeout: AI_WAIT }); } catch (e) {
+        try { return await postRetry(path, { ...body, engine: st.engine }, "POST", { timeout: AI_WAIT, signal: job.abort.signal }); } catch (e) {
           const fb = "cf-deepseek";
           if (!e.quota || !st.engine || st.engine === fb) throw e;
           const from = aiEng?.engines?.find((x) => x.id === st.engine)?.label?.split(" · ")[0] || "Model đang dùng";
           st.engine = fb;
           F().toast(`${from} hết lượt — tự chuyển sang DeepSeek V4 Pro (Workers AI) để dịch tiếp`);
           await save(true).catch(() => {});
-          return postRetry(path, { ...body, engine: st.engine }, "POST", { timeout: AI_WAIT });
+          return postRetry(path, { ...body, engine: st.engine }, "POST", { timeout: AI_WAIT, signal: job.abort.signal });
         }
       };
       const W = { listen: 40, translate: 57 }; // phần thanh tiến độ: nghe 0–40%, hồ sơ 40–43%, dịch 43–100%
       // ---- Bước 1: nghe lời thoại (chỉ khi làm từ đầu); lưu sau mỗi đoạn liền mạch ----
       if (st.phase === "listen") {
         const A = await import(new URL("js/aisub.js", document.baseURI).href);
-        job.abort = new AbortController();
         const done = new Map(); let nextN = 0;
         step(st.until ? `Phụ đề studio · nghe tiếp từ ${clock(st.until)}…` : "Phụ đề studio · đọc tiếng phim…");
         const res = await A.generate({
           url: job.src, signal: job.abort.signal, startAt: st.until || 0, lang: st.lang || undefined, deep: !!st.deep,
-          send: (chunk) => post("/api/ai/transcribe", { id: job.aiFor, ...chunk, translate: false }),
+          send: (chunk, o) => post("/api/ai/transcribe", { id: job.aiFor, ...chunk, translate: false }, "POST", o),
           onChunk: (c) => {
+            if (job.dead) return;
             done.set(c.n, c);
             if (c.lang && !st.lang && c.cues.length) st.lang = c.lang;
             while (done.has(nextN)) { const x = done.get(nextN); done.delete(nextN); nextN++; st.src.push(...x.cues.map((q) => ({ s: q.s, e: q.e, t: q.src || q.t }))); st.until = x.end; }
@@ -853,14 +864,13 @@ window.Cloud = (() => {
         stop();
         step("Phụ đề studio · dò chỗ có tiếng người bị sót…", W.listen);
         const [S, A] = await Promise.all([import(new URL("js/subsync.js", document.baseURI).href), import(new URL("js/aisub.js", document.baseURI).href)]);
-        job.abort = new AbortController();
         const vad = await S.speechMap(job.src, { signal: job.abort.signal, onProgress: (p) => step(`Phụ đề studio · dò chỗ bị sót ${Math.round(p)}%`, W.listen) });
         job.vad = vad; // giữ lại: làm xong tự căn khớp tiếng
         const ranges = speechGaps(st.src, vad);
         let found = 0;
         if (ranges.length) {
           const extra = await A.transcribeRanges({ url: job.src, ranges, lang: st.lang || undefined, signal: job.abort.signal, order: hearOrder(), hint: hearHint(v, st.src.map((c) => c.t)),
-            send: (chunk) => post("/api/ai/transcribe", { id: job.aiFor, ...chunk, translate: false }),
+            send: (chunk, o) => post("/api/ai/transcribe", { id: job.aiFor, ...chunk, translate: false }, "POST", o),
             onProgress: (p) => step(`Phụ đề studio · nghe lại ${ranges.length} chỗ bị sót ${Math.round(p)}%`, W.listen) });
           // Chỉ nhận câu mới không trùng câu đã có
           for (const q of extra) {
@@ -908,12 +918,27 @@ window.Cloud = (() => {
             fin = (await aiPost("/api/ai/studio", { ...ctx, step: "upgrade", lines: part })).lines;
           } else {
             step(`${name} · dịch ${i + part.length}/${lines.length} câu`, pct(0.5));
-            const draft = await aiPost("/api/ai/studio", { ...ctx, lines: part });
-            fin = draft.lines;
+            // AI trả thiếu / thừa câu (máy chủ giữ nguyên tiếng gốc, báo fallback) → chia đôi lô dịch lại; lô nhỏ vẫn lệch → dịch câu đơn giản
+            const draftOf = async (pp, before) => {
+              const r = await aiPost("/api/ai/studio", { ...ctx, before, lines: pp });
+              if (!r.fallback) return r.lines;
+              if (pp.length > 6) { const h = Math.ceil(pp.length / 2), a = await draftOf(pp.slice(0, h), before); return [...a, ...(await draftOf(pp.slice(h), [...before, ...a].slice(-10)))]; }
+              const t = await postRetry("/api/ai/translate", { id: job.aiFor, lines: pp, context: before, lang: st.lang || "" }, "POST", { timeout: AI_WAIT, signal: job.abort.signal }).catch(() => null);
+              return t?.lines?.length === pp.length ? t.lines : r.lines;
+            };
+            const draftLines = await draftOf(part, ctx.before);
+            fin = draftLines;
             if (job.best !== false) {
               stop();
               step(`${name} · biên tập soát lại ${i + part.length}/${lines.length} câu`, pct(1));
-              fin = (await aiPost("/api/ai/studio", { ...ctx, step: "polish", lines: part, draft: draft.lines })).lines;
+              // Biên tập là bước làm đẹp: AI từ chối (vd phim 18+) / không trả lời → giữ bản nháp, đi tiếp
+              try {
+                const p = await aiPost("/api/ai/studio", { ...ctx, step: "polish", lines: part, draft: draftLines });
+                if (p.lines?.length === part.length) fin = p.lines;
+              } catch (e) {
+                if (e.quota || e.cancelled || job.cancelled) throw e;
+                job.revSkip = (job.revSkip || 0) + 1;
+              }
             }
           }
           st.out.push(...fin);
@@ -960,9 +985,11 @@ window.Cloud = (() => {
       const r = await postRetry(`/api/subs/${job.subId}/result`, { cues, lang: job.kind === "upgrade" ? null : st.lang }, "PUT");
       remove();
       subsBadge = null; emit();
-      F().toast(`“${job.title}”: ${r.lines} câu đã vào Kho sub — chờ duyệt${job.revSkip ? ` (${job.revSkip} đoạn AI không đọc lại được — giữ bản dịch)` : ""}`);
+      F().toast(`“${job.title}”: ${r.lines} câu đã vào Kho sub — chờ duyệt${job.revSkip ? ` (${job.revSkip} đoạn AI không biên tập / đọc lại được — giữ bản dịch)` : ""}`);
     } catch (e) {
-      // Hết lượt AI / lỗi / huỷ: phần đã làm vẫn nằm trong Kho sub
+      // Hết lượt AI / lỗi / huỷ: phần đã làm vẫn nằm trong Kho sub; dừng hẳn các đoạn còn đang chờ AI
+      job.dead = true;
+      job.abort?.abort();
       const paused = e.cancelled || job.cancelled;
       // Hết lượt: nói rõ hết lượt ở đâu (Workers AI / Gemini) theo thông báo của máy chủ
       if (job.subId && st) await save(true, { status: "paused", note: e.quota ? String(e.message || "Hết lượt AI").slice(0, 200) : paused ? "Đã dừng" : String(e.message || "Lỗi").slice(0, 200) });
@@ -989,9 +1016,12 @@ window.Cloud = (() => {
       }
       i = j;
     }
-    // gộp chỗ gần nhau, đệm 0,5 giây hai đầu, mỗi khoảng ≤ 14 giây, tối đa 80 khoảng (ưu tiên khoảng dài)
+    // gộp chỗ gần nhau, đệm 0,5 giây hai đầu, mỗi khoảng ≤ 14 giây (khoảng dài hơn cắt nhỏ), tối đa 80 khoảng (ưu tiên khoảng dài)
     const merged = [];
-    for (const r of raw) { const l = merged[merged.length - 1]; if (l && r.s - l.e < 1.2 && r.e - l.s <= 14) l.e = r.e; else merged.push({ ...r }); }
+    for (const r0 of raw) for (let a = r0.s; a < r0.e - 0.3; a += 14) {
+      const r = { s: a, e: Math.min(r0.e, a + 14) }, l = merged[merged.length - 1];
+      if (l && r.s - l.e < 1.2 && r.e - l.s <= 14) l.e = r.e; else merged.push(r);
+    }
     return merged.map((r) => ({ s: Math.max(0, r.s - 0.5), e: r.e + 0.5 })).sort((a, b) => (b.e - b.s) - (a.e - a.s)).slice(0, 80).sort((a, b) => a.s - b.s);
   }
   // Câu bị thiếu: lời AI nghe được (heard) / nghe lại riêng các chỗ có tiếng người mà phụ đề trống → dịch sang tiếng Việt → chèn vào
@@ -1010,7 +1040,7 @@ window.Cloud = (() => {
     return [...new Set([...extra, ...top])].join(", ").slice(0, 500);
   }
   // Câu "ảo" Whisper hay bịa khi chỉ có nhạc / im lặng → không bao giờ thêm vào phụ đề
-  const HALLU = /(subscribe|đăng ký kênh|đăng kí kênh|cảm ơn các bạn đã (theo dõi|xem)|hẹn gặp lại các bạn|thank(s| you) (so much )?for watching|subtitles? by|ghiền mì gõ|amara\.org|字幕|請不吝點贊|ご視聴ありがとう|satsang|mooji|transcribed by|transcript(ion)? by|captions? by|www\.|\.com\b|©|♪|♫|продолжение следует|sous-titr|mbc 뉴스|untertitel|see you (in the )?next (video|time)|like and subscribe|don't forget to subscribe|please like|bye[- ]bye\.?$|castingwords|rev\.com|(we'll|we will) be right back|stay tuned|thanks for listening|^\W*thank you( (very|so) much)?\W*$|^\W*(music|applause|laughter|silence|nhạc|tiếng nhạc)\W*$)/i;
+  const HALLU = /(subtitles? by|captions? by|transcribed by|transcript(ion)? by|amara\.org|castingwords|rev\.com|satsang|mooji|ghiền mì gõ|字幕|請不吝點贊|ご視聴ありがとう|продолжение следует|sous-titr|mbc 뉴스|untertitel|subscribe to (my|our|the) channel|like and subscribe|đăng k[ýí] kênh|www\.\S|\b[a-z0-9-]+\.(com|net|org|vn)\b|©|♪|♫|^\W*((please )?subscribe|don't forget to subscribe|please like|thank(s| you)( so much)? for (watching|listening)|(we'll|we will) be right back|stay tuned|see you (in the )?next (video|time)|bye[- ]bye|thank you( (very|so) much)?|cảm ơn các bạn đã (theo dõi|xem)( video)?|hẹn gặp lại các bạn( trong video sau)?|music|applause|laughter|silence|nhạc|tiếng nhạc)\W*$)/i;
   // Có tiếng người thật trong [s, e] (theo bản đồ tiếng nói) ít nhất 35% thời gian
   const voiced = (vad, s, e) => { if (!vad) return true; let k = 0, n = 0; for (let t = s; t < e; t += 1 / vad.fps) { n++; if (vad.map[Math.round(t * vad.fps)]) k++; } return n && k / n >= 0.35; };
   // Mảnh vụn (1 chữ thường như "of", "the"…) — dịch ra thành "của" vô nghĩa; giữ tiếng hô / tên riêng ("Ben!", "Spidermonkey")
@@ -1034,7 +1064,7 @@ window.Cloud = (() => {
       const ranges = speechGaps(known, vad);
       if (ranges.length) {
         const extra = await A.transcribeRanges({ url: new URL(v.video, location.href).href, ranges, lang, order: hearOrder(), hint: hearHint(v, cues.map((c) => c.src || c.t)),
-          send: (chunk) => post("/api/ai/transcribe", { id: v.id, ...chunk, translate: false }), onProgress: (p) => onProgress?.(`Nghe lại ${ranges.length} chỗ thiếu (nhiều lớp)… ${Math.round(p)}%`) });
+          send: (chunk, o) => post("/api/ai/transcribe", { id: v.id, ...chunk, translate: false }, "POST", o), onProgress: (p) => onProgress?.(`Nghe lại ${ranges.length} chỗ thiếu (nhiều lớp)… ${Math.round(p)}%`) });
         for (const q of extra) { const t = String(q.src || q.t || "").trim(); if (ok(q) && free(q, [...cues, ...found])) found.push({ s: q.s, e: Math.max(q.e, q.s + 0.8), src: t }); }
         // Chắc chắn có người nói (≥ 0,8 giây) mà mọi cách đều không nghe ra → vẫn đặt câu "[không nghe rõ]" để điền tay, không bỏ trống
         for (const r of extra.unheard || []) {
@@ -1062,6 +1092,11 @@ window.Cloud = (() => {
     return { cues: all, added: found.map((q) => ({ s: q.s, t: q.t, src: q.src || "" })) };
   }
   const addedKey = (sid) => "fimll:subAdded:" + sid;
+  // Trong lúc AI làm việc dài (căn chuyên sâu, nghe lại chỗ thiếu) khoá các ô sửa — chữ gõ lúc đó sẽ bị kết quả ghi đè
+  const lockEdit = (page, on) => {
+    page?.classList.toggle("ai-busy", on);
+    page?.querySelectorAll(".sub-line textarea").forEach((t) => { t.readOnly = on; });
+  };
   const BLANK = "[không nghe rõ]";
 
   // Hoàn tác thao tác tự động (chia câu, căn giờ, dời cả bộ): giữ bản ngay trước đó trên máy này
@@ -1159,13 +1194,15 @@ window.Cloud = (() => {
       }
       return best > 0 ? t.slice(0, best) + "\n" + t.slice(best + 1) : t;
     };
-    return cues.map((c, i) => {
+    const list = [...cues].sort((a, b) => a.s - b.s);
+    return list.map((c, i) => {
       const t = breakLine(String(c.t).trim());
       const need = Math.min(7, Math.max(1, t.replace(/\n/g, " ").length / 15));
-      const next = cues[i + 1]?.s ?? Infinity;
-      let e = Math.max(c.e, c.s + need);
-      if (e > next - 0.08) e = Math.max(c.e, Math.min(e, next - 0.08));
-      return { ...c, t, e: Math.max(e, Math.min(c.s + 0.5, next - 0.05), c.s + 0.2) };
+      const next = list[i + 1]?.s ?? Infinity;
+      // Đủ lâu để đọc, nhưng kết thúc trước câu sau (kể cả khi giờ gốc của câu đã lấn sang câu sau)
+      let e = Math.min(Math.max(c.e, c.s + need), next - 0.08);
+      e = Math.max(e, Math.min(c.s + 0.5, next - 0.05));
+      return { ...c, t, e: Math.max(e, c.s + 0.2) };
     });
   }
 
@@ -4604,6 +4641,7 @@ window.Cloud = (() => {
         try {
           const url = new URL(v.video, location.href).href;
           // 1) Dời cả bộ cho khớp (bộ dò tiếng nói, miễn phí) — để AI so đúng chỗ
+          lockEdit(page, true);
           const vad = await S.speechMap(url, { onProgress: (p) => { btn.textContent = `Dò tiếng nói… ${Math.round(p)}%`; } });
           const rough = S.align(page._cues(), vad);
           // 2) AI nghe lại cả phim ở chế độ chuyên sâu → mốc giờ thật từng câu nói (có khoá OpenAI: OpenAI nghe, có mốc giờ từng chữ)
@@ -4616,7 +4654,7 @@ window.Cloud = (() => {
             const hear = aiEng?.openai ? "openai" : null;
             const who = hear ? "OpenAI" : "AI";
             heard = await A.generate({ url, deep: true, lang: page.dataset.lang || undefined, hear, hint: hearHint(v, (page._src || []).map((c) => c.t)), signal: ac.signal,
-              send: (chunk) => post("/api/ai/transcribe", { id: v.id, ...chunk, translate: false }),
+              send: (chunk, o) => post("/api/ai/transcribe", { id: v.id, ...chunk, translate: false }, "POST", o),
               // Chưa đoạn nào xong: cho biết đã đọc phim tới đâu và đang chờ AI bao lâu; đã chạy: còn khoảng mấy phút
               onProgress: ({ pct, left, read, wait }) => {
                 if (ac.signal.aborted) return;
@@ -4637,7 +4675,7 @@ window.Cloud = (() => {
           btn._ac = null;
           renderSubReview(document.getElementById("app"), btn.dataset.sid);
         } catch (err) {
-          btn._ac = null; btn.disabled = false; btn.innerHTML = label;
+          btn._ac = null; btn.disabled = false; btn.innerHTML = label; lockEdit(page, false);
           F().toast(err.cancelled ? "Đã dừng căn chuyên sâu" : "Không căn được: " + err.message, { error: !err.cancelled, quota: err.quota });
         }
       } else if (action === "sub-fill") {
@@ -4649,17 +4687,21 @@ window.Cloud = (() => {
         try {
           const vad = await S.speechMap(new URL(v.video, location.href).href, { onProgress: (p) => { btn.textContent = `Dò chỗ có tiếng người… ${Math.round(p)}%`; } });
           const before = page._cues();
+          lockEdit(page, true);
           const fill = await fillMissing({ v, cues: before, vad, lang: page.dataset.lang || "", srcCues: page._src || [], onProgress: (t) => { btn.textContent = t; } });
-          if (!fill.added.length) { F().toast("Không thấy chỗ nào có tiếng người mà thiếu phụ đề"); btn.disabled = false; btn.innerHTML = label; return; }
+          if (!fill.added.length) { lockEdit(page, false); F().toast("Không thấy chỗ nào có tiếng người mà thiếu phụ đề"); btn.disabled = false; btn.innerHTML = label; return; }
           keepUndo(btn.dataset.sid, before);
           await post(`/api/subs/${btn.dataset.sid}/lines`, { cues: fitTiming(fill.cues) }, "PUT");
           try { sessionStorage.setItem(addedKey(btn.dataset.sid), JSON.stringify(fill.added.map((q) => ({ s: q.s, src: q.src })))); } catch {}
           const fmt = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
           F().toast(`Đã thêm ${fill.added.length} câu bị thiếu (viền xanh): ${fill.added.slice(0, 4).map((q) => `${fmt(q.s)} “${q.t}”`).join(", ")}${fill.added.length > 4 ? "…" : ""}`);
           renderSubReview(document.getElementById("app"), btn.dataset.sid);
-        } catch (err) { F().toast("Không nghe lại được: " + err.message, { error: true }); btn.disabled = false; btn.innerHTML = label; }
+        } catch (err) { lockEdit(page, false); F().toast("Không nghe lại được: " + err.message, { error: true }); btn.disabled = false; btn.innerHTML = label; }
       } else if (action === "sub-shift") {
         const page = document.querySelector(".sub-review"), d = Number(btn.dataset.d);
+        if (page.dataset.shifting) return;
+        page.dataset.shifting = "1";
+        page.querySelectorAll('[data-cloud="sub-shift"]').forEach((b) => { b.disabled = true; });
         keepUndo(btn.dataset.sid, page._cues());
         const cues = page._cues().map((c) => ({ ...c, s: Math.max(0, +(c.s + d).toFixed(3)), e: Math.max(0.3, +(c.e + d).toFixed(3)) }));
         await post(`/api/subs/${btn.dataset.sid}/lines`, { cues }, "PUT");
@@ -5055,10 +5097,13 @@ window.Cloud = (() => {
         </div>`}
       </div>`;
     const page = app.querySelector(".sub-review"), vid = page.querySelector("video");
-    const editedCues = () => [...page.querySelectorAll(".sub-line")].filter((el) => el.querySelector("textarea")?.value.trim() || cur[el.dataset.i]).map((el) => {
+    // Dòng có chữ (câu thêm tay còn trống thì bỏ) — kiểm tra lỗi / nhảy tới câu / sửa giờ đều theo đúng danh sách này
+    const keptEls = () => [...page.querySelectorAll(".sub-line")].filter((el) => el.querySelector("textarea")?.value.trim() || cur[el.dataset.i]);
+    const editedCues = () => keptEls().map((el) => {
       const base = cur[el.dataset.i] || { t: "" };
       const fx = el.querySelector("[data-sub-fx]")?.value ?? base.fx ?? "", pos = el.querySelector("[data-sub-fxpos]")?.value || base.fxPos || "bot";
-      const t = el.querySelector("textarea")?.value.trim() || base.t;
+      // dòng trống giữa chữ sẽ cắt câu làm đôi trong file VTT → gộp
+      const t = (el.querySelector("textarea")?.value.trim() || base.t).replace(/\n\s*\n+/g, "\n");
       return { s: Number(el.dataset.s), e: Number(el.dataset.e), t: withFx({ t, fx, fxPos: pos }) };
     });
     let trackUrl = null;
@@ -5079,7 +5124,7 @@ window.Cloud = (() => {
     F().attachCueLayer?.(vid); // phụ đề tự vẽ theo cỡ chữ / phông / kiểu đã chọn (giống trình phát chính)
     page.addEventListener("click", (e) => {
       const b = e.target.closest("[data-sub-seek]");
-      if (b && vid) { attach(); vid.currentTime = Math.max(0, Number(b.dataset.subSeek) - 0.3); vid.play().catch(() => {}); vid.scrollIntoView({ block: "nearest", behavior: "smooth" }); }
+      if (b && vid) { loopStop?.(); attach(); vid.currentTime = Math.max(0, Number(b.dataset.subSeek) - 0.3); vid.play().catch(() => {}); vid.scrollIntoView({ block: "nearest", behavior: "smooth" }); }
     });
     page.addEventListener("change", (e) => {
       if (e.target.matches("[data-sub-only]")) page.classList.toggle("only-changed", e.target.checked);
@@ -5130,11 +5175,12 @@ window.Cloud = (() => {
       F().toast(`Đã thêm câu ở ${clock(t)} — ${fx ? "xem thử hiệu ứng, " : "gõ chữ, "}rồi bấm Lưu chỉnh sửa`);
     });
     // Chỉnh giờ từng câu: −/+ 0,3 giây, hoặc ⏱ đặt đầu câu đúng chỗ video đang dừng (giữ độ dài câu, không đè câu sau)
-    const clockMs = (t) => { t = Math.max(0, t); const m = Math.floor(t / 60), x = (t % 60).toFixed(1).padStart(4, "0"); return `${m}:${x}`; };
+    const clockMs = (t) => { t = Math.round(Math.max(0, t) * 10) / 10; const m = Math.floor(t / 60), x = (t % 60).toFixed(1).padStart(4, "0"); return `${m}:${x}`; };
     const moveLine = (el, s) => {
       const lines = [...page.querySelectorAll(".sub-line")], k = lines.indexOf(el);
       const prev = lines[k - 1], next = lines[k + 1], len = Number(el.dataset.e) - Number(el.dataset.s);
       s = Math.max(prev ? Number(prev.dataset.s) + 0.1 : 0, s);
+      if (next) s = Math.min(s, Math.max(prev ? Number(prev.dataset.s) + 0.1 : 0, Number(next.dataset.s) - 0.1)); // không vượt qua câu sau (giữ đúng thứ tự)
       let e = s + len;
       if (next && e > Number(next.dataset.s) - 0.05) e = Math.max(s + 0.6, Number(next.dataset.s) - 0.05);
       el.dataset.s = s.toFixed(3); el.dataset.e = e.toFixed(3);
@@ -5159,6 +5205,7 @@ window.Cloud = (() => {
     page.addEventListener("click", (e) => {
       const nb = e.target.closest("[data-nudge]"), now = e.target.closest("[data-set-now]");
       if (!nb && !now) return;
+      loopStop?.();
       const el = e.target.closest(".sub-line");
       if (now) { if (!vid) return; vid.pause(); moveLine(el, vid.currentTime); F().toast("Đã đặt đầu câu theo video — nhớ bấm Lưu chỉnh sửa"); }
       else moveLine(el, Number(el.dataset.s) + Number(nb.dataset.nudge));
@@ -5193,7 +5240,7 @@ window.Cloud = (() => {
       const added = JSON.parse(sessionStorage.getItem(addedKey(sid)) || "[]");
       // Câu vừa thêm: hiện đúng lời AI nghe được (không phải lời gốc của câu bên cạnh)
       if (added.length) page.querySelectorAll(".sub-line").forEach((el) => {
-        const a = added.find((x) => Math.abs(Number(el.dataset.s) - (x?.s ?? x)) < 0.6);
+        const a = added.find((x) => Math.abs(Number(el.dataset.s) - (x?.s ?? x)) < 0.08);
         if (!a) return;
         el.classList.add("added");
         const sm = el.querySelector(".sub-src") || el.querySelector("textarea, p")?.insertAdjacentElement("beforebegin", document.createElement("small"));
@@ -5204,7 +5251,7 @@ window.Cloud = (() => {
     } catch {}
     // Kiểm tra chất lượng (tính lại khi sửa chữ / giờ), bấm lỗi để nhảy tới câu đó
     const qaBox = page.querySelector("[data-qa]");
-    const lineEls = () => [...page.querySelectorAll(".sub-line")];
+    const lineEls = keptEls;
     const goLine = (i) => { const el = lineEls()[i]; if (!el) return; el.scrollIntoView({ block: "center", behavior: "smooth" }); el.classList.add("flash"); setTimeout(() => el.classList.remove("flash"), 1200); if (vid) { attach(); vid.currentTime = Math.max(0, Number(el.dataset.s) - 0.4); } };
     const paintQa = () => {
       if (!qaBox) return;
@@ -5269,8 +5316,8 @@ window.Cloud = (() => {
       } else if (un) {
         const prev = undoOf(sid);
         if (!prev) return;
-        await post(`/api/subs/${sid}/lines`, { cues: prev }, "PUT");
-        try { sessionStorage.removeItem(undoKey(sid)); } catch {}
+        try { await post(`/api/subs/${sid}/lines`, { cues: prev }, "PUT"); } catch (err) { F().toast("Không hoàn tác được: " + err.message, { error: true }); return; }
+        try { sessionStorage.removeItem(undoKey(sid)); sessionStorage.removeItem(addedKey(sid)); } catch {}
         F().toast("Đã hoàn tác lần chỉnh tự động");
         renderSubReview(document.getElementById("app"), sid);
       }
@@ -5297,7 +5344,7 @@ window.Cloud = (() => {
       const t = (sec, sep) => { const ms = Math.max(0, Math.round(sec * 1000)); const p = (n, l = 2) => String(n).padStart(l, "0");
         return `${p(Math.floor(ms / 3_600_000))}:${p(Math.floor(ms / 60_000) % 60)}:${p(Math.floor(ms / 1000) % 60)}${sep}${p(ms % 1000, 3)}`; };
       const text = kind === "srt"
-        ? cues.map((c, i) => `${i + 1}\r\n${t(c.s, ",")} --> ${t(c.e, ",")}\r\n${c.t}\r\n`).join("\r\n")
+        ? cues.map((c, i) => `${i + 1}\r\n${t(c.s, ",")} --> ${t(c.e, ",")}\r\n${String(c.t).replace(/<\/?c[^>]*>/g, "").replace(/\n/g, "\r\n")}\r\n`).join("\r\n")
         : "WEBVTT\n\n" + cues.map((c) => `${t(c.s, ".")} --> ${t(c.e, ".")}\n${c.t}`).join("\n\n") + "\n";
       const name = (x.title || "phu-de").replace(/[\\/:*?"<>|]+/g, " ").trim() + (isSrc ? `.${x.lang || "goc"}` : x.lang && x.lang !== "vi" ? ".vi" : "") + "." + kind;
       saveBlob(new Blob(["\ufeff" + text], { type: kind === "srt" ? "application/x-subrip;charset=utf-8" : "text/vtt;charset=utf-8" }), name);

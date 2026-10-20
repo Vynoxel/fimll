@@ -135,9 +135,10 @@ export function alignToSegments(cues, segs, { srcOf = () => "", words = null } =
   const diffs = cues.map((c) => near(c.s, 4)).map((x, i) => (x ? x.s - cues[i].s : null)).filter((d) => d != null).sort((a, b) => a - b);
   const shift = diffs.length >= Math.max(5, cues.length * 0.2) ? diffs[Math.floor(diffs.length / 2)] : 0;
   let moved = 0, matched = 0;
-  const out = cues.map((c) => ({ ...c, s: c.s + (Math.abs(shift) > 0.15 ? shift : 0), e: c.e + (Math.abs(shift) > 0.15 ? shift : 0) }));
+  const sh = Math.abs(shift) > 0.15 ? shift : 0; // lệch nhỏ thì không dời — giới hạn câu sau cũng dùng đúng độ dời này
+  const out = cues.map((c) => ({ ...c, s: c.s + sh, e: c.e + sh }));
   out.forEach((c, i) => {
-    const prevEnd = i ? out[i - 1].e : 0, nextS = cues[i + 1] ? cues[i + 1].s + shift : Infinity;
+    const prevEnd = i ? out[i - 1].e : 0, nextS = cues[i + 1] ? cues[i + 1].s + sh : Infinity;
     const src = srcOf(cues[i], i);
     // Ưu tiên khớp từng chữ (chính xác cả với câu đã chia nhỏ); không khớp được thì khớp theo đoạn như cũ
     const wm = src ? matchWords(src, stream, c.s) : null;
@@ -162,7 +163,7 @@ export function alignToSegments(cues, segs, { srcOf = () => "", words = null } =
     if (!best || bestScore < 0.25) return;
     matched++;
     // Một đoạn AI chứa nhiều câu (câu đã chia nhỏ) → chỉ kéo đầu câu đầu tiên / cuối câu cuối cùng của đoạn
-    const sameStart = i > 0 && out[i - 1]._seg === best, sameEnd = cues[i + 1] && Math.abs((cues[i + 1].s + shift) - c.s) < best.e - best.s && best.e > cues[i + 1].s + shift + 0.3;
+    const sameStart = i > 0 && out[i - 1]._seg === best, sameEnd = cues[i + 1] && Math.abs((cues[i + 1].s + sh) - c.s) < best.e - best.s && best.e > cues[i + 1].s + sh + 0.3;
     let s = sameStart ? c.s : Math.max(prevEnd, best.s - 0.05);
     let e = sameEnd ? c.e : best.e + 0.2;
     e = Math.min(Math.max(e, s + 0.7), nextS - 0.05, s + 8);

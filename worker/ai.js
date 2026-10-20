@@ -138,14 +138,18 @@ const quotaErr = () => Object.assign(httpErr(429, QUOTA_MSG), { quota: true });
 
 // Câu Whisper hay "bịa" ra ở đoạn không có lời (nhạc nền, im lặng)
 // gồm cả các câu "ảo" quen thuộc của Whisper khi chỉ có nhạc / im lặng (vd "Satsang with Mooji", "Thanks for watching")
-const JUNK = /(subscribe|đăng ký kênh|đăng kí kênh|cảm ơn các bạn đã (theo dõi|xem)|hẹn gặp lại các bạn|thank(s| you) (so much )?for watching|subtitles? by|ghiền mì gõ|amara\.org|字幕|請不吝點贊|ご視聴ありがとう|satsang|mooji|transcribed by|transcript(ion)? by|captions? by|www\.|\.com\b|©|♪|♫|продолжение следует|sous-titr|mbc 뉴스|untertitel|see you (in the )?next (video|time)|like and subscribe|don't forget to subscribe|please like|bye[- ]bye\.?$|castingwords|rev\.com|(we'll|we will) be right back|stay tuned|thanks for listening|^\W*thank you( (very|so) much)?\W*$|^\W*(music|applause|laughter|silence|nhạc|tiếng nhạc)\W*$)/i;
+// Chữ ký phụ đề / tên trang: chặn ở bất kỳ đâu; câu chào kênh ("stay tuned", "thanks for watching"…): chỉ chặn khi cả câu chỉ có vậy
+// ("Thank you." đứng riêng là câu thoại thường gặp → không chặn ở đây, chỉ chặn khi nghe lại chỗ thiếu)
+const JUNK = /(subtitles? by|captions? by|transcribed by|transcript(ion)? by|amara\.org|castingwords|rev\.com|satsang|mooji|ghiền mì gõ|字幕|請不吝點贊|ご視聴ありがとう|продолжение следует|sous-titr|mbc 뉴스|untertitel|subscribe to (my|our|the) channel|like and subscribe|đăng k[ýí] kênh|www\.\S|\b[a-z0-9-]+\.(com|net|org|vn)\b|©|♪|♫|^\W*((please )?subscribe|don't forget to subscribe|please like|thank(s| you)( so much)? for (watching|listening)|(we'll|we will) be right back|stay tuned|see you (in the )?next (video|time)|bye[- ]bye|cảm ơn các bạn đã (theo dõi|xem)( video)?|hẹn gặp lại các bạn( trong video sau)?|music|applause|laughter|silence|nhạc|tiếng nhạc)\W*$)/i;
 
 const fmt = (t) => {
   const ms = Math.max(0, Math.round(t * 1000));
   const h = Math.floor(ms / 3_600_000), m = Math.floor((ms % 3_600_000) / 60_000), s = Math.floor((ms % 60_000) / 1000);
   return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}.${String(ms % 1000).padStart(3, "0")}`;
 };
-export const toVtt = (cues) => "WEBVTT\n\n" + cues.map((c) => `${fmt(c.s)} --> ${fmt(c.e)}\n${c.t}`).join("\n\n") + "\n";
+// Chữ trong câu không được có dòng trống (sẽ cắt câu làm đôi) hay "-->" (bị đọc nhầm thành dòng giờ)
+const cueText = (t) => String(t).replace(/\r/g, "").replace(/\n\s*\n+/g, "\n").replace(/-->/g, "→").trim();
+export const toVtt = (cues) => "WEBVTT\n\n" + cues.map((c) => `${fmt(c.s)} --> ${fmt(Math.max(c.e, c.s + 0.1))}\n${cueText(c.t)}`).join("\n\n") + "\n";
 
 // Đọc phụ đề VTT / SRT → [{ s, e, t }]
 // keepTags: giữ thẻ trong chữ (vd hiệu ứng <c.fx-omni.mid>…</c>) khi chỉ sửa một câu rồi ghi lại cả bộ
@@ -157,7 +161,7 @@ export function parseCues(text, { keepTags = false } = {}) {
     const i = lines.findIndex((l) => l.includes("-->"));
     if (i < 0) continue;
     const [a, b] = lines[i].split("-->");
-    const t0 = lines.slice(i + 1).join(" ");
+    const t0 = lines.slice(i + 1).join(keepTags ? "\n" : " ");
     const t = (keepTags ? t0 : t0.replace(/<[^>]+>/g, "")).trim();
     const s = time(a), e = time(b.split(/\s/).filter(Boolean)[0] || a);
     if (t && Number.isFinite(s)) out.push({ s, e: Number.isFinite(e) ? e : s + 2, t });
@@ -275,7 +279,9 @@ async function openaiHear(key, { audio, lang, prompt }) {
     segments: (j.segments || []).map((x) => ({ start: x.start, end: x.end, text: x.text, no_speech_prob: x.no_speech_prob, avg_logprob: x.avg_logprob })),
     words: (j.words || []).map((x) => ({ w: String(x.word || ""), s: Number(x.start) || 0, e: Number(x.end) || Number(x.start) || 0 })) };
 }
-const LANG_CODE = { english: "en", vietnamese: "vi", korean: "ko", japanese: "ja", chinese: "zh", thai: "th", french: "fr", spanish: "es", german: "de" };
+const LANG_CODE = { english: "en", vietnamese: "vi", korean: "ko", japanese: "ja", chinese: "zh", thai: "th", french: "fr", spanish: "es", german: "de",
+  indonesian: "id", malay: "ms", russian: "ru", italian: "it", portuguese: "pt", hindi: "hi", tagalog: "tl", filipino: "tl", cantonese: "zh", arabic: "ar",
+  turkish: "tr", dutch: "nl", polish: "pl", ukrainian: "uk", swedish: "sv", khmer: "km", lao: "lo", burmese: "my" };
 
 // deep: nghe chuyên sâu — Whisper không lọc VAD (giữ câu hét lẫn trong nhạc / tiếng nổ)
 // hear: "openai" | "gemini" | null (Workers AI); hint: từ vựng gợi ý (tên nhân vật, tên dạng biến hình…) để AI nghe đúng tên riêng

@@ -3142,3 +3142,5 @@ body.adult-zone .az-code { border-color: #ffa31a; color: #ffa31a; font-weight: 8
 .reopen-opt small { color: #aaa; font-size: 13px; line-height: 1.45; }
 .rp-group h3 { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .rp-group h3 .rp-fix { margin-left: auto; }
+.sub-review.ai-busy .sub-lines { opacity: .55; pointer-events: none; }
+.sub-review.ai-busy .sub-lines::before { content: "AI đang làm việc — tạm khoá sửa chữ"; display: block; margin-bottom: 8px; color: #f5b301; font-size: 13px; }

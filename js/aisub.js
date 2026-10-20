@@ -133,14 +133,17 @@ export async function generate({ url, send, onProgress, signal, lang, startAt = 
         for (let attempt = 0; ; attempt++) {
           try {
             // Mỗi đoạn tối đa 90 giây: AI không trả lời → thử lại (không treo mãi ở 0%)
+            // Quá giờ / bấm dừng → huỷ hẳn yêu cầu đang chờ (không để chạy ngầm tốn thêm lượt AI)
             lastAsk ||= Date.now();
+            const ac = new AbortController(), kill = () => ac.abort();
+            signal?.addEventListener("abort", kill, { once: true });
             let tm;
             const r = await Promise.race([
               send({ audio: b64(wav(deep ? enhance(samples) : samples)), start, lang: detected, context: ctx, glossary, deep,
-                ...(hear ? { hear } : {}), ...(hint ? { hint } : {}) }),
-              new Promise((_, rej) => { tm = setTimeout(() => rej(Object.assign(new Error("AI không trả lời sau 90 giây"), { status: 504 })), 90_000); }),
+                ...(hear ? { hear } : {}), ...(hint ? { hint } : {}) }, { signal: ac.signal }),
+              new Promise((_, rej) => { tm = setTimeout(() => { kill(); rej(Object.assign(new Error("AI không trả lời sau 90 giây"), { status: 504 })); }, 90_000); }),
               aborted,
-            ]).finally(() => clearTimeout(tm));
+            ]).finally(() => { clearTimeout(tm); signal?.removeEventListener("abort", kill); });
             lastAsk = Date.now();
             if (!detected && r.lang && r.cues.length) detected = r.lang; // giữ ngôn ngữ nhận được ở đoạn đầu có lời
             if (r.glossary) glossary = r.glossary;
@@ -219,10 +222,11 @@ export async function transcribeRanges({ url, ranges, send, lang, signal, onProg
         const pcm = await clip(s, e, how !== "raw");
         if (!pcm) break;
         try {
-          let tm; // tối đa 60 giây mỗi lần nghe — không trả lời thì thử cách nghe kế tiếp
+          let tm; // tối đa 60 giây mỗi lần nghe — không trả lời thì huỷ yêu cầu, thử cách nghe kế tiếp
+          const ac = new AbortController();
           const r = await Promise.race([send({ audio: b64(wav(how === "raw" ? pcm : enhance(pcm))), start: s, lang, deep: true, hint,
-            hear: how === "openai" || how === "gemini" ? how : null }),
-            new Promise((_, rej) => { tm = setTimeout(() => rej(new Error("AI không trả lời")), 60_000); })]).finally(() => clearTimeout(tm));
+            hear: how === "openai" || how === "gemini" ? how : null }, { signal: ac.signal }),
+            new Promise((_, rej) => { tm = setTimeout(() => { ac.abort(); rej(new Error("AI không trả lời")); }, 60_000); })]).finally(() => clearTimeout(tm));
           got = (r.cues || []).filter((c) => String(c.src || c.t || "").trim() && inside(c, r0));
         } catch (err) { if (err.quota && how !== "openai" && how !== "gemini") throw err; }
         if (got.length) break;

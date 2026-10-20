@@ -81,7 +81,7 @@ async function alter(env, sql) {
 let schemaReady = false, schemaRun = null;
 // Phiên bản cấu trúc cơ sở dữ liệu — TĂNG mỗi khi thêm bảng / cột bên dưới.
 // Máy chủ mới khởi động chỉ cần 1 câu lệnh đọc phiên bản (thay vì ~30 câu kiểm tra) nếu đã đúng phiên bản.
-const SCHEMA_V = "2026-10-31a";
+const SCHEMA_V = "2026-11-01a";
 async function db(env) {
   if (!env.DB) throw new HttpError(503, "Chưa gắn cơ sở dữ liệu D1 (binding DB). Xem README.");
   if (!schemaReady) {
@@ -234,6 +234,7 @@ async function migrate(env) {
     const subcols = (await env.DB.prepare("PRAGMA table_info(subs)").all()).results.map((c) => c.name);
     if (!subcols.includes("prev_sub")) await alter(env, "ALTER TABLE subs ADD COLUMN prev_sub TEXT");
     if (!subcols.includes("prev_ai")) await alter(env, "ALTER TABLE subs ADD COLUMN prev_ai TEXT");
+    if (!subcols.includes("lock")) await alter(env, "ALTER TABLE subs ADD COLUMN lock TEXT"); // tab đang làm bản này (chặn 2 tab cùng làm)
     if (!subcols.includes("prev_set")) await alter(env, "ALTER TABLE subs ADD COLUMN prev_set INTEGER NOT NULL DEFAULT 0");
     if (!ucols.includes("adult_pin")) await alter(env, "ALTER TABLE users ADD COLUMN adult_pin TEXT"); // mã PIN vào Góc 18+ (đã băm)
     if (!ucols.includes("chillx_req")) await alter(env, "ALTER TABLE users ADD COLUMN chillx_req INTEGER"); // lúc gửi yêu cầu nâng cấp
@@ -1458,8 +1459,12 @@ async function handleApi(request, env, url) {
       if (k < 0 || Math.abs(cues[k].s - r.t) > 10) throw new HttpError(404, "Không tìm thấy câu ở thời điểm này");
       const fxTag = /^<c\.fx-[a-z.]+>/i.exec(cues[k].t)?.[0]; // câu có hiệu ứng → giữ hiệu ứng, chỉ thay chữ
       cues[k] = { ...cues[k], t: fxTag ? `${fxTag}${fix}</c>` : fix };
+      const vtt = ai.toVtt(cues), both = await d.prepare("SELECT subtitle = ai_sub AS same FROM videos WHERE id = ?").bind(r.video).first();
       await d.batch([
-        d.prepare(`UPDATE videos SET ${col} = ?, updated = ? WHERE id = ?`).bind(ai.toVtt(cues), Date.now(), r.video),
+        // Phụ đề và phụ đề AI là cùng một bản (duyệt từ Kho sub) → sửa cả hai
+        d.prepare(`UPDATE videos SET ${both?.same ? "subtitle = ?, ai_sub = ?" : `${col} = ?`}, updated = ? WHERE id = ?`).bind(...(both?.same ? [vtt, vtt] : [vtt]), Date.now(), r.video),
+        // Bản đã duyệt trong Kho sub cũng sửa theo (Hoàn lại / duyệt lại sau này không mất câu đã sửa)
+        d.prepare("UPDATE subs SET vtt = ?, updated = ? WHERE video = ? AND status = 'approved' AND vtt = ?").bind(vtt, Date.now(), r.video, v.vtt),
         d.prepare("UPDATE sub_reports SET status = 'fixed', handled_by = ? WHERE id = ?").bind(who, r.id),
       ]);
       mediaVideo.clear();
@@ -1482,15 +1487,18 @@ async function handleApi(request, env, url) {
     const v = ID_RE.test(String(b.video || "")) && await d.prepare("SELECT id FROM videos WHERE id = ? AND status = 'ready'").bind(b.video).first();
     if (!v) throw new HttpError(404, "Không tìm thấy phim");
     // Đang có bản làm dở cùng loại → làm tiếp bản đó (không mất phần đã dịch)
-    const open = await d.prepare("SELECT id, state, best FROM subs WHERE video = ? AND kind = ? AND status IN ('working', 'paused') ORDER BY updated DESC").bind(b.video, kind).first();
-    const now = Date.now();
+    const open = await d.prepare("SELECT id, state, best, pct, status, updated, lock FROM subs WHERE video = ? AND kind = ? AND status IN ('working', 'paused') ORDER BY updated DESC").bind(b.video, kind).first();
+    const now = Date.now(), tab = String(b.tab || "").slice(0, 40) || null;
     if (open) {
-      await d.prepare("UPDATE subs SET status = 'working', note = NULL, updated = ? WHERE id = ?").bind(now, open.id).run();
-      return json({ id: open.id, state: open.state ? JSON.parse(open.state) : null, best: !!open.best, resumed: true });
+      // Tab / máy khác đang làm bản này (vừa lưu tiến độ trong 3 phút) → không cho làm song song (tốn gấp đôi lượt AI, ghi đè nhau)
+      if (open.status === "working" && now - open.updated < 180_000 && open.lock && open.lock !== tab)
+        throw new HttpError(409, `Bản phụ đề này đang được làm ở tab / máy khác (lưu ${Math.round((now - open.updated) / 1000)} giây trước) — đóng tab kia, hoặc đợi 3 phút rồi bấm Làm tiếp`);
+      await d.prepare("UPDATE subs SET status = 'working', note = NULL, lock = ?, updated = ? WHERE id = ?").bind(tab, now, open.id).run();
+      return json({ id: open.id, state: open.state ? JSON.parse(open.state) : null, best: !!open.best, pct: open.pct || 0, resumed: true });
     }
     const id = newId();
-    await d.prepare(`INSERT INTO subs (id, video, kind, status, best, pct, user_id, username, created, updated) VALUES (?, ?, ?, 'working', ?, 0, ?, ?, ?, ?)`)
-      .bind(id, b.video, kind, b.best === false ? 0 : 1, user.id, user.username, now, now).run();
+    await d.prepare(`INSERT INTO subs (id, video, kind, status, best, pct, user_id, username, created, updated, lock) VALUES (?, ?, ?, 'working', ?, 0, ?, ?, ?, ?, ?)`)
+      .bind(id, b.video, kind, b.best === false ? 0 : 1, user.id, user.username, now, now, tab).run();
     return json({ id, state: null, best: b.best !== false });
   }
   // Sửa phụ đề đang dùng của phim (từ báo lỗi): bản đã duyệt → mở lại; đang có bản chờ duyệt → dùng bản đó;
@@ -1532,8 +1540,10 @@ async function handleApi(request, env, url) {
       const st = JSON.stringify(b.state ?? null);
       if (st.length > 3_000_000) throw new HttpError(413, "Dữ liệu tiến độ quá lớn");
       const status = ["working", "paused"].includes(b.status) ? b.status : "working";
-      await d.prepare("UPDATE subs SET state = ?, pct = ?, status = ?, note = ?, lang = COALESCE(?, lang), updated = ? WHERE id = ?")
+      // Chỉ ghi khi bản còn đang làm / tạm dừng (bản đã xong / đã duyệt không bị một tab cũ ghi đè trở lại)
+      const w = await d.prepare("UPDATE subs SET state = ?, pct = ?, status = ?, note = ?, lang = COALESCE(?, lang), updated = ? WHERE id = ? AND status IN ('working', 'paused')")
         .bind(st, Math.max(0, Math.min(100, Number(b.pct) || 0)), status, b.note ? String(b.note).slice(0, 300) : null, b.lang ? String(b.lang).slice(0, 20) : null, now, sid).run();
+      if (!w.meta?.changes) throw new HttpError(409, "Bản phụ đề này đã xong hoặc đã được duyệt — dừng lượt làm cũ");
       return json({ ok: true });
     }
     const vttOf = (cues, key) => {
@@ -1546,20 +1556,22 @@ async function handleApi(request, env, url) {
       const vtt = vttOf(b.cues, "t");
       if (!vtt) throw new HttpError(400, "Phụ đề trống");
       const src = vttOf(b.cues, "src"), old = vttOf(b.cues, "old");
-      await d.prepare("UPDATE subs SET vtt = ?, src = ?, old = ?, lines = ?, lang = COALESCE(?, lang), status = 'pending', pct = 100, state = NULL, note = NULL, updated = ? WHERE id = ?")
-        .bind(vtt, src, old, b.cues.length, b.lang ? String(b.lang).slice(0, 20) : null, now, sid).run();
-      return json({ ok: true, lines: b.cues.length });
+      const n = (vtt.match(/-->/g) || []).length;
+      const w = await d.prepare("UPDATE subs SET vtt = ?, src = ?, old = ?, lines = ?, lang = COALESCE(?, lang), status = 'pending', pct = 100, state = NULL, note = NULL, lock = NULL, updated = ? WHERE id = ? AND status IN ('working', 'paused')")
+        .bind(vtt, src, old, n, b.lang ? String(b.lang).slice(0, 20) : null, now, sid).run();
+      if (!w.meta?.changes) throw new HttpError(409, "Bản phụ đề này đã xong hoặc đã được duyệt");
+      return json({ ok: true, lines: n });
     }
     // Quản trị viên sửa từng câu khi duyệt
     if (act === "lines" && method === "PUT") {
       const vtt = vttOf(b.cues, "t");
       if (!vtt) throw new HttpError(400, "Phụ đề trống");
-      await d.prepare("UPDATE subs SET vtt = ?, lines = ?, updated = ? WHERE id = ?").bind(vtt, b.cues.length, now, sid).run();
+      await d.prepare("UPDATE subs SET vtt = ?, lines = ?, updated = ? WHERE id = ?").bind(vtt, (vtt.match(/-->/g) || []).length, now, sid).run();
       return json({ ok: true });
     }
     // Duyệt & đăng: thành phụ đề chính của phim (mọi tài khoản xem được) + phụ đề AI / lời gốc cho chế độ học
     if (act === "approve" && method === "POST") {
-      if (!row.vtt) throw new HttpError(409, "Bản này chưa xong");
+      if (!row.vtt || row.status !== "pending") throw new HttpError(409, row.status === "approved" ? "Bản này đã được duyệt rồi" : "Chỉ duyệt được bản đang chờ duyệt");
       await d.batch([
         // Nhớ phụ đề phim đang dùng TRƯỚC lần duyệt đầu của bản này (duyệt lại sau khi Hoàn lại thì giữ bản cũ đã nhớ)
         d.prepare(`UPDATE subs SET prev_sub = CASE WHEN prev_set = 1 THEN prev_sub ELSE (SELECT subtitle FROM videos WHERE id = ?) END,
@@ -1590,6 +1602,7 @@ async function handleApi(request, env, url) {
       return json({ ok: true, takedown: !!b.takedown, restored: !!(b.takedown && row.prev_sub) });
     }
     if (act === "reject" && method === "POST") {
+      if (row.status === "approved") throw new HttpError(409, "Bản này đang dùng trên phim — bấm Hoàn lại để sửa, hoặc gỡ khỏi phim trước");
       await d.prepare("UPDATE subs SET status = 'rejected', note = ?, reviewer = ?, reviewed = ?, updated = ? WHERE id = ?")
         .bind(b.note ? String(b.note).slice(0, 300) : null, user.username, now, now, sid).run();
       return json({ ok: true });
