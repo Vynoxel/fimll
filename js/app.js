@@ -1925,6 +1925,9 @@
   }
 
   let leaveWatch = null;
+  // Máy có WebGL2 → có mục "Nâng cấp hình ảnh" trong trình phát
+  let upscaleSupport = null;
+  const upscaleOk = () => (upscaleSupport ??= (() => { try { return !!document.createElement("canvas").getContext("webgl2"); } catch { return false; } })());
   function renderWatch(id) {
     // #/watch/<id>?t=<giây>: mở đúng thời điểm (liên kết chia sẻ, khoảnh khắc đã lưu)
     const [rid, tq] = String(id).split("?t=");
@@ -2032,6 +2035,7 @@
           <button data-vp-speed>${icon("speed")}<span>Tốc độ chơi video (<b data-speed-label>1.0x</b>)</span></button>
           <button data-vp-sleep>${icon("timer")}<span>Hẹn giờ tắt<b data-sleep-label></b></span></button>
           <button data-vp-night>${icon("moon")}<span>Chế độ đêm — nghe rõ lời thoại<b data-night-label></b></span></button>
+          ${upscaleOk() ? `<button data-vp-up>${icon("spark")}<span>Nâng cấp hình ảnh <small>nét hơn, độ phân giải màn hình</small><b data-up-label></b></span></button>` : ""}
           <button data-vp-gestures>${icon("gesture")}<span>Tùy chỉnh các cử chỉ</span></button>
           <button data-vp-share>${icon("link")}<span>Chia sẻ đúng thời điểm này</span></button>
           ${m.subtitle || m.aiSub ? `<button data-vp-subs>${icon("cc")}<span>Phụ đề<b data-sub-label></b></span></button>` : ""}
@@ -2891,6 +2895,42 @@
       setNight(!night?.on);
       flash(night?.on ? "Chế độ đêm: bật — lời thoại rõ, tiếng ồn lớn nhỏ lại" : "Chế độ đêm: tắt");
     });
+    // Nâng cấp hình ảnh bằng GPU của máy (phóng to bicubic + làm nét thích ứng) — Tắt / Nhẹ / Vừa / Mạnh, nhớ trên máy này
+    const UP_LEVELS = { off: ["Tắt", 0], low: ["Nhẹ", 0.3], mid: ["Vừa", 0.6], high: ["Mạnh", 0.9] };
+    const UP_HELP = { off: "Hình gốc", low: "Mịn, hợp phim người đóng", mid: "Cân bằng — nên dùng", high: "Rất nét, hợp hoạt hình / phim nén nhiều" };
+    let upMode = store.get("fimll:upscale", "off"), upscaler = null;
+    const upLabel = $p("[data-up-label]");
+    const paintUp = () => {
+      if (!upLabel) return;
+      const i = upscaler?.info();
+      // Màn hình nhỏ hơn phim (điện thoại dọc…) thì chỉ làm nét, không phóng to
+      upLabel.textContent = upMode === "off" ? "" : ` · ${UP_LEVELS[upMode][0]}${i?.from ? i.to > i.from ? ` (${i.from}p → ${i.to}p)` : " (làm nét)" : ""}`;
+    };
+    const setUp = async (mode) => {
+      upMode = UP_LEVELS[mode] ? mode : "off";
+      store.set("fimll:upscale", upMode);
+      if (upMode === "off") { upscaler?.destroy(); upscaler = null; paintUp(); return; }
+      if (upscaler) upscaler.set(UP_LEVELS[upMode][1]);
+      else {
+        const U = await import(new URL("js/upscale.js", document.baseURI).href);
+        if (upMode === "off" || upscaler) return;
+        upscaler = U.attachUpscaler(video, { strength: UP_LEVELS[upMode][1], onFail: (msg) => {
+          upscaler = null; upMode = "off"; store.set("fimll:upscale", "off"); paintUp(); toast(msg, { error: true });
+        } });
+      }
+      paintUp();
+    };
+    if (upMode !== "off" && upscaleOk()) setUp(upMode);
+    video.addEventListener("loadedmetadata", paintUp);
+    $p("[data-vp-up]")?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      openSheet("Nâng cấp hình ảnh", Object.entries(UP_LEVELS).map(([k, [l]]) => [k, `${l} — ${UP_HELP[k]}`]), upMode, (v) => {
+        setUp(v).then(() => {
+          const i = upscaler?.info();
+          flash(v === "off" ? "Đã tắt nâng cấp hình ảnh" : `Nâng cấp hình ảnh: ${UP_LEVELS[v][0]}${i?.from && i.to > i.from ? ` · ${i.from}p → ${i.to}p` : ""}`);
+        });
+      });
+    });
     $p("[data-vp-sleep]").addEventListener("click", (e) => {
       e.stopPropagation();
       openSheet("Hẹn giờ tắt", [["0", "Tắt"], ["15", "Sau 15 phút"], ["30", "Sau 30 phút"], ["60", "Sau 60 phút"], ["end", "Hết tập / phim này"]], sleepMode, (v) => {
@@ -2943,7 +2983,7 @@
 
     // ---------- Thanh dưới: Khoá, Xoay, Tỷ lệ, Tập, Toàn màn hình ----------
     let fit = store.get("fimll:fit", store.get("fimll:fill", false) ? "cover" : "contain");
-    const applyFit = () => { video.style.objectFit = fit; video._cueFit?.(); }; // phụ đề tính lại theo phần hình mới
+    const applyFit = () => { video.style.objectFit = fit; video._cueFit?.(); upscaler?.refit(); }; // phụ đề / hình nâng cấp tính lại theo phần hình mới
     applyFit();
     $p("[data-fit]").addEventListener("click", () => {
       const i = FITS.findIndex(([k]) => k === fit);
@@ -3337,6 +3377,7 @@
       cancelAnimationFrame(raf); clearTimeout(spinT); clearTimeout(learnTick); if (learn.on) stopLearn();
       clearInterval(stallTick); removeEventListener("offline", onOffline); removeEventListener("online", onOnline);
       night?.ctx.close?.().catch?.(() => {});
+      upscaler?.destroy();
       if (ms) {
         ms.metadata = null;
         for (const k of ["play", "pause", "seekbackward", "seekforward", "seekto", "previoustrack", "nexttrack"]) { try { ms.setActionHandler(k, null); } catch {} }

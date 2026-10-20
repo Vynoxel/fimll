@@ -3116,3 +3116,6 @@ body.adult-zone .page { padding-top: calc(56px + 16px); }
 body.adult-zone .az-code { border-color: #ffa31a; color: #ffa31a; font-weight: 800; }
 .callout-lite { padding: 10px 14px; border-radius: 8px; background: var(--surface-2); color: #ddd; font-size: 14px; line-height: 1.5; }
 .callout-lite svg.i { width: 16px; height: 16px; vertical-align: -3px; color: #ffa31a; }
+/* Nâng cấp hình ảnh (GPU): canvas nằm ngay dưới thẻ video, video trong suốt */
+.player-page .vp-upscale { position: absolute; inset: 0; width: 100%; height: 100%; display: block; pointer-events: none; background: #000; }
+.player-page video.vp-upscaled { opacity: 0; position: relative; }
