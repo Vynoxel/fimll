@@ -223,7 +223,7 @@ export async function generate({ url, send, onProgress, signal, lang, startAt = 
 // "Bằng mọi giá": mỗi khoảng thử lần lượt các cách nghe (order) tới khi nghe ra: OpenAI → Gemini → Workers AI (giọng đã làm rõ)
 // → Workers AI (âm thanh gốc, khung rộng thêm 1,5 giây mỗi bên). Khoảng nào vẫn không ra → trả trong `unheard`.
 // shouldStop(): dừng "mềm" — nghe xong khoảng đang nghe (đã trả tiền) rồi mới dừng, không huỷ ngang yêu cầu
-export async function transcribeRanges({ url, ranges, send, lang, signal, onProgress, order = ["gemini", "whisper", "raw"], hint = "", shouldStop = null }) {
+export async function transcribeRanges({ url, ranges, send, lang, signal, onProgress, order = ["gemini", "whisper", "raw"], hint = "", shouldStop = null, strict = false }) {
   const MB = await import(LIB);
   const input = new MB.Input({ source: new MB.UrlSource(url, { requestInit: { credentials: "same-origin", headers: { "x-fimll-tool": "1" } }, parallelism: 4 }), formats: MB.ALL_FORMATS });
   try {
@@ -250,11 +250,14 @@ export async function transcribeRanges({ url, ranges, send, lang, signal, onProg
     // Model trả phí (GPT, OpenAI Whisper): một khoảng đã có model trả lời (kể cả không ra lời) thì không gọi thêm model trả phí khác
     // — đoạn nhạc / tiếng ồn không tốn tiền 2 lần; chỉ thử tiếp cách nghe miễn phí (Gemini, Workers AI)
     const PAID = new Set(["gpt", "openai"]);
-    const stopped = (k) => Object.assign(new Error("Đã huỷ"), { cancelled: true, partial: out, doneRanges: k });
+    // failed: khoảng mà mọi cách nghe đều lỗi (không phải "không có lời") → làm tiếp sẽ nghe lại; lỗi 3 khoảng liền → dừng, báo đúng lỗi
+    const failed = new Set();
+    let errStreak = 0;
+    const stopped = (k) => Object.assign(new Error("Đã huỷ"), { cancelled: true, partial: out, doneRanges: k, failed });
     for (let k = 0; k < ranges.length; k++) {
       if (signal?.aborted || shouldStop?.()) throw stopped(k);
       const r0 = ranges[k];
-      let got = [], quota = null, tried = 0, answered = false;
+      let got = [], quota = null, tried = 0, answered = false, lastErr = null;
       for (const how of order) {
         if (dead.has(kindOf(how))) continue;
         if (answered && PAID.has(how)) continue;
@@ -266,22 +269,27 @@ export async function transcribeRanges({ url, ranges, send, lang, signal, onProg
           const ac = new AbortController(), kill = () => ac.abort();
           signal?.addEventListener("abort", kill, { once: true });
           const r = await Promise.race([send({ audio: b64(wav(how === "raw" ? pcm : enhance(pcm))), start: s, lang, deep: true, hint,
-            hear: ["openai", "gemini", "gpt"].includes(how) ? how : null }, { signal: ac.signal }),
+            hear: ["openai", "gemini", "gpt"].includes(how) ? how : null, ...(strict ? { strict: true } : {}) }, { signal: ac.signal }),
             new Promise((_, rej) => { tm = setTimeout(() => { ac.abort(); rej(new Error("AI không trả lời")); }, 60_000); })])
             .finally(() => { clearTimeout(tm); signal?.removeEventListener("abort", kill); });
           tried++; answered = true;
           got = (r.cues || []).filter((c) => String(c.src || c.t || "").trim() && inside(c, r0));
         } catch (err) {
           if (err.cancelled || signal?.aborted) throw stopped(k);
-          if (err.quota) { quota ||= err; dead.add(kindOf(how)); } else tried++;
+          if (err.quota) { quota ||= err; dead.add(kindOf(how)); } else { tried++; lastErr = err; }
         }
         if (got.length) break;
       }
-      if (!got.length && quota && !tried) throw Object.assign(quota, { partial: out, doneRanges: k });
-      if (got.length) out.push(...got); else unheard.push(r0);
+      if (!got.length && quota && !tried) throw Object.assign(quota, { partial: out, doneRanges: k, failed });
+      if (!answered && lastErr) {
+        failed.add(k);
+        if (++errStreak >= 3) throw Object.assign(lastErr, { partial: out, doneRanges: k + 1, failed, hearFail: true });
+      } else errStreak = 0;
+      if (got.length) out.push(...got); else if (!failed.has(k)) unheard.push(r0);
       onProgress?.(((k + 1) / ranges.length) * 100);
     }
     out.unheard = unheard;
+    out.failed = failed;
     return out;
   } finally {
     input.dispose?.();

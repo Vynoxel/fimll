@@ -1408,6 +1408,7 @@ async function handleApi(request, env, url) {
     return json(await ai.transcribeChunk(env, { audio: b.audio, start: Number(b.start) || 0, lang, glossary: String(b.glossary || "").slice(0, 600), translate: b.translate !== false,
       deep: !!b.deep, hear: ["gemini", "openai", "gpt"].includes(b.hear) ? b.hear : null, hint: String(b.hint || "").slice(0, 600),
       openaiKey: b.hear === "openai" || b.hear === "gpt" ? await openaiKey(env, d) : "",
+      strict: b.strict === true && ["gemini", "openai", "gpt"].includes(b.hear),
       title: v.series ? `${v.series} (tập ${v.episode ?? "?"}: ${v.title})` : v.title, context, hearWith }).catch(asHttp));
   }
   // Dò quảng cáo: AI xem một ảnh lưới khung hình (chỉ quản trị viên)
