@@ -653,19 +653,24 @@ window.Cloud = (() => {
   // pick: hiện danh sách phim / tập (gom theo bộ) để chọn đúng phim cần làm — kết quả có ids đã chọn
   const KEY_NAMES = { openai: "API OpenAI (sk-…)", claude: "API Claude (sk-ant-…)", gemini: "Gemini (AIza…, miễn phí)" };
   const KEY_FIELDS = { openai: "openaiKey", claude: "anthropicKey", gemini: "geminiKey" };
-  function aiSubDialog(ids, kind = "studio", { pick = ids.length > 1 } = {}) {
+  // resume: hộp "Làm tiếp" ở Kho sub — chỉ chọn model (current: model bản này đang dùng); phần đã làm giữ nguyên
+  function aiSubDialog(ids, kind = "studio", { pick = ids.length > 1, resume = false, current = null } = {}) {
     return new Promise(async (resolve) => {
       if (!aiEng) await loadSettings();
       const list = ids.map((id) => videos.find((v) => v.id === id)).filter(Boolean);
       const mins = Math.round(list.reduce((n, v) => n + (v.duration || 0), 0) / 60);
       const what = { studio: "Phụ đề studio", retr: "Dịch lại bằng phụ đề studio", upgrade: "Nâng cấp phụ đề" }[kind];
+      // Model chọn sẵn: model bản này đang dùng (Làm tiếp, nếu còn dùng được) hoặc model mặc định trong Cài đặt
+      const usable = (id) => { const e = aiEng?.engines?.find((x) => x.id === id); return !!e && !(e.needs && !aiEng[e.needs]); };
+      const pickEng = resume && usable(current) ? current : aiEng?.studioEngine;
       F().openModal(`
         <form class="form-pad" id="aisub-form">
-          <h2>${F().icon("spark")} ${what}${pick ? "" : ` · ${list.length} phim`}</h2>
+          <h2>${F().icon(resume ? "play" : "spark")} ${resume ? `Làm tiếp · ${esc(list[0]?.title || "")}` : `${what}${pick ? "" : ` · ${list.length} phim`}`}</h2>
           ${pick ? `<fieldset class="sq-box"><legend>Chọn phim / tập</legend>${squeezePickHtml(list, { all: true })}</fieldset>` : ""}
-          <p class="muted small">${kind === "upgrade"
+          ${resume ? `<p class="muted small">Chọn model để dịch tiếp phần còn lại — phần đã làm giữ nguyên.${current ? ` Đang dùng: <b>${esc(aiEng?.engines?.find((e) => e.id === current)?.label.split(" · ")[0] || current)}</b>.` : ""}
+            Hết lượt model này thì chọn model khác (vd DeepSeek miễn phí).</p>` : `<p class="muted small">${kind === "upgrade"
             ? "AI đọc hết phụ đề tiếng Việt có sẵn để nắm nhân vật & cách xưng hô, rồi <b>biên tập lại từng câu</b>: sửa câu cứng kiểu máy dịch, sai chính tả, xưng hô lộn xộn — giữ nguyên ý. Duyệt xong mới thay phụ đề cũ."
-            : "AI nghe cả phim, nắm nhân vật & cách xưng hô rồi mới dịch theo cẩm nang phụ đề Việt; bản chất lượng cao có thêm <b>biên tập soát từng câu</b> và <b>đọc lại cả phim</b> cho thống nhất."}</p>
+            : "AI nghe cả phim, nắm nhân vật & cách xưng hô rồi mới dịch theo cẩm nang phụ đề Việt; bản chất lượng cao có thêm <b>biên tập soát từng câu</b> và <b>đọc lại cả phim</b> cho thống nhất."}</p>`}
           ${aiEng ? `<fieldset class="sq-box ai-eng"><legend>Model dịch</legend>${aiEng.engines.map((e, i) => {
             const off = e.needs && !aiEng[e.needs];
             // Model cần khoá mà chưa có: ô dán khoá ngay dưới model đầu tiên của hãng đó (không phải sang Cài đặt)
@@ -673,22 +678,22 @@ window.Cloud = (() => {
             <div class="ai-key-inline" data-key-box="${e.needs}"><input type="password" autocomplete="off" placeholder="Dán khoá ${KEY_NAMES[e.needs]} để dùng"
               data-key-for="${e.needs}" /><button type="button" class="btn btn-red btn-sm" data-key-save="${e.needs}">Lưu khoá</button></div>` : "";
             return `
-            <label class="ai-eng-row${off ? " off" : ""}"><input type="radio" name="engine" value="${e.id}" ${e.id === aiEng.studioEngine && !off ? "checked" : ""} ${off ? "disabled" : ""} />
-              <span><b>${esc(e.label.split(" · ")[0])}${e.id === "claude-opus" ? ` <em class="ai-eng-best">Hay nhất</em>` : e.id === "gemini-flash" ? ` <em class="ai-eng-best free">Miễn phí tốt nhất</em>` : ""}</b>
+            <label class="ai-eng-row${off ? " off" : ""}"><input type="radio" name="engine" value="${e.id}" ${e.id === pickEng && !off ? "checked" : ""} ${off ? "disabled" : ""} />
+              <span><b>${esc(e.label.split(" · ")[0])}${resume && e.id === current ? ` <em class="ai-eng-best now">Đang dùng</em>` : ""}${e.id === "claude-opus" ? ` <em class="ai-eng-best">Hay nhất</em>` : e.id === "gemini-flash" ? ` <em class="ai-eng-best free">Miễn phí tốt nhất</em>` : ""}</b>
               <small class="muted">${esc(e.label.split(" · ").slice(1).join(" · "))}${off ? ` · cần khoá ${KEY_NAMES[e.needs]}`
                 : e.paid ? ` · ~${e.cost < 0.1 ? e.cost.toFixed(2) : e.cost.toFixed(1)} USD / tập 45 phút` : ""}</small></span></label>${keyBox}`;
           }).join("")}
             </fieldset>` : ""}
-          ${kind === "studio" ? `<label class="switch-row ai-deep"><span><b>🎧 Nghe chuyên sâu</b><small class="muted">Bắt được cả câu nói nhỏ, tiếng hét / tên biến hình lẫn trong nhạc,
+          ${resume ? "" : kind === "studio" ? `<label class="switch-row ai-deep"><span><b>🎧 Nghe chuyên sâu</b><small class="muted">Bắt được cả câu nói nhỏ, tiếng hét / tên biến hình lẫn trong nhạc,
             tiếng nổ, tiếng ồn: làm rõ giọng trước khi nghe, nghe từng đoạn ngắn, rồi <b>nghe lại những chỗ có tiếng người mà chưa có phụ đề</b>${aiEng?.gemini ? " (bằng Gemini)" : ""}.
             Chậm hơn ~1,5 lần, tốn thêm lượt AI.</small></span><input type="checkbox" name="deep" ${squeezePref().deepSub === false ? "" : "checked"} /><span class="switch"></span></label>` : ""}
-          ${kind === "upgrade" ? "" : `<fieldset class="sq-box"><legend>Chất lượng</legend><div class="seg">
+          ${resume || kind === "upgrade" ? "" : `<fieldset class="sq-box"><legend>Chất lượng</legend><div class="seg">
             <label><input type="radio" name="q" value="best" checked /><b>Cao nhất <small>dịch + biên tập soát lại</small></b></label>
             <label><input type="radio" name="q" value="fast" /><b>Nhanh <small>1 lượt dịch, ít tốn lượt AI hơn</small></b></label></div></fieldset>`}
-          <p class="muted small">📥 Làm xong, phụ đề vào <b>Kho sub</b> chờ bạn xem lại & <b>duyệt</b> — duyệt rồi mọi tài khoản mới xem được.
+          ${resume ? "" : `<p class="muted small">📥 Làm xong, phụ đề vào <b>Kho sub</b> chờ bạn xem lại & <b>duyệt</b> — duyệt rồi mọi tài khoản mới xem được.
             💾 Tiến độ được lưu sau từng bước: hết lượt AI giữa chừng thì sau 7:00 sáng vào Kho sub bấm <b>Làm tiếp</b>, không mất phần đã làm.</p>
-          <p class="muted small">Khoảng <b data-sub-mins>${mins || "?"}</b> phút phim. Mỗi tập 45 phút tốn xấp xỉ một ngày lượt AI miễn phí của Cloudflare; gói Workers Paid khoảng 0,1–0,2 USD / tập. Giữ trang mở trong lúc làm.</p>
-          <div class="btns"><button class="btn btn-red btn-sm">${F().icon("spark")} Bắt đầu</button><button type="button" class="btn btn-gray btn-sm" data-close>Huỷ</button></div>
+          <p class="muted small">Khoảng <b data-sub-mins>${mins || "?"}</b> phút phim. Mỗi tập 45 phút tốn xấp xỉ một ngày lượt AI miễn phí của Cloudflare; gói Workers Paid khoảng 0,1–0,2 USD / tập. Giữ trang mở trong lúc làm.</p>`}
+          <div class="btns"><button class="btn btn-red btn-sm">${F().icon(resume ? "play" : "spark")} ${resume ? "Làm tiếp" : "Bắt đầu"}</button><button type="button" class="btn btn-gray btn-sm" data-close>Huỷ</button></div>
         </form>`);
       const form = document.getElementById("aisub-form");
       let done = false;
@@ -4511,7 +4516,12 @@ window.Cloud = (() => {
         await post(`/api/subreports/${btn.dataset.rid}`, { status: btn.dataset.st }, "PUT");
         renderSubs(document.getElementById("app"));
       } else if (action === "sub-resume") {
-        const n = startAiSub([id], { kind: btn.dataset.kind });
+        // Chọn model trước khi làm tiếp (mặc định: model bản này đang dùng)
+        let current = null;
+        if (btn.dataset.sid) try { current = (await api(`/api/subs/${btn.dataset.sid}`)).state?.engine || null; } catch {}
+        const o = await aiSubDialog([id], btn.dataset.kind, { pick: false, resume: true, current });
+        if (!o) return;
+        const n = startAiSub([id], { kind: btn.dataset.kind, engine: o.engine });
         F().toast(n ? "Đang làm tiếp từ chỗ đã lưu — giữ trang mở" : "Phim này đang được làm", { error: !n });
         renderSubs(document.getElementById("app"));
       } else if (action === "sub-del") {
@@ -4877,7 +4887,7 @@ window.Cloud = (() => {
               ${x.status === "working" || x.status === "paused" ? `<i class="sub-bar"><i style="width:${Math.round(x.pct || 0)}%"></i></i>` : ""}</div>
             <div class="btns">
               ${x.status === "pending" ? `<a class="btn btn-red btn-sm" href="#/subs/${x.id}">${F().icon("check")} Xem & duyệt</a>` : ""}
-              ${(x.status === "paused" || x.status === "working") && !running ? `<button class="btn btn-red btn-sm" data-cloud="sub-resume" data-id="${x.video}" data-kind="${x.kind}">${F().icon("play")} Làm tiếp</button>` : ""}
+              ${(x.status === "paused" || x.status === "working") && !running ? `<button class="btn btn-red btn-sm" data-cloud="sub-resume" data-id="${x.video}" data-sid="${x.id}" data-kind="${x.kind}">${F().icon("play")} Làm tiếp</button>` : ""}
               ${x.status === "approved" || x.status === "replaced" || x.status === "rejected" ? `<a class="btn btn-gray btn-sm" href="#/subs/${x.id}">Xem</a>` : ""}
               ${running ? "" : `<button class="btn btn-gray btn-sm" data-cloud="sub-del" data-sid="${x.id}" aria-label="Xoá">${F().icon("trash")}</button>`}
             </div></div>`;
