@@ -4294,13 +4294,22 @@ window.Cloud = (() => {
           // 1) Dời cả bộ cho khớp (bộ dò tiếng nói, miễn phí) — để AI so đúng chỗ
           const vad = await S.speechMap(url, { onProgress: (p) => { btn.textContent = `Dò tiếng nói… ${Math.round(p)}%`; } });
           const rough = S.align(page._cues(), vad);
-          // 2) AI nghe lại cả phim ở chế độ chuyên sâu → mốc giờ thật từng câu nói
-          const heard = await A.generate({ url, deep: true, lang: page.dataset.lang || undefined,
-            send: (chunk) => post("/api/ai/transcribe", { id: v.id, ...chunk, translate: false }),
-            onProgress: ({ pct }) => { btn.textContent = `AI đang nghe lại… ${Math.round(pct)}%`; } });
+          // 2) AI nghe lại cả phim ở chế độ chuyên sâu → mốc giờ thật từng câu nói (có khoá OpenAI: OpenAI nghe, có mốc giờ từng chữ)
+          //    Kết quả nghe được nhớ trên máy theo phim → căn lại lần sau không phải nghe lại
+          const hk = `fimll:heard:${v.id}:${v.updated || ""}`;
+          let heard = null;
+          try { heard = JSON.parse(localStorage.getItem(hk) || "null"); } catch {}
+          if (heard && !confirm(`Đã có kết quả AI nghe phim này lần trước (${heard.cues.length} câu${heard.words?.length ? ", có mốc giờ từng chữ" : ""}). Dùng lại cho nhanh?\n(Huỷ = nghe lại từ đầu)`)) heard = null;
+          if (!heard) {
+            const hear = aiEng?.openai ? "openai" : null;
+            heard = await A.generate({ url, deep: true, lang: page.dataset.lang || undefined, hear, hint: hearHint(v, (page._src || []).map((c) => c.t)),
+              send: (chunk) => post("/api/ai/transcribe", { id: v.id, ...chunk, translate: false }),
+              onProgress: ({ pct }) => { btn.textContent = `${hear ? "OpenAI" : "AI"} đang nghe lại… ${Math.round(pct)}%`; } });
+            try { localStorage.setItem(hk, JSON.stringify({ cues: heard.cues.map((q) => ({ s: q.s, e: q.e, t: q.src || q.t })), words: heard.words || [], lang: heard.lang })); } catch {}
+          }
           const srcList = page._src || [];
           const srcOf = (c) => srcList.reduce((best, y) => (Math.abs(y.s - c.s) < Math.abs((best?.s ?? Infinity) - c.s) ? y : best), null)?.t || "";
-          const r = S.alignToSegments(rough.cues, heard.cues.map((q) => ({ s: q.s, e: q.e, t: q.src || q.t })), { srcOf });
+          const r = S.alignToSegments(rough.cues, heard.cues.map((q) => ({ s: q.s, e: q.e, t: q.src || q.t })), { srcOf, words: heard.words });
           keepUndo(btn.dataset.sid, page._cues());
           // Câu AI nghe được mà phụ đề chưa có (+ nghe lại chỗ có tiếng người còn trống) → dịch, chèn vào
           const fill = await fillMissing({ v, cues: r.cues, vad, heard: heard.cues, lang: page.dataset.lang || heard.lang, onProgress: (t) => { btn.textContent = t; } });
@@ -4705,7 +4714,8 @@ window.Cloud = (() => {
             return `<div class="sub-line${o && !same(o, c.t) ? " changed" : ""}" data-i="${i}" data-s="${c.s}" data-e="${c.e}">
               <div class="sub-tcol"><button type="button" class="sub-time" data-sub-seek="${c.s}">${clock(c.s)}</button>
                 ${editable ? `<span class="sub-nudge"><button type="button" data-nudge="-0.3" title="Sớm hơn 0,3 giây">−</button><button type="button" data-nudge="0.3" title="Muộn hơn 0,3 giây">+</button>
-                  <button type="button" data-set-now title="Đặt đầu câu = chỗ video đang dừng">⏱</button></span>` : ""}</div>
+                  <button type="button" data-set-now title="Đặt đầu câu = chỗ video đang dừng">⏱</button>
+                  <button type="button" data-loop title="Nghe lặp câu này (chậm lại) để chép / dịch tay">🔁</button></span>` : ""}</div>
               <div>${s0 ? `<small class="sub-src">${esc(s0)}</small>` : ""}${o && !same(o, c.t) ? `<small class="sub-old">Cũ: ${esc(o)}</small>` : ""}
                 ${editable ? `<textarea rows="${c.t.includes("\n") ? 2 : 1}" data-sub-text>${esc(c.t)}</textarea>
                   <span class="sub-fx${c.fx ? " on" : ""}"><select class="select" data-sub-fx aria-label="Hiệu ứng">${Object.entries(FX_NAMES).map(([k, l]) => `<option value="${k}"${(c.fx || "") === k ? " selected" : ""}>${l}</option>`).join("")}</select>
@@ -4755,7 +4765,7 @@ window.Cloud = (() => {
     const newLine = (t, text = "", fx = "") => `<div class="sub-line added" data-i="new" data-s="${t.toFixed(3)}" data-e="${(t + 1.8).toFixed(3)}">
       <div class="sub-tcol"><button type="button" class="sub-time moved" data-sub-seek="${t.toFixed(3)}">${clock(t)}</button>
         <span class="sub-nudge"><button type="button" data-nudge="-0.3">−</button><button type="button" data-nudge="0.3">+</button><button type="button" data-set-now>⏱</button>
-        <button type="button" data-del-line title="Xoá câu này">✕</button></span></div>
+        <button type="button" data-loop title="Nghe lặp câu này">🔁</button><button type="button" data-del-line title="Xoá câu này">✕</button></span></div>
       <div><small class="sub-src">Câu thêm tay</small><textarea rows="1" data-sub-text placeholder="Gõ câu phụ đề…">${esc(text)}</textarea>
         <span class="sub-fx${fx ? " on" : ""}"><select class="select" data-sub-fx>${Object.entries(FX_NAMES).map(([k, l]) => `<option value="${k}"${k === fx ? " selected" : ""}>${l}</option>`).join("")}</select>
         <select class="select" data-sub-fxpos${fx ? "" : " hidden"}>${Object.entries(FX_POS).map(([k, l]) => `<option value="${k}">${l}</option>`).join("")}</select></span></div></div>`;
@@ -4795,6 +4805,20 @@ window.Cloud = (() => {
       attach();
       if (vid) { vid.currentTime = Math.max(0, s - 0.6); vid.play().catch(() => {}); }
     };
+    // 🔁 Nghe lặp đúng đoạn của câu (lùi 0,4 giây, tới quá 0,4 giây, tốc độ 0,85×) 3 lần — giúp điền câu "[không nghe rõ]"
+    let loopStop = null;
+    page.addEventListener("click", (e) => {
+      const lp = e.target.closest("[data-loop]");
+      if (!lp || !vid) return;
+      loopStop?.();
+      const el = lp.closest(".sub-line"), a = Math.max(0, Number(el.dataset.s) - 0.4), z = Number(el.dataset.e) + 0.4;
+      let n = 0;
+      const tick = () => { if (vid.currentTime >= z) { if (++n >= 3) { loopStop(); vid.pause(); return; } vid.currentTime = a; } };
+      loopStop = () => { vid.removeEventListener("timeupdate", tick); vid.playbackRate = 1; el.classList.remove("looping"); loopStop = null; };
+      vid.playbackRate = 0.85; vid.currentTime = a; vid.addEventListener("timeupdate", tick); el.classList.add("looping");
+      attach(); vid.play().catch(() => {});
+      el.querySelector("textarea")?.focus();
+    });
     page.addEventListener("click", (e) => {
       const nb = e.target.closest("[data-nudge]"), now = e.target.closest("[data-set-now]");
       if (!nb && !now) return;

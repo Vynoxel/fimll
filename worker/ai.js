@@ -259,6 +259,8 @@ async function openaiHear(key, { audio, lang, prompt }) {
   fd.append("file", new Blob([bin], { type: "audio/wav" }), "clip.wav");
   fd.append("model", "whisper-1");
   fd.append("response_format", "verbose_json");
+  fd.append("timestamp_granularities[]", "segment");
+  fd.append("timestamp_granularities[]", "word"); // mốc giờ từng chữ → căn phụ đề chính xác
   fd.append("temperature", "0");
   if (lang) fd.append("language", lang);
   if (prompt) fd.append("prompt", prompt.slice(0, 800));
@@ -269,7 +271,8 @@ async function openaiHear(key, { audio, lang, prompt }) {
   if (j.error?.code === "insufficient_quota") throw Object.assign(httpErr(402, "Tài khoản OpenAI hết tiền — nạp thêm ở platform.openai.com"), { quota: true });
   if (!res.ok) throw httpErr(503, `OpenAI không nghe được đoạn này (${res.status})`);
   return { transcription_info: { language: String(j.language || lang || "").slice(0, 12).toLowerCase() },
-    segments: (j.segments || []).map((x) => ({ start: x.start, end: x.end, text: x.text, no_speech_prob: x.no_speech_prob, avg_logprob: x.avg_logprob })) };
+    segments: (j.segments || []).map((x) => ({ start: x.start, end: x.end, text: x.text, no_speech_prob: x.no_speech_prob, avg_logprob: x.avg_logprob })),
+    words: (j.words || []).map((x) => ({ w: String(x.word || ""), s: Number(x.start) || 0, e: Number(x.end) || Number(x.start) || 0 })) };
 }
 const LANG_CODE = { english: "en", vietnamese: "vi", korean: "ko", japanese: "ja", chinese: "zh", thai: "th", french: "fr", spanish: "es", german: "de" };
 
@@ -306,7 +309,9 @@ export async function transcribeChunk(env, { audio, start = 0, lang, title, cont
   }
   const vi = detected === "vi" || detected === "vietnamese";
   // Phụ đề studio: chỉ chép lời ở bước này, dịch sau khi đã hiểu cả phim
-  if (!doTranslate) { cues.forEach((c) => { c.src = c.t; }); return { lang: detected, cues }; }
+  // Mốc giờ từng chữ (OpenAI) → gửi kèm để căn phụ đề theo chữ thật
+  const words = Array.isArray(r?.words) && r.words.length ? r.words.map((x) => ({ w: x.w, s: +(start + x.s).toFixed(3), e: +(start + x.e).toFixed(3) })) : undefined;
+  if (!doTranslate) { cues.forEach((c) => { c.src = c.t; }); return { lang: detected, cues, words }; }
   if (!vi && cues.length) {
     const tr = await translateLines(env, cues.map((c) => c.t), { from: detected, title, context, glossary });
     cues.forEach((c, i) => { c.src = c.t; c.t = tr.lines[i] || c.t; });

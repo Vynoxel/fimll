@@ -88,7 +88,8 @@ function quietest(x, a, b) {
 // send(chunk) → { cues, lang }; onProgress({ pct, done, left }) ; trả về { cues, lang }
 // startAt: nghe tiếp từ giây này (làm tiếp phần đã lưu khi hết lượt AI); onChunk({ n, start, end, cues, lang }): mỗi đoạn xong (kể cả đoạn lặng)
 // deep: nghe chuyên sâu — đoạn 15 giây, làm rõ giọng trước khi gửi, AI không lọc bỏ đoạn "có vẻ không phải tiếng nói"
-export async function generate({ url, send, onProgress, signal, lang, startAt = 0, onChunk, deep = false }) {
+// hear: "openai" | "gemini" | null — AI nghe cả phim; hint: từ vựng gợi ý (tên riêng). Trả thêm words (mốc giờ từng chữ, nếu AI có)
+export async function generate({ url, send, onProgress, signal, lang, startAt = 0, onChunk, deep = false, hear = null, hint = "" }) {
   const CH = deep ? 15 : CHUNK;
   const MB = await import(LIB);
   const input = new MB.Input({ source: new MB.UrlSource(url, { requestInit: { credentials: "same-origin", headers: { "x-fimll-tool": "1" } }, parallelism: 4 }), formats: MB.ALL_FORMATS });
@@ -123,7 +124,8 @@ export async function generate({ url, send, onProgress, signal, lang, startAt = 
       const p = (async () => {
         for (let attempt = 0; ; attempt++) {
           try {
-            const r = await send({ audio: b64(wav(deep ? enhance(samples) : samples)), start, lang: detected, context: ctx, glossary, deep });
+            const r = await send({ audio: b64(wav(deep ? enhance(samples) : samples)), start, lang: detected, context: ctx, glossary, deep,
+              ...(hear ? { hear } : {}), ...(hint ? { hint } : {}) });
             if (!detected && r.lang && r.cues.length) detected = r.lang; // giữ ngôn ngữ nhận được ở đoạn đầu có lời
             if (r.glossary) glossary = r.glossary;
             results[n] = r;
@@ -158,8 +160,9 @@ export async function generate({ url, send, onProgress, signal, lang, startAt = 
     if (err) throw err;
     stop();
     const cues = results.filter(Boolean).flatMap((r) => r.cues).sort((a, b) => a.s - b.s);
+    const words = results.filter(Boolean).flatMap((r) => r.words || []).sort((a, b) => a.s - b.s);
     onProgress?.({ pct: 100, left: 0 });
-    return { cues, lang: detected };
+    return { cues, lang: detected, words };
   } finally {
     input.dispose?.();
   }

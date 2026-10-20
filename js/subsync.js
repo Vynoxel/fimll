@@ -126,8 +126,9 @@ function matchWords(src, stream, near) {
   }
   return best;
 }
-export function alignToSegments(cues, segs, { srcOf = () => "" } = {}) {
-  const stream = wordStream(segs);
+export function alignToSegments(cues, segs, { srcOf = () => "", words = null } = {}) {
+  // Có mốc giờ từng chữ thật (OpenAI) → dùng luôn; không thì ước tính từ đoạn
+  const stream = words?.length ? words.map((x) => ({ w: norm(x.w), s: x.s, e: x.e })).filter((x) => x.w) : wordStream(segs);
   const S = segs.filter((x) => x.e > x.s).sort((a, b) => a.s - b.s);
   // Độ lệch chung: trung vị khoảng cách từ đầu mỗi câu tới đầu đoạn AI gần nhất (trong 4 giây)
   const near = (t, w) => { let best = null; for (const x of S) { if (x.s < t - w) continue; if (x.s > t + w) break; if (!best || Math.abs(x.s - t) < Math.abs(best.s - t)) best = x; } return best; };

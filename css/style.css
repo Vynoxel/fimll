@@ -2952,3 +2952,5 @@ video.cue-custom::cue { color: transparent; background: transparent; text-shadow
 .sub-line.now { background: rgba(245,179,1,.12); }
 .sub-line.flash { animation: sub-flash 1.2s ease-out; }
 @keyframes sub-flash { 0% { background: rgba(61,220,132,.35); } 100% { background: var(--surface-2, #1b1c21); } }
+.sub-line.looping { box-shadow: inset 3px 0 0 #f5b301; background: rgba(245,179,1,.08); }
+.sub-nudge { flex-wrap: wrap; }
