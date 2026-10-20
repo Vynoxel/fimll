@@ -154,6 +154,7 @@
       const fx = [], cues = [];
       for (const c of all) { const f = fxOf(c); if (f) fx.push(f); else cues.push(c); }
       paintFx(fxLayer, fx);
+      layer.classList.toggle("above-fx", fx.some((f) => f.pos === "bot")); // hiệu ứng nằm chỗ phụ đề → câu thoại cùng lúc nhích lên trên
       const html = cues.map((c) => esc(String(c.text || "").replace(/<[^>]+>/g, "")).replace(/\n/g, "<br>"))
         .filter(Boolean).map((x) => `<span>${x}</span>`).join("<br>");
       if (layer.innerHTML !== html) {
@@ -191,7 +192,7 @@
   const fxOf = (c) => {
     const m = FX_RE.exec(String(c.text || ""));
     if (!m) return null;
-    const pos = m[2].split(".").find((x) => ["top", "mid", "bot"].includes(x)) || "mid";
+    const pos = m[2].split(".").find((x) => ["top", "mid", "bot"].includes(x)) || "bot";
     return { key: `${c.startTime}|${c.text}`, name: m[1].toLowerCase(), pos, text: m[3].replace(/<[^>]+>/g, "").trim() };
   };
   const FX_BADGE = {
@@ -213,11 +214,12 @@
       const el = document.createElement("div");
       el.className = `fx fx-${FX_BADGE[f.name] || f.name === "impact" ? f.name : "omni"} fx-${f.pos}`;
       el.dataset.key = f.key;
-      // Mỗi chữ bay vào từ một hướng (cố định theo vị trí chữ, không nhảy lung tung mỗi lần vẽ lại)
-      const rnd = (i, k) => ((Math.sin((i + 1) * 12.9898 + k * 78.233) * 43758.5453) % 1 + 1) % 1;
-      const letters = [...f.text].map((ch, i) => (ch === " " ? `<i class="sp"></i>`
-        : `<b style="--i:${i};--dx:${Math.round((rnd(i, 1) - 0.5) * 360)}%;--dy:${Math.round((rnd(i, 2) - 0.5) * 420)}%;--r:${Math.round((rnd(i, 3) - 0.5) * 200)}deg">${esc(ch)}</b>`)).join("");
-      el.innerHTML = `${FX_BADGE[f.name] ? `<span class="fx-badge">${FX_BADGE[f.name]}</span>` : ""}<span class="fx-text">${letters}</span>`;
+      // Chữ rơi vào theo làn sóng (lệch lên xuống so le như effect fansub) rồi xếp thẳng hàng; cố định theo vị trí chữ
+      const chars = [...f.text], mid = (chars.length - 1) / 2;
+      const letters = chars.map((ch, i) => (ch === " " ? `<i class="sp"></i>`
+        : `<b style="--i:${i};--dy:${Math.round(Math.sin(i * 1.3) * 130)}%;--dx:${Math.round((i - mid) * 14)}%;--r:${Math.round(Math.cos(i * 1.7) * 25)}deg">${esc(ch)}</b>`)).join("");
+      el.style.setProperty("--n", chars.length);
+      el.innerHTML = `${FX_BADGE[f.name] ? `<span class="fx-badge">${FX_BADGE[f.name]}</span>` : ""}<span class="fx-text">${letters}</span><span class="fx-flash"></span>`;
       box.appendChild(el);
     }
   }

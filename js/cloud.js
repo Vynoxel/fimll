@@ -716,11 +716,11 @@ window.Cloud = (() => {
     const raw = lines.slice(k + 1).join(" "), fx = /<c\.fx-([a-z]+)((?:\.[a-z]+)*)>/i.exec(raw);
     const [a, z] = lines[k].split("-->"), t = raw.replace(/<[^>]+>/g, "").trim();
     // Hiệu ứng phụ đề: <c.fx-omni.mid>chữ</c> → { fx: "omni", fxPos: "mid" } (chữ giữ trơn để sửa)
-    return t ? { s: sec(a), e: sec(z), t, ...(fx ? { fx: fx[1].toLowerCase(), fxPos: fx[2].split(".").find((x) => ["top", "mid", "bot"].includes(x)) || "mid" } : {}) } : null;
+    return t ? { s: sec(a), e: sec(z), t, ...(fx ? { fx: fx[1].toLowerCase(), fxPos: fx[2].split(".").find((x) => ["top", "mid", "bot"].includes(x)) || "bot" } : {}) } : null;
   }).filter(Boolean);
-  const withFx = (c) => (c.fx ? `<c.fx-${c.fx}.${c.fxPos || "mid"}>${String(c.t).replace(/\n/g, " ")}</c>` : c.t);
+  const withFx = (c) => (c.fx ? `<c.fx-${c.fx}.${c.fxPos || "bot"}>${String(c.t).replace(/\n/g, " ")}</c>` : c.t);
   const FX_NAMES = { "": "Thường", omni: "✨ Biến hình (Omnitrix)", gold: "✨ Thẻ vàng", impact: "✨ Hét / va chạm" };
-  const FX_POS = { mid: "Giữa", top: "Trên", bot: "Dưới" };
+  const FX_POS = { bot: "Dưới (như phụ đề)", mid: "Giữa", top: "Trên" };
   // Câu Ben hô biến hình: tên người ngoài hành tinh (có thể kèm "Ultimate"), ngắn, thường có "!"
   const ALIENS = ["humungousaur", "swampfire", "echo echo", "big chill", "chromastone", "spidermonkey", "spider monkey", "goop", "jetray", "brainstorm", "way big",
     "lodestar", "rath", "nanomech", "water hazard", "armodrillo", "terraspin", "nrg", "amphibian", "ampfibian", "fasttrack", "chamalien", "clockwork", "diamondhead",
@@ -4490,14 +4490,14 @@ window.Cloud = (() => {
               <div>${s0 ? `<small class="sub-src">${esc(s0)}</small>` : ""}${o && !same(o, c.t) ? `<small class="sub-old">Cũ: ${esc(o)}</small>` : ""}
                 ${editable ? `<textarea rows="${c.t.includes("\n") ? 2 : 1}" data-sub-text>${esc(c.t)}</textarea>
                   <span class="sub-fx${c.fx ? " on" : ""}"><select class="select" data-sub-fx aria-label="Hiệu ứng">${Object.entries(FX_NAMES).map(([k, l]) => `<option value="${k}"${(c.fx || "") === k ? " selected" : ""}>${l}</option>`).join("")}</select>
-                  <select class="select" data-sub-fxpos aria-label="Vị trí hiệu ứng"${c.fx ? "" : " hidden"}>${Object.entries(FX_POS).map(([k, l]) => `<option value="${k}"${(c.fxPos || "mid") === k ? " selected" : ""}>${l}</option>`).join("")}</select></span>`
+                  <select class="select" data-sub-fxpos aria-label="Vị trí hiệu ứng"${c.fx ? "" : " hidden"}>${Object.entries(FX_POS).map(([k, l]) => `<option value="${k}"${(c.fxPos || "bot") === k ? " selected" : ""}>${l}</option>`).join("")}</select></span>`
                   : `<p>${c.fx ? `<span class="up-tag gold">${FX_NAMES[c.fx] || "✨"}</span> ` : ""}${esc(c.t).replace(/\n/g, "<br>")}</p>`}</div></div>`;
           }).join("")}</div>
         </div>`}
       </div>`;
     const page = app.querySelector(".sub-review"), vid = page.querySelector("video");
     const editedCues = () => [...page.querySelectorAll(".sub-line")].map((el) => {
-      const fx = el.querySelector("[data-sub-fx]")?.value ?? cur[el.dataset.i].fx ?? "", pos = el.querySelector("[data-sub-fxpos]")?.value || cur[el.dataset.i].fxPos || "mid";
+      const fx = el.querySelector("[data-sub-fx]")?.value ?? cur[el.dataset.i].fx ?? "", pos = el.querySelector("[data-sub-fxpos]")?.value || cur[el.dataset.i].fxPos || "bot";
       const t = el.querySelector("textarea")?.value.trim() || cur[el.dataset.i].t;
       return { s: Number(el.dataset.s), e: Number(el.dataset.e), t: withFx({ t, fx, fxPos: pos }) };
     });
