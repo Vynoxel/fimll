@@ -750,6 +750,49 @@ window.Cloud = (() => {
   const SRC_LANGS = [["", "Tự nhận"], ["ja", "Tiếng Nhật"], ["ko", "Tiếng Hàn"], ["zh", "Tiếng Trung"], ["en", "Tiếng Anh"], ["th", "Tiếng Thái"],
     ["fr", "Tiếng Pháp"], ["es", "Tiếng Tây Ban Nha"], ["de", "Tiếng Đức"], ["ru", "Tiếng Nga"], ["id", "Tiếng Indonesia"], ["hi", "Tiếng Hindi"],
     ["pt", "Tiếng Bồ Đào Nha"], ["it", "Tiếng Ý"], ["tl", "Tiếng Philippines"], ["vi", "Tiếng Việt"]];
+  // Chọn model cho việc AI ở trang duyệt (chấm điểm, nghe lại): model dịch / chấm, cách nghe, ngôn ngữ gốc — nhớ lựa chọn lần trước
+  const HEAR_WAYS = [["auto", "Tự động", "Thử lần lượt OpenAI → Gemini → Workers AI tới khi nghe ra"], ["openai", "OpenAI Whisper", "Nghe tốt nhất trong tiếng ồn · trả phí", "openai"],
+    ["gemini", "Gemini", "Nghe tốt, miễn phí có giới hạn", "gemini"], ["whisper", "Workers AI Whisper", "Miễn phí (Cloudflare)"]];
+  const pickPref = () => { try { return JSON.parse(localStorage.getItem("fimll:aiPick") || "{}"); } catch { return {}; } };
+  const hearOrderOf = (way) => (way === "openai" ? ["openai"] : way === "gemini" ? ["gemini"] : way === "whisper" ? ["whisper", "raw"] : hearOrder());
+  function aiPickDialog({ title, desc = "", engine = true, engineLabel = "Model", hear = false, lang = null, n = 0 }) {
+    return new Promise(async (resolve) => {
+      if (!aiEng) await loadSettings().catch(() => {});
+      const pref = pickPref(), engines = aiEng?.engines || [];
+      const usable = (e) => !(e.needs && !aiEng[e.needs]);
+      const engPick = engines.find((e) => e.id === pref.engine && usable(e))?.id || aiEng?.studioEngine;
+      const wayOk = (w) => !w[3] || aiEng?.[w[3]];
+      const wayPick = HEAR_WAYS.find((w) => w[0] === pref.hear && wayOk(w))?.[0] || "auto";
+      F().openModal(`
+        <form class="form-pad" id="aipick-form">
+          <h2>${title}</h2>${desc ? `<p class="muted small">${desc}</p>` : ""}
+          ${lang !== null ? `<label class="ai-lang"><span><b>🗣 Ngôn ngữ gốc của phim</b><small class="muted">AI chỉ nghe đúng ngôn ngữ này</small></span>
+            <select class="select" name="lang">${SRC_LANGS.filter(([k]) => k).map(([k, l]) => `<option value="${k}"${k === lang ? " selected" : ""}>${l}</option>`).join("")}
+              ${lang && !SRC_LANGS.some(([k]) => k === lang) ? `<option value="${esc(lang)}" selected>${esc(lang)}</option>` : ""}</select></label>` : ""}
+          ${hear ? `<fieldset class="sq-box ai-eng"><legend>Model nghe lại</legend>${HEAR_WAYS.map((w) => `
+            <label class="ai-eng-row${wayOk(w) ? "" : " off"}"><input type="radio" name="hear" value="${w[0]}" ${w[0] === wayPick ? "checked" : ""} ${wayOk(w) ? "" : "disabled"} />
+              <span><b>${w[1]}</b><small class="muted">${w[2]}${wayOk(w) ? "" : ` · cần khoá ${KEY_NAMES[w[3]]} (Cài đặt → Phụ đề studio)`}</small></span></label>`).join("")}</fieldset>` : ""}
+          ${engine && engines.length ? `<fieldset class="sq-box ai-eng"><legend>${engineLabel}</legend>${engines.map((e) => `
+            <label class="ai-eng-row${usable(e) ? "" : " off"}"><input type="radio" name="engine" value="${e.id}" ${e.id === engPick && usable(e) ? "checked" : ""} ${usable(e) ? "" : "disabled"} />
+              <span><b>${esc(e.label.split(" · ")[0])}</b><small class="muted">${esc(e.label.split(" · ").slice(1).join(" · "))}${usable(e) ? "" : ` · cần khoá ${KEY_NAMES[e.needs]}`}</small></span></label>`).join("")}</fieldset>` : ""}
+          ${n ? `<p class="muted small">${n} câu — tiến độ hiện ngay dưới khung Kiểm tra chất lượng, bấm Dừng bất cứ lúc nào.</p>` : ""}
+          <div class="btns"><button class="btn btn-red btn-sm">${F().icon("spark")} Bắt đầu</button><button type="button" class="btn btn-gray btn-sm" data-close>Huỷ</button></div>
+        </form>`);
+      const form = document.getElementById("aipick-form");
+      let done = false;
+      const finish = (x) => { if (!done) { done = true; resolve(x); } };
+      form.addEventListener("submit", (e) => {
+        e.preventDefault();
+        const o = { engine: form.querySelector('input[name="engine"]:checked')?.value || null, hear: form.querySelector('input[name="hear"]:checked')?.value || null,
+          lang: form.elements.lang?.value || null };
+        try { localStorage.setItem("fimll:aiPick", JSON.stringify({ ...pref, ...(o.engine ? { engine: o.engine } : {}), ...(o.hear ? { hear: o.hear } : {}) })); } catch {}
+        F().closeModal(); finish(o);
+      });
+      const obs = new MutationObserver(() => { if (!document.body.contains(form)) { obs.disconnect(); finish(null); } });
+      obs.observe(document.body, { childList: true, subtree: true });
+    });
+  }
+  const engName = (id) => aiEng?.engines?.find((e) => e.id === id)?.label.split(" · ")[0] || id || "";
   const vttCues = (text) => String(text || "").replace(/\r/g, "").split(/\n\n+/).map((b) => {
     const lines = b.split("\n"), k = lines.findIndex((l) => l.includes("-->"));
     if (k < 0) return null;
@@ -1022,7 +1065,7 @@ window.Cloud = (() => {
       }
       cues = fitTiming(cues);
       const q = st.qa?.n ? st.qa : null;
-      const qa = q && { score: q.sum / q.n, n: q.n, skip: q.skip, issues: q.issues };
+      const qa = q && { score: q.sum / q.n, n: q.n, skip: q.skip, issues: q.issues, engine: st.engine };
       const r = await postRetry(`/api/subs/${job.subId}/result`, { cues, lang: job.kind === "upgrade" ? null : st.lang, qa }, "PUT");
       remove();
       subsBadge = null; emit();
@@ -5575,8 +5618,10 @@ window.Cloud = (() => {
       const all = srcEls().map((el) => el.querySelector(".sub-src").textContent).join("");
       const saved = page.dataset.lang && (LANG_SCRIPT[page.dataset.lang.slice(0, 2)] || "latin") === want ? page.dataset.lang : "";
       const guess = film || saved || { cjk: /[\u3040-\u30ff]/.test(all) ? "ja" : "zh", hangul: "ko", cyr: "ru", thai: "th", arab: "ar", deva: "hi" }[want] || "";
-      const lang = (prompt(`Nghe lại ${els.length} câu. Ngôn ngữ gốc của phim (mã: ja Nhật, ko Hàn, zh Trung, en Anh, th Thái, fr Pháp…):`, guess || "en") || "").trim().toLowerCase().slice(0, 5);
-      if (!lang) return;
+      const pick = await aiPickDialog({ title: `🎧 Nghe lại ${els.length} câu lời gốc lệch ngôn ngữ`, desc: "AI nghe lại đúng đoạn của từng câu, ép đúng ngôn ngữ phim, rồi dịch lại.",
+        hear: true, lang: guess || "en", engineLabel: "Model dịch lại", n: els.length });
+      if (!pick?.lang) return;
+      const lang = pick.lang;
       const groups = [];
       for (const el of els) {
         const s0 = Number(el.dataset.s), e0 = Number(el.dataset.e), g = groups[groups.length - 1];
@@ -5584,7 +5629,7 @@ window.Cloud = (() => {
       }
       const ac = (page._qaAbort = new AbortController()), t0 = Date.now(), wantScript = LANG_SCRIPT[lang.slice(0, 2)] || "latin";
       let doneN = 0, fixed = 0;
-      const show = (part) => { const f = (doneN + part) / els.length; jobUi("🎧 Nghe lại lời gốc lệch ngôn ngữ", f * 100, `${Math.round(doneN + part)}/${els.length} câu · đã sửa ${fixed}${eta(t0, f)}`); };
+      const show = (part) => { const f = (doneN + part) / els.length; jobUi(`🎧 Nghe lại lời gốc lệch ngôn ngữ · ${HEAR_WAYS.find((w) => w[0] === pick.hear)?.[1] || "Tự động"} + ${engName(pick.engine)}`, f * 100, `${Math.round(doneN + part)}/${els.length} câu · đã sửa ${fixed}${eta(t0, f)}`); };
       keepUndo(sid, editedCues());
       lockEdit(page, true); show(0);
       try {
@@ -5592,7 +5637,7 @@ window.Cloud = (() => {
         for (let gi = 0; gi < groups.length; gi += 8) {
           const batch = groups.slice(gi, gi + 8), bEls = batch.flatMap((g) => g.els);
           const ranges = batch.map((g) => ({ s: Math.max(0, g.s - 0.25), e: g.e + 0.25 }));
-          const got = await A.transcribeRanges({ url: new URL(v.video, location.href).href, ranges, lang, signal: ac.signal, order: hearOrder(), hint: hearHint(v, all.slice(0, 2000).split(/\s+/)),
+          const got = await A.transcribeRanges({ url: new URL(v.video, location.href).href, ranges, lang, signal: ac.signal, order: hearOrderOf(pick.hear), hint: hearHint(v, all.slice(0, 2000).split(/\s+/)),
             send: (chunk, o) => post("/api/ai/transcribe", { id: v.id, ...chunk, translate: false }, "POST", o), onProgress: (p) => show((bEls.length * p) / 100) });
           // Câu AI nghe được → gán cho dòng trùng giờ nhiều nhất; chỉ nhận lời đúng ngôn ngữ phim
           const heard = new Map();
@@ -5607,7 +5652,10 @@ window.Cloud = (() => {
           for (let i = 0; i < todo.length; i += 25) {
             const part = todo.slice(i, i + 25);
             const before = lineEls().filter((el) => Number(el.dataset.s) < Number(part[0].el.dataset.s)).slice(-5).map((el) => el.querySelector("textarea")?.value || "");
-            const r = /^vi/.test(lang) ? { lines: part.map((x) => x.src) } : await postRetry("/api/ai/translate", { id: v.id, lines: part.map((x) => x.src), context: before, lang }, "POST", { signal: ac.signal }).catch((e) => { if (e.cancelled) throw e; return null; });
+            // Dịch bằng model đã chọn (lệch số câu → dịch nhanh câu đơn giản)
+            const tr = (path, body) => postRetry(path, body, "POST", { timeout: 180_000, signal: ac.signal }).catch((e) => { if (e.cancelled || e.quota) throw e; return null; });
+            let r = /^vi/.test(lang) ? { lines: part.map((x) => x.src) } : await tr("/api/ai/studio", { id: v.id, lang, engine: pick.engine, lines: part.map((x) => x.src), before });
+            if (!r || r.fallback) r = await tr("/api/ai/translate", { id: v.id, lines: part.map((x) => x.src), context: before, lang });
             part.forEach((x, k) => {
               const ta = x.el.querySelector("textarea");
               if (ta && r?.lines?.[k]) ta.value = r.lines[k];
@@ -5661,7 +5709,7 @@ window.Cloud = (() => {
       }
       const fixed = aiQa.issues.filter((it) => it.done === "fixed").length;
       aiBox.innerHTML = `<b>🧪 AI tự chấm:</b> <span class="qa-score ${qaCls(aiQa.score)}">${qaNum(aiQa.score)}<small>/10</small></span>
-        <span class="muted small">${open.length ? `${open.length} câu nghi lỗi` : "không còn câu nghi lỗi"}${fixed ? ` · đã sửa ${fixed}` : ""}${aiQa.skip ? ` · ${aiQa.skip} đoạn AI không chấm được` : ""}</span>
+        <span class="muted small">${open.length ? `${open.length} câu nghi lỗi` : "không còn câu nghi lỗi"}${fixed ? ` · đã sửa ${fixed}` : ""}${aiQa.skip ? ` · ${aiQa.skip} đoạn AI không chấm được` : ""}${aiQa.engine ? ` · chấm bằng ${esc(engName(aiQa.engine))}` : ""}</span>
         ${Object.entries(by).map(([k, list]) => `<button type="button" class="chip qa-chip" data-aiqa-go="${k}" title="Bấm để tới câu tiếp theo">${QA_KINDS[k] || k} ${list.length}</button>`).join("")}
         ${runBtn("Chấm lại")}`;
       aiBox._by = by;
@@ -5688,17 +5736,19 @@ window.Cloud = (() => {
         if (use) F().toast("Đã thay câu — nhớ bấm Lưu chỉnh sửa / Duyệt & đăng");
       } else if (run) {
         if (page.dataset.grading || !v) return;
+        const pick = await aiPickDialog({ title: "🧪 AI chấm điểm bản dịch", desc: "AI đọc lại như giám khảo: cho điểm /10 và đánh dấu câu nghi lỗi kèm câu sửa đề xuất (~1 lượt AI / 40 câu).", engineLabel: "Model chấm điểm" });
+        if (!pick) return;
         // Chấm bản đang sửa trên trang (gồm cả chữ vừa sửa tay), từng đoạn 40 câu, kèm lời gốc nếu có
         const els = lineEls(), cues = editedCues().map((c) => ({ ...c, t: c.t.replace(/<[^>]+>/g, "") }));
-        const srcOf = els.map((el) => { const c = cur[el.dataset.i]; return c && src.length ? near(src, c, Number(el.dataset.i)) : ""; });
+        const srcOf = els.map((el) => { const c = cur[el.dataset.i]; return el.dataset.src || (c && src.length ? near(src, c, Number(el.dataset.i)) : ""); });
         const G = 40, q = { sum: 0, n: 0, skip: 0, issues: [] };
         page.dataset.grading = "1"; run.disabled = true;
         try {
           for (let i = 0; i < cues.length; i += G) {
-            run.textContent = `🧪 Đang chấm ${Math.min(i + G, cues.length)}/${cues.length}…`;
+            run.textContent = `🧪 Đang chấm bằng ${engName(pick.engine)} ${Math.min(i + G, cues.length)}/${cues.length}…`;
             const vi = cues.slice(i, i + G).map((c) => c.t);
             try {
-              const r = await postRetry("/api/ai/studio", { id: v.id, lang: page.dataset.lang || "", step: "grade", vi, lines: srcOf.slice(i, i + G),
+              const r = await postRetry("/api/ai/studio", { id: v.id, lang: page.dataset.lang || "", step: "grade", engine: pick.engine, vi, lines: srcOf.slice(i, i + G),
                 before: cues.slice(Math.max(0, i - 4), i).map((c) => c.t) }, "POST", { timeout: 180_000 });
               q.sum += r.score * vi.length; q.n += vi.length;
               for (const y of r.issues || []) { const c = cues[i + y.i]; if (c) q.issues.push({ s: c.s, t: c.t, kind: y.kind, note: y.note, fix: y.fix }); }
@@ -5708,7 +5758,7 @@ window.Cloud = (() => {
             }
           }
           if (!q.n) throw new Error("AI không chấm được — thử lại sau hoặc đổi model trong Cài đặt");
-          aiQa = { score: Math.round((q.sum / q.n) * 10) / 10, n: q.n, skip: q.skip, issues: q.issues };
+          aiQa = { score: Math.round((q.sum / q.n) * 10) / 10, n: q.n, skip: q.skip, issues: q.issues, engine: pick.engine };
           await post(`/api/subs/${sid}/qa`, { qa: aiQa }, "PUT").catch(() => {});
           paintAiQa();
           F().toast(`AI chấm ${qaNum(aiQa.score)}/10 · ${q.issues.length ? `${q.issues.length} câu nghi lỗi (viền tím)` : "không thấy câu nào lỗi"}`);

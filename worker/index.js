@@ -1559,7 +1559,8 @@ async function handleApi(request, env, url) {
       const str = (x, n) => String(x ?? "").slice(0, n);
       const issues = (Array.isArray(q.issues) ? q.issues : []).filter((x) => Number.isFinite(Number(x?.s))).slice(0, 400)
         .map((x) => ({ s: Number(x.s), t: str(x.t, 300), kind: ai.GRADE_KINDS.includes(x.kind) ? x.kind : "unnatural", note: str(x.note, 160), fix: str(x.fix, 300), ...(x.done ? { done: x.done === "fixed" ? "fixed" : "skip" } : {}) }));
-      return JSON.stringify({ score: Math.max(0, Math.min(10, Math.round(Number(q.score) * 10) / 10)), n: Number(q.n) || 0, skip: Number(q.skip) || 0, issues, at: now });
+      return JSON.stringify({ score: Math.max(0, Math.min(10, Math.round(Number(q.score) * 10) / 10)), n: Number(q.n) || 0, skip: Number(q.skip) || 0, issues, at: now,
+        ...(ai.ENGINES[q.engine] ? { engine: q.engine } : {}) });
     };
     if (act === "qa" && method === "PUT") {
       await d.prepare("UPDATE subs SET qa = ?, updated = ? WHERE id = ?").bind(qaOf(b.qa), now, sid).run();
