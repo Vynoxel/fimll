@@ -261,14 +261,17 @@ export async function transcribeRanges({ url, ranges, send, lang, signal, onProg
       for (const how of order) {
         if (dead.has(kindOf(how))) continue;
         if (answered && PAID.has(how)) continue;
-        const wide = how === "raw" ? 1.5 : 0, s = Math.max(0, r0.s - wide), e = r0.e + wide;
-        const pcm = await clip(s, e, how !== "raw");
+        // Model đám mây (GPT, OpenAI, Gemini): gửi tiếng gốc, nới 0,4 giây mỗi bên (mốc giờ cũ do Whisper đặt có thể lệch);
+        // bộ lọc "làm rõ giọng" chỉ dành cho Whisper Workers AI (với model mới nó làm méo tiếng, kéo tiếng ồn lên)
+        const cloud = ["gpt", "openai", "gemini"].includes(how);
+        const wide = how === "raw" ? 1.5 : cloud ? 0.4 : 0, s = Math.max(0, r0.s - wide), e = r0.e + wide;
+        const pcm = await clip(s, e, how !== "raw" && !cloud);
         if (!pcm) { tried++; break; }
         try {
           let tm; // tối đa 60 giây mỗi lần nghe — không trả lời thì huỷ yêu cầu, thử cách nghe kế tiếp
           const ac = new AbortController(), kill = () => ac.abort();
           signal?.addEventListener("abort", kill, { once: true });
-          const r = await Promise.race([send({ audio: b64(wav(how === "raw" ? pcm : enhance(pcm))), start: s, lang, deep: true, hint,
+          const r = await Promise.race([send({ audio: b64(wav(how === "raw" || cloud ? pcm : enhance(pcm))), start: s, lang, deep: true, hint,
             hear: ["openai", "gemini", "gpt"].includes(how) ? how : null, ...(strict ? { strict: true } : {}) }, { signal: ac.signal }),
             new Promise((_, rej) => { tm = setTimeout(() => { ac.abort(); rej(new Error("AI không trả lời")); }, 60_000); })])
             .finally(() => { clearTimeout(tm); signal?.removeEventListener("abort", kill); });

@@ -2974,6 +2974,10 @@ video.cue-custom::cue { color: transparent; background: transparent; text-shadow
 .qa-acts .btn { padding: 3px 10px; font-size: .78rem; }
 @media (max-width: 700px) { .qa-row { grid-template-columns: 1fr; } .qa-acts { justify-content: flex-start; } }
 .sub-review.qa-filter .sub-line:not(.qa-match) { display: none; }
+.rel-log-list { display: grid; gap: 6px; max-height: 60vh; overflow: auto; margin: 10px 0; }
+.rel-log-row { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; align-items: start; padding: 6px 8px; border-radius: 8px; background: rgba(255,255,255,.04); font-size: .86rem; }
+.rel-log-row .up-tag { margin-left: 0; white-space: nowrap; }
+@media (max-width: 600px) { .rel-log-row { grid-template-columns: auto 1fr; } .rel-log-row .up-tag { grid-column: 2; justify-self: start; } }
 .qa-pause { color: #f5b301; font-weight: 600; font-size: .8rem; }
 .qa-job { display: grid; gap: 6px; padding: 8px 10px; border-radius: 10px; background: rgba(245,179,1,.08); border: 1px solid rgba(245,179,1,.25); }
 .qa-job-top { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }

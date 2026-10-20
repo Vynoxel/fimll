@@ -758,7 +758,7 @@ window.Cloud = (() => {
     ["gemini", "Gemini", "Nghe tốt, miễn phí có giới hạn", "gemini"], ["whisper", "Workers AI Whisper", "Miễn phí (Cloudflare)"]];
   const pickPref = () => { try { return JSON.parse(localStorage.getItem("fimll:aiPick") || "{}"); } catch { return {}; } };
   const hearOrderOf = (way) => (way === "gpt" ? ["gpt"] : way === "openai" ? ["openai"] : way === "gemini" ? ["gemini"] : way === "whisper" ? ["whisper", "raw"] : hearOrder());
-  function aiPickDialog({ title, desc = "", engine = true, engineLabel = "Model", hear = false, lang = null, n = 0, note = "" }) {
+  function aiPickDialog({ title, desc = "", engine = true, engineLabel = "Model", hear = false, lang = null, n = 0, note = "", trial = null }) {
     return new Promise(async (resolve) => {
       if (!aiEng) await loadSettings().catch(() => {});
       const pref = pickPref(), engines = aiEng?.engines || [];
@@ -779,6 +779,7 @@ window.Cloud = (() => {
             <label class="ai-eng-row${usable(e) ? "" : " off"}"><input type="radio" name="engine" value="${e.id}" ${e.id === engPick && usable(e) ? "checked" : ""} ${usable(e) ? "" : "disabled"} />
               <span><b>${esc(e.label.split(" · ")[0])}</b><small class="muted">${esc(e.label.split(" · ").slice(1).join(" · "))}${usable(e) ? "" : ` · cần khoá ${KEY_NAMES[e.needs]}`}</small></span></label>`).join("")}</fieldset>` : ""}
           ${note ? `<div class="callout ai-cost"><span>💰 ${note}</span></div>` : ""}
+          ${trial !== null ? `<label class="toggle-row slim"><input type="checkbox" name="trial" ${trial ? "checked" : ""} /><span><b>Chạy thử 5 cụm trước</b> — xem AI nghe được gì rồi mới quyết định chạy hết (đỡ tốn tiền nếu model không hợp)</span></label>` : ""}
           ${n ? `<p class="muted small">${n} câu — tiến độ hiện ngay dưới khung Kiểm tra chất lượng, bấm Dừng bất cứ lúc nào (phần đã nghe / đã dịch được giữ lại, không tốn lại).</p>` : ""}
           <div class="btns"><button class="btn btn-red btn-sm">${F().icon("spark")} Bắt đầu</button><button type="button" class="btn btn-gray btn-sm" data-close>Huỷ</button></div>
         </form>`);
@@ -788,7 +789,7 @@ window.Cloud = (() => {
       form.addEventListener("submit", (e) => {
         e.preventDefault();
         const o = { engine: form.querySelector('input[name="engine"]:checked')?.value || null, hear: form.querySelector('input[name="hear"]:checked')?.value || null,
-          lang: form.elements.lang?.value || null };
+          lang: form.elements.lang?.value || null, trial: !!form.elements.trial?.checked };
         try { localStorage.setItem("fimll:aiPick", JSON.stringify({ ...pref, ...(o.engine ? { engine: o.engine } : {}), ...(o.hear ? { hear: o.hear } : {}) })); } catch {}
         F().closeModal(); finish(o);
       });
@@ -5480,6 +5481,8 @@ window.Cloud = (() => {
     const relKey = "fimll:relisten:" + sid;
     const relState = () => { try { return JSON.parse(localStorage.getItem(relKey) || "null"); } catch { return null; } };
     const relSave = (x) => { try { x ? localStorage.setItem(relKey, JSON.stringify(x)) : localStorage.removeItem(relKey); } catch {} };
+    const logKey = "fimll:relLog:" + sid;
+    const readLog = () => { try { return JSON.parse(localStorage.getItem(logKey) || "[]"); } catch { return []; } };
     const QA_INFO = {
       blank: ["Cần điền tay", "Có người nói nhưng AI không nghe ra — nghe lặp 🔁 rồi gõ tay"],
       sfx: ["Chú thích âm thanh", "AI nghe nhạc / tiếng động thành chữ (“Nhạc”, “[Music]”…) — không phải lời thoại", "sfx", "Xoá hết"],
@@ -5523,6 +5526,7 @@ window.Cloud = (() => {
             <span class="qa-acts"><button type="button" class="btn btn-gray btn-sm" data-qa-go data-qa-kind="${k}" data-dir="-1" title="Lỗi trước">‹</button>
               <button type="button" class="btn btn-gray btn-sm" data-qa-go data-qa-kind="${k}" data-dir="1" title="Lỗi sau">›</button>
               ${fix && (v || !fix.includes("short")) ? `<button type="button" class="btn btn-white btn-sm" data-qa-fixall="${fix}">${fixLabel}</button>` : ""}
+              ${k === "lang" && readLog().length ? `<button type="button" class="btn btn-gray btn-sm" data-qa-log>📋 AI nghe được gì</button>` : ""}
               ${k === "lang" && relState()?.skip?.length ? `<button type="button" class="btn btn-white btn-sm" data-qa-del-unheard>🗑 Xoá ${relState().skip.length} câu không nghe ra lời</button>` : ""}
               ${k === "lang" && v ? (relState() && !relState().done ? `<button type="button" class="btn btn-red btn-sm" data-qa-relisten>▶ Làm tiếp nghe lại</button>
                 <button type="button" class="btn btn-gray btn-sm" data-qa-relisten-reset title="Bỏ chỗ tạm dừng, lần sau nghe lại mọi câu còn lệch">Nghe lại từ đầu</button>`
@@ -5550,6 +5554,7 @@ window.Cloud = (() => {
       const go = e.target.closest("[data-qa-go]"), nm = e.target.closest("[data-qa-name]"), ft = e.target.closest("[data-qa-fixtime]"), rl = e.target.closest("[data-qa-relisten]");
       if (rl) return relistenOff(rl);
       if (e.target.closest("[data-qa-relisten-reset]")) { relSave(null); paintQa(); return; }
+      if (e.target.closest("[data-qa-log]")) return showLog();
       const du = e.target.closest("[data-qa-del-unheard]");
       if (du) {
         // Câu lời gốc lệch mà AI nghe lại không ra lời → thường là nhạc / tiếng ồn bị nghe thành chữ → xoá hàng loạt (hoàn tác được)
@@ -5677,6 +5682,22 @@ window.Cloud = (() => {
       }
       return groups;
     };
+    const RES = { ok: ["✓ Đã dùng", "green"], empty: ["Không có lời", ""], lang: ["Loại: sai ngôn ngữ", "red"], dup: ["Loại: trùng câu đúng bên cạnh", "gold"], err: ["AI lỗi", "red"] };
+    // Bảng "AI nghe được gì": từng cụm — lời gốc cũ, lời AI vừa nghe, kết quả; bấm giờ để nghe thử đúng chỗ đó
+    const showLog = (head = "") => {
+      const log = readLog();
+      F().openModal(`<div class="form-pad rel-log"><h2>📋 AI nghe lại được gì</h2>${head ? `<p class="muted small">${head}</p>` : ""}
+        ${log.length ? `<div class="rel-log-list">${log.slice(0, 200).map((x) => `<div class="rel-log-row"><button type="button" class="sub-time" data-log-seek="${x.s}">${clock(x.s)}</button>
+          <span><small class="muted">Cũ: ${esc(x.old)}</small><br>${x.heard ? `AI nghe: <b>${esc(x.heard)}</b>` : `<i class="muted">AI không nghe ra lời nào</i>`}</span>
+          <span class="up-tag ${RES[x.res]?.[1] || ""}">${RES[x.res]?.[0] || x.res}</span></div>`).join("")}</div>` : `<p class="muted">Chưa có.</p>`}
+        <div class="btns"><button type="button" class="btn btn-gray btn-sm" data-close>Đóng</button></div></div>`);
+      document.querySelector(".rel-log")?.addEventListener("click", (e) => {
+        const b = e.target.closest("[data-log-seek]");
+        if (!b || !vid) return;
+        F().closeModal(); loopStop?.(); attach();
+        vid.currentTime = Math.max(0, Number(b.dataset.logSeek) - 0.5); vid.play().catch(() => {}); vid.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      });
+    };
     // Nghe lại câu lời gốc lệch ngôn ngữ — tiết kiệm lượt gọi AI trả phí:
     // · câu đã nghe mà không ra lời / đã nghe nhưng chưa dịch được được nhớ lại → không bao giờ nghe lại (chỉ dịch nốt)
     // · gom đủ 25 câu mới gọi dịch một lần; hết credit / bấm Dừng / lỗi → giữ mọi phần đã nghe, lưu chỗ dừng để Làm tiếp
@@ -5701,12 +5722,12 @@ window.Cloud = (() => {
         + `Dịch: ~${tCalls} lượt gọi model dịch (25 câu / lượt).${pendSegs ? ` ${pendSegs} câu đã nghe từ lần trước chỉ cần dịch, không nghe lại.` : ""}${skip.length ? ` Bỏ qua ${skip.length} câu đã nghe mà không ra lời.` : ""}`;
       const pick = await aiPickDialog({ title: prev ? `▶ Làm tiếp nghe lại ${els.length} câu còn lại` : `🎧 Nghe lại ${els.length} câu lời gốc lệch ngôn ngữ`,
         desc: prev ? `Lần trước tạm dừng: ${esc(prev.reason || "")} — đã sửa ${prev.fixed || 0} câu. Hết credit model cũ thì chọn model khác.` : "AI nghe lại đúng đoạn của từng câu, ép đúng ngôn ngữ phim, rồi dịch lại.",
-        hear: true, lang: guess || "en", engineLabel: "Model dịch lại", n: els.length + pendSegs, note });
+        hear: true, lang: guess || "en", engineLabel: "Model dịch lại", n: els.length + pendSegs, note, trial: !prev && els.length > 10 });
       if (!pick?.lang) return;
       const lang = pick.lang;
       if (lang !== filmLang) { setFilmLang(lang); paintQa(); els = todoEls(); } // ngôn ngữ vừa chọn = ngôn ngữ phim (đánh dấu lại theo đó)
       if (!els.length && !pending.length) return F().toast("Theo ngôn ngữ vừa chọn, không còn câu nào lệch");
-      const groups = groupsOf(els);
+      const groups = groupsOf(els).slice(0, pick.trial ? 5 : Infinity);
       // Dừng "mềm": để AI trả lời xong đoạn đang nghe / lô đang dịch (đã trả tiền) rồi mới dừng — không huỷ ngang, không mất kết quả
       let stopReq = false;
       const t0 = Date.now(), wantScript = LANG_SCRIPT[lang.slice(0, 2)] || "latin";
@@ -5715,6 +5736,8 @@ window.Cloud = (() => {
       let doneN = 0, fixed = 0, trQuota = false, sinceFlush = 0;
       // Thống kê hiện ngay trên thanh tiến độ: biết AI có nghe ra lời không, câu nào bị loại, bao nhiêu câu chờ dịch
       const st = { heard: 0, empty: 0, rej: 0, failed: 0, last: "" };
+      // Nhật ký: mỗi cụm AI nghe được gì (kể cả lời bị loại) — để biết vì sao "không nghe ra lời"
+      const relLog = [];
       const show = (part) => {
         if (stopReq) return;
         const f = els.length ? (doneN + part) / els.length : 1, wait = pending.reduce((n, p) => n + p.segs.filter((x) => !x.vi).length, 0);
@@ -5727,7 +5750,7 @@ window.Cloud = (() => {
       // Lời AI vừa nghe trong mỗi cụm → các câu mới (giờ theo AI, tràng nói phủ nhiều dòng giữ trọn), bỏ lời trùng câu đúng xen giữa → chờ dịch
       const collect = (got, gs, failed) => {
         gs.forEach((g, gi) => {
-          if (failed?.has(gi)) { st.failed += g.els.length; return; } // AI lỗi ở cụm này (không phải không có lời) → làm tiếp sẽ nghe lại
+          if (failed?.has(gi)) { st.failed += g.els.length; relLog.push({ s: g.s, e: g.e, old: g.els.map(srcText).join(" / "), heard: "", res: "err" }); return; } // AI lỗi ở cụm này → làm tiếp sẽ nghe lại
           const flagged = new Set(g.els);
           const good = lineEls().filter((el) => !flagged.has(el) && Number(el.dataset.s) < g.e + 0.3 && Number(el.dataset.e) > g.s - 0.3)
             .map((el) => ({ s: Number(el.dataset.s), e: Number(el.dataset.e) }));
@@ -5738,6 +5761,7 @@ window.Cloud = (() => {
           const segs = right.filter((c) => !good.some((x) => ov(x, c) > 0.5 * (c.e - c.s)));
           if (segs.length) { pending.push({ els: g.els, segs }); st.heard += g.els.length; st.last = segs[segs.length - 1].t; }
           else { skip.push(...g.els.map(keyOf)); st.empty += g.els.length; } // nghe rồi mà không ra lời (thường là nhạc / tiếng ồn)
+          relLog.push({ s: g.s, e: g.e, old: g.els.map(srcText).join(" / "), heard: mine.map((c) => c.t).join(" "), res: segs.length ? "ok" : mine.length ? (right.length ? "dup" : "lang") : "empty" });
         });
       };
       // Dịch các câu đang chờ (đủ 25 câu mới gọi, trừ lúc kết thúc) rồi thay vào trang; câu dịch lỗi giữ lại (không nghe lại), lần sau dịch nốt
@@ -5801,7 +5825,8 @@ window.Cloud = (() => {
         }
         await flush(true);
         const failed = pending.length;
-        relSave(skip.length || failed || st.failed ? state({ done: !failed && !st.failed,
+        if (pick.trial) relSave(state({ reason: "chạy thử 5 cụm" }));
+        else relSave(skip.length || failed || st.failed ? state({ done: !failed && !st.failed,
           reason: failed ? "một số câu đã nghe nhưng dịch lỗi — bấm Làm tiếp để dịch nốt (không nghe lại)" : st.failed ? `${st.failed} câu AI nghe bị lỗi — bấm Làm tiếp để nghe lại riêng các câu đó` : "" }) : null);
         F().toast(`Đã nghe lại ${(prev?.fixed || 0) + fixed} câu đúng ngôn ngữ (đã lưu)${st.rej ? ` · loại ${st.rej} lời AI nghe ra sai ngôn ngữ` : ""}${st.failed ? ` · ${st.failed} câu AI lỗi, bấm Làm tiếp để nghe lại` : ""}${skip.length ? `. ${skip.length} câu không nghe ra lời (thường là nhạc / tiếng ồn) — bấm “Xoá câu không nghe ra lời” hoặc nghe thử 🔁 từng câu` : ""}${failed ? `. ${failed} cụm dịch lỗi — bấm Làm tiếp để dịch nốt` : ""}`, { error: !fixed });
       } catch (err) {
@@ -5813,7 +5838,12 @@ window.Cloud = (() => {
         F().toast(err.quota ? `⏸ Tạm dừng — ${err.message}. Đã lưu ${fixed} câu vừa sửa và ${pending.reduce((n, p) => n + p.segs.length, 0)} câu đã nghe chờ dịch; bấm “Làm tiếp” (có thể chọn model khác)`
           : err.cancelled ? `Đã dừng — ${fixed} câu đã sửa đã được lưu, phần đã nghe được giữ lại; bấm “Làm tiếp” để tiếp tục`
           : `⏸ Dừng vì ${reason} — đã lưu phần đã sửa; kiểm tra khoá / chọn model nghe khác rồi bấm “Làm tiếp”`, { error: !err.cancelled });
-      } finally { lockEdit(page, false); jobDone(); attach(); paintQa(); }
+      } finally {
+        lockEdit(page, false); jobDone(); attach();
+        try { localStorage.setItem(logKey, JSON.stringify([...relLog, ...readLog()].slice(0, 400))); } catch {}
+        paintQa();
+        if (pick.trial) showLog(`Chạy thử ${groups.length} cụm — AI nghe được: ${st.heard} câu ra lời, ${st.empty} câu không có lời${st.rej ? `, ${st.rej} lời sai ngôn ngữ` : ""}. Ổn thì bấm ▶ Làm tiếp nghe lại để chạy hết.`);
+      }
     };
     const relistenOff = relisten;
     // ---- AI tự chấm: điểm /10 + câu nghi lỗi → đánh dấu dòng, tới câu, dùng câu sửa đề xuất, chấm lại ----

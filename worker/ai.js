@@ -283,7 +283,7 @@ async function openaiHear(key, { audio, lang, prompt }) {
 // GPT nghe (gpt-4o-transcribe-diarize, khoá OpenAI): chính xác hơn Whisper, trả từng đoạn kèm giờ bắt đầu / kết thúc.
 // Tài khoản chưa dùng được bản diarize → gpt-4o-transcribe (chỉ có chữ, không có giờ) → chia câu theo độ dài chữ trong đoạn
 let noDiarize = false; // tài khoản không dùng được bản diarize → các đoạn sau gọi thẳng bản thường (không tốn 1 lượt thử mỗi đoạn)
-async function gptHear(key, { audio, lang }) {
+async function gptHear(key, { audio, lang, prompt = "" }) {
   const bin = Uint8Array.from(atob(audio), (c) => c.charCodeAt(0));
   const dur = Math.max(0.5, (bin.length - 44) / 32000); // WAV 16 kHz, 16-bit, mono
   const call = async (model, format) => {
@@ -292,6 +292,7 @@ async function gptHear(key, { audio, lang }) {
     fd.append("model", model);
     fd.append("response_format", format);
     if (format === "diarized_json") fd.append("chunking_strategy", "auto");
+    else if (prompt) fd.append("prompt", prompt.slice(0, 600));
     if (lang) fd.append("language", lang);
     const res = await fetch("https://api.openai.com/v1/audio/transcriptions", { method: "POST", headers: { authorization: `Bearer ${key}` }, body: fd })
       .catch(() => { throw httpErr(503, "Không kết nối được OpenAI"); });
@@ -299,16 +300,18 @@ async function gptHear(key, { audio, lang }) {
     if (res.status === 401) throw httpErr(400, "Khoá API OpenAI không đúng — sửa trong Cài đặt → Phụ đề studio");
     if (j.error?.code === "insufficient_quota") throw Object.assign(httpErr(402, "Tài khoản OpenAI hết tiền — nạp thêm ở platform.openai.com"), { quota: true });
     if (res.status === 429) throw Object.assign(httpErr(429, "OpenAI đang giới hạn lượt — đợi một lúc rồi thử lại"), { quota: true });
-    if (!res.ok) throw Object.assign(httpErr(503, `GPT không nghe được đoạn này (${res.status})`), { soft: res.status === 404 || (res.status === 400 && /model|diariz|response_format/i.test(String(j.error?.message || ""))) });
+    if (!res.ok) throw Object.assign(httpErr(503, `GPT không nghe được đoạn này (${res.status}${j.error?.message ? ": " + String(j.error.message).slice(0, 80) : ""})`),
+      { soft: res.status === 404 || (res.status === 400 && /model|diariz|response_format/i.test(String(j.error?.message || ""))) });
     return j;
   };
-  if (!noDiarize) try {
+  // Đoạn dài (> 8 giây, nhiều câu): bản diarize có giờ từng câu; đoạn ngắn: gpt-4o-transcribe (nghe chính xác hơn, ít bỏ sót câu ngắn, nhận gợi ý tên riêng)
+  if (dur > 8 && !noDiarize) try {
     const j = await call("gpt-4o-transcribe-diarize", "diarized_json");
     const segs = (j.segments || []).map((x) => ({ start: Number(x.start) || 0, end: Number(x.end) || Number(x.start) || 0, text: String(x.text || "") }));
     return { transcription_info: { language: lang || "" }, segments: segs };
   } catch (e) {
     if (e.quota || e.status === 400) throw e;
-    if (e.soft) noDiarize = true; // tài khoản không có bản diarize → từ giờ gọi thẳng bản thường; lỗi khác → thử bản thường cho riêng đoạn này
+    if (e.soft) noDiarize = true; // tài khoản không có bản diarize → từ giờ gọi thẳng bản thường
   }
   // Chỉ có chữ: tách câu, chia thời gian của đoạn theo số ký tự mỗi câu
   const j = await call("gpt-4o-transcribe", "json");
@@ -333,7 +336,7 @@ export async function transcribeChunk(env, { audio, start = 0, lang, title, cont
   let r;
   if ((hear === "openai" || hear === "gpt") && strict && !openaiKey) throw httpErr(400, "Chưa có khoá API OpenAI — thêm trong Cài đặt → Phụ đề studio");
   if (hear === "openai" && openaiKey) r = await openaiHear(openaiKey, { audio, lang, prompt }).catch((e) => { if (e.status === 400 || e.quota || strict) throw e; return null; });
-  if (hear === "gpt" && openaiKey) r = await gptHear(openaiKey, { audio, lang }).catch((e) => { if (e.status === 400 || e.quota || strict) throw e; return null; });
+  if (hear === "gpt" && openaiKey) r = await gptHear(openaiKey, { audio, lang, prompt }).catch((e) => { if (e.status === 400 || e.quota || strict) throw e; return null; });
   // Chọn đích danh Gemini mà hết lượt → báo hết lượt (không lặng lẽ nghe bằng model khác)
   if (hear === "gemini" && strict && !hearWith?.gemini) throw httpErr(400, "Chưa có khoá Gemini — thêm trong Cài đặt → Phụ đề studio");
   if (hear === "gemini" && hearWith?.gemini) r = await geminiHear(env, hearWith, { audio, lang, context, deep: true, hint }).catch((e) => { if (e.status === 400 || e.quota || strict) throw e; return null; });
