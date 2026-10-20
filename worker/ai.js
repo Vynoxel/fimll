@@ -274,6 +274,7 @@ async function openaiHear(key, { audio, lang, prompt }) {
   const j = await res.json().catch(() => ({}));
   if (res.status === 401) throw httpErr(400, "Khoá API OpenAI không đúng — sửa trong Cài đặt → Phụ đề studio");
   if (j.error?.code === "insufficient_quota") throw Object.assign(httpErr(402, "Tài khoản OpenAI hết tiền — nạp thêm ở platform.openai.com"), { quota: true });
+  if (res.status === 429) throw Object.assign(httpErr(429, "OpenAI đang giới hạn lượt — đợi một lúc rồi thử lại"), { quota: true });
   if (!res.ok) throw httpErr(503, `OpenAI không nghe được đoạn này (${res.status})`);
   return { transcription_info: { language: String(j.language || lang || "").slice(0, 12).toLowerCase() },
     segments: (j.segments || []).map((x) => ({ start: x.start, end: x.end, text: x.text, no_speech_prob: x.no_speech_prob, avg_logprob: x.avg_logprob })),
@@ -327,7 +328,8 @@ export async function transcribeChunk(env, { audio, start = 0, lang, title, cont
   let r;
   if (hear === "openai" && openaiKey) r = await openaiHear(openaiKey, { audio, lang, prompt }).catch((e) => { if (e.status === 400 || e.quota) throw e; return null; });
   if (hear === "gpt" && openaiKey) r = await gptHear(openaiKey, { audio, lang }).catch((e) => { if (e.status === 400 || e.quota) throw e; return null; });
-  if (hear === "gemini" && hearWith?.gemini) r = await geminiHear(env, hearWith, { audio, lang, context, deep: true, hint }).catch((e) => { if (e.status === 400) throw e; return null; });
+  // Chọn đích danh Gemini mà hết lượt → báo hết lượt (không lặng lẽ nghe bằng model khác)
+  if (hear === "gemini" && hearWith?.gemini) r = await geminiHear(env, hearWith, { audio, lang, context, deep: true, hint }).catch((e) => { if (e.status === 400 || e.quota) throw e; return null; });
   if (!r) try {
     needAi(env);
     r = await env.AI.run(WHISPER, { audio, task: "transcribe", vad_filter: !deep, ...(lang ? { language: lang } : {}), ...(prompt ? { initial_prompt: prompt } : {}) })

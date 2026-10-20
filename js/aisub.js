@@ -243,24 +243,35 @@ export async function transcribeRanges({ url, ranges, send, lang, signal, onProg
       return to - from < RATE / 2 ? null : pcm.slice(from, to);
     };
     const inside = (c, r) => c.e > r.s - 0.3 && c.s < r.e + 0.3; // chỉ nhận câu nằm trong khoảng đang nghe
+    // Hết lượt / hết credit ở một cách nghe → bỏ cách đó cho các khoảng sau; mọi cách đều hết → dừng hẳn, báo kèm phần đã nghe được
+    // (err.partial: câu đã nghe, err.doneRanges: số khoảng đã xong) để lưu lại và làm tiếp sau
+    const dead = new Set(), kindOf = (how) => (how === "raw" || how === "whisper" ? "wai" : how);
     for (let k = 0; k < ranges.length; k++) {
       if (signal?.aborted) throw Object.assign(new Error("Đã huỷ"), { cancelled: true });
       const r0 = ranges[k];
-      let got = [];
+      let got = [], quota = null, tried = 0;
       for (const how of order) {
+        if (dead.has(kindOf(how))) continue;
         const wide = how === "raw" ? 1.5 : 0, s = Math.max(0, r0.s - wide), e = r0.e + wide;
         const pcm = await clip(s, e, how !== "raw");
-        if (!pcm) break;
+        if (!pcm) { tried++; break; }
         try {
           let tm; // tối đa 60 giây mỗi lần nghe — không trả lời thì huỷ yêu cầu, thử cách nghe kế tiếp
-          const ac = new AbortController();
+          const ac = new AbortController(), kill = () => ac.abort();
+          signal?.addEventListener("abort", kill, { once: true });
           const r = await Promise.race([send({ audio: b64(wav(how === "raw" ? pcm : enhance(pcm))), start: s, lang, deep: true, hint,
             hear: ["openai", "gemini", "gpt"].includes(how) ? how : null }, { signal: ac.signal }),
-            new Promise((_, rej) => { tm = setTimeout(() => { ac.abort(); rej(new Error("AI không trả lời")); }, 60_000); })]).finally(() => clearTimeout(tm));
+            new Promise((_, rej) => { tm = setTimeout(() => { ac.abort(); rej(new Error("AI không trả lời")); }, 60_000); })])
+            .finally(() => { clearTimeout(tm); signal?.removeEventListener("abort", kill); });
+          tried++;
           got = (r.cues || []).filter((c) => String(c.src || c.t || "").trim() && inside(c, r0));
-        } catch (err) { if (err.cancelled || signal?.aborted) throw err; if (err.quota && !["openai", "gemini", "gpt"].includes(how)) throw err; }
+        } catch (err) {
+          if (err.cancelled || signal?.aborted) throw Object.assign(new Error("Đã huỷ"), { cancelled: true });
+          if (err.quota) { quota ||= err; dead.add(kindOf(how)); } else tried++;
+        }
         if (got.length) break;
       }
+      if (!got.length && quota && !tried) throw Object.assign(quota, { partial: out, doneRanges: k });
       if (got.length) out.push(...got); else unheard.push(r0);
       onProgress?.(((k + 1) / ranges.length) * 100);
     }

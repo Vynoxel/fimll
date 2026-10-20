@@ -2974,6 +2974,7 @@ video.cue-custom::cue { color: transparent; background: transparent; text-shadow
 .qa-acts .btn { padding: 3px 10px; font-size: .78rem; }
 @media (max-width: 700px) { .qa-row { grid-template-columns: 1fr; } .qa-acts { justify-content: flex-start; } }
 .sub-review.qa-filter .sub-line:not(.qa-match) { display: none; }
+.qa-pause { color: #f5b301; font-weight: 600; font-size: .8rem; }
 .qa-job { display: grid; gap: 6px; padding: 8px 10px; border-radius: 10px; background: rgba(245,179,1,.08); border: 1px solid rgba(245,179,1,.25); }
 .qa-job-top { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
 .qa-job-top .btn { margin-left: auto; padding: 3px 10px; font-size: .78rem; }

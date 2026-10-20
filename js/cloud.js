@@ -5456,6 +5456,10 @@ window.Cloud = (() => {
     // Câu có lời gốc lệch ngôn ngữ phim (câu thêm tay / câu AI vừa nghe lại không xét)
     const srcEls = () => lineEls().filter((el) => !el.classList.contains("added") && el.querySelector(".sub-src"));
     const offLangEls = () => { const els = srcEls(); return offLang(els.map((el) => el.querySelector(".sub-src").textContent), page.dataset.lang).idx.map((i) => els[i]); };
+    // Chỗ tạm dừng của lượt nghe lại (hết credit / bấm Dừng): ngôn ngữ, số câu đã sửa, câu đã nghe mà không ra lời (làm tiếp thì bỏ qua)
+    const relKey = "fimll:relisten:" + sid;
+    const relState = () => { try { return JSON.parse(localStorage.getItem(relKey) || "null"); } catch { return null; } };
+    const relSave = (x) => { try { x ? localStorage.setItem(relKey, JSON.stringify(x)) : localStorage.removeItem(relKey); } catch {} };
     const QA_INFO = {
       blank: ["Cần điền tay", "Có người nói nhưng AI không nghe ra — nghe lặp 🔁 rồi gõ tay"],
       sfx: ["Chú thích âm thanh", "AI nghe nhạc / tiếng động thành chữ (“Nhạc”, “[Music]”…) — không phải lời thoại", "sfx", "Xoá hết"],
@@ -5484,7 +5488,7 @@ window.Cloud = (() => {
       const auto = new Set(Object.keys(by).map((k) => QA_INFO[k]?.[2]).filter(Boolean));
       const kinds = Object.keys(QA_INFO).filter((k) => by[k]);
       qaBox.innerHTML = `<div class="qa-head"><b>Kiểm tra chất lượng</b>
-          <span class="qa-pct ${ok >= 95 ? "green" : ok >= 85 ? "gold" : "red"}">${ok}% câu đạt</span><span class="muted small">${bad} / ${cues.length} câu có lỗi</span>
+          <span class="qa-pct ${ok >= 95 ? "green" : ok >= 85 ? "gold" : "red"}">${ok}% câu đạt</span>${by.lang && relState() ? `<span class="qa-pause">⏸ Nghe lại đang tạm dừng</span>` : ""}<span class="muted small">${bad} / ${cues.length} câu có lỗi</span>
           ${auto.size ? `<button type="button" class="btn btn-red btn-sm" data-qa-fixall="${[...new Set([...auto].join(",").split(","))].filter((k) => v || !k.startsWith("short")).join(",")}"
             title="Bỏ chú thích âm thanh, gộp câu lặp, sửa giờ, AI rút gọn câu đọc không kịp / quá dài — hoàn tác được">✨ Sửa tự động tất cả</button>` : ""}
           <select class="select qa-sel" data-qa-filter aria-label="Lọc câu"><option value="">Hiện mọi câu</option><option value="bad"${qaFilter === "bad" ? " selected" : ""}>Chỉ câu có lỗi</option>
@@ -5492,11 +5496,14 @@ window.Cloud = (() => {
           <button type="button" class="btn btn-gray btn-sm" data-qa-toggle>${qaOpen ? "Thu gọn ▴" : "Chi tiết ▾"}</button></div>
         <div class="qa-rows"${qaOpen ? "" : " hidden"}>${kinds.map((k) => {
           const [label, desc, fix, fixLabel] = QA_INFO[k], n = by[k].length;
-          return `<div class="qa-row"><span class="qa-name">${label} <b>${n}</b></span><small class="muted">${desc}</small>
+          const rs = k === "lang" && relState();
+          return `<div class="qa-row"><span class="qa-name">${label} <b>${n}</b></span><small class="muted">${desc}${rs ? `<br><span class="qa-pause">⏸ Tạm dừng (${esc(rs.reason)}) · đã sửa ${rs.fixed} câu${rs.skip?.length ? ` · ${rs.skip.length} câu không nghe ra lời sẽ bỏ qua` : ""}</span>` : ""}</small>
             <span class="qa-acts"><button type="button" class="btn btn-gray btn-sm" data-qa-go data-qa-kind="${k}" data-dir="-1" title="Lỗi trước">‹</button>
               <button type="button" class="btn btn-gray btn-sm" data-qa-go data-qa-kind="${k}" data-dir="1" title="Lỗi sau">›</button>
               ${fix && (v || !fix.includes("short")) ? `<button type="button" class="btn btn-white btn-sm" data-qa-fixall="${fix}">${fixLabel}</button>` : ""}
-              ${k === "lang" && v ? `<button type="button" class="btn btn-red btn-sm" data-qa-relisten>🎧 Nghe lại hết</button>` : ""}
+              ${k === "lang" && v ? (relState() ? `<button type="button" class="btn btn-red btn-sm" data-qa-relisten>▶ Làm tiếp nghe lại</button>
+                <button type="button" class="btn btn-gray btn-sm" data-qa-relisten-reset title="Bỏ chỗ tạm dừng, lần sau nghe lại mọi câu còn lệch">Nghe lại từ đầu</button>`
+                : `<button type="button" class="btn btn-red btn-sm" data-qa-relisten>🎧 Nghe lại hết</button>`) : ""}
               ${k === "long" ? `<button type="button" class="btn btn-gray btn-sm" data-cloud="sub-split" data-sid="${sid}">Tự chia câu dài</button>` : ""}</span></div>`;
         }).join("")}
         ${names.map((nm) => `<div class="qa-row"><span class="qa-name">Tên viết lệch</span><small class="muted">${esc(nm.rare)} (${nm.n}) / ${esc(nm.common)}</small>
@@ -5512,6 +5519,7 @@ window.Cloud = (() => {
     page.addEventListener("click", async (e) => {
       const go = e.target.closest("[data-qa-go]"), nm = e.target.closest("[data-qa-name]"), ft = e.target.closest("[data-qa-fixtime]"), rl = e.target.closest("[data-qa-relisten]");
       if (rl) return relistenOff(rl);
+      if (e.target.closest("[data-qa-relisten-reset]")) { relSave(null); paintQa(); return; }
       const tg = e.target.closest("[data-qa-toggle]"), fa = e.target.closest("[data-qa-fixall]");
       if (tg) { qaOpen = !qaOpen; paintQa(); return; }
       if (fa) return runFix(fa, fa.dataset.qaFixall.split(","));
@@ -5612,15 +5620,17 @@ window.Cloud = (() => {
     };
     // Nghe lại tất cả câu lời gốc lệch ngôn ngữ: AI nghe đúng đoạn đó, ép đúng ngôn ngữ phim → dịch lại, thay chữ.
     // Câu lệch liền nhau gom thành cụm (≤ 25 giây) cho ít lượt nghe; mỗi đợt xong là lưu luôn (đóng trang giữa chừng không mất phần đã sửa)
-    const relistenOff = async (btn) => {
+    const relisten = async (btn) => {
       if (page._qaAbort || !v) return;
-      const els = offLangEls();
-      if (!els.length) return;
+      const prev = relState(), skip = new Set(prev?.skip || []);
+      const els = offLangEls().filter((el) => !skip.has(el.dataset.s));
+      if (!els.length) { relSave(null); paintQa(); return F().toast(prev ? "Đã nghe lại hết các câu còn lại" : "Không còn câu nào lệch ngôn ngữ"); }
       const { want, film } = offLang(srcEls().map((el) => el.querySelector(".sub-src").textContent), page.dataset.lang);
       const all = srcEls().map((el) => el.querySelector(".sub-src").textContent).join("");
       const saved = page.dataset.lang && (LANG_SCRIPT[page.dataset.lang.slice(0, 2)] || "latin") === want ? page.dataset.lang : "";
-      const guess = film || saved || { cjk: /[\u3040-\u30ff]/.test(all) ? "ja" : "zh", hangul: "ko", cyr: "ru", thai: "th", arab: "ar", deva: "hi" }[want] || "";
-      const pick = await aiPickDialog({ title: `🎧 Nghe lại ${els.length} câu lời gốc lệch ngôn ngữ`, desc: "AI nghe lại đúng đoạn của từng câu, ép đúng ngôn ngữ phim, rồi dịch lại.",
+      const guess = prev?.lang || film || saved || { cjk: /[\u3040-\u30ff]/.test(all) ? "ja" : "zh", hangul: "ko", cyr: "ru", thai: "th", arab: "ar", deva: "hi" }[want] || "";
+      const pick = await aiPickDialog({ title: prev ? `▶ Làm tiếp nghe lại ${els.length} câu còn lại` : `🎧 Nghe lại ${els.length} câu lời gốc lệch ngôn ngữ`,
+        desc: prev ? `Lần trước tạm dừng: ${esc(prev.reason || "")} — đã sửa ${prev.fixed || 0} câu. Hết credit model cũ thì chọn model khác.` : "AI nghe lại đúng đoạn của từng câu, ép đúng ngôn ngữ phim, rồi dịch lại.",
         hear: true, lang: guess || "en", engineLabel: "Model dịch lại", n: els.length });
       if (!pick?.lang) return;
       const lang = pick.lang;
@@ -5632,51 +5642,71 @@ window.Cloud = (() => {
       const ac = (page._qaAbort = new AbortController()), t0 = Date.now(), wantScript = LANG_SCRIPT[lang.slice(0, 2)] || "latin";
       let doneN = 0, fixed = 0;
       const show = (part) => { const f = (doneN + part) / els.length; jobUi(`🎧 Nghe lại lời gốc lệch ngôn ngữ · ${HEAR_WAYS.find((w) => w[0] === pick.hear)?.[1] || "Tự động"} + ${engName(pick.engine)}`, f * 100, `${Math.round(doneN + part)}/${els.length} câu · đã sửa ${fixed}${eta(t0, f)}`); };
-      keepUndo(sid, editedCues());
+      // Câu AI nghe được → gán cho câu lệch đúng giờ → dịch bằng model đã chọn → thay chữ. Câu chưa dịch được thì giữ nguyên (còn đánh dấu, làm tiếp sau)
+      const applyHeard = async (got, bEls) => {
+        const heard = new Map();
+        for (const c of got) {
+          const t = String(c.src || c.t || "").trim();
+          if (!t || scriptOf(t) !== wantScript || (wantScript === "latin" && latinLang(t) && latinLang(t) !== lang.slice(0, 2))) continue;
+          // giữa câu nghe được phải nằm trong giờ của câu lệch (±0,3 giây) — không lấy lời của câu đúng nằm xen giữa
+          const mid = (c.s + c.e) / 2, el = bEls.find((x) => mid >= Number(x.dataset.s) - 0.3 && mid <= Number(x.dataset.e) + 0.3);
+          if (el) heard.set(el, [...(heard.get(el) || []), t]);
+        }
+        for (const el of bEls) if (!heard.has(el)) skip.add(el.dataset.s); // nghe rồi mà không ra lời (thường là tiếng ồn / nhạc)
+        const todo = [...heard].map(([el, list]) => ({ el, src: list.join(" ") }));
+        for (let i = 0; i < todo.length; i += 25) {
+          const part = todo.slice(i, i + 25);
+          const before = lineEls().filter((el) => Number(el.dataset.s) < Number(part[0].el.dataset.s)).slice(-5).map((el) => el.querySelector("textarea")?.value || "");
+          // Dịch bằng model đã chọn (lệch số câu → dịch nhanh câu đơn giản); hết lượt → dừng (báo lên trên)
+          const tr = (path, body) => postRetry(path, body, "POST", { timeout: 180_000, signal: ac.signal }).catch((e) => { if (e.cancelled || e.quota) throw e; return null; });
+          let r = /^vi/.test(lang) ? { lines: part.map((x) => x.src) } : await tr("/api/ai/studio", { id: v.id, lang, engine: pick.engine, lines: part.map((x) => x.src), before });
+          if (!r || r.fallback) r = await tr("/api/ai/translate", { id: v.id, lines: part.map((x) => x.src), context: before, lang });
+          part.forEach((x, k) => {
+            const ta = x.el.querySelector("textarea"), t = r?.lines?.[k];
+            if (!ta || !t) return;
+            ta.value = t;
+            x.el.querySelector(".sub-src").textContent = x.src;
+            x.el.dataset.src = x.src; // lưu cùng chỉnh sửa (lời gốc mới)
+            x.el.classList.add("relistened");
+            fixed++;
+          });
+        }
+      };
+      const saveNow = () => { page.dataset.lang = lang; page.dataset.langSet = "1"; return post(`/api/subs/${sid}/lines`, { cues: editedCues(), lang }, "PUT"); };
+      if (!prev) keepUndo(sid, editedCues());
       lockEdit(page, true); show(0);
       try {
         const A = await import(new URL("js/aisub.js", document.baseURI).href);
         for (let gi = 0; gi < groups.length; gi += 8) {
           const batch = groups.slice(gi, gi + 8), bEls = batch.flatMap((g) => g.els);
           const ranges = batch.map((g) => ({ s: Math.max(0, g.s - 0.25), e: g.e + 0.25 }));
-          const got = await A.transcribeRanges({ url: new URL(v.video, location.href).href, ranges, lang, signal: ac.signal, order: hearOrderOf(pick.hear), hint: hearHint(v, all.slice(0, 2000).split(/\s+/)),
-            send: (chunk, o) => post("/api/ai/transcribe", { id: v.id, ...chunk, translate: false }, "POST", o), onProgress: (p) => show((bEls.length * p) / 100) });
-          // Câu AI nghe được → gán cho dòng trùng giờ nhiều nhất; chỉ nhận lời đúng ngôn ngữ phim
-          const heard = new Map();
-          for (const c of got) {
-            const t = String(c.src || c.t || "").trim();
-            if (!t || scriptOf(t) !== wantScript || (wantScript === "latin" && latinLang(t) && latinLang(t) !== lang.slice(0, 2))) continue;
-            // giữa câu nghe được phải nằm trong giờ của câu lệch (±0,3 giây) — không lấy lời của câu đúng nằm xen giữa
-            const mid = (c.s + c.e) / 2, el = bEls.find((x) => mid >= Number(x.dataset.s) - 0.3 && mid <= Number(x.dataset.e) + 0.3);
-            if (el) heard.set(el, [...(heard.get(el) || []), t]);
+          let got;
+          try {
+            got = await A.transcribeRanges({ url: new URL(v.video, location.href).href, ranges, lang, signal: ac.signal, order: hearOrderOf(pick.hear), hint: hearHint(v, all.slice(0, 2000).split(/\s+/)),
+              send: (chunk, o) => post("/api/ai/transcribe", { id: v.id, ...chunk, translate: false }, "POST", o), onProgress: (p) => show((bEls.length * p) / 100) });
+          } catch (err) {
+            // Hết credit giữa đợt: vẫn dịch & giữ phần đã nghe được của các khoảng đã xong
+            if (err.quota && err.doneRanges) await applyHeard(err.partial || [], batch.slice(0, err.doneRanges).flatMap((g) => g.els)).catch((e) => { if (!e.quota) throw e; });
+            throw err;
           }
-          const todo = [...heard].map(([el, list]) => ({ el, src: list.join(" ") }));
-          for (let i = 0; i < todo.length; i += 25) {
-            const part = todo.slice(i, i + 25);
-            const before = lineEls().filter((el) => Number(el.dataset.s) < Number(part[0].el.dataset.s)).slice(-5).map((el) => el.querySelector("textarea")?.value || "");
-            // Dịch bằng model đã chọn (lệch số câu → dịch nhanh câu đơn giản)
-            const tr = (path, body) => postRetry(path, body, "POST", { timeout: 180_000, signal: ac.signal }).catch((e) => { if (e.cancelled || e.quota) throw e; return null; });
-            let r = /^vi/.test(lang) ? { lines: part.map((x) => x.src) } : await tr("/api/ai/studio", { id: v.id, lang, engine: pick.engine, lines: part.map((x) => x.src), before });
-            if (!r || r.fallback) r = await tr("/api/ai/translate", { id: v.id, lines: part.map((x) => x.src), context: before, lang });
-            part.forEach((x, k) => {
-              const ta = x.el.querySelector("textarea");
-              if (ta && r?.lines?.[k]) ta.value = r.lines[k];
-              x.el.querySelector(".sub-src").textContent = x.src;
-              x.el.dataset.src = x.src; // lưu cùng chỉnh sửa (lời gốc mới)
-              x.el.classList.add("relistened");
-            });
-            fixed += part.length;
-          }
+          await applyHeard(got, bEls);
           doneN += bEls.length;
-          page.dataset.lang = lang; page.dataset.langSet = "1";
-          await post(`/api/subs/${sid}/lines`, { cues: editedCues(), lang }, "PUT"); // lưu sau mỗi đợt
+          await saveNow(); // lưu sau mỗi đợt
           show(0);
         }
-        const miss = els.length - fixed;
-        F().toast(`Đã nghe lại ${fixed} câu đúng ngôn ngữ (đã lưu)${miss ? `. ${miss} câu không nghe ra lời (thường là tiếng ồn / nhạc) — lọc “Lời gốc lệch ngôn ngữ”, nghe thử 🔁 rồi ✕ xoá` : ""}`, { error: !fixed });
-      } catch (err) { F().toast(err.cancelled ? `Đã dừng — ${fixed} câu đã sửa đã được lưu` : "Không nghe lại được: " + err.message, { error: !err.cancelled }); }
-      finally { lockEdit(page, false); jobDone(); attach(); paintQa(); }
+        relSave(null);
+        const miss = skip.size;
+        F().toast(`Đã nghe lại ${(prev?.fixed || 0) + fixed} câu đúng ngôn ngữ (đã lưu)${miss ? `. ${miss} câu không nghe ra lời (thường là tiếng ồn / nhạc) — lọc “Lời gốc lệch ngôn ngữ”, nghe thử 🔁 rồi ✕ xoá` : ""}`, { error: !fixed });
+      } catch (err) {
+        // Hết credit / bấm Dừng / lỗi: lưu phần đã sửa + chỗ tạm dừng để Làm tiếp (đổi model được)
+        await saveNow().catch(() => {});
+        const reason = err.cancelled ? "bạn bấm Dừng" : err.quota ? err.message : "lỗi: " + err.message;
+        relSave({ lang, reason: String(reason).slice(0, 160), fixed: (prev?.fixed || 0) + fixed, skip: [...skip], at: Date.now() });
+        F().toast(err.quota ? `⏸ Tạm dừng — ${err.message}. Đã lưu ${fixed} câu vừa sửa; bấm “Làm tiếp” (có thể chọn model khác)`
+          : err.cancelled ? `Đã dừng — ${fixed} câu đã sửa đã được lưu, bấm “Làm tiếp” để nghe tiếp` : "Không nghe lại được: " + err.message + " — đã lưu phần đã sửa", { error: !err.cancelled });
+      } finally { lockEdit(page, false); jobDone(); attach(); paintQa(); }
     };
+    const relistenOff = relisten;
     // ---- AI tự chấm: điểm /10 + câu nghi lỗi → đánh dấu dòng, tới câu, dùng câu sửa đề xuất, chấm lại ----
     let aiQa = null;
     try { aiQa = x.qa ? JSON.parse(x.qa) : null; } catch {}
