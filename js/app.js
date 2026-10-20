@@ -459,8 +459,12 @@
   // Hồ sơ trẻ em chỉ thấy phim độ tuổi P / K hoặc thể loại hoạt hình, gia đình, thiếu nhi.
   const KIDS_GENRES = /hoạt hình|gia đình|thiếu nhi|trẻ em|animation|family|kids/i;
   const kidsOk = (m) => ["P", "K"].includes(m.age) || m.genres.some((g) => KIDS_GENRES.test(g));
-  const catalog = () => (P.isKids() ? Cloud.movies().filter(kidsOk) : Cloud.movies());
-  const byId = (id) => catalog().find((m) => m.id === id) ||
+  // Phim 18+ không lẫn vào trang chủ / tìm kiếm / gợi ý — chỉ nằm trong mục "Phim 18+" (tài khoản được cấp quyền)
+  const general = () => Cloud.movies().filter((m) => !m.adult);
+  const adultOk = () => !P.isKids() && !!Cloud.user()?.adult;
+  const adultList = () => (adultOk() ? Cloud.movies().filter((m) => m.adult) : []);
+  const catalog = () => (P.isKids() ? general().filter(kidsOk) : general());
+  const byId = (id) => catalog().find((m) => m.id === id) || adultList().find((m) => m.id === id) ||
     Cloud.episodes().find((m) => m.id === id && (!P.isKids() || catalog().some((s) => s.id === m.showId)));
 
   // % phù hợp: dựa trên thể loại của các phim hồ sơ này đã đánh giá / đã xem.
@@ -558,6 +562,7 @@
         <div ${bgAttr(vp ? { ...m, poster: m.vposter } : m, "thumb", true)}${vp && m.poster ? ` data-fb="${esc(m.poster)}"` : ""}>
           ${m.badge ? `<span class="card-new">${esc(m.badge)}</span>` : ""}
           ${vipTag(m)}
+          ${m.adult ? `<span class="card-18">18+</span>` : ""}
           ${m.show ? `<span class="card-badge">${m.episodes.length} tập</span>` : ""}
           <div class="card-label"${p ? ' style="padding-bottom:14px"' : ""}>${esc(m.label || m.title)}</div>
           ${p ? `<div class="card-progress"><i style="width:${p}%"></i></div>` : ""}
@@ -632,8 +637,8 @@
     const progress = getProgress();
     const continueList = Object.entries(progress)
       .sort((a, b) => b[1].updated - a[1].updated)
-      .map(([id]) => byId(id)).filter(Boolean);
-    const favs = getFavs().map(byId).filter(Boolean);
+      .map(([id]) => byId(id)).filter((m) => m && !m.adult);
+    const favs = getFavs().map(byId).filter((m) => m && !m.adult);
     const public_ = all;
     const top = [...all].filter((m) => !disliked(m))
       .sort((a, b) => (likes[b.id] || 0) - (likes[a.id] || 0) || (scoreOf(b)?.value || 0) - (scoreOf(a)?.value || 0)).slice(0, 10);
@@ -693,7 +698,7 @@
         </section>` : `<div style="height:calc(var(--header-h) + 20px)"></div>`}
       <div class="rows">
         ${row("Xem tiếp", continueList, { wide: true })}
-        ${P.isKids() ? "" : row("Mới cập nhật", Cloud.movies().slice(0, 20))}
+        ${P.isKids() ? "" : row("Mới cập nhật", catalog().slice(0, 20))}
         ${!P.isKids() && sched.list?.length ? `<section class="row"><h2 class="row-title"><a href="#/schedule">Sắp chiếu ${icon("right")}</a></h2>
           <div class="slider">
             <button class="slider-btn prev disabled" data-slide="-1" aria-label="Xem trước">${icon("left")}</button>
@@ -766,10 +771,16 @@
   const browse = { genre: "Tất cả", country: "Tất cả", type: "all", decade: "all", sort: "new" };
   // Gộp thể loại trùng nhau: "Chính kịch" / "Chính Kịch" / "Phim Chính Kịch" (TMDB)
   const genreKey = (g) => g.toLocaleLowerCase("vi").replace(/^phim\s+(?=\S+\s)/, "");
-  let browseKind = null; // null = Duyệt phim, "series" = Phim bộ, "movie" = Phim lẻ
+  let browseKind = null; // null = Duyệt phim, "series" = Phim bộ, "movie" = Phim lẻ, "adult" = Phim 18+
   function renderBrowse(kind = browseKind) {
     browseKind = kind;
-    const all = catalog().filter((m) => !kind || (kind === "series" ? m.show : !m.show));
+    const adult = kind === "adult";
+    if (adult && !adultOk()) {
+      app.innerHTML = `<div class="page"><div class="page-head"><h1>Phim 18+</h1></div>
+        <p class="empty">${icon("lock")} Mục này chỉ dành cho tài khoản được Quản trị viên cấp quyền${P.isKids() ? " (hồ sơ trẻ em không xem được)" : ""}.</p></div>`;
+      return;
+    }
+    const all = adult ? adultList() : catalog().filter((m) => !kind || (kind === "series" ? m.show : !m.show));
     // Gom nhãn trùng (hoa / thường, "Phim …") và đếm số phim mỗi nhãn
     const labelsOf = (keyOf) => {
       const labels = new Map();
@@ -789,7 +800,7 @@
     const list = all
       .filter((m) => browse.genre === "Tất cả" || has(m.genres, browse.genre))
       .filter((m) => browse.country === "Tất cả" || has(m.countries || [], browse.country))
-      .filter((m) => kind || browse.type === "all" || (browse.type === "series" ? m.show : !m.show))
+      .filter((m) => (kind && !adult) || browse.type === "all" || (browse.type === "series" ? m.show : !m.show))
       .filter((m) => browse.decade === "all" || Math.floor((m.year || 0) / 10) * 10 === Number(browse.decade))
       .sort((a, b) => browse.sort === "score" ? (scoreOf(b)?.value || 0) - (scoreOf(a)?.value || 0)
         : browse.sort === "year" ? (b.year || 0) - (a.year || 0)
@@ -802,17 +813,17 @@
       `<button class="chip ${genreKey(g) === genreKey(browse[key]) ? "active" : ""}" data-bfilter="${key}" data-v="${esc(g)}">${esc(g)}<small>${n}</small></button>`).join("")}</div>`;
     app.innerHTML = `
       <div class="page">
-        <div class="page-head"><h1>${kind === "series" ? "Phim bộ" : kind === "movie" ? "Phim lẻ" : "Duyệt phim"}</h1></div>
+        <div class="page-head"><h1>${kind === "series" ? "Phim bộ" : kind === "movie" ? "Phim lẻ" : adult ? `<span class="tag-18">18+</span> Phim 18+` : "Duyệt phim"}</h1></div>
         ${countries.length ? `<div class="filter-label">Quốc gia</div>${chips("country", countries)}` : ""}
         ${genres.length ? `<div class="filter-label">Thể loại</div>${chips("genre", genres)}` : ""}
         <div class="filters">
-          ${kind ? "" : sel("type", [["all", "Phim bộ & phim lẻ"], ["movie", "Phim lẻ"], ["series", "Phim bộ"]])}
+          ${kind && !adult ? "" : sel("type", [["all", "Phim bộ & phim lẻ"], ["movie", "Phim lẻ"], ["series", "Phim bộ"]])}
           ${sel("decade", [["all", "Mọi năm"], ...decades.map((d) => [d, `Thập niên ${d}`])])}
           ${sel("sort", [["new", "Mới thêm"], ["score", "Điểm cao"], ["match", "Phù hợp với bạn"], ["year", "Năm mới nhất"], ["az", "Tên A → Z"]])}
           <span class="muted small">${list.length} phim</span>
           ${browse.genre !== "Tất cả" || browse.country !== "Tất cả" || browse.decade !== "all" ? `<button class="btn btn-gray btn-sm" data-bclear>${icon("close")} Bỏ lọc</button>` : ""}
         </div>
-        ${list.length ? `<div class="grid">${list.map(card).join("")}</div>` : `<p class="empty">Không có phim nào khớp bộ lọc.</p>`}
+        ${list.length ? `<div class="grid">${list.map(card).join("")}</div>` : `<p class="empty">${adult && !all.length ? "Chưa có phim 18+ nào." : "Không có phim nào khớp bộ lọc."}</p>`}
       </div>`;
   }
 
@@ -3184,6 +3195,7 @@
         ${kids ? tile("#/playback", "play", "teal", "Cài đặt phát") : tile("#/notices", "bell", "amber", "Thông báo")}
         ${authed && !kids ? tile("#/schedule", "clock", "purple", "Lịch chiếu") : ""}
         ${authed && !kids ? tile("#/chillx", "spark", "gold", Cloud.chillx() ? "ChillX" : "Nâng cấp") : ""}
+        ${authed && !kids && u?.adult ? tile("#/adult", "lock", "red", "Phim 18+") : ""}
       </div>
       ${admin ? `<a class="pm-admin" href="#/admin" role="menuitem">${icon("lock")}<span>Trang quản trị</span><em class="rp-badge" data-rp-badge hidden></em>${icon("right")}</a>` : ""}
       <div class="pm-list">
@@ -3541,6 +3553,7 @@
             ${item("#/liked", "heart", "pink", "Yêu thích", "Phim bạn đã thả tim")}
             ${kids ? "" : item("#/notices", "bell", "amber", "Thông báo", "Tập mới, tin từ Net & Chill", notices ? ` <em class="rp-badge">${notices} mới</em>` : "")}
             ${authed && !kids ? item("#/schedule", "clock", "purple", "Lịch chiếu", "Tập mới sắp lên sóng") : ""}
+            ${authed && !kids && u?.adult ? item("#/adult", "lock", "red", "Phim 18+", "Chỉ tài khoản được quản trị cấp quyền") : ""}
             ${authed && !kids ? item("#/stats", "star", "teal", "Thống kê xem phim", "Giờ xem, thể loại, chuỗi ngày xem") : ""}
             ${authed && !kids ? item("#/notebook", "cc", "green", "Sổ tay ngoại ngữ", "Từ, câu thoại đã lưu khi học qua phim") : ""}
             ${Explore.available() && !kids ? item("#/explore/want", "film", "gray", "Muốn xem", "Phim đánh dấu từ Tra cứu") : ""}`)}
@@ -4728,7 +4741,7 @@
     paintBottomNav(page || "home");
     paintBell();
     if (P.needsChoice() && page !== "profiles") { currentPage = "who"; renderWho(); return; }
-    if (P.isKids() && ["mine", "settings", "new", "users", "premiere", "subs", "explore", "t", "check", "chillx-admin", "giftcode-admin", "admin", "reports", "shares"].includes(page)) { location.replace("#/"); return; }
+    if (P.isKids() && ["mine", "settings", "new", "users", "premiere", "subs", "explore", "t", "check", "chillx-admin", "giftcode-admin", "admin", "reports", "shares", "adult"].includes(page)) { location.replace("#/"); return; }
     if (page === "login") Cloud.renderLoginPage(app, arg);
     else if (page === "playback") renderPlayback();
     else if (page === "account") renderAccount();
@@ -4763,6 +4776,7 @@
     else if (page === "t") Explore.renderTitle(app, arg);
     else if (page === "series") renderBrowse("series");
     else if (page === "movies") renderBrowse("movie");
+    else if (page === "adult") renderBrowse("adult");
     else if (page === "ranking") { if (Date.now() - rankData.at > 60_000) rankData.at = 0; renderRanking(); }
     else if (page === "list") renderList();
     else if (page === "search") {

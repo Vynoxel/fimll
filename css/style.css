@@ -2956,3 +2956,13 @@ video.cue-custom::cue { color: transparent; background: transparent; text-shadow
 .sub-nudge { flex-wrap: wrap; }
 /* Ô chữ trang duyệt tự giãn theo nội dung (không cắt chữ) */
 .sub-line textarea { field-sizing: content; min-height: 2.6em; max-height: 9em; resize: vertical; overflow: auto; line-height: 1.35; }
+/* Phim 18+ */
+.tag-18 { display: inline-flex; align-items: center; justify-content: center; min-width: 2.2em; padding: 1px 5px; border-radius: 5px;
+  background: #e50914; color: #fff; font-weight: 800; font-size: .78em; letter-spacing: .02em; line-height: 1.3; vertical-align: middle; }
+.card-18 { position: absolute; top: 6px; left: 6px; z-index: 2; padding: 1px 6px; border-radius: 5px; background: #e50914; color: #fff;
+  font-size: 11px; font-weight: 800; box-shadow: 0 1px 4px rgba(0,0,0,.5); }
+.card-new ~ .card-18 { top: 30px; }
+.role-pill.adult { background: rgba(229,9,20,.18); color: #ff6b6b; }
+.btn.on-18 { box-shadow: inset 0 0 0 1px rgba(229,9,20,.6); }
+.adult-row > span { display: flex; flex-direction: column; gap: 3px; }
+.adult-row > span small { font-weight: 400; color: var(--muted, #aaa); }

@@ -138,7 +138,7 @@ const quotaErr = () => Object.assign(httpErr(429, QUOTA_MSG), { quota: true });
 
 // Câu Whisper hay "bịa" ra ở đoạn không có lời (nhạc nền, im lặng)
 // gồm cả các câu "ảo" quen thuộc của Whisper khi chỉ có nhạc / im lặng (vd "Satsang with Mooji", "Thanks for watching")
-const JUNK = /(subscribe|đăng ký kênh|đăng kí kênh|cảm ơn các bạn đã (theo dõi|xem)|hẹn gặp lại các bạn|thank(s| you) (so much )?for watching|subtitles? by|ghiền mì gõ|amara\.org|字幕|請不吝點贊|ご視聴ありがとう|satsang|mooji|transcribed by|transcript(ion)? by|captions? by|www\.|\.com\b|©|♪|♫|продолжение следует|sous-titr|mbc 뉴스|untertitel|see you (in the )?next (video|time)|like and subscribe|don't forget to subscribe|please like|bye[- ]bye\.?$|^\W*(music|applause|laughter|silence|nhạc|tiếng nhạc)\W*$)/i;
+const JUNK = /(subscribe|đăng ký kênh|đăng kí kênh|cảm ơn các bạn đã (theo dõi|xem)|hẹn gặp lại các bạn|thank(s| you) (so much )?for watching|subtitles? by|ghiền mì gõ|amara\.org|字幕|請不吝點贊|ご視聴ありがとう|satsang|mooji|transcribed by|transcript(ion)? by|captions? by|www\.|\.com\b|©|♪|♫|продолжение следует|sous-titr|mbc 뉴스|untertitel|see you (in the )?next (video|time)|like and subscribe|don't forget to subscribe|please like|bye[- ]bye\.?$|castingwords|rev\.com|(we'll|we will) be right back|stay tuned|thanks for listening|^\W*thank you( (very|so) much)?\W*$|^\W*(music|applause|laughter|silence|nhạc|tiếng nhạc)\W*$)/i;
 
 const fmt = (t) => {
   const ms = Math.max(0, Math.round(t * 1000));

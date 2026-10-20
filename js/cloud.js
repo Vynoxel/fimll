@@ -297,6 +297,7 @@ window.Cloud = (() => {
       hq: v.hq || null, // bản chất lượng cao (4K) — chỉ ChillX phát được
       lite: v.lite || null, // có bản 720p nhẹ → phát khi tiết kiệm dữ liệu 4G
       vip: v.vip || null, // độc quyền ChillX ({ until }: ChillX xem trước, mở cho mọi người từ lúc đó)
+      adult: !!v.adult, // phim 18+
       created: v.created,
     };
   }
@@ -335,6 +336,10 @@ window.Cloud = (() => {
       // Độc quyền ChillX: cả bộ (mọi tập) hoặc chỉ vài tập (xem sớm tập mới)
       show.vipEps = show.episodes.filter((e) => e.vip).length;
       show.vip = show.vipEps === show.episodes.length ? show.episodes[0].vip : null;
+      // Một tập 18+ thì cả bộ vào mục 18+
+      show.adultEps = show.episodes.filter((e) => e.adult).length;
+      show.adult = show.adultEps > 0;
+      if (show.adult) show.episodes.forEach((e) => { e.adult = true; });
       show.poster = meta?.poster || (show.episodes.find((e) => e.poster) || first).poster;
       show.created = Math.max(...show.episodes.map((e) => e.created));
       show.year = show.meta?.year || new Date(first.created).getFullYear();
@@ -968,13 +973,23 @@ window.Cloud = (() => {
     return [...new Set([...extra, ...top])].join(", ").slice(0, 500);
   }
   // Câu "ảo" Whisper hay bịa khi chỉ có nhạc / im lặng → không bao giờ thêm vào phụ đề
-  const HALLU = /(subscribe|đăng ký kênh|đăng kí kênh|cảm ơn các bạn đã (theo dõi|xem)|hẹn gặp lại các bạn|thank(s| you) (so much )?for watching|subtitles? by|ghiền mì gõ|amara\.org|字幕|請不吝點贊|ご視聴ありがとう|satsang|mooji|transcribed by|transcript(ion)? by|captions? by|www\.|\.com\b|©|♪|♫|продолжение следует|sous-titr|mbc 뉴스|untertitel|see you (in the )?next (video|time)|like and subscribe|don't forget to subscribe|please like|bye[- ]bye\.?$|^\W*(music|applause|laughter|silence|nhạc|tiếng nhạc)\W*$)/i;
+  const HALLU = /(subscribe|đăng ký kênh|đăng kí kênh|cảm ơn các bạn đã (theo dõi|xem)|hẹn gặp lại các bạn|thank(s| you) (so much )?for watching|subtitles? by|ghiền mì gõ|amara\.org|字幕|請不吝點贊|ご視聴ありがとう|satsang|mooji|transcribed by|transcript(ion)? by|captions? by|www\.|\.com\b|©|♪|♫|продолжение следует|sous-titr|mbc 뉴스|untertitel|see you (in the )?next (video|time)|like and subscribe|don't forget to subscribe|please like|bye[- ]bye\.?$|castingwords|rev\.com|(we'll|we will) be right back|stay tuned|thanks for listening|^\W*thank you( (very|so) much)?\W*$|^\W*(music|applause|laughter|silence|nhạc|tiếng nhạc)\W*$)/i;
   // Có tiếng người thật trong [s, e] (theo bản đồ tiếng nói) ít nhất 35% thời gian
   const voiced = (vad, s, e) => { if (!vad) return true; let k = 0, n = 0; for (let t = s; t < e; t += 1 / vad.fps) { n++; if (vad.map[Math.round(t * vad.fps)]) k++; } return n && k / n >= 0.35; };
-  async function fillMissing({ v, cues, vad, heard = [], lang, onProgress }) {
+  // Mảnh vụn (1 chữ thường như "of", "the"…) — dịch ra thành "của" vô nghĩa; giữ tiếng hô / tên riêng ("Ben!", "Spidermonkey")
+  const fragment = (t) => { const w = t.split(/\s+/).filter(Boolean); return w.length < 2 && !(/[!?]$/.test(t) && t.length >= 4) && !/^\p{Lu}\p{L}{3,}/u.test(t); };
+  const toks = (t) => String(t || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/<[^>]+>/g, " ").split(/[^\p{L}\p{N}']+/u).filter((w) => w.length > 1);
+  async function fillMissing({ v, cues, vad, heard = [], lang, srcCues = [], onProgress }) {
     const A = await import(new URL("js/aisub.js", document.baseURI).href);
     const free = (q, list) => !list.some((c) => q.s < c.e - 0.2 && q.e > c.s + 0.2);
-    const ok = (q) => { const t = String(q.src || q.t || "").trim(); return t && !HALLU.test(t) && voiced(vad, q.s, q.e); };
+    // Trùng lời gốc của câu bên cạnh (±6 giây) → chỉ là đoạn sau / trước của câu đã có (giờ câu cũ hơi ngắn), không phải câu thiếu
+    const dup = (t, q) => {
+      const a = toks(t);
+      if (a.length < 2) return false; // tiếng hô 1 chữ ("Ben!") không xét trùng
+      const near = new Set([...srcCues, ...cues].filter((c) => c.e > q.s - 6 && c.s < q.e + 6).flatMap((c) => toks(c.src || c.t)));
+      return a.filter((w) => near.has(w)).length / a.length >= 0.6;
+    };
+    const ok = (q) => { const t = String(q.src || q.t || "").trim(); return t && !HALLU.test(t) && !fragment(t) && !dup(t, q) && voiced(vad, q.s, q.e); };
     let found = heard.filter((q) => ok(q) && free(q, cues)).map((q) => ({ s: q.s, e: q.e, src: String(q.src || q.t).trim() }));
     // Chỗ có tiếng người mà cả phụ đề lẫn lời AI vừa nghe đều trống → nghe lại riêng từng chỗ (Gemini nếu có, giọng đã làm rõ)
     if (vad) {
@@ -1007,7 +1022,7 @@ window.Cloud = (() => {
       todo.forEach((q, k) => { q.t = r?.lines?.[k] || q.src; });
     }
     const all = [...cues, ...found.map((q) => ({ s: +q.s.toFixed(3), e: +q.e.toFixed(3), t: q.t }))].sort((a, b) => a.s - b.s);
-    return { cues: all, added: found.map((q) => ({ s: q.s, t: q.t })) };
+    return { cues: all, added: found.map((q) => ({ s: q.s, t: q.t, src: q.src || "" })) };
   }
   const addedKey = (sid) => "fimll:subAdded:" + sid;
   const BLANK = "[không nghe rõ]";
@@ -2448,6 +2463,12 @@ window.Cloud = (() => {
         <input type="date" name="vipUntil" value="${day}" min="${new Date(Date.now() + 86_400_000).toISOString().slice(0, 10)}" ${mode === "early" ? "" : "hidden"} />
         <small data-vip-help>${VIP_HELP[mode] || VIP_HELP.chillx}</small></div>`;
   }
+
+  // Phim 18+: ẩn khỏi trang chủ / tìm kiếm; chỉ nằm trong mục "Phim 18+" của tài khoản được cấp quyền
+  const adultField = (on, { mixed = false } = {}) => `
+      <label class="toggle-row adult-row"><span><span><b class="tag-18">18+</b> Phim 18+${mixed ? " <small class='muted'>(đang có tập 18+)</small>" : ""}</span>
+        <small>Chỉ Quản trị viên và tài khoản được cấp quyền “Xem phim 18+” mới thấy và xem được. Không hiện ở trang chủ, tìm kiếm, thông báo; hồ sơ trẻ em không bao giờ thấy.</small></span>
+        <input type="checkbox" name="adult" ${on ? "checked" : ""} /></label>`;
   const vipBody = (form) => ({ vip: form.elements.vip.value,
     vipUntil: form.elements.vip.value === "early" ? new Date(form.elements.vipUntil.value + "T00:00:00").getTime() : null });
 
@@ -2461,6 +2482,7 @@ window.Cloud = (() => {
           <textarea name="description" rows="3" maxlength="2000" placeholder="Nội dung bộ phim… (không bắt buộc)">${esc(show.userDescription || "")}</textarea></label>
         ${coverField(show.poster, show.customPoster ? "Đang dùng ảnh bìa riêng của bộ." : "Đang dùng ảnh của tập đầu. Chọn ảnh để đặt ảnh bìa riêng cho cả bộ.")}
         ${vipField(show.vip, { mixed: show.vipEps > 0 && !show.vip })}
+        ${adultField(show.adult, { mixed: show.adult && show.adultEps < show.episodes.length })}
         ${metaFields(show.meta || {}, { series: true })}
         ${show.customPoster ? `<label class="check"><input type="checkbox" name="resetCover" /> Bỏ ảnh bìa riêng, dùng ảnh của tập đầu</label>` : ""}
         <label class="field"><span>Phần mở đầu kết thúc lúc (phút:giây)</span>
@@ -3592,6 +3614,7 @@ window.Cloud = (() => {
           <textarea name="description" rows="3" maxlength="2000" placeholder="Nội dung, ghi chú… (không bắt buộc)">${esc(v.description || "")}</textarea></label>
         ${coverField(v.thumb, "Ảnh ngang 16:9 đẹp nhất. Có thể chụp khung hình khi đang xem: nút “Chụp làm ảnh bìa”.")}
         ${vipField(v.vip)}
+        ${adultField(v.adult)}
         <label class="field"><span>Công chiếu lúc <small class="muted">(để trống = chiếu ngay)</small></span>
           <input name="publishAt" type="datetime-local" value="${v.publishAt ? new Date(v.publishAt - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 16) : ""}" />
           <small>Tới giờ phim / tập tự hiện với mọi người, người theo dõi nhận thông báo về máy. Trước giờ đó chỉ hiện ở trang Lịch chiếu.</small></label>
@@ -3940,6 +3963,7 @@ window.Cloud = (() => {
           description: form.elements.description.value,
           meta: readMeta(form),
           ...vipBody(form),
+          adult: form.elements.adult.checked,
           publishAt: form.elements.publishAt.value ? new Date(form.elements.publishAt.value).getTime() : null,
         }, "PATCH");
         const vp = form.elements.vposter.files[0];
@@ -3976,6 +4000,7 @@ window.Cloud = (() => {
         if (name !== from) await bulk("rename-series", form.dataset.ids.split(","), { series: name, from });
         await post("/api/series", { name, description: form.elements.description.value, meta: readMeta(form) }, "PUT");
         if (form.elements.vip.value !== "keep") await bulk("vip", form.dataset.ids.split(","), vipBody(form));
+        await bulk("adult", form.dataset.ids.split(","), { adult: form.elements.adult.checked });
         const vp = form.elements.vposter.files[0];
         if (vp) await uploadVPoster(`/api/series/vposter?name=${encodeURIComponent(name)}`, vp);
         const intro = parseClock(form.elements.introEnd.value);
@@ -4092,6 +4117,10 @@ window.Cloud = (() => {
         if (!pw) return;
         await post(`/api/users/${id}`, { password: pw }, "PATCH");
         F().toast("Đã đặt lại mật khẩu (tài khoản bị đăng xuất khỏi mọi máy)");
+      } else if (action === "user-adult") {
+        const on = btn.dataset.on === "1";
+        F().toast(on ? "Đã cho xem mục Phim 18+" : "Đã bỏ quyền xem Phim 18+");
+        await userOptimistic(id, { adult: on }, () => post(`/api/users/${id}`, { adult: on }, "PATCH"));
       } else if (action === "user-lock") {
         const on = btn.dataset.on === "1";
         F().toast(on ? "Đã khoá tài khoản" : "Đã mở khoá");
@@ -4317,9 +4346,9 @@ window.Cloud = (() => {
           const r = S.alignToSegments(rough.cues, heard.cues.map((q) => ({ s: q.s, e: q.e, t: q.src || q.t })), { srcOf, words: heard.words });
           keepUndo(btn.dataset.sid, page._cues());
           // Câu AI nghe được mà phụ đề chưa có (+ nghe lại chỗ có tiếng người còn trống) → dịch, chèn vào
-          const fill = await fillMissing({ v, cues: r.cues, vad, heard: heard.cues, lang: page.dataset.lang || heard.lang, onProgress: (t) => { btn.textContent = t; } });
+          const fill = await fillMissing({ v, cues: r.cues, vad, heard: heard.cues, lang: page.dataset.lang || heard.lang, srcCues: page._src || [], onProgress: (t) => { btn.textContent = t; } });
           await post(`/api/subs/${btn.dataset.sid}/lines`, { cues: fitTiming(fill.cues) }, "PUT");
-          try { sessionStorage.setItem(addedKey(btn.dataset.sid), JSON.stringify(fill.added.map((q) => q.s))); } catch {}
+          try { sessionStorage.setItem(addedKey(btn.dataset.sid), JSON.stringify(fill.added.map((q) => ({ s: q.s, src: q.src })))); } catch {}
           F().toast(`Đã căn chuyên sâu: khớp ${r.matched} / ${r.cues.length} câu, chỉnh ${r.moved} câu${fill.added.length ? `, thêm ${fill.added.length} câu bị thiếu (viền xanh)` : ""}. Xem thử rồi Duyệt & đăng`);
           renderSubReview(document.getElementById("app"), btn.dataset.sid);
         } catch (err) { F().toast("Không căn được: " + err.message, { error: true, quota: err.quota }); btn.disabled = false; btn.innerHTML = label; }
@@ -4332,11 +4361,11 @@ window.Cloud = (() => {
         try {
           const vad = await S.speechMap(new URL(v.video, location.href).href, { onProgress: (p) => { btn.textContent = `Dò chỗ có tiếng người… ${Math.round(p)}%`; } });
           const before = page._cues();
-          const fill = await fillMissing({ v, cues: before, vad, lang: page.dataset.lang || "", onProgress: (t) => { btn.textContent = t; } });
+          const fill = await fillMissing({ v, cues: before, vad, lang: page.dataset.lang || "", srcCues: page._src || [], onProgress: (t) => { btn.textContent = t; } });
           if (!fill.added.length) { F().toast("Không thấy chỗ nào có tiếng người mà thiếu phụ đề"); btn.disabled = false; btn.innerHTML = label; return; }
           keepUndo(btn.dataset.sid, before);
           await post(`/api/subs/${btn.dataset.sid}/lines`, { cues: fitTiming(fill.cues) }, "PUT");
-          try { sessionStorage.setItem(addedKey(btn.dataset.sid), JSON.stringify(fill.added.map((q) => q.s))); } catch {}
+          try { sessionStorage.setItem(addedKey(btn.dataset.sid), JSON.stringify(fill.added.map((q) => ({ s: q.s, src: q.src })))); } catch {}
           const fmt = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
           F().toast(`Đã thêm ${fill.added.length} câu bị thiếu (viền xanh): ${fill.added.slice(0, 4).map((q) => `${fmt(q.s)} “${q.t}”`).join(", ")}${fill.added.length > 4 ? "…" : ""}`);
           renderSubReview(document.getElementById("app"), btn.dataset.sid);
@@ -4868,7 +4897,14 @@ window.Cloud = (() => {
     // Câu vừa thêm tự động (nghe lại chỗ thiếu / căn chuyên sâu) → viền xanh
     try {
       const added = JSON.parse(sessionStorage.getItem(addedKey(sid)) || "[]");
-      if (added.length) page.querySelectorAll(".sub-line").forEach((el) => { if (added.some((t) => Math.abs(Number(el.dataset.s) - t) < 0.6)) el.classList.add("added"); });
+      // Câu vừa thêm: hiện đúng lời AI nghe được (không phải lời gốc của câu bên cạnh)
+      if (added.length) page.querySelectorAll(".sub-line").forEach((el) => {
+        const a = added.find((x) => Math.abs(Number(el.dataset.s) - (x?.s ?? x)) < 0.6);
+        if (!a) return;
+        el.classList.add("added");
+        const sm = el.querySelector(".sub-src") || el.querySelector("textarea, p")?.insertAdjacentElement("beforebegin", document.createElement("small"));
+        if (sm) { sm.className = "sub-src"; sm.textContent = a.src ? `AI nghe được: ${a.src}` : "AI thêm — nghe lại (🔁) rồi sửa / xoá"; }
+      });
       const da = page.querySelector("[data-del-added]");
       if (da && page.querySelector(".sub-line.added")) da.hidden = false;
     } catch {}
@@ -5281,6 +5317,7 @@ window.Cloud = (() => {
     ["req", "Chờ duyệt ChillX", (u) => u.role !== "admin" && !u.chillx && u.chillx_req],
     ["chillx", "ChillX", (u) => u.role === "admin" || u.chillx],
     ["admin", "Quản trị", (u) => u.role === "admin"],
+    ["adult", "Xem 18+", (u) => u.role !== "admin" && u.adult],
     ["online", "Đang đăng nhập", (u) => u.sessions > 0],
     ["locked", "Đã khoá", (u) => u.disabled],
   ];
@@ -5307,6 +5344,7 @@ window.Cloud = (() => {
             <div class="ua-tags"><span class="role-pill ${u.role}">${u.role === "admin" ? "Quản Trị Viên" : "Thành Viên"}</span>
               ${cx ? `<span class="role-pill chillx">ChillX${u.role === "admin" || u.chillx_life ? "" : ` · ${new Date(u.chillx_until).toLocaleDateString("vi-VN")}`}</span>` : ""}
               ${req ? `<span class="role-pill req">Muốn nâng cấp</span>` : ""}
+              ${u.role !== "admin" && u.adult ? `<span class="role-pill adult">18+</span>` : ""}
               ${u.disabled ? `<span class="role-pill locked">${F().icon("lock")} Đã khoá</span>` : ""}</div></div>
           <details class="ua-more"><summary aria-label="Thêm thao tác">${F().icon("more")}</summary>
             <div class="ua-menu">
@@ -5324,6 +5362,8 @@ window.Cloud = (() => {
         <div class="ua-quick">
           ${u.role === "admin" ? `<span class="muted small">Quản trị viên luôn có ChillX</span>` : `<button class="btn ${req ? "btn-gold" : "btn-gray"} btn-sm" data-cloud="user-chillx-dlg" data-id="${u.id}"
             data-name="${esc(u.username)}" data-life="${u.chillx_life ? 1 : 0}" data-until="${u.chillx_until || ""}" data-balance="${u.balance || 0}">${F().icon("spark")} ${req ? "Duyệt ChillX" : "ChillX & Coin"}</button>`}
+          ${u.role === "admin" ? "" : `<button class="btn btn-gray btn-sm${u.adult ? " on-18" : ""}" data-cloud="user-adult" data-id="${u.id}" data-on="${u.adult ? 0 : 1}"
+            title="Cho / không cho tài khoản này vào mục Phim 18+"><b class="tag-18">18+</b> ${u.adult ? "Bỏ quyền 18+" : "Cho xem 18+"}</button>`}
           <button class="btn btn-gray btn-sm" data-cloud="user-lock" data-id="${u.id}" data-on="${u.disabled ? 0 : 1}">${F().icon("lock")} ${u.disabled ? "Mở khoá" : "Khoá"}</button>
         </div>
       </article>`;

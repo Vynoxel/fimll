@@ -14,7 +14,7 @@ const ITER = 100_000;
 import { chillxState, grant as grantChillx } from "./chillx.js";
 export const chillxOf = (u) => chillxState(u, u.role === "admin" ? "admin" : "viewer").chillx;
 
-export const OWNER = { id: "owner", username: "admin", role: "admin", owner: true, chillx: true };
+export const OWNER = { id: "owner", username: "admin", role: "admin", owner: true, chillx: true, adult: true };
 
 export function timingSafeEqual(a, b) {
   if (a.length !== b.length) return false;
@@ -73,13 +73,14 @@ export async function currentUser(request, env, d, { fresh = false } = {}) {
     if (hit && hit.exp > Date.now()) user = hit.user;
     else {
       // Một câu lệnh (phiên + tài khoản) thay vì hai lượt đọc nối tiếp
-      const s = await d.prepare(`SELECT s.user_id, s.expires, u.id, u.username, u.role, u.disabled, u.chillx, u.chillx_until, u.chillx_req, u.balance
+      const s = await d.prepare(`SELECT s.user_id, s.expires, u.id, u.username, u.role, u.disabled, u.chillx, u.chillx_until, u.chillx_req, u.balance, u.adult
         FROM sessions s LEFT JOIN users u ON u.id = s.user_id WHERE s.id = ?`).bind(await sha256(token)).first();
       if (s && s.expires > Date.now()) {
         if (s.user_id === OWNER.id) user = env.FIMLL_PASSWORD ? OWNER : null;
         else if (s.id && !s.disabled) {
           const role = s.role === "admin" ? "admin" : "viewer";
-          user = { id: s.id, username: s.username, role, ...chillxState(s, role), chillxReq: s.chillx_req || null, balance: s.balance || 0 };
+          user = { id: s.id, username: s.username, role, ...chillxState(s, role), chillxReq: s.chillx_req || null, balance: s.balance || 0,
+            adult: role === "admin" || !!s.adult }; // được quản trị cấp quyền xem mục 18+
         }
       }
       if (sessionMemo.size > 500) sessionMemo.clear();
@@ -127,10 +128,10 @@ export async function login(request, env, d, url, body) {
   if (username === "admin" && env.FIMLL_PASSWORD && timingSafeEqual(await sha256(password), await sha256(env.FIMLL_PASSWORD))) {
     user = OWNER;
   } else {
-    const u = await d.prepare("SELECT id, username, pass, role, disabled, chillx, chillx_until, chillx_req, balance FROM users WHERE username = ?").bind(username).first();
+    const u = await d.prepare("SELECT id, username, pass, role, disabled, chillx, chillx_until, chillx_req, balance, adult FROM users WHERE username = ?").bind(username).first();
     if (u && (await verifyPassword(password, u.pass))) {
       if (u.disabled) throw Object.assign(new Error("Tài khoản đang bị khoá. Hãy liên hệ chủ trang."), { status: 403 });
-      user = { id: u.id, username: u.username, role: u.role, ...chillxState(u, u.role), chillxReq: u.chillx_req || null, balance: u.balance || 0 };
+      user = { id: u.id, username: u.username, role: u.role, ...chillxState(u, u.role), chillxReq: u.chillx_req || null, balance: u.balance || 0, adult: u.role === "admin" || !!u.adult };
       await d.prepare("UPDATE users SET last_login = ? WHERE id = ?").bind(now, u.id).run();
     }
   }
@@ -140,7 +141,7 @@ export async function login(request, env, d, url, body) {
   }
   await d.prepare("DELETE FROM login_fail WHERE key = ?").bind(key).run();
   const cookies = await createSession(d, request, url, user.id);
-  return { user: { username: user.username, role: user.role, owner: !!user.owner, chillx: !!user.chillx, chillxLife: !!user.chillxLife, chillxUntil: user.chillxUntil || null, chillxReq: user.chillxReq || null, balance: user.balance || 0 }, cookies };
+  return { user: { username: user.username, role: user.role, owner: !!user.owner, chillx: !!user.chillx, chillxLife: !!user.chillxLife, chillxUntil: user.chillxUntil || null, chillxReq: user.chillxReq || null, balance: user.balance || 0, adult: user.role === "admin" || !!user.adult }, cookies };
 }
 
 // Mã chuyển phiên dùng một lần, sống 2 phút: ứng dụng xin mã bằng phiên của nó → trình duyệt mở /api/handoff?t=… nhận phiên mới
@@ -181,12 +182,12 @@ export async function changeOwnPassword(d, user, body) {
 
 // ----- Quản lý tài khoản (chỉ quản trị) -----
 export async function listUsers(d) {
-  const rows = (await d.prepare(`SELECT u.id, u.username, u.role, u.disabled, u.created, u.last_login, u.chillx, u.chillx_until, u.chillx_req, u.balance,
+  const rows = (await d.prepare(`SELECT u.id, u.username, u.role, u.disabled, u.created, u.last_login, u.chillx, u.chillx_until, u.chillx_req, u.balance, u.adult,
       (SELECT COUNT(*) FROM sessions s WHERE s.user_id = u.id AND s.expires > ?) AS sessions
       FROM users u ORDER BY u.created`).bind(Date.now()).all()).results;
   return rows.map((r) => {
     const s = chillxState(r, r.role);
-    return { ...r, disabled: !!r.disabled, chillx: s.chillx, chillx_life: s.chillxLife, chillx_until: s.chillxUntil, chillx_req: r.chillx_req || null };
+    return { ...r, disabled: !!r.disabled, chillx: s.chillx, chillx_life: s.chillxLife, chillx_until: s.chillxUntil, chillx_req: r.chillx_req || null, adult: !!r.adult };
   });
 }
 
@@ -209,6 +210,7 @@ export async function updateUser(d, id, body) {
   if (!u) throw Object.assign(new Error("Không tìm thấy tài khoản"), { status: 404 });
   // ChillX: quản trị viên bật / tắt cho thành viên (bật hoặc tắt đều xoá yêu cầu đang chờ)
   if ("chillx" in body || "chillxAdd" in body || "walletAdd" in body) await grantChillx(d, id, body);
+  if ("adult" in body) await d.prepare("UPDATE users SET adult = ? WHERE id = ?").bind(body.adult ? 1 : 0, id).run(); // quyền xem 18+
   if ("role" in body) await d.prepare("UPDATE users SET role = ? WHERE id = ?").bind(body.role === "admin" ? "admin" : "viewer", id).run();
   if ("disabled" in body) {
     await d.prepare("UPDATE users SET disabled = ? WHERE id = ?").bind(body.disabled ? 1 : 0, id).run();
