@@ -613,7 +613,7 @@ window.Cloud = (() => {
   // thì sau bấm "Làm tiếp" là chạy tiếp từ chỗ đã dừng. Xong → vào Kho sub chờ quản trị viên duyệt; duyệt mới thành phụ đề cho mọi người.
   // kind: studio (nghe + dịch từ đầu) | retr (dịch lại từ lời gốc đã có) | upgrade (biên tập lại phụ đề tiếng Việt có sẵn)
   let aiBusy = false;
-  function startAiSub(ids, { best = true, kind = "studio", engine = null } = {}) {
+  function startAiSub(ids, { best = true, kind = "studio", engine = null, deep = null } = {}) {
     let n = 0;
     for (const id of ids) {
       const v = videos.find((x) => x.id === id);
@@ -621,7 +621,7 @@ window.Cloud = (() => {
       for (let i = queue.length - 1; i >= 0; i--) if (queue[i].ai && queue[i].aiFor === id && queue[i].error) queue.splice(i, 1);
       if (!v || (kind === "studio" && v.storage === "link") || queue.some((j) => j.ai && j.aiFor === id)) continue;
       queue.push({ key: Math.random().toString(36).slice(2), ai: true, kind, aiFor: id, title: v.title, file: { name: v.title, size: v.size || 0 },
-        src: new URL(v.video, location.href).href, pct: 0, state: "Chờ làm phụ đề…", best, engine });
+        src: new URL(v.video, location.href).href, pct: 0, state: "Chờ làm phụ đề…", best, engine, deep });
       n++;
     }
     paintUploads();
@@ -661,6 +661,9 @@ window.Cloud = (() => {
                 : e.paid ? ` · ~${e.cost < 0.1 ? e.cost.toFixed(2) : e.cost.toFixed(1)} USD / tập 45 phút` : ""}</small></span></label>${keyBox}`;
           }).join("")}
             </fieldset>` : ""}
+          ${kind === "studio" ? `<label class="switch-row ai-deep"><span><b>🎧 Nghe chuyên sâu</b><small class="muted">Bắt được cả câu nói nhỏ, tiếng hét / tên biến hình lẫn trong nhạc,
+            tiếng nổ, tiếng ồn: làm rõ giọng trước khi nghe, nghe từng đoạn ngắn, rồi <b>nghe lại những chỗ có tiếng người mà chưa có phụ đề</b>${aiEng?.gemini ? " (bằng Gemini)" : ""}.
+            Chậm hơn ~1,5 lần, tốn thêm lượt AI.</small></span><input type="checkbox" name="deep" ${squeezePref().deepSub === false ? "" : "checked"} /><span class="switch"></span></label>` : ""}
           ${kind === "upgrade" ? "" : `<fieldset class="sq-box"><legend>Chất lượng</legend><div class="seg">
             <label><input type="radio" name="q" value="best" checked /><b>Cao nhất <small>dịch + biên tập soát lại</small></b></label>
             <label><input type="radio" name="q" value="fast" /><b>Nhanh <small>1 lượt dịch, ít tốn lượt AI hơn</small></b></label></div></fieldset>`}
@@ -702,7 +705,9 @@ window.Cloud = (() => {
         e.preventDefault();
         const chosen = pick ? (form.dataset.ids || "").split(",").filter(Boolean) : ids;
         if (!chosen.length) return;
-        const o = { best: form.q ? form.q.value === "best" : true, kind, ids: chosen, engine: form.querySelector('input[name="engine"]:checked')?.value || null };
+        const o = { best: form.q ? form.q.value === "best" : true, kind, ids: chosen, engine: form.querySelector('input[name="engine"]:checked')?.value || null,
+          deep: form.elements.deep ? form.elements.deep.checked : null };
+        if (form.elements.deep) try { localStorage.setItem("fimll:squeeze", JSON.stringify({ ...squeezePref(), deepSub: form.elements.deep.checked })); } catch {}
         F().closeModal(); finish(o);
       });
       const obs = new MutationObserver(() => { if (!document.body.contains(form)) { obs.disconnect(); finish(null); } });
@@ -772,6 +777,7 @@ window.Cloud = (() => {
       job.pct = open.state ? open.state.pct || 0 : 0;
       // Model dịch được lưu cùng tiến độ; bấm "Làm tiếp" và chọn model khác (vd hết lượt Gemini) → dùng model mới chọn
       if (job.engine) st.engine = job.engine;
+      if (job.deep != null) st.deep = job.deep; // nghe chuyên sâu: nhớ cùng tiến độ (Làm tiếp vẫn nghe kỹ)
       // Gọi AI dịch: model có giới hạn lượt (Gemini / Claude) hết lượt giữa chừng → tự chuyển sang DeepSeek (Workers AI) và dịch tiếp
       const aiPost = async (path, body) => {
         try { return await postRetry(path, { ...body, engine: st.engine }); } catch (e) {
@@ -792,7 +798,7 @@ window.Cloud = (() => {
         const done = new Map(); let nextN = 0;
         step(st.until ? `Phụ đề studio · nghe tiếp từ ${clock(st.until)}…` : "Phụ đề studio · đọc tiếng phim…");
         const res = await A.generate({
-          url: job.src, signal: job.abort.signal, startAt: st.until || 0, lang: st.lang || undefined,
+          url: job.src, signal: job.abort.signal, startAt: st.until || 0, lang: st.lang || undefined, deep: !!st.deep,
           send: (chunk) => post("/api/ai/transcribe", { id: job.aiFor, ...chunk, translate: false }),
           onChunk: (c) => {
             done.set(c.n, c);
@@ -804,8 +810,34 @@ window.Cloud = (() => {
         });
         st.lang ||= res.lang;
         if (!st.src.length) throw new Error("Không nghe được lời thoại nào trong phim");
+        st.phase = st.deep ? "gaps" : /^vi/.test(st.lang || "") ? "done" : "bible";
+        await save(true);
+      }
+      // ---- Bước 1b (nghe chuyên sâu): dò chỗ có tiếng người mà chưa có phụ đề → nghe lại riêng từng chỗ (ưu tiên Gemini) ----
+      if (st.phase === "gaps") {
+        stop();
+        step("Phụ đề studio · dò chỗ có tiếng người bị sót…", W.listen);
+        const [S, A] = await Promise.all([import(new URL("js/subsync.js", document.baseURI).href), import(new URL("js/aisub.js", document.baseURI).href)]);
+        job.abort = new AbortController();
+        const vad = await S.speechMap(job.src, { signal: job.abort.signal, onProgress: (p) => step(`Phụ đề studio · dò chỗ bị sót ${Math.round(p)}%`, W.listen) });
+        const ranges = speechGaps(st.src, vad);
+        let found = 0;
+        if (ranges.length) {
+          const extra = await A.transcribeRanges({ url: job.src, ranges, lang: st.lang || undefined, signal: job.abort.signal,
+            send: (chunk) => post("/api/ai/transcribe", { id: job.aiFor, ...chunk, translate: false }),
+            onProgress: (p) => step(`Phụ đề studio · nghe lại ${ranges.length} chỗ bị sót ${Math.round(p)}%`, W.listen) });
+          // Chỉ nhận câu mới không trùng câu đã có
+          for (const q of extra) {
+            const t = String(q.src || q.t || "").trim();
+            if (!t || st.src.some((c) => q.s < c.e - 0.15 && q.e > c.s + 0.15)) continue;
+            st.src.push({ s: q.s, e: Math.max(q.e, q.s + 0.8), t }); found++;
+          }
+          st.src.sort((a, b) => a.s - b.s);
+        }
+        st.gapsFound = found;
         st.phase = /^vi/.test(st.lang || "") ? "done" : "bible";
         await save(true);
+        if (found) F().toast(`Nghe chuyên sâu: bắt thêm ${found} câu bị sót`);
       }
       // ---- Dịch lại / nâng cấp: lấy lời gốc hoặc phụ đề Việt có sẵn ----
       if (st.phase === "load") {
@@ -893,6 +925,26 @@ window.Cloud = (() => {
     } finally { job.abort = null; keepAwake(); }
   }
   // Canh giờ kiểu phụ đề rạp: đủ thời gian đọc (~15 ký tự / giây, 1–7 giây), không chồng câu sau; câu dài ngắt 2 dòng ở chỗ tự nhiên
+  // Nghe chuyên sâu: khoảng có tiếng người (theo bản đồ tiếng nói) ≥ 0,6 giây mà không có câu phụ đề nào → [{ s, e }] để nghe lại
+  function speechGaps(cues, { map, fps }) {
+    const covered = (t) => cues.some((c) => t >= c.s - 0.3 && t <= c.e + 0.3);
+    const raw = [];
+    for (let i = 0; i < map.length;) {
+      if (!map[i]) { i++; continue; }
+      let j = i; while (j < map.length && map[j]) j++;
+      const s = i / fps, e = j / fps;
+      if (e - s >= 0.6) {
+        // bỏ phần đã có phụ đề, giữ phần hở
+        let a = null;
+        for (let t = s; t <= e; t += 0.1) { const c = covered(t); if (!c && a == null) a = t; if ((c || t + 0.1 > e) && a != null) { if ((c ? t : e) - a >= 0.6) raw.push({ s: a, e: c ? t : e }); a = null; } }
+      }
+      i = j;
+    }
+    // gộp chỗ gần nhau, đệm 0,5 giây hai đầu, mỗi khoảng ≤ 14 giây, tối đa 80 khoảng (ưu tiên khoảng dài)
+    const merged = [];
+    for (const r of raw) { const l = merged[merged.length - 1]; if (l && r.s - l.e < 1.2 && r.e - l.s <= 14) l.e = r.e; else merged.push({ ...r }); }
+    return merged.map((r) => ({ s: Math.max(0, r.s - 0.5), e: r.e + 0.5 })).sort((a, b) => (b.e - b.s) - (a.e - a.s)).slice(0, 80).sort((a, b) => a.s - b.s);
+  }
   // Chia câu quá dài: AI nghe đôi khi gộp 15 giây / nhiều lượt thoại thành một câu ("– A – B – C") → kín màn hình.
   // Tách theo lượt thoại (–), rồi theo câu (. ! ? …), rồi dấu phẩy, cuối cùng theo chữ cho tới ≤ 2 dòng; chia giờ theo độ dài chữ;
   // phần nào hiện quá lâu so với số chữ (vd 23 giây cho "Cậu không sao chứ?") thì cắt bớt đuôi.

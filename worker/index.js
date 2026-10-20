@@ -1293,6 +1293,7 @@ async function handleApi(request, env, url) {
     const gk = await geminiKey(env, d);
     const hearWith = gk ? { ...ai.ENGINES["gemini-flash"], key: gk } : null;
     return json(await ai.transcribeChunk(env, { audio: b.audio, start: Number(b.start) || 0, lang, glossary: String(b.glossary || "").slice(0, 600), translate: b.translate !== false,
+      deep: !!b.deep, hear: b.hear === "gemini" ? "gemini" : null,
       title: v.series ? `${v.series} (tập ${v.episode ?? "?"}: ${v.title})` : v.title, context, hearWith }).catch(asHttp));
   }
   // Dò quảng cáo: AI xem một ảnh lưới khung hình (chỉ quản trị viên)

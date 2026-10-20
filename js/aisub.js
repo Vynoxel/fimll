@@ -25,6 +25,54 @@ function resample(input, from) {
   }
   return out;
 }
+// ---------- Nghe chuyên sâu: làm rõ giọng nói trước khi gửi AI (phim nhiều nhạc, tiếng nổ, tiếng ồn) ----------
+// Lọc biquad (RBJ): cắt trầm < 120 Hz (bass, tiếng nổ), cắt cao > 5 kHz (rít), nâng nhẹ 2,5 kHz (độ rõ chữ)
+function biquad(x, type, f0, q = 0.707, gainDb = 0) {
+  const w = (2 * Math.PI * f0) / RATE, cs = Math.cos(w), sn = Math.sin(w), al = sn / (2 * q), A = Math.pow(10, gainDb / 40);
+  let b0, b1, b2, a0, a1, a2;
+  if (type === "hp") { b0 = (1 + cs) / 2; b1 = -(1 + cs); b2 = b0; a0 = 1 + al; a1 = -2 * cs; a2 = 1 - al; }
+  else if (type === "lp") { b0 = (1 - cs) / 2; b1 = 1 - cs; b2 = b0; a0 = 1 + al; a1 = -2 * cs; a2 = 1 - al; }
+  else { b0 = 1 + al * A; b1 = -2 * cs; b2 = 1 - al * A; a0 = 1 + al / A; a1 = -2 * cs; a2 = 1 - al / A; }
+  const out = new Float32Array(x.length);
+  let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+  for (let i = 0; i < x.length; i++) {
+    const y = (b0 * x[i] + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2) / a0;
+    x2 = x1; x1 = x[i]; y2 = y1; y1 = y; out[i] = y;
+  }
+  return out;
+}
+// Tự cân âm lượng (AGC): câu nói nhỏ bị nhạc lấn được khuếch đại, đoạn quá to được hạ → AI nghe đều tay
+function enhance(x) {
+  let y = biquad(biquad(biquad(x, "hp", 120), "lp", 5000), "peak", 2500, 1, 4);
+  const W = Math.floor(RATE * 0.05), target = 0.1;
+  let g = 1;
+  for (let i = 0; i < y.length; i += W) {
+    let e = 0;
+    const end = Math.min(y.length, i + W);
+    for (let k = i; k < end; k++) e += y[k] * y[k];
+    const rms = Math.sqrt(e / (end - i)) + 1e-6;
+    const want = rms < 0.002 ? 1 : Math.max(0.5, Math.min(10, target / rms)); // im lặng thì không kéo ồn lên
+    g = g * 0.8 + want * 0.2;
+    for (let k = i; k < end; k++) y[k] = Math.max(-1, Math.min(1, y[k] * g));
+  }
+  return y;
+}
+// Trộn về 1 kênh: phim 5.1 → ưu tiên kênh giữa (C, nơi chứa lời thoại); stereo → trung bình (giọng thường nằm giữa)
+function toMono(buffer, deep) {
+  const ch = buffer.numberOfChannels, len = buffer.length, mono = new Float32Array(len);
+  const w = deep && ch >= 6 ? [0.3, 0.3, 1.4, 0, 0.15, 0.15] : null;
+  let sum = 0;
+  for (let c = 0; c < ch; c++) {
+    const k = w ? (w[c] ?? 0.1) : 1;
+    if (!k) continue;
+    sum += k;
+    const d = buffer.getChannelData(c);
+    for (let i = 0; i < len; i++) mono[i] += d[i] * k;
+  }
+  if (sum && sum !== 1) for (let i = 0; i < len; i++) mono[i] /= sum;
+  return mono;
+}
+
 // Vị trí lặng nhất (năng lượng thấp nhất trong cửa sổ 0,2 giây) trong khoảng [a, b)
 function quietest(x, a, b) {
   const w = RATE / 5;
@@ -39,7 +87,9 @@ function quietest(x, a, b) {
 
 // send(chunk) → { cues, lang }; onProgress({ pct, done, left }) ; trả về { cues, lang }
 // startAt: nghe tiếp từ giây này (làm tiếp phần đã lưu khi hết lượt AI); onChunk({ n, start, end, cues, lang }): mỗi đoạn xong (kể cả đoạn lặng)
-export async function generate({ url, send, onProgress, signal, lang, startAt = 0, onChunk }) {
+// deep: nghe chuyên sâu — đoạn 15 giây, làm rõ giọng trước khi gửi, AI không lọc bỏ đoạn "có vẻ không phải tiếng nói"
+export async function generate({ url, send, onProgress, signal, lang, startAt = 0, onChunk, deep = false }) {
+  const CH = deep ? 15 : CHUNK;
   const MB = await import(LIB);
   const input = new MB.Input({ source: new MB.UrlSource(url, { requestInit: { credentials: "same-origin", headers: { "x-fimll-tool": "1" } }, parallelism: 4 }), formats: MB.ALL_FORMATS });
   const stop = () => { if (signal?.aborted) throw Object.assign(new Error("Đã huỷ"), { cancelled: true }); };
@@ -73,7 +123,7 @@ export async function generate({ url, send, onProgress, signal, lang, startAt = 
       const p = (async () => {
         for (let attempt = 0; ; attempt++) {
           try {
-            const r = await send({ audio: b64(wav(samples)), start, lang: detected, context: ctx, glossary });
+            const r = await send({ audio: b64(wav(deep ? enhance(samples) : samples)), start, lang: detected, context: ctx, glossary, deep });
             if (!detected && r.lang && r.cues.length) detected = r.lang; // giữ ngôn ngữ nhận được ở đoạn đầu có lời
             if (r.glossary) glossary = r.glossary;
             results[n] = r;
@@ -92,14 +142,12 @@ export async function generate({ url, send, onProgress, signal, lang, startAt = 
       if (err) throw err;
       const { buffer, timestamp } = buf;
       // Gộp các kênh thành 1 (mono) rồi đổi về 16 kHz
-      const ch = buffer.numberOfChannels, len = buffer.length, mono = new Float32Array(len);
-      for (let c = 0; c < ch; c++) { const d = buffer.getChannelData(c); for (let i = 0; i < len; i++) mono[i] += d[i] / ch; }
-      const part = resample(mono, buffer.sampleRate);
+      const part = resample(toMono(buffer, deep), buffer.sampleRate);
       if (pcmStart == null) pcmStart = Math.max(0, timestamp);
       if (used + part.length > pcm.length) { const big = new Float32Array((used + part.length) * 2); big.set(pcm.subarray(0, used)); pcm = big; }
       pcm.set(part, used); used += part.length;
-      while (used >= (CHUNK + LOOK) * RATE) {
-        const cut = quietest(pcm, CHUNK * RATE, (CHUNK + LOOK) * RATE);
+      while (used >= (CH + LOOK) * RATE) {
+        const cut = quietest(pcm, CH * RATE, (CH + LOOK) * RATE);
         await flush(pcm.slice(0, cut), pcmStart);
         pcm.copyWithin(0, cut, used); used -= cut;
         pcmStart += cut / RATE;
@@ -112,6 +160,40 @@ export async function generate({ url, send, onProgress, signal, lang, startAt = 
     const cues = results.filter(Boolean).flatMap((r) => r.cues).sort((a, b) => a.s - b.s);
     onProgress?.({ pct: 100, left: 0 });
     return { cues, lang: detected };
+  } finally {
+    input.dispose?.();
+  }
+}
+
+// Nghe lại riêng từng khoảng (chỗ có tiếng người mà chưa có phụ đề): ranges [{ s, e }] → cues (mốc giờ trong phim)
+export async function transcribeRanges({ url, ranges, send, lang, signal, onProgress }) {
+  const MB = await import(LIB);
+  const input = new MB.Input({ source: new MB.UrlSource(url, { requestInit: { credentials: "same-origin", headers: { "x-fimll-tool": "1" } }, parallelism: 4 }), formats: MB.ALL_FORMATS });
+  try {
+    const track = await input.getPrimaryAudioTrack();
+    if (!track) return [];
+    const sink = new MB.AudioBufferSink(track), out = [];
+    for (let k = 0; k < ranges.length; k++) {
+      if (signal?.aborted) throw Object.assign(new Error("Đã huỷ"), { cancelled: true });
+      const { s, e } = ranges[k];
+      const parts = [];
+      let first = null;
+      for await (const { buffer, timestamp } of sink.buffers(s, e)) {
+        if (first == null) first = timestamp;
+        parts.push(resample(toMono(buffer, true), buffer.sampleRate));
+      }
+      if (!parts.length) continue;
+      const len = parts.reduce((n, x) => n + x.length, 0), pcm = new Float32Array(len);
+      let at = 0; for (const x of parts) { pcm.set(x, at); at += x.length; }
+      const from = Math.max(0, Math.round((s - first) * RATE)), to = Math.min(len, Math.round((e - first) * RATE));
+      if (to - from < RATE / 2) continue;
+      try {
+        const r = await send({ audio: b64(wav(enhance(pcm.slice(from, to)))), start: s, lang, deep: true, hear: "gemini" });
+        out.push(...(r.cues || []));
+      } catch (err) { if (err.quota) throw err; }
+      onProgress?.(((k + 1) / ranges.length) * 100);
+    }
+    return out;
   } finally {
     input.dispose?.();
   }

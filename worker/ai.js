@@ -223,8 +223,9 @@ Dịch ${lines.length} dòng sau:\n${lines.map((l, i) => `${i + 1}. ${l}`).join(
 
 // Chép lời một đoạn tiếng (base64 WAV), dịch nếu không phải tiếng Việt. start: giây bắt đầu của đoạn trong phim.
 // Gemini nghe thay Whisper (khi Workers AI hết lượt miễn phí / chưa bật): chép nguyên văn lời thoại kèm mốc giờ trong đoạn
-async function geminiHear(env, eng, { audio, lang, context }) {
-  const sys = `Bạn là người chép lời phụ đề. Nghe đoạn âm thanh phim (khoảng 30 giây) và chép NGUYÊN VĂN lời thoại bằng đúng ngôn ngữ đang nói (không dịch).
+async function geminiHear(env, eng, { audio, lang, context, deep = false }) {
+  const sys = `Bạn là người chép lời phụ đề. Nghe đoạn âm thanh phim và chép NGUYÊN VĂN lời thoại bằng đúng ngôn ngữ đang nói (không dịch).${deep ? `
+Nghe thật kỹ: chép cả câu rất ngắn, tiếng hét, tiếng hô (vd tên nhân vật / tên dạng biến hình khi hô lên), câu nói nhỏ hoặc bị nhạc nền, tiếng nổ, tiếng ồn lấn át; nhiều người nói chồng thì tách từng người.` : ""}
 Chia theo từng câu / lượt nói, mỗi câu kèm thời điểm bắt đầu và kết thúc (giây, tính từ đầu đoạn âm thanh, chính xác tới 0,1 giây).
 Bỏ qua nhạc nền, tiếng động, đoạn im lặng; không bịa lời khi không nghe rõ.${lang ? ` Ngôn ngữ dự kiến: ${lang}.` : ""}
 Chỉ trả về JSON: {"lang":"<mã ISO 639-1, vd en, ko, zh, ja>","segments":[{"start":0.0,"end":2.4,"text":"…"}]} — không có lời thoại thì segments rỗng.`;
@@ -250,16 +251,18 @@ Chỉ trả về JSON: {"lang":"<mã ISO 639-1, vd en, ko, zh, ja>","segments":[
   };
 }
 
-export async function transcribeChunk(env, { audio, start = 0, lang, title, context, glossary, translate: doTranslate = true, hearWith = null }) {
+// deep: nghe chuyên sâu — Whisper không lọc VAD (giữ câu hét lẫn trong nhạc / tiếng nổ); hear "gemini": Gemini nghe trước (tốt hơn trong tiếng ồn)
+export async function transcribeChunk(env, { audio, start = 0, lang, title, context, glossary, translate: doTranslate = true, hearWith = null, deep = false, hear = null }) {
   if (typeof audio !== "string" || audio.length < 1000) throw httpErr(400, "Thiếu dữ liệu âm thanh");
   if (audio.length > 4_000_000) throw httpErr(413, "Đoạn âm thanh quá dài");
   // Lời thoại ngay trước làm "gợi ý" cho Whisper → tên riêng, cách viết giữ nhất quán giữa các đoạn
   const prompt = !doTranslate && context?.length ? context.join(" ").slice(-220) : "";
   // Whisper (Workers AI) trước — mốc giờ chuẩn nhất; hết lượt / chưa bật Workers AI mà có khoá Gemini thì Gemini nghe thay
   let r;
-  try {
+  if (hear === "gemini" && hearWith?.gemini) r = await geminiHear(env, hearWith, { audio, lang, context, deep: true }).catch((e) => { if (e.status === 400) throw e; return null; });
+  if (!r) try {
     needAi(env);
-    r = await env.AI.run(WHISPER, { audio, task: "transcribe", vad_filter: true, ...(lang ? { language: lang } : {}), ...(prompt ? { initial_prompt: prompt } : {}) })
+    r = await env.AI.run(WHISPER, { audio, task: "transcribe", vad_filter: !deep, ...(lang ? { language: lang } : {}), ...(prompt ? { initial_prompt: prompt } : {}) })
       .catch((e) => { throw isQuota(e) ? quotaErr() : httpErr(503, "Không nhận diện được giọng nói lúc này: " + (e?.message || "").slice(0, 80)); });
   } catch (e) {
     if (!hearWith?.gemini || !(e.quota || e.status === 503)) throw e;
