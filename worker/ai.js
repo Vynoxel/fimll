@@ -695,6 +695,45 @@ ${vi.map((t, i) => `${i + 1}. ${lines[i] ? `GỐC: ${lines[i]}\n   VIỆT: ` : "
   return countLines(env, [{ role: "system", content: sys }, { role: "user", content: user }], n, vi, engine);
 }
 
+// AI tự chấm bản dịch: điểm 0–10 cho đoạn này + danh sách câu nghi lỗi (kèm lý do, câu sửa đề xuất). Không sửa bản dịch.
+export const GRADE_KINDS = ["meaning", "missing", "pronoun", "name", "grammar", "unnatural", "untranslated"];
+export async function studioGrade(env, { lines, vi, before, bible, title, from, engine }) {
+  if (!keyed(engine)) needAi(env);
+  const n = vi.length, hasSrc = lines.some(Boolean);
+  const sys = `Bạn là GIÁM KHẢO chấm phụ đề tiếng Việt khó tính nhưng công bằng. Đọc ${n} câu phụ đề${hasSrc ? " (kèm lời GỐC)" : ""} và:
+1) Chấm điểm cả đoạn từ 0 đến 10 (số thập phân 1 chữ số): 9–10 = như nhóm dịch chuyên nghiệp; 7–8 = tốt, vài chỗ cứng; 5–6 = hiểu được nhưng nhiều câu sai / máy dịch; dưới 5 = sai nghĩa nhiều.
+2) Liệt kê CHỈ những câu thật sự có lỗi (chắc chắn từ 70% trở lên), mỗi câu một mục. Loại lỗi (kind):
+- "meaning": sai nghĩa so với lời gốc (phủ định, thì, số lượng, ai làm gì…)
+- "missing": bỏ sót ý quan trọng / thêm ý không có
+- "pronoun": xưng hô sai quan hệ nhân vật hoặc không nhất quán
+- "name": tên riêng / thuật ngữ sai hoặc không thống nhất
+- "grammar": sai chính tả, ngữ pháp, thiếu dấu
+- "unnatural": câu cứng kiểu máy dịch, người Việt không nói vậy
+- "untranslated": còn để nguyên tiếng nước ngoài (trừ tên riêng)
+Câu ổn thì KHÔNG liệt kê. Không bắt bẻ khác biệt văn phong nhỏ. "fix" là CẢ câu đã sửa hoàn chỉnh (không phải giải thích).
+${VI_GUIDE}
+Chỉ trả về JSON: {"score": 8.5, "issues": [{"i": <số thứ tự câu>, "kind": "<loại>", "note": "<lý do ngắn, tiếng Việt, ≤ 100 ký tự>", "fix": "<câu sửa>"}]}`;
+  const user = `Phim: ${title || "?"}${from ? ` · ngôn ngữ gốc: ${from}` : ""}\n${bible ? `HỒ SƠ DỊCH:\n${bible}\n` : ""}
+${before?.length ? `Các câu ngay trước (chỉ để hiểu mạch, không chấm):\n${before.join("\n")}\n` : ""}
+${vi.map((t, i) => `${i + 1}. ${lines[i] ? `GỐC: ${lines[i]}\n   VIỆT: ` : ""}${t}`).join("\n")}`;
+  const chars = sys.length + user.length;
+  const tries = keyed(engine) ? [engine, engine] : (engine?.models || TRANSLATORS).map((m) => ({ models: [m] }));
+  for (const eng of tries) {
+    try {
+      const j = looseJson(await llm(env, [{ role: "system", content: sys }, { role: "user", content: user }], { max: Math.min(4000, 600 + Math.round(chars * 0.4)), json: true, engine: eng }));
+      const score = Number(j?.score);
+      if (!j || !Number.isFinite(score) || score < 0 || score > 10) continue;
+      const seen = new Set();
+      const issues = (Array.isArray(j.issues) ? j.issues : []).map((x) => ({
+        i: Math.round(Number(x?.i)) - 1, kind: GRADE_KINDS.includes(x?.kind) ? x.kind : "unnatural",
+        note: String(x?.note || "").trim().slice(0, 160), fix: String(x?.fix || "").replace(/^\s*\d+[.)]\s*/, "").replace(/^VIỆT:\s*/i, "").trim().slice(0, 300),
+      })).filter((x) => x.i >= 0 && x.i < n && !seen.has(x.i) && seen.add(x.i) && (x.note || x.fix) && x.fix !== vi[x.i]);
+      return { score: Math.round(score * 10) / 10, issues };
+    } catch (e) { if (e.quota || (keyed(engine) && e.status && e.status !== 503)) throw e; console.warn("grade", e?.message); }
+  }
+  throw httpErr(503, "AI không chấm được đoạn này");
+}
+
 // ---------- Tra thông tin phim 18+ theo mã bằng AI có tìm kiếm web (khi không có khoá FANZA) ----------
 // Gemini + Google Search (miễn phí với khoá AI Studio); lỗi / không có khoá → ChatGPT + web search. Trả null nếu không tìm thấy.
 const ADULT_LOOKUP_PROMPT = (code) => `Tra cứu phim người lớn Nhật Bản (JAV) có mã sản phẩm "${code}". Hãy dùng tìm kiếm web, ưu tiên trang chính thức của hãng / FANZA / DMM.

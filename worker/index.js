@@ -81,7 +81,7 @@ async function alter(env, sql) {
 let schemaReady = false, schemaRun = null;
 // Phiên bản cấu trúc cơ sở dữ liệu — TĂNG mỗi khi thêm bảng / cột bên dưới.
 // Máy chủ mới khởi động chỉ cần 1 câu lệnh đọc phiên bản (thay vì ~30 câu kiểm tra) nếu đã đúng phiên bản.
-const SCHEMA_V = "2026-11-01a";
+const SCHEMA_V = "2026-11-02a";
 async function db(env) {
   if (!env.DB) throw new HttpError(503, "Chưa gắn cơ sở dữ liệu D1 (binding DB). Xem README.");
   if (!schemaReady) {
@@ -235,6 +235,7 @@ async function migrate(env) {
     if (!subcols.includes("prev_sub")) await alter(env, "ALTER TABLE subs ADD COLUMN prev_sub TEXT");
     if (!subcols.includes("prev_ai")) await alter(env, "ALTER TABLE subs ADD COLUMN prev_ai TEXT");
     if (!subcols.includes("lock")) await alter(env, "ALTER TABLE subs ADD COLUMN lock TEXT"); // tab đang làm bản này (chặn 2 tab cùng làm)
+    if (!subcols.includes("qa")) await alter(env, "ALTER TABLE subs ADD COLUMN qa TEXT"); // AI tự chấm bản dịch: điểm + câu nghi lỗi (JSON)
     if (!subcols.includes("prev_set")) await alter(env, "ALTER TABLE subs ADD COLUMN prev_set INTEGER NOT NULL DEFAULT 0");
     if (!ucols.includes("adult_pin")) await alter(env, "ALTER TABLE users ADD COLUMN adult_pin TEXT"); // mã PIN vào Góc 18+ (đã băm)
     if (!ucols.includes("chillx_req")) await alter(env, "ALTER TABLE users ADD COLUMN chillx_req INTEGER"); // lúc gửi yêu cầu nâng cấp
@@ -1418,6 +1419,7 @@ async function handleApi(request, env, url) {
   if (path === "/api/subs" && method === "GET") {
     const [rows, reqs] = await Promise.all([
       d.prepare(`SELECT s.id, s.video, s.kind, s.status, s.lang, s.lines, s.pct, s.note, s.best, s.username, s.reviewer, s.reviewed, s.created, s.updated,
+          json_extract(s.qa, '$.score') AS qa_score, (SELECT COUNT(*) FROM json_each(s.qa, '$.issues') WHERE json_extract(value, '$.done') IS NULL) AS qa_n,
           v.title, v.series, v.episode, v.duration FROM subs s LEFT JOIN videos v ON v.id = s.video ORDER BY s.updated DESC LIMIT 500`).all(),
       d.prepare(`SELECT r.video, COUNT(*) AS n, MAX(r.at) AS at, v.title, v.series, v.episode, v.subtitle IS NOT NULL AS has_sub
           FROM sub_requests r JOIN videos v ON v.id = r.video AND v.status = 'ready' GROUP BY r.video ORDER BY n DESC, at DESC LIMIT 200`).all(),
@@ -1522,7 +1524,7 @@ async function handleApi(request, env, url) {
       .bind(id, v.id, v.ai_lang || null, vtt, (vtt.match(/-->/g) || []).length, "Phụ đề đang dùng của phim — sửa rồi duyệt lại", user.id, user.username, now, now).run();
     return json({ id, how: "imported" });
   }
-  const sbm = path.match(/^\/api\/subs\/([a-z0-9]{12})(?:\/(state|result|lines|approve|reject|reopen))?$/);
+  const sbm = path.match(/^\/api\/subs\/([a-z0-9]{12})(?:\/(state|result|lines|qa|approve|reject|reopen))?$/);
   if (sbm) {
     const sid = sbm[1], act = sbm[2];
     const row = await d.prepare("SELECT * FROM subs WHERE id = ?").bind(sid).first();
@@ -1551,14 +1553,26 @@ async function handleApi(request, env, url) {
         .map((c) => ({ s: c.s, e: Math.max(c.e, c.s + 0.5), t: c[key].trim().slice(0, 400) })).sort((x, y) => x.s - y.s);
       return list.length ? ai.toVtt(list) : null;
     };
+    // Điểm AI tự chấm: { score 0–10, n câu đã chấm, skip đoạn không chấm được, issues: [{ s, t, kind, note, fix }] }
+    const qaOf = (q) => {
+      if (!q || typeof q !== "object" || !Number.isFinite(Number(q.score))) return null;
+      const str = (x, n) => String(x ?? "").slice(0, n);
+      const issues = (Array.isArray(q.issues) ? q.issues : []).filter((x) => Number.isFinite(Number(x?.s))).slice(0, 400)
+        .map((x) => ({ s: Number(x.s), t: str(x.t, 300), kind: ai.GRADE_KINDS.includes(x.kind) ? x.kind : "unnatural", note: str(x.note, 160), fix: str(x.fix, 300), ...(x.done ? { done: x.done === "fixed" ? "fixed" : "skip" } : {}) }));
+      return JSON.stringify({ score: Math.max(0, Math.min(10, Math.round(Number(q.score) * 10) / 10)), n: Number(q.n) || 0, skip: Number(q.skip) || 0, issues, at: now });
+    };
+    if (act === "qa" && method === "PUT") {
+      await d.prepare("UPDATE subs SET qa = ?, updated = ? WHERE id = ?").bind(qaOf(b.qa), now, sid).run();
+      return json({ ok: true });
+    }
     // Xong: bản dịch cuối vào Kho sub, chờ quản trị viên duyệt
     if (act === "result" && method === "PUT") {
       const vtt = vttOf(b.cues, "t");
       if (!vtt) throw new HttpError(400, "Phụ đề trống");
       const src = vttOf(b.cues, "src"), old = vttOf(b.cues, "old");
       const n = (vtt.match(/-->/g) || []).length;
-      const w = await d.prepare("UPDATE subs SET vtt = ?, src = ?, old = ?, lines = ?, lang = COALESCE(?, lang), status = 'pending', pct = 100, state = NULL, note = NULL, lock = NULL, updated = ? WHERE id = ? AND status IN ('working', 'paused')")
-        .bind(vtt, src, old, n, b.lang ? String(b.lang).slice(0, 20) : null, now, sid).run();
+      const w = await d.prepare("UPDATE subs SET vtt = ?, src = ?, old = ?, lines = ?, qa = ?, lang = COALESCE(?, lang), status = 'pending', pct = 100, state = NULL, note = NULL, lock = NULL, updated = ? WHERE id = ? AND status IN ('working', 'paused')")
+        .bind(vtt, src, old, n, qaOf(b.qa), b.lang ? String(b.lang).slice(0, 20) : null, now, sid).run();
       if (!w.meta?.changes) throw new HttpError(409, "Bản phụ đề này đã xong hoặc đã được duyệt");
       return json({ ok: true, lines: n });
     }
@@ -1702,10 +1716,12 @@ async function handleApi(request, env, url) {
       const ser = v.series && await d.prepare("SELECT description FROM series WHERE name = ?").bind(v.series).first();
       return json(await ai.subtitleBible(env, { title, from, description: ser?.description || v.description, lines: arr(b.lines, 3000), engine }).catch(asHttp));
     }
-    const lines = arr(b.lines, b.step === "review" ? 60 : 40), bible = String(b.bible || "").slice(0, 4500), before = arr(b.before, 12), after = arr(b.after, 6);
-    if (!lines.length && !(b.step === "review" && Array.isArray(b.vi) && b.vi.length)) throw new HttpError(400, "Thiếu câu thoại");
+    const big = b.step === "review" || b.step === "grade";
+    const lines = arr(b.lines, big ? 60 : 40), bible = String(b.bible || "").slice(0, 4500), before = arr(b.before, 12), after = arr(b.after, 6);
+    if (!lines.length && !(big && Array.isArray(b.vi) && b.vi.length)) throw new HttpError(400, "Thiếu câu thoại");
     if (b.step === "polish") return json(await ai.studioPolish(env, { lines, draft: arr(b.draft, 40), before, bible, title, from, engine }).catch(asHttp));
     if (b.step === "upgrade") return json(await ai.studioUpgrade(env, { lines, before, after, bible, title, engine }).catch(asHttp));
+    if (b.step === "grade") return json(await ai.studioGrade(env, { lines, vi: arr(b.vi, 60), before, bible, title, from, engine }).catch(asHttp));
     if (b.step === "review") return json(await ai.studioReview(env, { lines: arr(b.lines, 60), vi: arr(b.vi, 60), before, bible, title, from, engine }).catch(asHttp));
     return json(await ai.studioDraft(env, { lines, before, after, bible, title, from, engine }).catch(asHttp));
   }

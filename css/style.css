@@ -2949,6 +2949,23 @@ video.cue-custom::cue { color: transparent; background: transparent; text-shadow
 .qa-ok { color: #3ddc84; }
 .qa-chip { border-color: rgba(255,90,99,.5); color: #ffb4b8; }
 .sub-line.qa-bad { box-shadow: inset 3px 0 0 #ff5a63; }
+/* AI tự chấm bản dịch: điểm + câu nghi lỗi (viền tím, ghi chú ngay dưới câu) */
+.sub-aiqa { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 10px 0 4px; padding: 10px 12px; border-radius: 12px;
+  background: rgba(167,119,255,.08); border: 1px solid rgba(167,119,255,.25); font-size: .88rem; }
+.sub-aiqa:empty { display: none; }
+.qa-score { font-size: 1.35rem; font-weight: 800; line-height: 1; }
+.qa-score small { font-size: .7rem; opacity: .7; margin-left: 1px; }
+.qa-score.green { color: #3ddc84; } .qa-score.gold { color: #f5b301; } .qa-score.red { color: #ff5a63; }
+.sub-aiqa .qa-chip { border-color: rgba(167,119,255,.5); color: #d7c4ff; }
+.up-tag.green { background: rgba(61,220,132,.16); color: #3ddc84; }
+.sub-line.ai-flag { box-shadow: inset 3px 0 0 #a777ff; }
+.sub-line.ai-flag.qa-bad { box-shadow: inset 3px 0 0 #ff5a63, inset 6px 0 0 #a777ff; }
+.ai-note { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 6px; padding: 6px 8px; border-radius: 8px;
+  background: rgba(167,119,255,.1); font-size: .82rem; color: #ddd; }
+.ai-note .up-tag { margin-left: 0; }
+.ai-fix q { color: #fff; font-weight: 600; }
+.ai-btns { display: inline-flex; gap: 6px; margin-left: auto; }
+.ai-btns .btn { padding: 3px 10px; font-size: .78rem; }
 .sub-line.now { background: rgba(245,179,1,.12); }
 .sub-line.flash { animation: sub-flash 1.2s ease-out; }
 @keyframes sub-flash { 0% { background: rgba(61,220,132,.35); } 100% { background: var(--surface-2, #1b1c21); } }

@@ -630,7 +630,7 @@ window.Cloud = (() => {
   // thì sau bấm "Làm tiếp" là chạy tiếp từ chỗ đã dừng. Xong → vào Kho sub chờ quản trị viên duyệt; duyệt mới thành phụ đề cho mọi người.
   // kind: studio (nghe + dịch từ đầu) | retr (dịch lại từ lời gốc đã có) | upgrade (biên tập lại phụ đề tiếng Việt có sẵn)
   let aiBusy = false;
-  function startAiSub(ids, { best = true, kind = "studio", engine = null, deep = null } = {}) {
+  function startAiSub(ids, { best = true, kind = "studio", engine = null, deep = null, grade = null } = {}) {
     let n = 0;
     for (const id of ids) {
       const v = videos.find((x) => x.id === id);
@@ -638,7 +638,7 @@ window.Cloud = (() => {
       for (let i = queue.length - 1; i >= 0; i--) if (queue[i].ai && queue[i].aiFor === id && queue[i].error) queue.splice(i, 1);
       if (!v || (kind === "studio" && v.storage === "link") || queue.some((j) => j.ai && j.aiFor === id)) continue;
       queue.push({ key: Math.random().toString(36).slice(2), ai: true, kind, aiFor: id, title: v.title, file: { name: v.title, size: v.size || 0 },
-        src: new URL(v.video, location.href).href, pct: 0, state: "Chờ làm phụ đề…", best, engine, deep });
+        src: new URL(v.video, location.href).href, pct: 0, state: "Chờ làm phụ đề…", best, engine, deep, grade });
       n++;
     }
     paintUploads();
@@ -690,6 +690,9 @@ window.Cloud = (() => {
           ${resume || kind === "upgrade" ? "" : `<fieldset class="sq-box"><legend>Chất lượng</legend><div class="seg">
             <label><input type="radio" name="q" value="best" checked /><b>Cao nhất <small>dịch + biên tập soát lại</small></b></label>
             <label><input type="radio" name="q" value="fast" /><b>Nhanh <small>1 lượt dịch, ít tốn lượt AI hơn</small></b></label></div></fieldset>`}
+          ${resume ? "" : `<label class="switch-row"><span><b>🧪 AI tự chấm điểm bản dịch</b><small class="muted">Dịch xong, AI đọc lại toàn bộ như giám khảo: cho điểm /10 và
+            <b>đánh dấu câu nghi lỗi</b> (sai nghĩa, thiếu ý, xưng hô, tên riêng, chính tả, câu cứng) kèm câu sửa đề xuất — bạn xem & bấm dùng khi duyệt. Tốn thêm ~1 lượt AI / 40 câu.</small></span>
+            <input type="checkbox" name="grade" ${squeezePref().gradeSub === false ? "" : "checked"} /><span class="switch"></span></label>`}
           ${resume ? "" : `<p class="muted small">📥 Làm xong, phụ đề vào <b>Kho sub</b> chờ bạn xem lại & <b>duyệt</b> — duyệt rồi mọi tài khoản mới xem được.
             💾 Tiến độ được lưu sau từng bước: hết lượt AI giữa chừng thì sau 7:00 sáng vào Kho sub bấm <b>Làm tiếp</b>, không mất phần đã làm.</p>
           <p class="muted small">Khoảng <b data-sub-mins>${mins || "?"}</b> phút phim. Mỗi tập 45 phút tốn xấp xỉ một ngày lượt AI miễn phí của Cloudflare; gói Workers Paid khoảng 0,1–0,2 USD / tập. Giữ trang mở trong lúc làm.</p>`}
@@ -729,8 +732,11 @@ window.Cloud = (() => {
         const chosen = pick ? (form.dataset.ids || "").split(",").filter(Boolean) : ids;
         if (!chosen.length) return;
         const o = { best: form.q ? form.q.value === "best" : true, kind, ids: chosen, engine: form.querySelector('input[name="engine"]:checked')?.value || null,
-          deep: form.elements.deep ? form.elements.deep.checked : null };
-        if (form.elements.deep) try { localStorage.setItem("fimll:squeeze", JSON.stringify({ ...squeezePref(), deepSub: form.elements.deep.checked })); } catch {}
+          deep: form.elements.deep ? form.elements.deep.checked : null, grade: form.elements.grade ? form.elements.grade.checked : null };
+        try {
+          localStorage.setItem("fimll:squeeze", JSON.stringify({ ...squeezePref(), ...(form.elements.deep ? { deepSub: form.elements.deep.checked } : {}),
+            ...(form.elements.grade ? { gradeSub: form.elements.grade.checked } : {}) }));
+        } catch {}
         F().closeModal(); finish(o);
       });
       const obs = new MutationObserver(() => { if (!document.body.contains(form)) { obs.disconnect(); finish(null); } });
@@ -817,6 +823,7 @@ window.Cloud = (() => {
       // Model dịch được lưu cùng tiến độ; bấm "Làm tiếp" và chọn model khác (vd hết lượt Gemini) → dùng model mới chọn
       if (job.engine) st.engine = job.engine;
       if (job.deep != null) st.deep = job.deep; // nghe chuyên sâu: nhớ cùng tiến độ (Làm tiếp vẫn nghe kỹ)
+      if (job.grade != null) st.grade = job.grade; // AI tự chấm bản dịch khi xong
       // Gọi AI dịch: model có giới hạn lượt (Gemini / Claude) hết lượt giữa chừng → tự chuyển sang DeepSeek (Workers AI) và dịch tiếp
       // Mỗi lượt AI tối đa 3 phút (thử lại 2 lần); trong lúc chờ, nhãn tiến độ đếm giây để biết vẫn đang chạy
       const AI_WAIT = 180_000;
@@ -836,7 +843,8 @@ window.Cloud = (() => {
           return postRetry(path, { ...body, engine: st.engine }, "POST", { timeout: AI_WAIT, signal: job.abort.signal });
         }
       };
-      const W = { listen: 40, translate: 57 }; // phần thanh tiến độ: nghe 0–40%, hồ sơ 40–43%, dịch 43–100%
+      // phần thanh tiến độ: nghe 0–40%, hồ sơ 40–43%, dịch 43–100% (có chấm điểm: dịch tới 95%, chấm 95–100%)
+      const W = { listen: 40, translate: st.grade ? 52 : 57, grade: 5 };
       // ---- Bước 1: nghe lời thoại (chỉ khi làm từ đầu); lưu sau mỗi đoạn liền mạch ----
       if (st.phase === "listen") {
         const A = await import(new URL("js/aisub.js", document.baseURI).href);
@@ -944,7 +952,7 @@ window.Cloud = (() => {
           st.out.push(...fin);
           await save(true);
         }
-        st.phase = job.best !== false ? "review" : "done";
+        st.phase = job.best !== false ? "review" : st.grade ? "grade" : "done";
         st.rev = [];
         await save(true);
       }
@@ -969,6 +977,29 @@ window.Cloud = (() => {
           await save(true);
         }
         st.out = st.rev; st.rev = null;
+        st.phase = st.grade ? "grade" : "done";
+      }
+      // ---- Bước 5: AI tự chấm bản dịch như giám khảo: điểm /10 + câu nghi lỗi (lý do, câu sửa đề xuất) — chỉ để xem khi duyệt, không tự sửa ----
+      if (st.phase === "grade") {
+        const G = 40, q = (st.qa ||= { sum: 0, n: 0, skip: 0, pos: 0, issues: [] });
+        for (let i = q.pos; i < st.out.length; i += G) {
+          stop();
+          step(`${name} · AI tự chấm bản dịch ${Math.min(i + G, st.out.length)}/${st.out.length} câu`, W.listen + 3 + W.translate + (W.grade * i) / st.out.length);
+          const vi = st.out.slice(i, i + G);
+          try {
+            const r = await aiPost("/api/ai/studio", { id: job.aiFor, lang: st.lang, bible: st.bible, engine: st.engine, step: "grade", before: st.out.slice(Math.max(0, i - 4), i),
+              vi, lines: job.kind === "upgrade" ? [] : lines.slice(i, i + G) });
+            q.sum += r.score * vi.length; q.n += vi.length;
+            for (const x of r.issues || []) { const k = i + x.i; if (st.src[k]) q.issues.push({ s: st.src[k].s, t: st.out[k], kind: x.kind, note: x.note, fix: x.fix }); }
+          } catch (e) {
+            if (e.cancelled || job.cancelled) throw e;
+            // Hết lượt AI lúc chấm: bản dịch đã xong → vẫn gửi vào Kho sub, phần chưa chấm thì chấm lại ở trang duyệt
+            if (e.quota) { q.skip += Math.ceil((st.out.length - i) / G); break; }
+            q.skip++;
+          }
+          q.pos = i + G;
+          await save(true);
+        }
         st.phase = "done";
       }
       // ---- Bước cuối: canh giờ, gửi vào Kho sub chờ duyệt ----
@@ -982,10 +1013,13 @@ window.Cloud = (() => {
         job.vad = null;
       }
       cues = fitTiming(cues);
-      const r = await postRetry(`/api/subs/${job.subId}/result`, { cues, lang: job.kind === "upgrade" ? null : st.lang }, "PUT");
+      const q = st.qa?.n ? st.qa : null;
+      const qa = q && { score: q.sum / q.n, n: q.n, skip: q.skip, issues: q.issues };
+      const r = await postRetry(`/api/subs/${job.subId}/result`, { cues, lang: job.kind === "upgrade" ? null : st.lang, qa }, "PUT");
       remove();
       subsBadge = null; emit();
-      F().toast(`“${job.title}”: ${r.lines} câu đã vào Kho sub — chờ duyệt${job.revSkip ? ` (${job.revSkip} đoạn AI không biên tập / đọc lại được — giữ bản dịch)` : ""}`);
+      F().toast(`“${job.title}”: ${r.lines} câu đã vào Kho sub — chờ duyệt${qa ? ` · AI chấm ${(Math.round(qa.score * 10) / 10).toFixed(1).replace(".", ",")}/10${qa.issues.length ? `, ${qa.issues.length} câu nghi lỗi` : ""}` : ""}`
+        + `${job.revSkip ? ` (${job.revSkip} đoạn AI không biên tập / đọc lại được — giữ bản dịch)` : ""}`);
     } catch (e) {
       // Hết lượt AI / lỗi / huỷ: phần đã làm vẫn nằm trong Kho sub; dừng hẳn các đoạn còn đang chờ AI
       job.dead = true;
@@ -4984,7 +5018,7 @@ window.Cloud = (() => {
           const [kl, kc] = SUB_KIND[x.kind] || SUB_KIND.studio;
           const running = busy.has(x.video) && (x.status === "working" || x.status === "paused");
           return `<div class="sub-row">
-            <div><span class="sub-head"><b>${esc(x.title)}</b><span class="up-tag ${kc}">${kl}</span><span class="up-tag">${running ? "Đang chạy" : SUB_ST[x.status] || x.status}</span></span>
+            <div><span class="sub-head"><b>${esc(x.title)}</b><span class="up-tag ${kc}">${kl}</span><span class="up-tag">${running ? "Đang chạy" : SUB_ST[x.status] || x.status}</span>${qaTag(x.qa_score, x.qa_n)}</span>
               <small class="muted">${x.lines ? `${x.lines} câu · ` : ""}${x.status === "working" || x.status === "paused" ? `đã làm ${Math.round(x.pct || 0)}% · ` : ""}${esc(x.username || "")} · ${when(x.updated)}
                 ${x.reviewer ? ` · duyệt bởi ${esc(x.reviewer)}` : ""}</small>
               ${x.note ? `<small class="sub-note">${esc(x.note)}</small>` : ""}
@@ -5025,6 +5059,11 @@ window.Cloud = (() => {
             : `<div class="btns"><button class="btn btn-gray btn-sm" data-cloud="report-mark" data-rid="${r.id}" data-st="open">Mở lại</button></div>`}
         </div>`).join("")}</section>`).join("") : `<p class="empty">${reportSt === "open" ? "Chưa có báo lỗi nào cần xử lý." : "Trống."}</p>`}`;
   }
+  // Điểm AI tự chấm: xanh ≥ 8, vàng ≥ 6, đỏ dưới 6
+  const qaCls = (sc) => (sc >= 8 ? "green" : sc >= 6 ? "gold" : "red");
+  const qaNum = (sc) => (Math.round(sc * 10) / 10).toFixed(1).replace(".", ",");
+  const qaTag = (sc, n) => (sc == null ? "" : `<span class="up-tag ${qaCls(sc)}" title="AI tự chấm bản dịch">🧪 ${qaNum(sc)}/10${n ? ` · ${n} câu nghi lỗi` : ""}</span>`);
+  const QA_KINDS = { meaning: "Sai nghĩa", missing: "Thiếu / thừa ý", pronoun: "Xưng hô", name: "Tên riêng", grammar: "Chính tả", unnatural: "Câu cứng", untranslated: "Chưa dịch" };
   async function renderSubReview(app, sid) {
     let x;
     try { x = await api(`/api/subs/${sid}`); } catch (err) { return messagePage(app, "Kho sub", esc(err.message)); }
@@ -5080,6 +5119,7 @@ window.Cloud = (() => {
               ${undoOf(sid) ? `<button type="button" class="btn btn-gray btn-sm" data-sub-undo>↶ Hoàn tác lần chỉnh tự động</button>` : ""}
               <button type="button" class="btn btn-gray btn-sm" data-del-added hidden>✕ Bỏ hết câu vừa thêm</button></div>
             <div class="sub-qa" data-qa></div></div>` : ""}
+          <div class="sub-aiqa" data-aiqa></div>
           <div class="sub-lines">${cur.map((c, i) => {
             const o = old.length ? near(old, c, i) : "", s0 = src.length ? near(src, c, i) : "";
             return `<div class="sub-line${o && !same(o, c.t) ? " changed" : ""}" data-i="${i}" data-s="${c.s}" data-e="${c.e}">
@@ -5320,6 +5360,95 @@ window.Cloud = (() => {
         try { sessionStorage.removeItem(undoKey(sid)); sessionStorage.removeItem(addedKey(sid)); } catch {}
         F().toast("Đã hoàn tác lần chỉnh tự động");
         renderSubReview(document.getElementById("app"), sid);
+      }
+    });
+    // ---- AI tự chấm: điểm /10 + câu nghi lỗi → đánh dấu dòng, tới câu, dùng câu sửa đề xuất, chấm lại ----
+    let aiQa = null;
+    try { aiQa = x.qa ? JSON.parse(x.qa) : null; } catch {}
+    const aiBox = page.querySelector("[data-aiqa]");
+    const norm = (t) => String(t || "").replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim().toLowerCase();
+    const textOf = (el) => el.querySelector("textarea")?.value ?? el.querySelector(":scope > div > p")?.textContent ?? "";
+    // Câu nghi lỗi → dòng: cùng chữ (câu dài có thể đã bị chia đôi) gần giờ nhất — giờ có thể đã được căn lại; không còn chữ đó → dòng bắt đầu gần nhất trong 3 giây
+    const issueEl = (it) => {
+      const els = lineEls(), d = (el) => Math.abs(Number(el.dataset.s) - it.s), t = norm(it.t);
+      const closest = (list, max) => list.filter((el) => d(el) <= max).sort((a, b) => d(a) - d(b))[0];
+      return closest(els.filter((el) => { const y = norm(textOf(el)); return y && t && (y === t || (y.length > 3 && t.includes(y)) || (t.length > 3 && y.includes(t))); }), 30) || closest(els, 3);
+    };
+    const saveAiQa = () => post(`/api/subs/${sid}/qa`, { qa: aiQa }, "PUT").catch(() => {});
+    const aiGo = {};
+    const paintAiQa = () => {
+      if (!aiBox) return;
+      page.querySelectorAll(".sub-line.ai-flag").forEach((el) => el.classList.remove("ai-flag"));
+      page.querySelectorAll(".ai-note").forEach((el) => el.remove());
+      const runBtn = (l) => (editable && v ? `<button type="button" class="btn btn-gray btn-sm" data-aiqa-run>🧪 ${l}</button>` : "");
+      if (!aiQa) { aiBox.innerHTML = editable && v ? `<span class="muted small">Bản này chưa được AI chấm điểm.</span> ${runBtn("AI chấm điểm bản dịch")}` : ""; return; }
+      const open = aiQa.issues.map((it, k) => ({ it, k })).filter(({ it }) => !it.done);
+      const by = {};
+      for (const o of open) {
+        const el = issueEl(o.it);
+        if (!el) continue;
+        (by[o.it.kind] ||= []).push(o.k);
+        el.classList.add("ai-flag");
+        el.lastElementChild.insertAdjacentHTML("beforeend", `<div class="ai-note" data-k="${o.k}"><span class="up-tag ${o.it.kind === "meaning" || o.it.kind === "missing" ? "red" : "gold"}">🧪 ${QA_KINDS[o.it.kind] || "Nghi lỗi"}</span>
+          <span>${esc(o.it.note || "")}</span>${o.it.fix ? `<span class="ai-fix">→ <q>${esc(o.it.fix)}</q></span>` : ""}
+          ${editable ? `<span class="ai-btns">${o.it.fix ? `<button type="button" class="btn btn-red btn-sm" data-aiqa-use="${o.k}">Dùng câu này</button>` : ""}
+            <button type="button" class="btn btn-gray btn-sm" data-aiqa-skip="${o.k}">Bỏ qua</button></span>` : ""}</div>`);
+      }
+      const fixed = aiQa.issues.filter((it) => it.done === "fixed").length;
+      aiBox.innerHTML = `<b>🧪 AI tự chấm:</b> <span class="qa-score ${qaCls(aiQa.score)}">${qaNum(aiQa.score)}<small>/10</small></span>
+        <span class="muted small">${open.length ? `${open.length} câu nghi lỗi` : "không còn câu nghi lỗi"}${fixed ? ` · đã sửa ${fixed}` : ""}${aiQa.skip ? ` · ${aiQa.skip} đoạn AI không chấm được` : ""}</span>
+        ${Object.entries(by).map(([k, list]) => `<button type="button" class="chip qa-chip" data-aiqa-go="${k}" title="Bấm để tới câu tiếp theo">${QA_KINDS[k] || k} ${list.length}</button>`).join("")}
+        ${runBtn("Chấm lại")}`;
+      aiBox._by = by;
+    };
+    paintAiQa();
+    page.addEventListener("click", async (e) => {
+      const go = e.target.closest("[data-aiqa-go]"), use = e.target.closest("[data-aiqa-use]"), skip = e.target.closest("[data-aiqa-skip]"), run = e.target.closest("[data-aiqa-run]");
+      if (go) {
+        const list = aiBox._by?.[go.dataset.aiqaGo] || [];
+        aiGo[go.dataset.aiqaGo] = ((aiGo[go.dataset.aiqaGo] ?? -1) + 1) % Math.max(1, list.length);
+        const el = page.querySelector(`.ai-note[data-k="${list[aiGo[go.dataset.aiqaGo]]}"]`)?.closest(".sub-line");
+        if (el) goLine(lineEls().indexOf(el));
+      } else if (use || skip) {
+        const k = Number((use || skip).dataset[use ? "aiqaUse" : "aiqaSkip"]), it = aiQa?.issues[k];
+        if (!it) return;
+        if (use) {
+          const ta = (use.closest(".sub-line") || issueEl(it))?.querySelector("textarea");
+          if (!ta) return;
+          ta.value = it.fix; ta.dispatchEvent(new Event("input", { bubbles: true }));
+          attach(); paintQa();
+        }
+        it.done = use ? "fixed" : "skip";
+        paintAiQa(); saveAiQa();
+        if (use) F().toast("Đã thay câu — nhớ bấm Lưu chỉnh sửa / Duyệt & đăng");
+      } else if (run) {
+        if (page.dataset.grading || !v) return;
+        // Chấm bản đang sửa trên trang (gồm cả chữ vừa sửa tay), từng đoạn 40 câu, kèm lời gốc nếu có
+        const els = lineEls(), cues = editedCues().map((c) => ({ ...c, t: c.t.replace(/<[^>]+>/g, "") }));
+        const srcOf = els.map((el) => { const c = cur[el.dataset.i]; return c && src.length ? near(src, c, Number(el.dataset.i)) : ""; });
+        const G = 40, q = { sum: 0, n: 0, skip: 0, issues: [] };
+        page.dataset.grading = "1"; run.disabled = true;
+        try {
+          for (let i = 0; i < cues.length; i += G) {
+            run.textContent = `🧪 Đang chấm ${Math.min(i + G, cues.length)}/${cues.length}…`;
+            const vi = cues.slice(i, i + G).map((c) => c.t);
+            try {
+              const r = await postRetry("/api/ai/studio", { id: v.id, lang: page.dataset.lang || "", step: "grade", vi, lines: srcOf.slice(i, i + G),
+                before: cues.slice(Math.max(0, i - 4), i).map((c) => c.t) }, "POST", { timeout: 180_000 });
+              q.sum += r.score * vi.length; q.n += vi.length;
+              for (const y of r.issues || []) { const c = cues[i + y.i]; if (c) q.issues.push({ s: c.s, t: c.t, kind: y.kind, note: y.note, fix: y.fix }); }
+            } catch (err) {
+              if (err.quota) { q.skip += Math.ceil((cues.length - i) / G); F().toast(err.message, { error: true }); break; }
+              q.skip++;
+            }
+          }
+          if (!q.n) throw new Error("AI không chấm được — thử lại sau hoặc đổi model trong Cài đặt");
+          aiQa = { score: Math.round((q.sum / q.n) * 10) / 10, n: q.n, skip: q.skip, issues: q.issues };
+          await post(`/api/subs/${sid}/qa`, { qa: aiQa }, "PUT").catch(() => {});
+          paintAiQa();
+          F().toast(`AI chấm ${qaNum(aiQa.score)}/10 · ${q.issues.length ? `${q.issues.length} câu nghi lỗi (viền tím)` : "không thấy câu nào lỗi"}`);
+        } catch (err) { F().toast(err.message, { error: true }); paintAiQa(); }
+        finally { delete page.dataset.grading; }
       }
     });
     // Câu đang phát: tô sáng + tự cuộn theo (không cuộn khi đang gõ sửa)
