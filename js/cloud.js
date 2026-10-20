@@ -3385,7 +3385,8 @@ window.Cloud = (() => {
   const nameAfterCode = (v) => fileTitle(String(v?.source || v?.title || "")).replace(/^.*?\b\d{0,3}[A-Za-z]{2,6}[-_]?\d{2,5}\b/, "").replace(/^[\s\-_.|:·]+/, "").replace(/[_.]+/g, " ").trim();
   async function fanzaApply(id, it, { rename = true, translate = true, cover = true } = {}) {
     let vi = null;
-    if (it.noKey) { translate = false; const n = nameAfterCode(videos.find((x) => x.id === id)); if (n) vi = { title: n, genres: [] }; }
+    // Không có khoá FANZA: AI đã tìm & dịch sẵn (it.vi); không tìm được thì tên lấy từ tên file
+    if (it.noKey) { translate = false; const n = nameAfterCode(videos.find((x) => x.id === id)); vi = it.vi?.title ? it.vi : n ? { title: n, genres: it.vi?.genres || [] } : it.vi || null; }
     if (translate) {
       const t = await post("/api/ai/translate", { id, lines: [it.title, ...(it.genres || [])], lang: "ja" }).catch(() => null);
       if (t?.lines?.length) vi = { title: t.lines[0], genres: t.lines.slice(1) };
@@ -3427,17 +3428,20 @@ window.Cloud = (() => {
     try {
       const r = await api("/api/adult/lookup?q=" + encodeURIComponent(form.elements.q.value.trim()));
       form._items = r.items;
-      const note = r.noKey ? `<p class="muted small fz-note">Chưa có khoá FANZA → chỉ lấy được <b>ảnh bìa & poster</b> theo mã; tên phim lấy từ tên file. Có khoá sẽ điền thêm diễn viên, thể loại, hãng.</p>` : "";
+      const note = !r.noKey ? "" : r.via ? `<p class="muted small fz-note">${F().icon("spark")} Tên, diễn viên, thể loại, hãng do <b>${esc(r.via)}</b> tìm trên web — kiểm tra lại trước khi dùng. Ảnh bìa lấy theo mã.</p>`
+        : `<p class="muted small fz-note">Chỉ lấy được <b>ảnh bìa & poster</b> theo mã; tên lấy từ tên file.${r.aiError ? ` AI không tra được: ${esc(r.aiError)}.` : " Thêm khoá Gemini (miễn phí) hoặc OpenAI ở Cài đặt → Phụ đề studio để AI tìm thêm diễn viên, thể loại, hãng."}</p>`;
       if (!r.items.length) { box.innerHTML = note + `<p class="muted">Không tìm thấy phim nào${r.code ? ` có mã ${esc(r.code)}` : ""} trên FANZA.</p>`; return; }
-      if (r.noKey) { const n = nameAfterCode(videos.find((x) => x.id === form.dataset.id)); r.items.forEach((it) => { it.preview = n; }); }
+      if (r.noKey) { const n = nameAfterCode(videos.find((x) => x.id === form.dataset.id)); r.items.forEach((it) => { it.preview = it.vi?.title || n; }); }
       box.innerHTML = r.items.map((it, i) => `
         <div class="fz-item${it.code ? " exact" : ""}">
           ${it.image ? `<img src="/api/adult/img?u=${encodeURIComponent(it.image)}" alt="" loading="lazy" />` : `<span class="fz-noimg"></span>`}
           <div class="fz-info">
-            <b>${it.code ? `<span class="tag-18">${esc(it.code)}</span> ` : ""}${esc(it.title || it.preview || "")}</b>
+            <b>${it.code ? `<span class="tag-18">${esc(it.code)}</span> ` : ""}${esc(it.preview || it.title || "")}</b>
             <small>${[it.date, it.maker, it.minutes && `${it.minutes} phút`].filter(Boolean).map(esc).join(" · ")}</small>
             ${it.cast.length ? `<small>${F().icon("user")} ${esc(it.cast.slice(0, 6).join(", "))}</small>` : ""}
-            ${it.genres.length ? `<small class="muted">${esc(it.genres.slice(0, 6).join(", "))}</small>` : ""}
+            ${(it.vi?.genres?.length ? it.vi.genres : it.genres).length ? `<small class="muted">${esc((it.vi?.genres?.length ? it.vi.genres : it.genres).slice(0, 6).join(", "))}</small>` : ""}
+            ${it.vi?.summary ? `<small>${esc(it.vi.summary)}</small>` : ""}
+            ${it.ai && it.title ? `<small class="muted">${esc(it.title)}</small>` : ""}
             <button type="button" class="btn btn-white btn-sm" data-cloud="fz-apply" data-i="${i}">Dùng thông tin này</button>
           </div>
         </div>`).join("") + note;

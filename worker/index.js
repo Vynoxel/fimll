@@ -2648,12 +2648,17 @@ async function handleApi(request, env, url) {
     const k = await fanzaKey(env, d);
     const q = String(url.searchParams.get("q") || "").trim().slice(0, 100);
     if (!q) throw new HttpError(400, "Nhập mã phim, ví dụ JUFD-832");
-    // Chưa có khoá: chỉ lấy được ảnh bìa theo mã (tên phim lấy từ tên file ở trình duyệt)
+    // Chưa có khoá FANZA: ảnh bìa theo mã + AI tìm trên web (Gemini / ChatGPT) để lấy tên, diễn viên, thể loại, hãng
     if (!k) {
       const code = fanzaCode(q);
       if (!code) throw new HttpError(400, "Không thấy mã phim (vd JUFD-832) trong ô tìm");
-      const image = await coverByCode(code);
-      return json({ code, noKey: true, items: image ? [{ code, cid: null, title: "", image, cast: [], genres: [], noKey: true }] : [] });
+      const useAi = url.searchParams.get("ai") !== "0";
+      const [image, web] = await Promise.all([coverByCode(code),
+        useAi ? ai.adultWebLookup(env, code, { geminiKey: await geminiKey(env, d), openaiKey: await openaiKey(env, d) }).catch((e) => ({ error: e.message })) : null]);
+      const info = web?.info;
+      if (!image && !info) return json({ code, noKey: true, aiError: web?.error || null, items: [] });
+      return json({ code, noKey: true, via: info ? web.via : null, aiError: web?.error || null,
+        items: [{ cid: null, title: "", cast: [], genres: [], ...(info || {}), code, image, noKey: true, ai: !!info }] });
     }
     return json(await fanza(k.apiId, k.affiliateId).search(q).catch((e) => { throw new HttpError(502, e.message); }));
   }
@@ -2679,7 +2684,7 @@ async function handleApi(request, env, url) {
     });
     const sets = ["meta = ?", "adult = 1"], vals = [JSON.stringify(meta)], done = ["thông tin, diễn viên, thể loại"];
     if (b.rename) { sets.push("title = ?"); vals.push(str([code, viTitle || jpTitle].filter(Boolean).join(" "), MAX_TITLE) || v.title); done.push("tên phim"); }
-    const desc = [viTitle || jpTitle, [it.maker && `Hãng: ${str(it.maker, 60)}`, it.date && `Phát hành: ${str(it.date, 10)}`, it.minutes && `${Number(it.minutes) | 0} phút`].filter(Boolean).join(" · ")].filter(Boolean).join("\n");
+    const desc = [viTitle || jpTitle, str(vi.summary, 600), [it.maker && `Hãng: ${str(it.maker, 60)}`, it.date && `Phát hành: ${str(it.date, 10)}`, it.minutes && `${Number(it.minutes) | 0} phút`].filter(Boolean).join(" · ")].filter(Boolean).join("\n");
     if (desc && !v.description) { sets.push("description = ?"); vals.push(desc.slice(0, 2000)); }
     if (b.cover !== false) { const img = await fanzaImage(it.image); if (img) { sets.push("thumb = ?"); vals.push(img); done.push("ảnh bìa"); } }
     await d.prepare(`UPDATE videos SET ${sets.join(", ")}, updated = ? WHERE id = ?`).bind(...vals, Date.now(), v.id).run();

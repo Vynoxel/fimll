@@ -688,3 +688,62 @@ ${before?.length ? `Các câu ngay trước (đã chốt):\n${before.join("\n")}
 ${vi.map((t, i) => `${i + 1}. ${lines[i] ? `GỐC: ${lines[i]}\n   VIỆT: ` : ""}${t}`).join("\n")}`;
   return countLines(env, [{ role: "system", content: sys }, { role: "user", content: user }], n, vi, engine);
 }
+
+// ---------- Tra thông tin phim 18+ theo mã bằng AI có tìm kiếm web (khi không có khoá FANZA) ----------
+// Gemini + Google Search (miễn phí với khoá AI Studio); lỗi / không có khoá → ChatGPT + web search. Trả null nếu không tìm thấy.
+const ADULT_LOOKUP_PROMPT = (code) => `Tra cứu phim người lớn Nhật Bản (JAV) có mã sản phẩm "${code}". Hãy dùng tìm kiếm web, ưu tiên trang chính thức của hãng / FANZA / DMM.
+Chỉ trả về MỘT đối tượng JSON (không giải thích, không markdown) dạng:
+{"found": true, "code": "${code}", "title_ja": "tên gốc tiếng Nhật", "title_vi": "tên dịch tiếng Việt tự nhiên, ngắn gọn",
+ "actresses": ["tên diễn viên (romaji)"], "genres_vi": ["thể loại bằng tiếng Việt, tối đa 8"], "studio": "hãng", "label": "nhãn",
+ "series": "loạt phim hoặc null", "director": "đạo diễn hoặc null", "release_date": "YYYY-MM-DD", "minutes": 120,
+ "summary_vi": "1–2 câu giới thiệu trung tính bằng tiếng Việt, không miêu tả chi tiết tình dục"}
+Chỉ điền thông tin tìm thấy chắc chắn cho ĐÚNG mã ${code}; trường nào không chắc thì để null. Không tìm thấy đúng mã thì trả {"found": false}.`;
+const firstJson = (text) => { const m = String(text || "").match(/\{[\s\S]*\}/); try { return m ? JSON.parse(m[0]) : null; } catch { return null; } };
+function cleanAdultInfo(j, code) {
+  if (!j?.found) return null;
+  const s = (x, n) => (typeof x === "string" ? x.trim().slice(0, n) : "") || null;
+  const list = (x, n, m) => (Array.isArray(x) ? x : []).map((y) => s(y, m)).filter(Boolean).slice(0, n);
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(String(j.release_date || "")) ? j.release_date : null;
+  return {
+    code, title: s(j.title_ja, 200) || "", cast: list(j.actresses, 20, 40), genres: [], maker: s(j.studio, 60), label: s(j.label, 60),
+    series: s(j.series, 100), director: s(j.director, 60), date, year: date ? Number(date.slice(0, 4)) : null,
+    minutes: Number(j.minutes) > 0 && Number(j.minutes) < 2000 ? Math.round(Number(j.minutes)) : null,
+    vi: { title: s(j.title_vi, 200), genres: list(j.genres_vi, 8, 30), summary: s(j.summary_vi, 600) },
+  };
+}
+export async function adultWebLookup(env, code, { geminiKey, openaiKey } = {}) {
+  const prompt = ADULT_LOOKUP_PROMPT(code);
+  let lastErr = null;
+  if (geminiKey) {
+    try {
+      const safetySettings = ["HARM_CATEGORY_HARASSMENT", "HARM_CATEGORY_HATE_SPEECH", "HARM_CATEGORY_SEXUALLY_EXPLICIT", "HARM_CATEGORY_DANGEROUS_CONTENT"]
+        .map((category) => ({ category, threshold: "BLOCK_ONLY_HIGH" }));
+      const res = await geminiFetch(env, `https://generativelanguage.googleapis.com/v1beta/models/${ENGINES["gemini-flash"].gemini}:generateContent`, {
+        method: "POST", headers: { "content-type": "application/json", "x-goog-api-key": geminiKey },
+        body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: prompt }] }], tools: [{ google_search: {} }], safetySettings,
+          generationConfig: { temperature: 0.2, maxOutputTokens: 4000 } }),
+      });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) throw httpErr(res.status === 429 ? 429 : 503, res.status === 429 ? "Hết lượt Gemini lúc này" : "Gemini lỗi: " + String(j.error?.message || res.status).slice(0, 120));
+      const text = (j.candidates?.[0]?.content?.parts || []).map((p) => p.text || "").join("");
+      return { info: cleanAdultInfo(firstJson(text), code), via: "Gemini + Google Search" };
+    } catch (e) { lastErr = e; }
+  }
+  if (openaiKey) {
+    for (const model of ENGINES["gpt-sol"].openai) {
+      const res = await fetch("https://api.openai.com/v1/responses", {
+        method: "POST", headers: { authorization: `Bearer ${openaiKey}`, "content-type": "application/json" },
+        body: JSON.stringify({ model, input: prompt, tools: [{ type: "web_search" }], max_output_tokens: 4000, store: false }),
+      }).catch(() => null);
+      const j = await res?.json().catch(() => ({}));
+      if (res?.ok) {
+        const text = (j.output || []).filter((o) => o?.type === "message").flatMap((o) => o.content || []).map((c) => c?.text || "").join("");
+        return { info: cleanAdultInfo(firstJson(text), code), via: "ChatGPT + tìm kiếm web" };
+      }
+      lastErr = httpErr(res?.status || 503, "ChatGPT lỗi: " + String(j?.error?.message || res?.status || "mạng").slice(0, 120));
+      if (res?.status !== 404) break;
+    }
+  }
+  if (lastErr) throw lastErr;
+  return null; // chưa có khoá Gemini / OpenAI
+}
