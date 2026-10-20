@@ -776,8 +776,10 @@ const videoRows = async (d) => (await d.prepare(`SELECT id, title, duration, siz
 const unreleased = (v) => v.publish_at && v.publish_at > Date.now();
 const adminOnly = (v) => v.vip === 2; // "Ai được xem: chỉ quản trị viên"
 async function videoList(d, { admin = true } = {}) {
-  const [rows0, st, bk] = await Promise.all([videoRows(d), d.prepare("SELECT id, name FROM storages").all(),
-    d.prepare("SELECT id, backup_of, cuts, size, created, updated FROM videos WHERE status = 'backup'").all()]);
+  const [rows0, st, bk, nx] = await Promise.all([videoRows(d), d.prepare("SELECT id, name FROM storages").all(),
+    d.prepare("SELECT id, backup_of, cuts, size, created, updated FROM videos WHERE status = 'backup'").all(),
+    d.prepare("SELECT nx_of, size, res FROM videos WHERE status = 'nx'").all()]);
+  const lite = new Map(nx.results.map((r) => [r.nx_of, r]));
   const backups = new Map(bk.results.map((r) => [r.backup_of, r]));
   const rows = admin ? rows0 : rows0.filter((v) => !unreleased(v) && !adminOnly(v));
   const names = Object.fromEntries(st.results.map((s) => [s.id, s.name]));
@@ -789,6 +791,9 @@ async function videoList(d, { admin = true } = {}) {
     else if (v.publish_at) out.airedAt = v.publish_at; // phim hẹn giờ đã lên sóng: nhãn "Mới / Tập mới" tính từ lúc này
     const h = hq.get(v.id);
     const bu = backups.get(v.id);
+    // Có bản 720p nhẹ (bản Switch) → trang web dùng khi tiết kiệm dữ liệu 4G (?lite=1)
+    const lt = lite.get(v.id);
+    if (lt) out.lite = { size: lt.size, res: lt.res || 720 };
     // Đã cắt quảng cáo: bản gốc còn giữ tới hạn (chỉ quản trị viên phát được)
     if (bu) out.backup = { id: bu.id, cuts: parseCutsJson(bu.cuts), size: bu.size, created: bu.created, until: bu.created + BACKUP_DAYS * 86_400_000,
       video: `/media/${bu.id}/video?v=${bu.updated}` };
@@ -2682,7 +2687,7 @@ const memo = (ttl, max = 500) => {
     clear() { m.clear(); },
   };
 };
-const mediaAuth = memo(15_000), mediaVideo = memo(120_000), mediaStorage = memo(300_000, 50), mediaChillx = memo(15_000);
+const mediaAuth = memo(15_000), mediaVideo = memo(120_000), mediaStorage = memo(300_000, 50), mediaChillx = memo(15_000), mediaNx = memo(120_000);
 
 async function handleMedia(request, env, url) {
   // Video mẫu để thử phát trên Switch (app/test/*): phục vụ qua Worker để có tải từng đoạn (Range / 206) như phim thật
@@ -2997,6 +3002,12 @@ async function streamVideo(request, env, d, id, { enc = false } = {}) {
     let ok = mediaChillx.get(ck);
     if (ok === undefined) ok = mediaChillx.set(ck, !!(await auth.currentUser(request, env, d))?.chillx);
     if (!ok) throw new HttpError(403, v.hq_of ? "Bản chất lượng cao chỉ dành cho tài khoản ChillX" : "Phim độc quyền ChillX");
+  }
+  // ?lite=1 (tiết kiệm dữ liệu 4G): có bản 720p thì phát bản đó — cùng id phim nên vé, khoá mã hoá, tiến độ xem giữ nguyên
+  if (new URL(request.url).searchParams.get("lite") === "1" && v.status === "ready") {
+    let nx = mediaNx.get(id);
+    if (nx === undefined) nx = mediaNx.set(id, await d.prepare("SELECT storage, ref, url, type, updated FROM videos WHERE nx_of = ? AND status = 'nx' ORDER BY updated DESC LIMIT 1").bind(id).first() || null);
+    if (nx) v = { ...v, storage: nx.storage, ref: nx.ref, url: nx.url, type: nx.type, updated: nx.updated };
   }
   if (v.storage === "link") return Response.redirect(v.url, 302); // phim liên kết ngoài: file không nằm ở đây, không chặn được
   const storage = mediaStorage.get(v.storage) || mediaStorage.set(v.storage, await loadStorage(d, v.storage));

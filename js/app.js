@@ -80,7 +80,10 @@
   $("#search-toggle").innerHTML = icon("search");
 
   // ---------- Lưu trữ cục bộ ----------
-  const PREF_DEFAULTS = { autoNext: true, previews: true, mobileFullscreen: true, autoSkipIntro: false };
+  const PREF_DEFAULTS = { autoNext: true, previews: true, mobileFullscreen: true, autoSkipIntro: false, dataSaver: "auto" };
+  // Tiết kiệm dữ liệu: "auto" = khi đang dùng 4G / mạng di động / máy bật tiết kiệm dữ liệu (Chrome Android báo được; iPhone không báo → chọn "Luôn bật")
+  const onCellular = () => { const c = navigator.connection; return !!c && (!!c.saveData || c.type === "cellular" || /(^|-)(2g|3g)$/.test(c.effectiveType || "")); };
+  const dataSaver = () => { const v = ({ ...PREF_DEFAULTS, ...store.get("fimll:prefs", {}) }).dataSaver; return v === "on" || (v !== "off" && onCellular()); };
   const getPrefs = () => ({ ...PREF_DEFAULTS, ...store.get("fimll:prefs", {}) });
   const isTouch = matchMedia("(pointer: coarse)").matches;
   const fmtTime = (t) => {
@@ -563,7 +566,7 @@
     clearTimeout(previewTimer);
     const prefs = getPrefs();
     const target = hero.show ? hero.episodes[0] : hero;
-    if (!prefs.previews || isTouch || !target?.video || target.locked || navigator.connection?.saveData) return;
+    if (!prefs.previews || isTouch || !target?.video || target.locked || dataSaver()) return;
     previewTimer = setTimeout(() => {
       const bb = document.querySelector(".billboard");
       if (!bb || scrollY > innerHeight * 0.5) return;
@@ -1297,7 +1300,7 @@
   // Sắp bấm xem (rê chuột / chạm vào nút Phát): khởi động trước đường tải phim để bấm là phát ngay
   const warmed = new Set();
   const warm = (m) => {
-    if (!m?.video || m.locked || vipLocked(m) || warmed.has(m.id)) return;
+    if (!m?.video || m.locked || vipLocked(m) || warmed.has(m.id) || dataSaver()) return; // tiết kiệm dữ liệu: không tải trước
     warmed.add(m.id);
     // Dùng thẻ video ẩn (chỉ đọc phần đầu file) thay vì fetch: máy chủ chỉ trả phim cho trình phát (chống tải phim)
     const v = document.createElement("video");
@@ -1526,7 +1529,7 @@
     // Xem tiếp: báo trình duyệt tải thẳng từ chỗ đang xem (#t=giây) thay vì tải từ đầu rồi mới tua
     const resumeAt = startAt || (() => { const e = getProgress()[m.id]; return e && e.time > 5 && (!e.duration || e.time < e.duration - 5) ? Math.floor(e.time) : 0; })();
     // Bản 4K (ChillX): nhớ lựa chọn trên thiết bị này
-    let hqOn = !!(m.hq && Cloud.chillx() && store.get("fimll:hq", false));
+    let hqOn = !!(m.hq && Cloud.chillx() && store.get("fimll:hq", false)) && !dataSaver();
     // Nhãn chất lượng theo độ phân giải thật (phim nén: 720p thường / 1080p gốc…); phim cũ chưa có thông tin: HD / 4K
     const resName = (r) => (r >= 2000 ? "4K" : r >= 1400 ? "2K" : r >= 1000 ? "1080p" : r ? r + "p" : "");
     const qStd = resName(m.res) || "HD", qHq = resName(m.hq?.res) || "4K";
@@ -2408,6 +2411,8 @@
       vpToast.textContent = text; vpToast.hidden = false;
       clearTimeout(vpToastT); vpToastT = setTimeout(() => { vpToast.hidden = true; }, 1800);
     };
+    // Đang phát bản nhẹ để tiết kiệm dữ liệu 4G → báo một lần
+    if (m.lite && !hqOn && dataSaver()) video.addEventListener("playing", () => toastVp(`📶 Tiết kiệm dữ liệu · bản ${m.lite.res}p (~${Math.round((m.lite.size || 0) / 1e6)} MB)`), { once: true });
 
     // ---------- Thanh dưới: Khoá, Xoay, Tỷ lệ, Tập, Toàn màn hình ----------
     let fit = store.get("fimll:fit", store.get("fimll:fill", false) ? "cover" : "contain");
@@ -3317,7 +3322,8 @@
   }
   encSetup();
   // Phim liên kết ngoài không đi qua máy chủ → phát thẳng, không mã hoá
-  const mediaSrc = (m, url) => (m.storageName === "Liên kết" ? url + (url.includes("?") ? "&" : "?") + "plain=1" : url);
+  const mediaSrc = (m, url) => (m.storageName === "Liên kết" ? url + (url.includes("?") ? "&" : "?") + "plain=1"
+    : m.lite && url === m.video && dataSaver() ? url + (url.includes("?") ? "&" : "?") + "lite=1" : url); // tiết kiệm dữ liệu: bản 720p
   const plainSrc = (url) => (url.includes("plain=1") ? url : url.replace(/(#.*)?$/, (h) => (url.split("#")[0].includes("?") ? "&" : "?") + "plain=1" + (h || "")));
 
   // Chống tải phim: không cho menu nhấn giữ / chuột phải trên video (có mục "Tải video xuống", "Lưu video")
@@ -4343,6 +4349,10 @@
           ${row("previews", "Tự phát xem trước ở trang chủ", "Ảnh lớn đầu trang tự chạy một đoạn phim không tiếng sau vài giây (chỉ trên máy tính).")}
           ${row("mobileFullscreen", "Toàn màn hình khi xem trên điện thoại", "Vào xem là tự mở toàn màn hình và xoay ngang.")}
           ${row("autoSkipIntro", "Tự bỏ qua phần mở đầu", "Bộ phim đã đánh dấu mốc mở đầu sẽ tự nhảy qua, không cần bấm nút.")}
+          <label class="toggle-row"><span><b>Tiết kiệm dữ liệu di động</b><br /><small class="muted">Phát bản 720p nhẹ (phim nào có), không tải trước phim,
+            không tự phát xem trước. “Tự động” bật khi đang dùng 4G (Chrome Android); iPhone không báo được loại mạng → chọn “Luôn bật” khi ra ngoài.${dataSaver() ? " <b>Đang bật.</b>" : ""}</small></span>
+            <select data-pref-select="dataSaver" class="select">${[["auto", "Tự động (4G)"], ["on", "Luôn bật"], ["off", "Tắt"]].map(([v, l]) =>
+              `<option value="${v}"${(p.dataSaver || "auto") === v ? " selected" : ""}>${l}</option>`).join("")}</select></label>
           <label class="toggle-row"><span><b>Cỡ chữ phụ đề</b><br /><small class="muted">Áp dụng cho phụ đề tải kèm phim (.srt / .vtt).</small></span>
             <select data-pref-select="subSize" class="select">${[["s", "Nhỏ"], ["m", "Vừa"], ["l", "Lớn"], ["xl", "Rất lớn"]].map(([v, l]) =>
               `<option value="${v}"${(p.subSize || "m") === v ? " selected" : ""}>${l}</option>`).join("")}</select></label>

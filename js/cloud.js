@@ -295,6 +295,7 @@ window.Cloud = (() => {
       airedAt: v.airedAt || null, // lúc phim hẹn giờ lên sóng
       intro: v.intro || null, credits: v.credits || null, // mốc mở đầu / đoạn kết tự nhận
       hq: v.hq || null, // bản chất lượng cao (4K) — chỉ ChillX phát được
+      lite: v.lite || null, // có bản 720p nhẹ → phát khi tiết kiệm dữ liệu 4G
       vip: v.vip || null, // độc quyền ChillX ({ until }: ChillX xem trước, mở cho mọi người từ lúc đó)
       created: v.created,
     };
