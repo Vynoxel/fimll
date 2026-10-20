@@ -2974,7 +2974,7 @@ body.adult-zone {
 }
 body.adult-zone #topbar, body.adult-zone #bottom-nav { display: none !important; }
 body.adult-zone.watching #az-head { display: none; }
-#az-head { position: fixed; top: 0; left: 0; right: 0; z-index: 60; height: 56px; display: flex; align-items: center; gap: 10px;
+#az-head { position: fixed; top: 0; left: 0; right: 0; z-index: 45; height: 56px; display: flex; align-items: center; gap: 10px;
   padding: 0 max(var(--gutter), env(safe-area-inset-left)); background: #000; border-bottom: 1px solid #1f1f1f; }
 .az-exit, .az-icon { width: 38px; height: 38px; display: inline-flex; align-items: center; justify-content: center; border-radius: 50%;
   color: #fff; background: #151515; border: 0; cursor: pointer; text-decoration: none; }
@@ -3047,3 +3047,19 @@ body.adult-zone .row-title, body.adult-zone .row-title a { color: #fff; }
 body.adult-zone .row-title::before { content: ""; display: inline-block; width: 4px; height: .9em; margin-right: 8px; border-radius: 2px; background: var(--az); vertical-align: -1px; }
 body.adult-zone .card:hover .thumb, body.adult-zone .card:focus-visible .thumb { box-shadow: 0 0 0 2px var(--az); }
 body.adult-zone .page { padding-top: calc(56px + 16px); }
+/* Góc 18+: màn hình mã PIN & riêng tư */
+.az-lock { min-height: 70vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; text-align: center; color: #ccc; }
+.az-lock p { margin: 0; }
+.az-pin { width: 220px; height: 56px; text-align: center; font-size: 28px; letter-spacing: .5em; padding-left: .5em; border-radius: 10px;
+  background: #111; color: #fff; border: 2px solid #333; outline: 0; }
+.az-pin:focus { border-color: var(--az, #ffa31a); }
+.az-pin-err { min-height: 1.2em; color: #ff6b6b; font-size: 14px; }
+.az-lock small { color: #777; max-width: 300px; }
+.az-lock.shake { animation: az-shake .35s; }
+@keyframes az-shake { 20%, 60% { transform: translateX(-8px); } 40%, 80% { transform: translateX(8px); } }
+.az-priv h2 { display: flex; align-items: center; gap: 8px; }
+.az-priv h3 { margin: 18px 0 6px; font-size: 16px; }
+.az-priv-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 10px; }
+.az-priv-list li { display: flex; gap: 10px; align-items: flex-start; color: #ccc; font-size: 14px; line-height: 1.45; }
+.az-priv-list li svg.i { flex: none; width: 18px; height: 18px; color: var(--az, #ffa31a); margin-top: 1px; }
+.az-priv kbd { background: #222; border: 1px solid #444; border-radius: 4px; padding: 0 5px; font-size: 12px; }

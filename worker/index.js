@@ -80,7 +80,7 @@ async function alter(env, sql) {
 let schemaReady = false, schemaRun = null;
 // Phiên bản cấu trúc cơ sở dữ liệu — TĂNG mỗi khi thêm bảng / cột bên dưới.
 // Máy chủ mới khởi động chỉ cần 1 câu lệnh đọc phiên bản (thay vì ~30 câu kiểm tra) nếu đã đúng phiên bản.
-const SCHEMA_V = "2026-10-28b";
+const SCHEMA_V = "2026-10-29a";
 async function db(env) {
   if (!env.DB) throw new HttpError(503, "Chưa gắn cơ sở dữ liệu D1 (binding DB). Xem README.");
   if (!schemaReady) {
@@ -226,6 +226,7 @@ async function migrate(env) {
     if (!cols.includes("announced")) await alter(env, "ALTER TABLE videos ADD COLUMN announced INTEGER NOT NULL DEFAULT 1"); // 0 = chưa báo người theo dõi
     if (!cols.includes("adult")) await alter(env, "ALTER TABLE videos ADD COLUMN adult INTEGER NOT NULL DEFAULT 0"); // 1 = phim 18+
     if (!ucols.includes("adult")) await alter(env, "ALTER TABLE users ADD COLUMN adult INTEGER NOT NULL DEFAULT 0"); // 1 = được xem mục 18+
+    if (!ucols.includes("adult_pin")) await alter(env, "ALTER TABLE users ADD COLUMN adult_pin TEXT"); // mã PIN vào Góc 18+ (đã băm)
     if (!ucols.includes("chillx_req")) await alter(env, "ALTER TABLE users ADD COLUMN chillx_req INTEGER"); // lúc gửi yêu cầu nâng cấp
     if (!pcols.includes("avatar")) await alter(env, "ALTER TABLE profiles ADD COLUMN avatar INTEGER"); // mốc giờ ảnh đại diện
     const scols = (await env.DB.prepare("PRAGMA table_info(series)").all()).results.map((c) => c.name);
@@ -1755,8 +1756,40 @@ async function handleApi(request, env, url) {
   if (path === "/api/account/adult" && method === "GET") {
     if (!user.adult && user.role !== "admin") throw new HttpError(403, "Tài khoản chưa được cấp quyền xem phim 18+");
     const [unlocks, u] = await Promise.all([d.prepare("SELECT k, kind, at, price FROM adult_unlocks WHERE user_id = ? ORDER BY at DESC").bind(user.id).all(),
-      d.prepare("SELECT balance FROM users WHERE id = ?").bind(user.id).first()]);
-    return json({ prices: await adultPrices(d), unlocks: unlocks.results, balance: u?.balance || 0, free: user.role === "admin" });
+      d.prepare("SELECT balance, adult_pin IS NOT NULL AS has_pin FROM users WHERE id = ?").bind(user.id).first()]);
+    return json({ prices: await adultPrices(d), unlocks: unlocks.results, balance: u?.balance || 0, free: user.role === "admin", hasPin: !!u?.has_pin });
+  }
+  // Mã PIN Góc 18+ (4–6 số): đặt / đổi / bỏ — chủ trang (không có dòng trong bảng users) không dùng được
+  if ((path === "/api/account/adult/pin" || path === "/api/account/adult/verify") && method === "POST") {
+    if (!user.adult && user.role !== "admin") throw new HttpError(403, "Tài khoản chưa được cấp quyền xem phim 18+");
+    if (user.owner) throw new HttpError(400, "Tài khoản chủ trang không đặt được mã PIN");
+    const b = await readJson(request), now = Date.now(), lk = `adultpin|${user.id}`;
+    const row = await d.prepare("SELECT adult_pin FROM users WHERE id = ?").bind(user.id).first();
+    // Chặn dò mã: quá 8 lần / 15 phút → khoá
+    const check = async (pin) => {
+      const tries = await d.prepare(`INSERT INTO login_fail (key, count, first) VALUES (?, 1, ?) ON CONFLICT(key) DO UPDATE SET
+          count = CASE WHEN login_fail.first < ? THEN 1 ELSE login_fail.count + 1 END,
+          first = CASE WHEN login_fail.first < ? THEN excluded.first ELSE login_fail.first END
+        RETURNING count`).bind(lk, now, now - 15 * 60_000, now - 15 * 60_000).first();
+      if ((tries?.count || 0) > 8) throw new HttpError(429, "Nhập sai quá nhiều lần. Thử lại sau 15 phút");
+      if (!auth.timingSafeEqual(await auth.pinHash(user.id, String(pin || "")), row?.adult_pin || "")) {
+        await new Promise((r) => setTimeout(r, 400));
+        throw new HttpError(400, "Mã PIN không đúng");
+      }
+      await d.prepare("DELETE FROM login_fail WHERE key = ?").bind(lk).run();
+    };
+    if (path.endsWith("/verify")) {
+      if (row?.adult_pin) await check(b.pin);
+      return json({ ok: true });
+    }
+    if (row?.adult_pin) await check(b.current);
+    if (b.pin == null) {
+      await d.prepare("UPDATE users SET adult_pin = NULL WHERE id = ?").bind(user.id).run();
+      return json({ ok: true, hasPin: false });
+    }
+    if (!/^\d{4,6}$/.test(String(b.pin))) throw new HttpError(400, "Mã PIN gồm 4–6 chữ số");
+    await d.prepare("UPDATE users SET adult_pin = ? WHERE id = ?").bind(await auth.pinHash(user.id, String(b.pin)), user.id).run();
+    return json({ ok: true, hasPin: true });
   }
   if (path === "/api/account/adult/unlock" && method === "POST") {
     const b = await readJson(request);

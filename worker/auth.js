@@ -16,6 +16,8 @@ export const chillxOf = (u) => chillxState(u, u.role === "admin" ? "admin" : "vi
 
 export const OWNER = { id: "owner", username: "admin", role: "admin", owner: true, chillx: true, adult: true };
 
+// Mã PIN Góc 18+: băm kèm id tài khoản (không lưu mã thật)
+export const pinHash = (userId, pin) => sha256(`adult-pin:${userId}:${pin}`);
 export function timingSafeEqual(a, b) {
   if (a.length !== b.length) return false;
   let diff = 0;
@@ -182,12 +184,12 @@ export async function changeOwnPassword(d, user, body) {
 
 // ----- Quản lý tài khoản (chỉ quản trị) -----
 export async function listUsers(d) {
-  const rows = (await d.prepare(`SELECT u.id, u.username, u.role, u.disabled, u.created, u.last_login, u.chillx, u.chillx_until, u.chillx_req, u.balance, u.adult,
+  const rows = (await d.prepare(`SELECT u.id, u.username, u.role, u.disabled, u.created, u.last_login, u.chillx, u.chillx_until, u.chillx_req, u.balance, u.adult, u.adult_pin IS NOT NULL AS adult_pin,
       (SELECT COUNT(*) FROM sessions s WHERE s.user_id = u.id AND s.expires > ?) AS sessions
       FROM users u ORDER BY u.created`).bind(Date.now()).all()).results;
   return rows.map((r) => {
     const s = chillxState(r, r.role);
-    return { ...r, disabled: !!r.disabled, chillx: s.chillx, chillx_life: s.chillxLife, chillx_until: s.chillxUntil, chillx_req: r.chillx_req || null, adult: !!r.adult };
+    return { ...r, disabled: !!r.disabled, chillx: s.chillx, chillx_life: s.chillxLife, chillx_until: s.chillxUntil, chillx_req: r.chillx_req || null, adult: !!r.adult, adult_pin: !!r.adult_pin };
   });
 }
 
@@ -211,6 +213,7 @@ export async function updateUser(d, id, body) {
   // ChillX: quản trị viên bật / tắt cho thành viên (bật hoặc tắt đều xoá yêu cầu đang chờ)
   if ("chillx" in body || "chillxAdd" in body || "walletAdd" in body) await grantChillx(d, id, body);
   if ("adult" in body) await d.prepare("UPDATE users SET adult = ? WHERE id = ?").bind(body.adult ? 1 : 0, id).run(); // quyền xem 18+
+  if (body.clearAdultPin) await d.prepare("UPDATE users SET adult_pin = NULL WHERE id = ?").bind(id).run(); // thành viên quên mã PIN Góc 18+
   if ("role" in body) await d.prepare("UPDATE users SET role = ? WHERE id = ?").bind(body.role === "admin" ? "admin" : "viewer", id).run();
   if ("disabled" in body) {
     await d.prepare("UPDATE users SET disabled = ? WHERE id = ?").bind(body.disabled ? 1 : 0, id).run();

@@ -645,7 +645,8 @@ window.Cloud = (() => {
   }
   const startRetranslate = (ids) => startAiSub(ids.filter((id) => videos.find((v) => v.id === id)?.aiSub?.src), { kind: "retr" });
   // Phim chưa có phụ đề nào (cả phụ đề tải lên lẫn phụ đề AI)
-  const noSubIds = () => videos.filter((v) => !v.hqOf && v.storage !== "link" && !v.subtitle && !v.aiSub).map((v) => v.id);
+  // Phim chưa có phụ đề — tách theo trang đang mở (Phim của tôi / Phim 18+ của tôi)
+  const noSubIds = () => videos.filter((v) => !v.hqOf && v.storage !== "link" && !v.subtitle && !v.aiSub && !!v.adult === onAdultMine()).map((v) => v.id);
   // Hộp chọn trước khi làm phụ đề → { best } hoặc null nếu huỷ
   // pick: hiện danh sách phim / tập (gom theo bộ) để chọn đúng phim cần làm — kết quả có ids đã chọn
   const KEY_NAMES = { openai: "API OpenAI (sk-…)", claude: "API Claude (sk-ant-…)", gemini: "Gemini (AIza…, miễn phí)" };
@@ -4158,6 +4159,9 @@ window.Cloud = (() => {
         const role = btn.dataset.role;
         F().toast(role === "admin" ? "Đã chuyển thành Quản Trị Viên" : "Đã chuyển thành Thành Viên");
         await userOptimistic(id, { role }, () => post(`/api/users/${id}`, { role }, "PATCH"));
+      } else if (action === "user-clear-pin") {
+        F().toast("Đã xoá mã PIN Góc 18+ — thành viên đặt mã mới khi vào lại");
+        await userOptimistic(id, { adult_pin: false }, () => post(`/api/users/${id}`, { clearAdultPin: true }, "PATCH"));
       } else if (action === "user-kick") {
         F().toast("Đã đăng xuất tài khoản khỏi mọi máy");
         await userOptimistic(id, { sessions: 0 }, () => post(`/api/users/${id}`, { logoutAll: true }, "PATCH"));
@@ -5380,6 +5384,7 @@ window.Cloud = (() => {
               <button data-cloud="user-role" data-id="${u.id}" data-role="${u.role === "admin" ? "viewer" : "admin"}">${F().icon("user")} ${u.role === "admin" ? "Chuyển thành Thành Viên" : "Chuyển thành Quản Trị Viên"}</button>
               <button data-cloud="user-reset" data-id="${u.id}" data-name="${esc(u.username)}">${F().icon("lock")} Đặt lại mật khẩu</button>
               ${u.sessions ? `<button data-cloud="user-kick" data-id="${u.id}">${F().icon("close")} Đăng xuất mọi máy</button>` : ""}
+              ${u.adult_pin ? `<button data-cloud="user-clear-pin" data-id="${u.id}">${F().icon("lock")} Xoá mã PIN Góc 18+</button>` : ""}
               <button class="danger" data-cloud="user-del" data-id="${u.id}" data-name="${esc(u.username)}">${F().icon("trash")} Xoá tài khoản</button>
             </div></details>
         </div>

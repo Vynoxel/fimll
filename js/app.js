@@ -1546,9 +1546,87 @@
       <span class="az-sp"></span>
       ${Cloud.canEdit() ? `<a class="az-icon${currentPage === "adult-mine" ? " on" : ""}" href="#/adult-mine" title="Đăng & quản lý phim 18+" aria-label="Đăng phim 18+">${icon("upload")}</a>` : ""}
       ${currentPage === "adult" ? `<button class="az-icon${adultSearch ? " on" : ""}" data-az-search aria-label="Tìm phim">${icon("search")}</button>` : ""}
+      ${u && !u.owner ? `<button class="az-icon" data-az-privacy title="Riêng tư & mã PIN" aria-label="Riêng tư & mã PIN">${icon(adultInfo?.hasPin ? "lock" : "eyeoff")}</button>` : ""}
       ${u && !u.owner && u.role !== "admin" ? `<a class="az-coin" href="#/wallet" title="Ví Coin">${icon("wallet")}<b>${coinFmt(bal)}</b></a>` : ""}`;
   }
   let adultQ = "", adultSearch = false, adultInfo = null, adultHero = null;
+  // ---- Riêng tư: mã PIN (khoá lại khi thoát / không dùng 30 phút), thoát nhanh (nút ← hoặc Esc 2 lần) ----
+  const AZ_KEY = "fimll:azok", AZ_IDLE = 30 * 60_000;
+  const azMark = (t) => { try { if (t) sessionStorage.setItem(AZ_KEY, String(t)); else sessionStorage.removeItem(AZ_KEY); } catch {} };
+  function azUnlocked() {
+    if (!adultInfo) return false;
+    if (!adultInfo.hasPin) return true;
+    let t = 0;
+    try { t = Number(sessionStorage.getItem(AZ_KEY)) || 0; } catch {}
+    if (Date.now() - t > AZ_IDLE) return false;
+    azMark(Date.now());
+    return true;
+  }
+  function azLeave() {
+    azMark(0);
+    adultSearch = false; adultQ = "";
+    closeModal();
+    if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
+    document.querySelectorAll("video").forEach((v) => v.pause());
+    location.replace("#/");
+  }
+  function renderAdultLock() {
+    if (!adultInfo) {
+      app.innerHTML = `<div class="az-page"><div class="az-closed"><span class="az-brand big"><span>Chill</span><b>18+</b></span></div></div>`;
+      Cloud.call("/api/account/adult").then((r) => { adultInfo = { ...r, at: Date.now() }; }).catch(() => { adultInfo = { hasPin: false, at: Date.now() }; })
+        .then(() => { if (document.body.classList.contains("adult-zone")) route(); });
+      return;
+    }
+    app.innerHTML = `
+      <div class="az-page"><form class="az-lock" id="az-lock-form" autocomplete="off">
+        <span class="az-brand big"><span>Chill</span><b>18+</b></span>
+        <p>Nhập mã PIN để vào Góc 18+</p>
+        <input class="az-pin" name="pin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6" aria-label="Mã PIN" />
+        <p class="az-pin-err" id="az-pin-err"></p>
+        <button class="btn az-btn" type="submit">${icon("lock")} Mở khoá</button>
+        <small>Quên mã? Nhờ Quản trị viên xoá mã PIN cho tài khoản của bạn.</small>
+      </form></div>`;
+    app.querySelector(".az-pin").focus();
+  }
+  function adultPrivacy() {
+    const has = !!adultInfo?.hasPin;
+    const pin = (name, label) => `<label class="field"><span>${label}</span>
+      <input name="${name}" type="password" inputmode="numeric" pattern="[0-9]*" minlength="4" maxlength="6" autocomplete="off" required /></label>`;
+    openModal(`
+      <form class="form-pad az-priv" id="az-pin-form">
+        <h2>${icon("eyeoff")} Riêng tư Góc 18+</h2>
+        <ul class="az-priv-list">
+          <li>${icon("lock")} <span><b>Mã PIN ${has ? "đang bật" : "chưa đặt"}</b> — hỏi mã mỗi lần vào; tự khoá lại khi thoát hoặc 30 phút không dùng.</span></li>
+          <li>${icon("left")} <span><b>Thoát nhanh</b>: nút ← trên thanh đầu trang, hoặc bấm <kbd>Esc</kbd> 2 lần — về trang chủ, dừng phim, khoá lại.</span></li>
+          <li>${icon("clock")} <span>Phim 18+ không hiện ở <b>Đang xem / Xem tiếp</b> của trang chính.</span></li>
+          <li>${icon("bell")} <span>Màn hình khoá điện thoại chỉ hiện <b>“Net & Chill”</b>, không hiện tên / ảnh phim. Không có thông báo đẩy về phim 18+.</span></li>
+        </ul>
+        <h3>${has ? "Đổi mã PIN" : "Đặt mã PIN (4–6 số)"}</h3>
+        ${has ? pin("current", "Mã PIN hiện tại") : ""}
+        ${pin("pin", has ? "Mã PIN mới" : "Mã PIN")}
+        ${pin("pin2", "Nhập lại mã PIN")}
+        <p class="form-error" id="az-pin-form-err"></p>
+        <div class="btns">
+          <button class="btn az-btn btn-sm" type="submit">${has ? "Đổi mã" : "Bật mã PIN"}</button>
+          ${has ? `<button class="btn btn-gray btn-sm" type="button" data-az-pin-off>Tắt mã PIN</button>` : ""}
+          <button class="btn btn-gray btn-sm" type="button" data-close>Đóng</button>
+        </div>
+      </form>`, { narrow: true });
+  }
+  async function azPinSave(form, off = false) {
+    const err = form.querySelector("#az-pin-form-err");
+    const v = (n) => form.elements[n]?.value.trim() || "";
+    if (off && !v("current")) { err.textContent = "Nhập mã PIN hiện tại để tắt"; form.elements.current.focus(); return; }
+    if (!off && !/^\d{4,6}$/.test(v("pin"))) { err.textContent = "Mã PIN gồm 4–6 chữ số"; return; }
+    if (!off && v("pin") !== v("pin2")) { err.textContent = "Hai lần nhập không khớp"; return; }
+    try {
+      const r = await Cloud.send("/api/account/adult/pin", { current: v("current") || undefined, pin: off ? null : v("pin") });
+      if (adultInfo) adultInfo.hasPin = r.hasPin;
+      azMark(r.hasPin ? Date.now() : 0);
+      closeModal(); paintAdultHead(true);
+      toast(r.hasPin ? "🔒 Đã bật mã PIN cho Góc 18+" : "Đã tắt mã PIN");
+    } catch (e) { err.textContent = e.message; }
+  }
   const fold = (t) => String(t || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/g, "d");
   // Góc 18+: bố cục như trang chủ (ảnh lớn đầu trang + các hàng phim trượt ngang), tông đen – vàng, thanh đầu trang riêng
   function renderAdult() {
@@ -3127,7 +3205,8 @@
     if (ms && window.MediaMetadata) {
       const abs = (u) => (u ? new URL(u, location.href).href : null);
       const art = abs(m.poster || show?.vposter || show?.poster);
-      ms.metadata = new MediaMetadata({
+      // Phim 18+: màn hình khoá / thông báo chỉ hiện "Net & Chill", không lộ tên / ảnh phim
+      ms.metadata = new MediaMetadata(m.adult ? { title: "Net & Chill", artist: "", album: "", artwork: [] } : {
         title: show ? `Tập ${m.episode ?? "?"} — ${m.title}` : m.title,
         artist: show ? show.title : "Net & Chill", album: "Net & Chill",
         artwork: art ? [{ src: art, sizes: "512x512" }] : [],
@@ -3336,9 +3415,9 @@
   };
   function renderHistory() {
     const prog = Object.entries(getProgress()).sort((a, b) => b[1].updated - a[1].updated)
-      .map(([id, e]) => [byId(id), e]).filter(([m]) => m);
+      .map(([id, e]) => [byId(id), e]).filter(([m]) => m && !m.adult); // phim 18+ không hiện ở lịch sử trang chính
     const inProg = new Set(prog.map(([m]) => m.id));
-    const done = getWatched().map(byId).filter((m) => m && !inProg.has(m.id));
+    const done = getWatched().map(byId).filter((m) => m && !m.adult && !inProg.has(m.id));
     const row = (m, e) => `
       <div class="hist-row">
         <a ${bgAttr(m, "hist-thumb")} href="${playHref(m)}" aria-label="Phát ${esc(m.label || m.title)}">
@@ -3878,7 +3957,21 @@
         </div>`).join("") : `<p class="muted">Chưa tìm được phim hợp — thử nói khác đi nhé.</p>`;
     } catch (e) { out.innerHTML = `<p class="form-error">${esc(e.message)}</p>`; }
   }
-  document.addEventListener("submit", (e) => {
+  document.addEventListener("submit", async (e) => {
+    if (e.target.id === "az-pin-form") { e.preventDefault(); azPinSave(e.target); return; }
+    if (e.target.id === "az-lock-form") {
+      e.preventDefault();
+      const f = e.target, btn = f.querySelector("button"), pin = f.elements.pin.value.trim();
+      if (!pin) return;
+      btn.disabled = true;
+      try { await Cloud.send("/api/account/adult/verify", { pin }); azMark(Date.now()); route(); }
+      catch (err) {
+        f.querySelector("#az-pin-err").textContent = err.message;
+        f.classList.remove("shake"); void f.offsetWidth; f.classList.add("shake");
+        f.elements.pin.value = ""; f.elements.pin.focus(); btn.disabled = false;
+      }
+      return;
+    }
     if (e.target.id !== "ai-pick-form") return;
     e.preventDefault();
     const q = e.target.elements.q.value.trim();
@@ -4862,6 +4955,7 @@
     paintBell();
     if (P.needsChoice() && page !== "profiles") { currentPage = "who"; renderWho(); return; }
     if (P.isKids() && ["mine", "settings", "new", "users", "premiere", "subs", "explore", "t", "check", "chillx-admin", "giftcode-admin", "admin", "reports", "shares", "adult", "adult-mine"].includes(page)) { location.replace("#/"); return; }
+    if (azOn && adultOk() && !azUnlocked()) { renderAdultLock(); return; }
     if (page === "login") Cloud.renderLoginPage(app, arg);
     else if (page === "playback") renderPlayback();
     else if (page === "account") renderAccount();
@@ -5218,6 +5312,9 @@
     if (bf) { browse[bf.dataset.bfilter] = bf.dataset.v; renderBrowse(); return; }
     const azu = t.closest("[data-az-unlock]");
     if (azu) { adultUnlock(azu); return; }
+    if (t.closest(".az-exit")) { e.preventDefault(); azLeave(); return; }
+    if (t.closest("[data-az-privacy]")) { adultPrivacy(); return; }
+    if (t.closest("[data-az-pin-off]")) { azPinSave(t.closest("form"), true); return; }
     if (t.closest("[data-az-search]")) { adultSearch = !adultSearch; if (!adultSearch) adultQ = ""; paintAdultHead(true); renderAdult(); return; }
     if (t.closest("[data-bclear]")) { Object.assign(browse, { genre: "Tất cả", country: "Tất cả", decade: "all" }); renderBrowse(); return; }
     const gf = t.closest("[data-goto-filter]");
@@ -5361,7 +5458,12 @@
     }
   });
 
+  let azEsc = 0;
   document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && document.body.classList.contains("adult-zone")) {
+      if (Date.now() - azEsc < 700) { azEsc = 0; azLeave(); return; }
+      azEsc = Date.now();
+    }
     if (e.key === "Escape") {
       if (!modal.hidden) closeModal();
       else if (document.activeElement === searchInput) searchInput.blur();
