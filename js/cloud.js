@@ -721,8 +721,20 @@ window.Cloud = (() => {
       if (open.resumed) job.best = open.best;
       st = open.state || { phase: job.kind === "studio" ? "listen" : "load", until: 0, src: [], old: null, bible: null, out: [], lang: null };
       job.pct = open.state ? open.state.pct || 0 : 0;
-      // Model dịch đã chọn lúc bắt đầu được lưu cùng tiến độ: bấm "Làm tiếp" vẫn dịch bằng đúng model đó
-      if (job.engine && !open.state?.engine) st.engine = job.engine;
+      // Model dịch được lưu cùng tiến độ; bấm "Làm tiếp" và chọn model khác (vd hết lượt Gemini) → dùng model mới chọn
+      if (job.engine) st.engine = job.engine;
+      // Gọi AI dịch: model có giới hạn lượt (Gemini / Claude) hết lượt giữa chừng → tự chuyển sang DeepSeek (Workers AI) và dịch tiếp
+      const aiPost = async (path, body) => {
+        try { return await postRetry(path, { ...body, engine: st.engine }); } catch (e) {
+          const fb = "cf-deepseek";
+          if (!e.quota || !st.engine || st.engine === fb) throw e;
+          const from = aiEng?.engines?.find((x) => x.id === st.engine)?.label?.split(" · ")[0] || "Model đang dùng";
+          st.engine = fb;
+          F().toast(`${from} hết lượt — tự chuyển sang DeepSeek V4 Pro (Workers AI) để dịch tiếp`);
+          await save(true).catch(() => {});
+          return postRetry(path, { ...body, engine: st.engine });
+        }
+      };
       const W = { listen: 40, translate: 57 }; // phần thanh tiến độ: nghe 0–40%, hồ sơ 40–43%, dịch 43–100%
       // ---- Bước 1: nghe lời thoại (chỉ khi làm từ đầu); lưu sau mỗi đoạn liền mạch ----
       if (st.phase === "listen") {
@@ -763,7 +775,7 @@ window.Cloud = (() => {
       if (st.phase === "bible") {
         stop();
         step(`${name} · đọc cả phim để nắm nhân vật, xưng hô, thuật ngữ…`, W.listen + 1);
-        st.bible = (await postRetry("/api/ai/bible", { id: job.aiFor, lang: st.lang, lines, engine: st.engine })).bible;
+        st.bible = (await aiPost("/api/ai/bible", { id: job.aiFor, lang: st.lang, lines, engine: st.engine })).bible;
         st.phase = "translate"; await save(true);
       }
       // ---- Bước 3: dịch nháp + biên tập soát lại (hoặc biên tập phụ đề Việt có sẵn), lưu sau mỗi lô 30 câu ----
@@ -776,15 +788,15 @@ window.Cloud = (() => {
           let fin;
           if (job.kind === "upgrade") {
             step(`${name} · biên tập ${i + part.length}/${lines.length} câu`, pct(1));
-            fin = (await postRetry("/api/ai/studio", { ...ctx, step: "upgrade", lines: part })).lines;
+            fin = (await aiPost("/api/ai/studio", { ...ctx, step: "upgrade", lines: part })).lines;
           } else {
             step(`${name} · dịch ${i + part.length}/${lines.length} câu`, pct(0.5));
-            const draft = await postRetry("/api/ai/studio", { ...ctx, lines: part });
+            const draft = await aiPost("/api/ai/studio", { ...ctx, lines: part });
             fin = draft.lines;
             if (job.best !== false) {
               stop();
               step(`${name} · biên tập soát lại ${i + part.length}/${lines.length} câu`, pct(1));
-              fin = (await postRetry("/api/ai/studio", { ...ctx, step: "polish", lines: part, draft: draft.lines })).lines;
+              fin = (await aiPost("/api/ai/studio", { ...ctx, step: "polish", lines: part, draft: draft.lines })).lines;
             }
           }
           st.out.push(...fin);
@@ -802,7 +814,7 @@ window.Cloud = (() => {
           stop();
           step(`${name} · đọc lại toàn phim ${Math.min(i + R, st.out.length)}/${st.out.length} câu`, W.listen + 3 + W.translate * (0.8 + (0.2 * (i + R)) / st.out.length));
           const vi = st.out.slice(i, i + R);
-          const r = await postRetry("/api/ai/studio", { id: job.aiFor, lang: st.lang, bible: st.bible, engine: st.engine, step: "review", before: st.rev.slice(-8),
+          const r = await aiPost("/api/ai/studio", { id: job.aiFor, lang: st.lang, bible: st.bible, engine: st.engine, step: "review", before: st.rev.slice(-8),
             vi, lines: job.kind === "upgrade" ? [] : lines.slice(i, i + R) });
           st.rev.push(...(r.lines?.length === vi.length ? r.lines : vi));
           await save(true);
