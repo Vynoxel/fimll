@@ -4486,7 +4486,9 @@ window.Cloud = (() => {
           <div class="sub-lines">${cur.map((c, i) => {
             const o = old.length ? near(old, c, i) : "", s0 = src.length ? near(src, c, i) : "";
             return `<div class="sub-line${o && !same(o, c.t) ? " changed" : ""}" data-i="${i}" data-s="${c.s}" data-e="${c.e}">
-              <button type="button" class="sub-time" data-sub-seek="${c.s}">${clock(c.s)}</button>
+              <div class="sub-tcol"><button type="button" class="sub-time" data-sub-seek="${c.s}">${clock(c.s)}</button>
+                ${editable ? `<span class="sub-nudge"><button type="button" data-nudge="-0.3" title="Sớm hơn 0,3 giây">−</button><button type="button" data-nudge="0.3" title="Muộn hơn 0,3 giây">+</button>
+                  <button type="button" data-set-now title="Đặt đầu câu = chỗ video đang dừng">⏱</button></span>` : ""}</div>
               <div>${s0 ? `<small class="sub-src">${esc(s0)}</small>` : ""}${o && !same(o, c.t) ? `<small class="sub-old">Cũ: ${esc(o)}</small>` : ""}
                 ${editable ? `<textarea rows="${c.t.includes("\n") ? 2 : 1}" data-sub-text>${esc(c.t)}</textarea>
                   <span class="sub-fx${c.fx ? " on" : ""}"><select class="select" data-sub-fx aria-label="Hiệu ứng">${Object.entries(FX_NAMES).map(([k, l]) => `<option value="${k}"${(c.fx || "") === k ? " selected" : ""}>${l}</option>`).join("")}</select>
@@ -4530,6 +4532,26 @@ window.Cloud = (() => {
         const line = e.target.closest(".sub-line");
         attach(); if (vid) { vid.currentTime = Math.max(0, Number(line.dataset.s) - 0.5); vid.play().catch(() => {}); } // xem thử ngay
       }
+    });
+    // Chỉnh giờ từng câu: −/+ 0,3 giây, hoặc ⏱ đặt đầu câu đúng chỗ video đang dừng (giữ độ dài câu, không đè câu sau)
+    const clockMs = (t) => { t = Math.max(0, t); const m = Math.floor(t / 60), x = (t % 60).toFixed(1).padStart(4, "0"); return `${m}:${x}`; };
+    const moveLine = (el, s) => {
+      const lines = [...page.querySelectorAll(".sub-line")], k = lines.indexOf(el);
+      const prev = lines[k - 1], next = lines[k + 1], len = Number(el.dataset.e) - Number(el.dataset.s);
+      s = Math.max(prev ? Number(prev.dataset.s) + 0.1 : 0, s);
+      let e = s + len;
+      if (next && e > Number(next.dataset.s) - 0.05) e = Math.max(s + 0.6, Number(next.dataset.s) - 0.05);
+      el.dataset.s = s.toFixed(3); el.dataset.e = e.toFixed(3);
+      const b = el.querySelector(".sub-time"); b.dataset.subSeek = el.dataset.s; b.textContent = clockMs(s); b.classList.add("moved");
+      attach();
+      if (vid) { vid.currentTime = Math.max(0, s - 0.6); vid.play().catch(() => {}); }
+    };
+    page.addEventListener("click", (e) => {
+      const nb = e.target.closest("[data-nudge]"), now = e.target.closest("[data-set-now]");
+      if (!nb && !now) return;
+      const el = e.target.closest(".sub-line");
+      if (now) { if (!vid) return; vid.pause(); moveLine(el, vid.currentTime); F().toast("Đã đặt đầu câu theo video — nhớ bấm Lưu chỉnh sửa"); }
+      else moveLine(el, Number(el.dataset.s) + Number(nb.dataset.nudge));
     });
     // Tự gắn hiệu ứng Omnitrix cho câu Ben hô biến hình (theo tên người ngoài hành tinh trong bản dịch hoặc lời gốc)
     page.addEventListener("click", (e) => {

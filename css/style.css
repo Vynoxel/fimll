@@ -2296,7 +2296,7 @@ body.watching, body.watching .player-page { overscroll-behavior: none; }
 .sub-preview { position: sticky; top: 76px; display: grid; gap: 10px; }
 .sub-preview video { width: 100%; border-radius: 12px; background: #000; max-height: 320px; }
 .sub-lines { display: grid; gap: 6px; }
-.sub-line { display: grid; grid-template-columns: 70px 1fr; gap: 10px; align-items: start; padding: 8px 10px; border-radius: 10px; background: var(--surface-2); }
+.sub-line { display: grid; grid-template-columns: 78px 1fr; gap: 10px; align-items: start; padding: 8px 10px; border-radius: 10px; background: var(--surface-2); }
 .sub-line.changed { border-left: 3px solid #f5b301; }
 .sub-review.only-changed .sub-line:not(.changed) { display: none; }
 .sub-time { background: rgba(255,255,255,.08); border: 0; color: #f5b301; border-radius: 6px; padding: 4px 6px; font: inherit; font-size: .8rem; cursor: pointer; font-variant-numeric: tabular-nums; }
@@ -2930,3 +2930,10 @@ video.cue-custom::cue { color: transparent; background: transparent; text-shadow
 @keyframes fx-scatter { to { opacity: 0; transform: translate(calc(var(--dx) * -.6), calc(var(--dy) * -.6)) rotate(calc(var(--r) * -1)) scale(.6); } }
 @keyframes fx-out { 60% { opacity: 1; } to { opacity: 0; transform: translateX(-50%) scale(1.04); } }
 @media (prefers-reduced-motion: reduce) { .fx-sparks, .fx-ring { display: none; } .fx-omni, .fx-ultimate, .fx-gold { animation: none; } }
+
+/* Chỉnh giờ từng câu ở trang duyệt */
+.sub-tcol { display: grid; gap: 4px; justify-items: start; }
+.sub-time.moved { color: #3ddc84; }
+.sub-nudge { display: flex; gap: 3px; }
+.sub-nudge button { width: 24px; height: 22px; padding: 0; border: 0; border-radius: 5px; background: rgba(255,255,255,.1); color: #ddd; font: inherit; font-size: .8rem; cursor: pointer; }
+.sub-nudge button:hover { background: rgba(255,255,255,.2); }
