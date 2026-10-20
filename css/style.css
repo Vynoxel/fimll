@@ -2939,3 +2939,16 @@ video.cue-custom::cue { color: transparent; background: transparent; text-shadow
 .sub-nudge button:hover { background: rgba(255,255,255,.2); }
 .sub-add { display: flex; flex-wrap: wrap; gap: 6px; }
 .sub-line.added { border-left: 3px solid #3ddc84; }
+
+/* ===== Trang duyệt phụ đề: công cụ biên tập ===== */
+.sub-col { display: grid; gap: 10px; align-content: start; min-width: 0; }
+.sub-tools { display: grid; gap: 8px; padding: 10px; border-radius: 12px; background: rgba(255,255,255,.04); position: sticky; top: 64px; z-index: 2; backdrop-filter: blur(6px); }
+.sub-find { display: flex; flex-wrap: wrap; gap: 6px; }
+.sub-find input { flex: 1 1 140px; min-width: 0; padding: 7px 10px; border-radius: 8px; border: 1px solid rgba(255,255,255,.15); background: #111; color: #fff; font: inherit; font-size: .88rem; }
+.sub-qa { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: .88rem; }
+.qa-ok { color: #3ddc84; }
+.qa-chip { border-color: rgba(255,90,99,.5); color: #ffb4b8; }
+.sub-line.qa-bad { box-shadow: inset 3px 0 0 #ff5a63; }
+.sub-line.now { background: rgba(245,179,1,.12); }
+.sub-line.flash { animation: sub-flash 1.2s ease-out; }
+@keyframes sub-flash { 0% { background: rgba(61,220,132,.35); } 100% { background: var(--surface-2, #1b1c21); } }
