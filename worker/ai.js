@@ -147,7 +147,8 @@ const fmt = (t) => {
 export const toVtt = (cues) => "WEBVTT\n\n" + cues.map((c) => `${fmt(c.s)} --> ${fmt(c.e)}\n${c.t}`).join("\n\n") + "\n";
 
 // Đọc phụ đề VTT / SRT → [{ s, e, t }]
-export function parseCues(text) {
+// keepTags: giữ thẻ trong chữ (vd hiệu ứng <c.fx-omni.mid>…</c>) khi chỉ sửa một câu rồi ghi lại cả bộ
+export function parseCues(text, { keepTags = false } = {}) {
   const out = [];
   const time = (x) => { const p = x.trim().replace(",", ".").split(":").map(Number); return p.length === 3 ? p[0] * 3600 + p[1] * 60 + p[2] : p[0] * 60 + p[1]; };
   for (const block of String(text || "").replace(/\r/g, "").split(/\n{2,}/)) {
@@ -155,7 +156,8 @@ export function parseCues(text) {
     const i = lines.findIndex((l) => l.includes("-->"));
     if (i < 0) continue;
     const [a, b] = lines[i].split("-->");
-    const t = lines.slice(i + 1).join(" ").replace(/<[^>]+>/g, "").trim();
+    const t0 = lines.slice(i + 1).join(" ");
+    const t = (keepTags ? t0 : t0.replace(/<[^>]+>/g, "")).trim();
     const s = time(a), e = time(b.split(/\s/).filter(Boolean)[0] || a);
     if (t && Number.isFinite(s)) out.push({ s, e: Number.isFinite(e) ? e : s + 2, t });
   }

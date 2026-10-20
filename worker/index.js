@@ -1339,11 +1339,12 @@ async function handleApi(request, env, url) {
       const col = r.track === "ai" ? "ai_sub" : "subtitle";
       const v = await d.prepare(`SELECT ${col} AS vtt FROM videos WHERE id = ?`).bind(r.video).first();
       if (!v?.vtt) throw new HttpError(404, "Phim không còn phụ đề này");
-      const cues = ai.parseCues(v.vtt);
+      const cues = ai.parseCues(v.vtt, { keepTags: true });
       let k = cues.findIndex((c) => r.t >= c.s - 0.05 && r.t <= c.e + 0.05);
       if (k < 0) k = cues.reduce((best, c, i) => (Math.abs(c.s - r.t) < Math.abs((cues[best]?.s ?? Infinity) - r.t) ? i : best), -1);
       if (k < 0 || Math.abs(cues[k].s - r.t) > 10) throw new HttpError(404, "Không tìm thấy câu ở thời điểm này");
-      cues[k] = { ...cues[k], t: fix };
+      const fxTag = /^<c\.fx-[a-z.]+>/i.exec(cues[k].t)?.[0]; // câu có hiệu ứng → giữ hiệu ứng, chỉ thay chữ
+      cues[k] = { ...cues[k], t: fxTag ? `${fxTag}${fix}</c>` : fix };
       await d.batch([
         d.prepare(`UPDATE videos SET ${col} = ?, updated = ? WHERE id = ?`).bind(ai.toVtt(cues), Date.now(), r.video),
         d.prepare("UPDATE sub_reports SET status = 'fixed', handled_by = ? WHERE id = ?").bind(who, r.id),

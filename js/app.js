@@ -143,9 +143,17 @@
     video.insertAdjacentElement("afterend", layer); // nằm ngay trên hình, dưới các nút điều khiển (khung chứa cần position: relative)
     video.classList.add("cue-custom");
     video._cueLayer = layer;
+    // Lớp hiệu ứng (fansub "effect"): câu có thẻ <c.fx-omni.mid>…</c> hiện riêng, chữ bay vào + huy hiệu
+    const fxLayer = document.createElement("div");
+    fxLayer.className = "fx-layer";
+    layer.insertAdjacentElement("afterend", fxLayer);
+    video._fxLayer = fxLayer;
     const render = () => {
       const t = [...video.textTracks].find((x) => x.mode === "showing");
-      const cues = t?.activeCues ? [...t.activeCues] : [];
+      const all = t?.activeCues ? [...t.activeCues] : [];
+      const fx = [], cues = [];
+      for (const c of all) { const f = fxOf(c); if (f) fx.push(f); else cues.push(c); }
+      paintFx(fxLayer, fx);
       const html = cues.map((c) => esc(String(c.text || "").replace(/<[^>]+>/g, "")).replace(/\n/g, "<br>"))
         .filter(Boolean).map((x) => `<span>${x}</span>`).join("<br>");
       if (layer.innerHTML !== html) {
@@ -169,7 +177,7 @@
       const H = video.clientHeight || 360, W = video.clientWidth || 640, vw = video.videoWidth, vh = video.videoHeight;
       const contain = !["cover", "fill"].includes(getComputedStyle(video).objectFit);
       const ch = contain && vw && vh ? Math.min(H, (W * vh) / vw) : H, cw = contain && vw && vh ? Math.min(W, (H * vw) / vh) : W;
-      layer.style.setProperty("--vh", ch + "px"); layer.style.setProperty("--vw", cw + "px"); layer.style.setProperty("--vpad", (H - ch) / 2 + "px");
+      for (const el of [layer, fxLayer]) { el.style.setProperty("--vh", ch + "px"); el.style.setProperty("--vw", cw + "px"); el.style.setProperty("--vpad", (H - ch) / 2 + "px"); }
       if (subLook().size === "auto") autoSubScale(layer);
     };
     video.addEventListener("loadedmetadata", fit);
@@ -177,6 +185,40 @@
     if (typeof ResizeObserver === "function") new ResizeObserver(fit).observe(video);
     fit(); paintSubLook(); render();
     return layer;
+  }
+  // ---------- Hiệu ứng phụ đề (kiểu fansub): Omnitrix (Ben biến hình) · Thẻ vàng · Hét / va chạm ----------
+  const FX_RE = /<c\.fx-([a-z]+)((?:\.[a-z]+)*)>([\s\S]*?)<\/c>/i;
+  const fxOf = (c) => {
+    const m = FX_RE.exec(String(c.text || ""));
+    if (!m) return null;
+    const pos = m[2].split(".").find((x) => ["top", "mid", "bot"].includes(x)) || "mid";
+    return { key: `${c.startTime}|${c.text}`, name: m[1].toLowerCase(), pos, text: m[3].replace(/<[^>]+>/g, "").trim() };
+  };
+  const FX_BADGE = {
+    omni: `<svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="46" fill="#0b0f0b" stroke="#3dff3a" stroke-width="7"/>
+      <circle cx="50" cy="50" r="34" fill="#0f2a0f" stroke="#1b5e1b" stroke-width="3"/><path d="M30 24h40L55 50l15 26H30l15-26z" fill="#3dff3a"/>
+      <path d="M38 30h24L50 47z M38 70h24L50 53z" fill="#0b0f0b"/></svg>`,
+    gold: `<svg viewBox="0 0 80 100" aria-hidden="true"><rect x="5" y="5" width="70" height="90" rx="8" fill="#2a1d00" stroke="#f5c518" stroke-width="6"/>
+      <rect x="15" y="15" width="50" height="70" rx="4" fill="none" stroke="#b08000" stroke-width="3"/><path d="M40 28l9 14-9 30-9-30z M24 50l16-6 16 6-16 6z" fill="#ffd84a"/></svg>`,
+  };
+  function paintFx(box, list) {
+    const keep = new Set(list.map((f) => f.key));
+    for (const el of [...box.children]) {
+      if (keep.has(el.dataset.key) || el.classList.contains("out")) continue;
+      el.classList.add("out"); setTimeout(() => el.remove(), 380);
+    }
+    for (const f of list) {
+      if ([...box.children].some((el) => el.dataset.key === f.key)) continue;
+      const el = document.createElement("div");
+      el.className = `fx fx-${FX_BADGE[f.name] || f.name === "impact" ? f.name : "omni"} fx-${f.pos}`;
+      el.dataset.key = f.key;
+      // Mỗi chữ bay vào từ một hướng (cố định theo vị trí chữ, không nhảy lung tung mỗi lần vẽ lại)
+      const rnd = (i, k) => ((Math.sin((i + 1) * 12.9898 + k * 78.233) * 43758.5453) % 1 + 1) % 1;
+      const letters = [...f.text].map((ch, i) => (ch === " " ? `<i class="sp"></i>`
+        : `<b style="--i:${i};--dx:${Math.round((rnd(i, 1) - 0.5) * 360)}%;--dy:${Math.round((rnd(i, 2) - 0.5) * 420)}%;--r:${Math.round((rnd(i, 3) - 0.5) * 200)}deg">${esc(ch)}</b>`)).join("");
+      el.innerHTML = `${FX_BADGE[f.name] ? `<span class="fx-badge">${FX_BADGE[f.name]}</span>` : ""}<span class="fx-text">${letters}</span>`;
+      box.appendChild(el);
+    }
   }
   // Bảng chọn nhanh: cỡ chữ · phông · kiểu (đổi ở đâu cũng áp ngay mọi nơi)
   const subLookHtml = () => {

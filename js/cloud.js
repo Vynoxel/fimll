@@ -713,9 +713,26 @@ window.Cloud = (() => {
     const lines = b.split("\n"), k = lines.findIndex((l) => l.includes("-->"));
     if (k < 0) return null;
     const sec = (x) => { const p = x.trim().split(" ")[0].replace(",", ".").split(":").map(Number); return p.length === 3 ? p[0] * 3600 + p[1] * 60 + p[2] : p[0] * 60 + p[1]; };
-    const [a, z] = lines[k].split("-->"), t = lines.slice(k + 1).join(" ").replace(/<[^>]+>/g, "").trim();
-    return t ? { s: sec(a), e: sec(z), t } : null;
+    const raw = lines.slice(k + 1).join(" "), fx = /<c\.fx-([a-z]+)((?:\.[a-z]+)*)>/i.exec(raw);
+    const [a, z] = lines[k].split("-->"), t = raw.replace(/<[^>]+>/g, "").trim();
+    // Hiệu ứng phụ đề: <c.fx-omni.mid>chữ</c> → { fx: "omni", fxPos: "mid" } (chữ giữ trơn để sửa)
+    return t ? { s: sec(a), e: sec(z), t, ...(fx ? { fx: fx[1].toLowerCase(), fxPos: fx[2].split(".").find((x) => ["top", "mid", "bot"].includes(x)) || "mid" } : {}) } : null;
   }).filter(Boolean);
+  const withFx = (c) => (c.fx ? `<c.fx-${c.fx}.${c.fxPos || "mid"}>${String(c.t).replace(/\n/g, " ")}</c>` : c.t);
+  const FX_NAMES = { "": "Thường", omni: "✨ Biến hình (Omnitrix)", gold: "✨ Thẻ vàng", impact: "✨ Hét / va chạm" };
+  const FX_POS = { mid: "Giữa", top: "Trên", bot: "Dưới" };
+  // Câu Ben hô biến hình: tên người ngoài hành tinh (có thể kèm "Ultimate"), ngắn, thường có "!"
+  const ALIENS = ["humungousaur", "swampfire", "echo echo", "big chill", "chromastone", "spidermonkey", "spider monkey", "goop", "jetray", "brainstorm", "way big",
+    "lodestar", "rath", "nanomech", "water hazard", "armodrillo", "terraspin", "nrg", "amphibian", "ampfibian", "fasttrack", "chamalien", "clockwork", "diamondhead",
+    "heatblast", "four arms", "xlr8", "upgrade", "ghostfreak", "stinkfly", "ripjaws", "grey matter", "wildmutt", "cannonbolt", "wildvine", "upchuck", "ditto", "eye guy",
+    "alien x", "jury rigg", "eatle", "shocksquatch", "feedback", "bloxx", "gravattack", "crashhopper", "ball weevil", "kickin hawk", "atomix", "gutrot", "whampire",
+    "toepick", "astrodactyl", "bullfrag", "juryrigg", "snare-oh", "frankenstrike", "blitzwolfer", "benwolf", "benmummy", "benvicktor", "buzzshock", "arctiguana", "spitter"];
+  const isTransform = (t) => {
+    const x = String(t).toLowerCase().replace(/[!.…?,"“”]/g, " ").replace(/\s+/g, " ").trim();
+    if (x.length > 32) return false;
+    const name = x.replace(/^(ultimate|tối thượng)\s+/, "");
+    return ALIENS.some((a) => name === a || name === a.replace(/ /g, "")) || /^(it'?s hero time|đến giờ làm anh hùng( rồi)?)$/.test(x);
+  };
   // Gọi AI có thử lại (mạng chập chờn / AI bận); hết lượt AI hoặc lỗi dữ liệu thì dừng ngay
   const postRetry = async (path, body, method) => {
     for (let attempt = 0; ; attempt++) {
@@ -901,7 +918,7 @@ window.Cloud = (() => {
     const res = [];
     for (const c of cues) {
       const text = String(c.t || "").replace(/\n/g, " ").replace(/\s+/g, " ").trim();
-      if (!subTooLong({ ...c, t: text })) { res.push(c); continue; }
+      if (c.fx || /<c\.fx-/.test(c.t) || !subTooLong({ ...c, t: text })) { res.push(c); continue; }
       const turns = text.split(/(?:^|\s+)[–—]\s+/).map((x) => x.trim()).filter(Boolean); // mỗi lượt thoại một câu, bỏ gạch đầu
       const parts = (turns.length ? turns : [text]).flatMap(splitText).filter(Boolean);
       const total = Math.max(0.5, c.e - c.s), weight = parts.map((x) => x.length + 6), sum = weight.reduce((a, b) => a + b, 0);
@@ -916,7 +933,7 @@ window.Cloud = (() => {
   }
   function fitTiming(cues) {
     const breakLine = (t) => {
-      if (t.length <= 42 || t.includes("\n")) return t;
+      if (t.length <= 42 || t.includes("\n") || t.includes("<c.fx-")) return t;
       const mid = t.length / 2;
       let best = -1, score = Infinity;
       for (let i = 1; i < t.length - 1; i++) {
@@ -4455,6 +4472,7 @@ window.Cloud = (() => {
               <p class="muted small">Bấm giờ của câu để xem thử đúng đoạn đó với phụ đề mới. Sửa chữ trực tiếp trong ô; <b>Duyệt & đăng</b> sẽ lưu luôn chỉnh sửa.</p>
               <div class="sub-sync">
                 <button class="btn btn-white btn-sm" data-cloud="sub-sync" data-sid="${sid}">${F().icon("spark")} Tự căn khớp tiếng</button>
+                ${cur.some((c) => !c.fx && isTransform(c.t)) || src.some((c) => isTransform(c.t)) ? `<button class="btn btn-gray btn-sm" data-cloud="sub-fx-auto">✨ Tự thêm hiệu ứng biến hình</button>` : ""}
                 <span class="sub-shift"><span class="muted small">Lệch cả bộ:</span>${[-0.5, -0.1, 0.1, 0.5].map((d) =>
                   `<button class="chip" data-cloud="sub-shift" data-sid="${sid}" data-d="${d}">${d > 0 ? "+" : "−"}${Math.abs(d).toString().replace(".", ",")}s</button>`).join("")}</span>
                 <p class="muted small">Tự căn: nghe tiếng phim ngay trên máy (không tốn lượt AI), dời cả bộ cho khớp rồi kéo đầu / cuối từng câu về đúng lúc nhân vật nói.
@@ -4470,12 +4488,19 @@ window.Cloud = (() => {
             return `<div class="sub-line${o && !same(o, c.t) ? " changed" : ""}" data-i="${i}" data-s="${c.s}" data-e="${c.e}">
               <button type="button" class="sub-time" data-sub-seek="${c.s}">${clock(c.s)}</button>
               <div>${s0 ? `<small class="sub-src">${esc(s0)}</small>` : ""}${o && !same(o, c.t) ? `<small class="sub-old">Cũ: ${esc(o)}</small>` : ""}
-                ${editable ? `<textarea rows="${c.t.includes("\n") ? 2 : 1}" data-sub-text>${esc(c.t)}</textarea>` : `<p>${esc(c.t).replace(/\n/g, "<br>")}</p>`}</div></div>`;
+                ${editable ? `<textarea rows="${c.t.includes("\n") ? 2 : 1}" data-sub-text>${esc(c.t)}</textarea>
+                  <span class="sub-fx${c.fx ? " on" : ""}"><select class="select" data-sub-fx aria-label="Hiệu ứng">${Object.entries(FX_NAMES).map(([k, l]) => `<option value="${k}"${(c.fx || "") === k ? " selected" : ""}>${l}</option>`).join("")}</select>
+                  <select class="select" data-sub-fxpos aria-label="Vị trí hiệu ứng"${c.fx ? "" : " hidden"}>${Object.entries(FX_POS).map(([k, l]) => `<option value="${k}"${(c.fxPos || "mid") === k ? " selected" : ""}>${l}</option>`).join("")}</select></span>`
+                  : `<p>${c.fx ? `<span class="up-tag gold">${FX_NAMES[c.fx] || "✨"}</span> ` : ""}${esc(c.t).replace(/\n/g, "<br>")}</p>`}</div></div>`;
           }).join("")}</div>
         </div>`}
       </div>`;
     const page = app.querySelector(".sub-review"), vid = page.querySelector("video");
-    const editedCues = () => [...page.querySelectorAll(".sub-line")].map((el) => ({ s: Number(el.dataset.s), e: Number(el.dataset.e), t: el.querySelector("textarea")?.value.trim() || cur[el.dataset.i].t }));
+    const editedCues = () => [...page.querySelectorAll(".sub-line")].map((el) => {
+      const fx = el.querySelector("[data-sub-fx]")?.value ?? cur[el.dataset.i].fx ?? "", pos = el.querySelector("[data-sub-fxpos]")?.value || cur[el.dataset.i].fxPos || "mid";
+      const t = el.querySelector("textarea")?.value.trim() || cur[el.dataset.i].t;
+      return { s: Number(el.dataset.s), e: Number(el.dataset.e), t: withFx({ t, fx, fxPos: pos }) };
+    });
     let trackUrl = null;
     // Gắn phụ đề đang sửa vào trình xem thử (tạo lại mỗi lần xem để thấy ngay chữ vừa sửa)
     const attach = () => {
@@ -4496,7 +4521,30 @@ window.Cloud = (() => {
       const b = e.target.closest("[data-sub-seek]");
       if (b && vid) { attach(); vid.currentTime = Math.max(0, Number(b.dataset.subSeek) - 0.3); vid.play().catch(() => {}); vid.scrollIntoView({ block: "nearest", behavior: "smooth" }); }
     });
-    page.addEventListener("change", (e) => { if (e.target.matches("[data-sub-only]")) page.classList.toggle("only-changed", e.target.checked); });
+    page.addEventListener("change", (e) => {
+      if (e.target.matches("[data-sub-only]")) page.classList.toggle("only-changed", e.target.checked);
+      if (e.target.matches("[data-sub-fx], [data-sub-fxpos]")) {
+        const box = e.target.closest(".sub-fx");
+        box.classList.toggle("on", !!box.querySelector("[data-sub-fx]").value);
+        box.querySelector("[data-sub-fxpos]").hidden = !box.querySelector("[data-sub-fx]").value;
+        const line = e.target.closest(".sub-line");
+        attach(); if (vid) { vid.currentTime = Math.max(0, Number(line.dataset.s) - 0.5); vid.play().catch(() => {}); } // xem thử ngay
+      }
+    });
+    // Tự gắn hiệu ứng Omnitrix cho câu Ben hô biến hình (theo tên người ngoài hành tinh trong bản dịch hoặc lời gốc)
+    page.addEventListener("click", (e) => {
+      if (!e.target.closest('[data-cloud="sub-fx-auto"]')) return;
+      e.stopPropagation();
+      let n = 0;
+      page.querySelectorAll(".sub-line").forEach((el) => {
+        const c = cur[el.dataset.i], s0 = src.length ? near(src, c, Number(el.dataset.i)) : "";
+        const sel = el.querySelector("[data-sub-fx]");
+        if (!sel || sel.value || !(isTransform(el.querySelector("textarea")?.value || c.t) || isTransform(s0))) return;
+        sel.value = "omni"; el.querySelector("[data-sub-fxpos]").hidden = false; el.querySelector(".sub-fx").classList.add("on"); n++;
+      });
+      attach();
+      F().toast(n ? `Đã gắn hiệu ứng biến hình cho ${n} câu — xem thử rồi bấm Lưu chỉnh sửa / Duyệt & đăng` : "Không thấy câu biến hình nào", { error: !n });
+    }, true);
     page._cues = editedCues;
     // Tải phụ đề (gồm cả chữ vừa sửa trong ô) dạng .srt (máy tính / TV / VLC) hoặc .vtt (web)
     page.addEventListener("click", (e) => {

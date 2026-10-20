@@ -2813,3 +2813,44 @@ video.cue-custom::cue { color: transparent; background: transparent; text-shadow
 .rp-text textarea { flex: 1 1 260px; min-width: 0; padding: 6px 10px; border-radius: 8px; border: 1px solid rgba(245,179,1,.4); background: #111; color: #fff; font: inherit; resize: vertical; }
 .rp-note { margin: 0; color: #bbb; font-size: .88rem; }
 .vp-sheet .sub-rate button, .vp-sheet .sub-rate button.on { color: #f5b301; background: none; width: auto; padding: 2px; }
+
+/* ===== Hiệu ứng phụ đề kiểu fansub: huy hiệu bật ra, từng chữ bay vào rồi xếp lại, phát sáng ===== */
+.fx-layer { position: absolute; inset: 0; z-index: 1; pointer-events: none; overflow: hidden; }
+.fx { position: absolute; left: 50%; display: flex; align-items: center; gap: .3em; white-space: nowrap; transform: translateX(-50%);
+  font: 900 max(18px, calc(var(--vh, 360px) * .085)) / 1 Impact, "Arial Black", "Arial Narrow Bold", sans-serif; letter-spacing: .02em; text-transform: uppercase; }
+.fx-top { top: calc(var(--vpad, 0px) + var(--vh, 360px) * .1); }
+.fx-mid { top: calc(var(--vpad, 0px) + var(--vh, 360px) * .42); }
+.fx-bot { bottom: calc(var(--vpad, 0px) + var(--vh, 360px) * .2); }
+.fx-badge { width: 1.45em; height: 1.45em; flex: none; animation: fx-pop .7s cubic-bezier(.2, 1.7, .4, 1) both; }
+.fx-badge svg { width: 100%; height: 100%; display: block; }
+.fx-text { display: inline-flex; }
+.fx-text b { display: inline-block; animation: fx-fly .6s cubic-bezier(.2, 1.5, .35, 1) both; animation-delay: calc(var(--i) * 45ms + .22s); }
+.fx-text .sp { display: inline-block; width: .3em; }
+.fx.out { animation: fx-out .38s ease-in forwards; }
+@keyframes fx-pop { 0% { opacity: 0; transform: scale(0) rotate(-270deg); } 60% { opacity: 1; transform: scale(1.3) rotate(15deg); } 100% { opacity: 1; transform: none; } }
+@keyframes fx-fly { 0% { opacity: 0; transform: translate(var(--dx), var(--dy)) rotate(var(--r)) scale(.3); } 60% { opacity: 1; } 100% { opacity: 1; transform: none; } }
+@keyframes fx-out { to { opacity: 0; transform: translateX(-50%) scale(1.25); filter: blur(4px); } }
+/* Omnitrix: xanh lá viền đen, nhấp nháy sáng như đồng hồ Omnitrix */
+.fx-omni .fx-text b { color: #c9ff4d; -webkit-text-stroke: .07em #031a03; paint-order: stroke fill;
+  text-shadow: 0 .05em 0 #031a03, 0 0 .18em rgba(61,255,58,.9), 0 0 .5em rgba(61,255,58,.55); }
+.fx-omni .fx-badge { filter: drop-shadow(0 0 .2em #3dff3a); }
+.fx-omni .fx-text { animation: fx-glow-g 1.1s ease-in-out 1.3s infinite alternate; }
+@keyframes fx-glow-g { to { filter: drop-shadow(0 0 .25em #3dff3a) brightness(1.25); } }
+/* Thẻ vàng (giống effect trong video mẫu) */
+.fx-gold .fx-text b { background: linear-gradient(180deg, #fff7c4 0%, #ffd84a 40%, #e09a00 60%, #fff0a0 100%); -webkit-background-clip: text; background-clip: text;
+  color: transparent; -webkit-text-stroke: .055em #3a2400; paint-order: stroke fill; filter: drop-shadow(0 .05em 0 #1c1200); }
+.fx-gold .fx-badge { filter: drop-shadow(0 0 .25em #ffcf33); }
+.fx-gold .fx-text { animation: fx-glow-y 1.2s ease-in-out 1.3s infinite alternate; }
+@keyframes fx-glow-y { to { filter: drop-shadow(0 0 .3em rgba(255,207,51,.9)) brightness(1.15); } }
+/* Hét / va chạm: chữ to đập xuống, rung */
+.fx-impact { font-size: max(20px, calc(var(--vh, 360px) * .1)); }
+.fx-impact .fx-text b { color: #fff; -webkit-text-stroke: .08em #b00000; paint-order: stroke fill; text-shadow: 0 0 .25em rgba(255,60,0,.9);
+  animation-name: fx-slam; animation-duration: .4s; animation-delay: calc(var(--i) * 30ms + .05s); }
+.fx-impact .fx-text { animation: fx-shake .35s ease-in-out .6s 2; }
+@keyframes fx-slam { 0% { opacity: 0; transform: scale(3.2); } 70% { opacity: 1; transform: scale(.9); } 100% { opacity: 1; transform: none; } }
+@keyframes fx-shake { 25% { transform: translate(-3px, 2px) rotate(-1deg); } 50% { transform: translate(3px, -2px) rotate(1deg); } 75% { transform: translate(-2px, -1px); } }
+@media (prefers-reduced-motion: reduce) { .fx-text b, .fx-badge, .fx-text { animation-duration: .01s !important; animation-iteration-count: 1 !important; } }
+/* Ô chọn hiệu ứng trên từng câu (trang duyệt) */
+.sub-fx { display: flex; gap: 6px; flex-wrap: wrap; }
+.sub-fx .select { padding: 3px 24px 3px 8px; font-size: .78rem; min-width: 0; opacity: .7; }
+.sub-fx.on .select { opacity: 1; border-color: rgba(245,179,1,.6); }
