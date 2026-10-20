@@ -2959,6 +2959,10 @@ video.cue-custom::cue { color: transparent; background: transparent; text-shadow
 .sub-aiqa .qa-chip { border-color: rgba(167,119,255,.5); color: #d7c4ff; }
 .up-tag.green { background: rgba(61,220,132,.16); color: #3ddc84; }
 .sub-line.ai-flag { box-shadow: inset 3px 0 0 #a777ff; }
+.sub-line.relistened { box-shadow: inset 3px 0 0 #3ddc84; }
+.ai-lang { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 12px 0; }
+.ai-lang > span { display: grid; gap: 2px; }
+.ai-lang .select { flex: none; width: auto; min-width: 150px; }
 .sub-line.ai-flag.qa-bad { box-shadow: inset 3px 0 0 #ff5a63, inset 6px 0 0 #a777ff; }
 .ai-note { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 6px; padding: 6px 8px; border-radius: 8px;
   background: rgba(167,119,255,.1); font-size: .82rem; color: #ddd; }

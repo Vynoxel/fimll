@@ -233,7 +233,7 @@ async function geminiHear(env, eng, { audio, lang, context, deep = false, hint =
 Nghe thật kỹ: chép cả câu rất ngắn, tiếng hét, tiếng hô (vd tên nhân vật / tên dạng biến hình khi hô lên), câu nói nhỏ hoặc bị nhạc nền, tiếng nổ, tiếng ồn lấn át; nhiều người nói chồng thì tách từng người.` : ""}${hint ? `
 Tên riêng có thể xuất hiện (viết đúng chính tả này): ${hint}.` : ""}
 Chia theo từng câu / lượt nói, mỗi câu kèm thời điểm bắt đầu và kết thúc (giây, tính từ đầu đoạn âm thanh, chính xác tới 0,1 giây).
-Bỏ qua nhạc nền, tiếng động, đoạn im lặng; không bịa lời khi không nghe rõ.${lang ? ` Ngôn ngữ dự kiến: ${lang}.` : ""}
+Bỏ qua nhạc nền, tiếng động, đoạn im lặng; không bịa lời khi không nghe rõ.${lang ? ` Phim nói ngôn ngữ "${lang}": chỉ chép lời bằng đúng ngôn ngữ này; chỗ nào không nghe ra thì bỏ qua, KHÔNG đoán thành ngôn ngữ khác.` : ""}
 Chỉ trả về JSON: {"lang":"<mã ISO 639-1, vd en, ko, zh, ja>","segments":[{"start":0.0,"end":2.4,"text":"…"}]} — không có lời thoại thì segments rỗng.`;
   const res = await geminiFetch(env, `https://generativelanguage.googleapis.com/v1beta/models/${eng.gemini}:generateContent`, {
     method: "POST", headers: { "content-type": "application/json", "x-goog-api-key": eng.key },

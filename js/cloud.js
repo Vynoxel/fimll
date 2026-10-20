@@ -630,7 +630,7 @@ window.Cloud = (() => {
   // thì sau bấm "Làm tiếp" là chạy tiếp từ chỗ đã dừng. Xong → vào Kho sub chờ quản trị viên duyệt; duyệt mới thành phụ đề cho mọi người.
   // kind: studio (nghe + dịch từ đầu) | retr (dịch lại từ lời gốc đã có) | upgrade (biên tập lại phụ đề tiếng Việt có sẵn)
   let aiBusy = false;
-  function startAiSub(ids, { best = true, kind = "studio", engine = null, deep = null, grade = null } = {}) {
+  function startAiSub(ids, { best = true, kind = "studio", engine = null, deep = null, grade = null, lang = null } = {}) {
     let n = 0;
     for (const id of ids) {
       const v = videos.find((x) => x.id === id);
@@ -638,7 +638,7 @@ window.Cloud = (() => {
       for (let i = queue.length - 1; i >= 0; i--) if (queue[i].ai && queue[i].aiFor === id && queue[i].error) queue.splice(i, 1);
       if (!v || (kind === "studio" && v.storage === "link") || queue.some((j) => j.ai && j.aiFor === id)) continue;
       queue.push({ key: Math.random().toString(36).slice(2), ai: true, kind, aiFor: id, title: v.title, file: { name: v.title, size: v.size || 0 },
-        src: new URL(v.video, location.href).href, pct: 0, state: "Chờ làm phụ đề…", best, engine, deep, grade });
+        src: new URL(v.video, location.href).href, pct: 0, state: "Chờ làm phụ đề…", best, engine, deep, grade, lang });
       n++;
     }
     paintUploads();
@@ -687,6 +687,9 @@ window.Cloud = (() => {
           ${resume ? "" : kind === "studio" ? `<label class="switch-row ai-deep"><span><b>🎧 Nghe chuyên sâu</b><small class="muted">Bắt được cả câu nói nhỏ, tiếng hét / tên biến hình lẫn trong nhạc,
             tiếng nổ, tiếng ồn: làm rõ giọng trước khi nghe, nghe từng đoạn ngắn, rồi <b>nghe lại những chỗ có tiếng người mà chưa có phụ đề</b>${aiEng?.gemini ? " (bằng Gemini)" : ""}.
             Chậm hơn ~1,5 lần, tốn thêm lượt AI.</small></span><input type="checkbox" name="deep" ${squeezePref().deepSub === false ? "" : "checked"} /><span class="switch"></span></label>` : ""}
+          ${resume || kind !== "studio" ? "" : `<label class="ai-lang"><span><b>🗣 Ngôn ngữ gốc của phim</b><small class="muted">Chọn đúng ngôn ngữ để AI không nghe nhầm
+            đoạn ồn / có nhạc thành tiếng khác. Để Tự nhận: AI nghe vài đoạn đầu rồi chốt một ngôn ngữ cho cả phim.</small></span>
+            <select class="select" name="lang">${SRC_LANGS.map(([k, l]) => `<option value="${k}">${l}</option>`).join("")}</select></label>`}
           ${resume || kind === "upgrade" ? "" : `<fieldset class="sq-box"><legend>Chất lượng</legend><div class="seg">
             <label><input type="radio" name="q" value="best" checked /><b>Cao nhất <small>dịch + biên tập soát lại</small></b></label>
             <label><input type="radio" name="q" value="fast" /><b>Nhanh <small>1 lượt dịch, ít tốn lượt AI hơn</small></b></label></div></fieldset>`}
@@ -732,7 +735,7 @@ window.Cloud = (() => {
         const chosen = pick ? (form.dataset.ids || "").split(",").filter(Boolean) : ids;
         if (!chosen.length) return;
         const o = { best: form.q ? form.q.value === "best" : true, kind, ids: chosen, engine: form.querySelector('input[name="engine"]:checked')?.value || null,
-          deep: form.elements.deep ? form.elements.deep.checked : null, grade: form.elements.grade ? form.elements.grade.checked : null };
+          deep: form.elements.deep ? form.elements.deep.checked : null, grade: form.elements.grade ? form.elements.grade.checked : null, lang: form.elements.lang?.value || null };
         try {
           localStorage.setItem("fimll:squeeze", JSON.stringify({ ...squeezePref(), ...(form.elements.deep ? { deepSub: form.elements.deep.checked } : {}),
             ...(form.elements.grade ? { gradeSub: form.elements.grade.checked } : {}) }));
@@ -743,6 +746,10 @@ window.Cloud = (() => {
       obs.observe(document.body, { childList: true, subtree: true });
     });
   }
+  // Ngôn ngữ gốc chọn tay khi làm phụ đề studio (mã ISO gửi cho AI nghe)
+  const SRC_LANGS = [["", "Tự nhận"], ["ja", "Tiếng Nhật"], ["ko", "Tiếng Hàn"], ["zh", "Tiếng Trung"], ["en", "Tiếng Anh"], ["th", "Tiếng Thái"],
+    ["fr", "Tiếng Pháp"], ["es", "Tiếng Tây Ban Nha"], ["de", "Tiếng Đức"], ["ru", "Tiếng Nga"], ["id", "Tiếng Indonesia"], ["hi", "Tiếng Hindi"],
+    ["pt", "Tiếng Bồ Đào Nha"], ["it", "Tiếng Ý"], ["tl", "Tiếng Philippines"], ["vi", "Tiếng Việt"]];
   const vttCues = (text) => String(text || "").replace(/\r/g, "").split(/\n\n+/).map((b) => {
     const lines = b.split("\n"), k = lines.findIndex((l) => l.includes("-->"));
     if (k < 0) return null;
@@ -824,6 +831,7 @@ window.Cloud = (() => {
       if (job.engine) st.engine = job.engine;
       if (job.deep != null) st.deep = job.deep; // nghe chuyên sâu: nhớ cùng tiến độ (Làm tiếp vẫn nghe kỹ)
       if (job.grade != null) st.grade = job.grade; // AI tự chấm bản dịch khi xong
+      if (job.lang && !open.state) st.lang = job.lang; // ngôn ngữ gốc chọn tay: nghe cả phim đúng ngôn ngữ này
       // Gọi AI dịch: model có giới hạn lượt (Gemini / Claude) hết lượt giữa chừng → tự chuyển sang DeepSeek (Workers AI) và dịch tiếp
       // Mỗi lượt AI tối đa 3 phút (thử lại 2 lần); trong lúc chờ, nhãn tiến độ đếm giây để biết vẫn đang chạy
       const AI_WAIT = 180_000;
@@ -1146,6 +1154,29 @@ window.Cloud = (() => {
     for (let j = 1; j <= b.length; j++) d[0][j] = j;
     for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
     return d[a.length][b.length];
+  }
+  // Lời gốc lệch ngôn ngữ của phim (AI nghe nhầm đoạn ồn / có nhạc thành tiếng Nga, Bồ Đào Nha…): so theo hệ chữ → vị trí câu lệch
+  const SCRIPT_RE = [["cjk", /[\u3040-\u30ff\u4e00-\u9fff]/], ["hangul", /[\uac00-\ud7af]/], ["cyr", /[\u0400-\u04ff]/], ["thai", /[\u0e00-\u0e7f]/],
+    ["arab", /[\u0600-\u06ff]/], ["deva", /[\u0900-\u097f]/], ["latin", /[a-z]/i]];
+  const LANG_SCRIPT = { ja: "cjk", zh: "cjk", ko: "hangul", ru: "cyr", uk: "cyr", th: "thai", ar: "arab", hi: "deva" };
+  const scriptOf = (t) => SCRIPT_RE.find(([, re]) => re.test(t))?.[0] || null;
+  const accented = /[À-ÖØ-öø-ÿĀ-ž]/; // chữ Latin có dấu kiểu châu Âu (veículo, Dziękuję)
+  function offLang(texts, lang) {
+    const groups = texts.map((t) => (t ? scriptOf(t) : null)), count = {};
+    for (const g of groups) if (g) count[g] = (count[g] || 0) + 1;
+    const code = String(lang || "").slice(0, 2);
+    // Theo hệ chữ chiếm đa số (mã ngôn ngữ đã lưu có thể sai — chính là lúc AI nghe nhầm); không có lời gốc thì theo mã
+    const want = Object.entries(count).sort((a, b) => b[1] - a[1])[0]?.[0] || LANG_SCRIPT[code] || null;
+    if (!want) return { want: null, idx: [] };
+    const idx = groups.flatMap((g, i) => {
+      const t = texts[i];
+      if (!g) return [];
+      if (g === want) return want === "latin" && code === "en" && accented.test(t) ? [i] : [];
+      // Phim không dùng chữ Latin: 1 chữ Latin lẻ (tên, "OK", "U.S.") vẫn được; câu Latin ≥ 2 chữ hoặc có dấu châu Âu → lệch
+      if (g === "latin") return t.split(/\s+/).filter((w) => /[a-z]{2,}/i.test(w)).length >= 2 || accented.test(t) ? [i] : [];
+      return [i];
+    });
+    return { want, idx };
   }
   function subQa(cues) {
     const issues = [];
@@ -5293,17 +5324,24 @@ window.Cloud = (() => {
     const qaBox = page.querySelector("[data-qa]");
     const lineEls = keptEls;
     const goLine = (i) => { const el = lineEls()[i]; if (!el) return; el.scrollIntoView({ block: "center", behavior: "smooth" }); el.classList.add("flash"); setTimeout(() => el.classList.remove("flash"), 1200); if (vid) { attach(); vid.currentTime = Math.max(0, Number(el.dataset.s) - 0.4); } };
+    // Câu có lời gốc lệch ngôn ngữ phim (câu thêm tay / câu AI vừa nghe lại không xét)
+    const srcEls = () => lineEls().filter((el) => !el.classList.contains("added") && el.querySelector(".sub-src"));
+    const offLangEls = () => { const els = srcEls(); return offLang(els.map((el) => el.querySelector(".sub-src").textContent), page.dataset.lang).idx.map((i) => els[i]); };
     const paintQa = () => {
       if (!qaBox) return;
       const cues = editedCues(), { issues, names } = subQa(cues);
       lineEls().forEach((el) => el.classList.remove("qa-bad"));
       for (const x of issues) lineEls()[x.i]?.classList.add("qa-bad");
+      const off = offLangEls();
+      off.forEach((el) => el.classList.add("qa-bad"));
+      for (const el of off) issues.push({ i: lineEls().indexOf(el), kind: "lang" });
       const by = {};
       for (const x of issues) (by[x.kind] ||= []).push(x);
-      const LABEL = { blank: "Cần điền tay", cps: "Đọc không kịp", long: "Quá dài", short: "Quá ngắn", overlap: "Chồng giờ", dup: "Lặp câu", en: "Chưa dịch?" };
+      const LABEL = { blank: "Cần điền tay", cps: "Đọc không kịp", long: "Quá dài", short: "Quá ngắn", overlap: "Chồng giờ", dup: "Lặp câu", en: "Chưa dịch?", lang: "Lời gốc lệch ngôn ngữ" };
       qaBox.innerHTML = !issues.length && !names.length ? `<span class="qa-ok">✓ Không thấy lỗi nào (tốc độ đọc, độ dài, giờ, câu chưa dịch, tên riêng)</span>`
         : `<b>Kiểm tra chất lượng:</b> ${Object.entries(by).map(([k, list]) => `<button type="button" class="chip qa-chip" data-qa-go="${list[0].i}" data-qa-kind="${k}" title="Bấm để tới lỗi tiếp theo">${LABEL[k]} ${list.length}</button>`).join("")}
           ${by.overlap || by.short ? `<button type="button" class="btn btn-gray btn-sm" data-qa-fixtime>Sửa giờ chồng / quá ngắn</button>` : ""}
+          ${by.lang && v ? `<button type="button" class="btn btn-red btn-sm" data-qa-relisten>🎧 Nghe lại ${by.lang.length} câu lệch ngôn ngữ</button>` : ""}
           ${names.map((n) => `<button type="button" class="btn btn-gray btn-sm" data-qa-name="${esc(n.rare)}" data-to="${esc(n.common)}">Thống nhất tên: ${esc(n.rare)} → ${esc(n.common)} (${n.n})</button>`).join("")}`;
     };
     let qaT = 0;
@@ -5313,11 +5351,12 @@ window.Cloud = (() => {
     paintQa();
     const qaIdx = {};
     page.addEventListener("click", async (e) => {
-      const go = e.target.closest("[data-qa-go]"), nm = e.target.closest("[data-qa-name]"), ft = e.target.closest("[data-qa-fixtime]");
+      const go = e.target.closest("[data-qa-go]"), nm = e.target.closest("[data-qa-name]"), ft = e.target.closest("[data-qa-fixtime]"), rl = e.target.closest("[data-qa-relisten]");
+      if (rl) return relistenOff(rl);
       const fn = e.target.closest("[data-find-next]"), ra = e.target.closest("[data-repl-all]"), un = e.target.closest("[data-sub-undo]");
       if (go) {
         // Bấm nhiều lần: lần lượt tới từng lỗi cùng loại
-        const kind = go.dataset.qaKind, list = subQa(editedCues()).issues.filter((x) => x.kind === kind);
+        const kind = go.dataset.qaKind, list = kind === "lang" ? offLangEls().map((el) => ({ i: lineEls().indexOf(el) })) : subQa(editedCues()).issues.filter((x) => x.kind === kind);
         qaIdx[kind] = ((qaIdx[kind] ?? -1) + 1) % Math.max(1, list.length);
         if (list[qaIdx[kind]]) goLine(list[qaIdx[kind]].i);
       } else if (nm) {
@@ -5362,6 +5401,51 @@ window.Cloud = (() => {
         renderSubReview(document.getElementById("app"), sid);
       }
     });
+    // Nghe lại các câu lời gốc lệch ngôn ngữ: AI nghe đúng đoạn đó, ép đúng ngôn ngữ phim → dịch lại, thay chữ; không nghe ra → để đánh dấu (thường là tiếng ồn)
+    const relistenOff = async (btn) => {
+      if (page.dataset.relisten || !v) return;
+      const els = offLangEls();
+      if (!els.length) return;
+      const { want } = offLang(srcEls().map((el) => el.querySelector(".sub-src").textContent), page.dataset.lang);
+      const all = srcEls().map((el) => el.querySelector(".sub-src").textContent).join("");
+      const saved = page.dataset.lang && (LANG_SCRIPT[page.dataset.lang.slice(0, 2)] || "latin") === want ? page.dataset.lang : "";
+      const guess = saved || { cjk: /[\u3040-\u30ff]/.test(all) ? "ja" : "zh", hangul: "ko", cyr: "ru", thai: "th", arab: "ar", deva: "hi" }[want] || "";
+      const lang = (prompt("Ngôn ngữ gốc của phim (mã: ja Nhật, ko Hàn, zh Trung, en Anh, th Thái, fr Pháp…):", guess || "en") || "").trim().toLowerCase().slice(0, 5);
+      if (!lang) return;
+      page.dataset.relisten = "1"; btn.disabled = true; lockEdit(page, true);
+      const label = btn.textContent;
+      try {
+        const A = await import(new URL("js/aisub.js", document.baseURI).href);
+        const ranges = els.map((el) => ({ s: Math.max(0, Number(el.dataset.s) - 0.25), e: Number(el.dataset.e) + 0.25 }));
+        const got = await A.transcribeRanges({ url: new URL(v.video, location.href).href, ranges, lang, order: hearOrder(), hint: hearHint(v, srcEls().map((el) => el.querySelector(".sub-src").textContent)),
+          send: (chunk, o) => post("/api/ai/transcribe", { id: v.id, ...chunk, translate: false }, "POST", o), onProgress: (p) => { btn.textContent = `🎧 Đang nghe lại… ${Math.round(p)}%`; } });
+        // Câu AI nghe được → gán cho dòng trùng giờ nhiều nhất; chỉ nhận lời đúng hệ chữ của ngôn ngữ phim
+        const heard = els.map(() => []), wantScript = LANG_SCRIPT[lang.slice(0, 2)] || "latin";
+        for (const c of got) {
+          const t = String(c.src || c.t || "").trim();
+          if (!t || scriptOf(t) !== wantScript) continue;
+          const ov = ranges.map((r) => Math.min(r.e, c.e) - Math.max(r.s, c.s)), k = ov.indexOf(Math.max(...ov));
+          if (ov[k] > 0) heard[k].push(t);
+        }
+        const todo = els.map((el, k) => ({ el, src: heard[k].join(" ") })).filter((x) => x.src);
+        for (let i = 0; i < todo.length; i += 25) {
+          btn.textContent = `🎧 Dịch ${Math.min(i + 25, todo.length)}/${todo.length} câu…`;
+          const part = todo.slice(i, i + 25);
+          const before = lineEls().filter((el) => Number(el.dataset.s) < Number(part[0].el.dataset.s)).slice(-5).map((el) => el.querySelector("textarea")?.value || "");
+          const r = /^vi/.test(lang) ? { lines: part.map((x) => x.src) } : await postRetry("/api/ai/translate", { id: v.id, lines: part.map((x) => x.src), context: before, lang }).catch(() => null);
+          part.forEach((x, k) => {
+            const ta = x.el.querySelector("textarea");
+            if (ta && r?.lines?.[k]) { ta.value = r.lines[k]; ta.dispatchEvent(new Event("input", { bubbles: true })); }
+            x.el.querySelector(".sub-src").textContent = x.src;
+            x.el.classList.add("relistened");
+          });
+        }
+        page.dataset.lang = lang;
+        const miss = els.length - todo.length;
+        F().toast(`Đã nghe lại ${todo.length} câu đúng ngôn ngữ — nhớ bấm Lưu chỉnh sửa${miss ? `. ${miss} câu không nghe ra lời (thường là tiếng ồn / nhạc) — nghe thử 🔁 rồi bấm ✕ để xoá` : ""}`, { error: !todo.length });
+      } catch (err) { F().toast("Không nghe lại được: " + err.message, { error: true }); }
+      finally { delete page.dataset.relisten; btn.disabled = false; btn.textContent = label; lockEdit(page, false); attach(); paintQa(); }
+    };
     // ---- AI tự chấm: điểm /10 + câu nghi lỗi → đánh dấu dòng, tới câu, dùng câu sửa đề xuất, chấm lại ----
     let aiQa = null;
     try { aiQa = x.qa ? JSON.parse(x.qa) : null; } catch {}

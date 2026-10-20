@@ -118,6 +118,44 @@ export async function generate({ url, send, onProgress, signal, lang, startAt = 
         sent, waiting: pending.size, wait: pending.size && lastAsk ? Math.round((Date.now() - lastAsk) / 1000) : 0 });
     };
     ticker = setInterval(report, 2000);
+    // Ngôn ngữ phim: Whisper tự nhận từng đoạn dễ nhầm ở đoạn ồn / có nhạc (đoạn tiếng Nhật ra tiếng Nga, Bồ Đào Nha…).
+    // Chưa biết trước → bỏ phiếu theo các đoạn đầu có lời, đủ phiếu mới chốt; sau đó mọi đoạn nghe đúng ngôn ngữ đã chốt,
+    // đoạn đã nghe trước khi chốt mà lệch ngôn ngữ thì nghe lại.
+    const votes = {}, early = [];
+    const emit = (n, start, end, r) => { results[n] = r; onChunk?.({ n, start, end, cues: r.cues, lang: r.lang || detected }); };
+    const fixLang = async (x) => {
+      if (!detected || !x.r.cues.length || !x.r.lang || x.r.lang === detected) return x.r;
+      try { const r2 = await hearChunk(x.samples, x.start, detected, []); return { ...r2, lang: detected }; }
+      catch (e2) { if (e2.cancelled || e2.quota) throw e2; return { ...x.r, cues: [] }; } // nghe lại không được → bỏ câu sai ngôn ngữ
+    };
+    const settleEarly = async () => {
+      const list = early.splice(0);
+      for (const x of list) emit(x.n, x.start, x.end, await fixLang(x));
+    };
+    // Gửi một đoạn cho AI nghe, thử lại khi lỗi mạng / AI bận
+    const hearChunk = async (samples, start, lng, ctx) => {
+      for (let attempt = 0; ; attempt++) {
+        try {
+          // Mỗi đoạn tối đa 90 giây: AI không trả lời → thử lại (không treo mãi ở 0%)
+          // Quá giờ / bấm dừng → huỷ hẳn yêu cầu đang chờ (không để chạy ngầm tốn thêm lượt AI)
+          lastAsk ||= Date.now();
+          const ac = new AbortController(), kill = () => ac.abort();
+          signal?.addEventListener("abort", kill, { once: true });
+          let tm;
+          const r = await Promise.race([
+            send({ audio: b64(wav(deep ? enhance(samples) : samples)), start, lang: lng || null, context: ctx, glossary, deep,
+              ...(hear ? { hear } : {}), ...(hint ? { hint } : {}) }, { signal: ac.signal }),
+            new Promise((_, rej) => { tm = setTimeout(() => { kill(); rej(Object.assign(new Error("AI không trả lời sau 90 giây"), { status: 504 })); }, 90_000); }),
+            aborted,
+          ]).finally(() => { clearTimeout(tm); signal?.removeEventListener("abort", kill); });
+          lastAsk = Date.now();
+          return r;
+        } catch (e2) {
+          if (e2.cancelled || e2.quota || attempt >= 3 || e2.status === 400 || e2.status === 403 || e2.status === 413) throw e2;
+          await new Promise((res) => setTimeout(res, 3000 * (attempt + 1)));
+        }
+      }
+    };
     const flush = async (samples, start) => {
       // Đoạn quá lặng (nhạc nền nhỏ, im lặng) → bỏ qua, không tốn lượt AI
       let e = 0;
@@ -130,31 +168,18 @@ export async function generate({ url, send, onProgress, signal, lang, startAt = 
       if (err) throw err;
       stop();
       const p = (async () => {
-        for (let attempt = 0; ; attempt++) {
-          try {
-            // Mỗi đoạn tối đa 90 giây: AI không trả lời → thử lại (không treo mãi ở 0%)
-            // Quá giờ / bấm dừng → huỷ hẳn yêu cầu đang chờ (không để chạy ngầm tốn thêm lượt AI)
-            lastAsk ||= Date.now();
-            const ac = new AbortController(), kill = () => ac.abort();
-            signal?.addEventListener("abort", kill, { once: true });
-            let tm;
-            const r = await Promise.race([
-              send({ audio: b64(wav(deep ? enhance(samples) : samples)), start, lang: detected, context: ctx, glossary, deep,
-                ...(hear ? { hear } : {}), ...(hint ? { hint } : {}) }, { signal: ac.signal }),
-              new Promise((_, rej) => { tm = setTimeout(() => { kill(); rej(Object.assign(new Error("AI không trả lời sau 90 giây"), { status: 504 })); }, 90_000); }),
-              aborted,
-            ]).finally(() => { clearTimeout(tm); signal?.removeEventListener("abort", kill); });
-            lastAsk = Date.now();
-            if (!detected && r.lang && r.cues.length) detected = r.lang; // giữ ngôn ngữ nhận được ở đoạn đầu có lời
-            if (r.glossary) glossary = r.glossary;
-            results[n] = r;
-            onChunk?.({ n, start, end, cues: r.cues, lang: r.lang || detected });
-            return;
-          } catch (e2) {
-            if (e2.cancelled || e2.quota || attempt >= 3 || e2.status === 400 || e2.status === 403 || e2.status === 413) throw e2;
-            await new Promise((res) => setTimeout(res, 3000 * (attempt + 1)));
-          }
-        }
+        const asked = detected;
+        let r = await hearChunk(samples, start, asked, ctx);
+        if (r.glossary) glossary = r.glossary;
+        // Đoạn gửi đi khi chưa chốt ngôn ngữ mà giờ đã chốt (đoạn khác vừa chốt) → lệch thì nghe lại theo ngôn ngữ đã chốt
+        if (!asked && detected) { r = await fixLang({ samples, start, r }); return emit(n, start, end, r); }
+        if (asked) return emit(n, start, end, r);
+        // Chưa chốt: bỏ phiếu (mỗi đoạn có lời một phiếu), giữ tiếng của đoạn để nghe lại nếu lệch; chưa báo đoạn ra ngoài
+        const said = r.cues.map((c) => c.src || c.t).join(" ").replace(/[\s\p{P}\d]/gu, "");
+        if (r.lang && said.length >= 6) votes[r.lang] = (votes[r.lang] || 0) + 1;
+        early.push({ n, start, end, samples, r });
+        const tot = Object.values(votes).reduce((a, b) => a + b, 0), [top, k] = Object.entries(votes).sort((a, b) => b[1] - a[1])[0] || [];
+        if ((tot >= 3 && k / tot >= 0.6) || tot >= 6) { detected = top; await settleEarly(); }
       })().then(() => { doneSec += samples.length / RATE; report(); }, (e2) => { err ||= e2; }).finally(() => pending.delete(p));
       pending.add(p);
     };
@@ -178,6 +203,11 @@ export async function generate({ url, send, onProgress, signal, lang, startAt = 
     if (used > RATE / 2) await flush(pcm.slice(0, used), pcmStart ?? 0);
     await Promise.race([Promise.all(pending), aborted]);
     if (err) throw err;
+    // Phim ngắn / ít lời chưa đủ phiếu: chốt theo ngôn ngữ nhiều phiếu nhất rồi báo nốt các đoạn đang giữ
+    if (early.length) {
+      detected ||= Object.entries(votes).sort((a, b) => b[1] - a[1])[0]?.[0] || null;
+      await Promise.race([settleEarly(), aborted]);
+    }
     stop();
     const cues = results.filter(Boolean).flatMap((r) => r.cues).sort((a, b) => a.s - b.s);
     const words = results.filter(Boolean).flatMap((r) => r.words || []).sort((a, b) => a.s - b.s);
