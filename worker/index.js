@@ -469,6 +469,8 @@ const omdbKey = async (env, d) => env.OMDB_KEY || (await getSetting(d, "omdb_key
 const claudeKey = async (env, d) => env.ANTHROPIC_API_KEY || (await getSetting(d, "anthropic_key")) || "";
 // Khoá Gemini (Google AI Studio, miễn phí): Secret GEMINI_API_KEY hoặc nhập trong Cài đặt
 const geminiKey = async (env, d) => env.GEMINI_API_KEY || (await getSetting(d, "gemini_key")) || "";
+// Khoá OpenAI (ChatGPT, trả phí): Secret OPENAI_API_KEY hoặc nhập trong Cài đặt
+const openaiKey = async (env, d) => env.OPENAI_API_KEY || (await getSetting(d, "openai_key")) || "";
 // Model phụ đề studio cho một lần gọi: lựa chọn của lượt làm phụ đề → mặc định trong Cài đặt → GPT-OSS (Workers AI)
 async function studioEngine(env, d, pick) {
   const id = ai.ENGINES[pick] ? pick : ai.ENGINES[await getSetting(d, "studio_engine")] ? await getSetting(d, "studio_engine") : ai.DEFAULT_ENGINE;
@@ -476,6 +478,11 @@ async function studioEngine(env, d, pick) {
   if (e.gemini) {
     const key = await geminiKey(env, d);
     if (!key) throw new HttpError(400, "Chưa có khoá Gemini. Tạo miễn phí ở aistudio.google.com rồi dán trong Cài đặt → Phụ đề studio, hoặc chọn model Workers AI.");
+    return { id, ...e, key };
+  }
+  if (e.openai) {
+    const key = await openaiKey(env, d);
+    if (!key) throw new HttpError(400, "Chưa có khoá API OpenAI. Thêm trong Cài đặt → Phụ đề studio, hoặc chọn model Workers AI (miễn phí).");
     return { id, ...e, key };
   }
   if (!e.claude) return { id, ...e };
@@ -488,6 +495,7 @@ const enginesInfo = async (env, d) => ({
   engines: Object.entries(ai.ENGINES).map(([id, e]) => ({ id, label: e.label, paid: !!e.paid, needs: e.needs || null, cost: ai.ENGINE_COST[id] ?? 0 })),
   claude: !!(await claudeKey(env, d)), claudeSecret: !!env.ANTHROPIC_API_KEY,
   gemini: !!(await geminiKey(env, d)), geminiSecret: !!env.GEMINI_API_KEY,
+  openai: !!(await openaiKey(env, d)), openaiSecret: !!env.OPENAI_API_KEY,
 });
 
 // Bình luận & đánh giá của một phim, mới nhất trước.
@@ -2310,6 +2318,18 @@ async function handleApi(request, env, url) {
         await setSetting(d, "gemini_key", key);
         message = "Khoá Gemini hợp lệ";
       } else await setSetting(d, "gemini_key", "");
+    }
+    if ("openaiKey" in body) {
+      const key = String(body.openaiKey || "").trim();
+      if (key) {
+        // Kiểm tra khoá bằng danh sách model (không tốn tiền)
+        const r = await fetch("https://api.openai.com/v1/models", { headers: { authorization: `Bearer ${key}` } }).catch(() => null);
+        if (!r?.ok) throw new HttpError(400, r?.status === 401 ? "Khoá API OpenAI không đúng" : r ? `Không kiểm tra được khoá OpenAI (${r.status})` : "Không kết nối được OpenAI để kiểm tra khoá");
+        const ids = ((await r.json().catch(() => ({}))).data || []).map((m) => m.id);
+        await setSetting(d, "openai_key", key);
+        const has = ["gpt-6.1-sol", "gpt-6-sol", "gpt-6-luna"].filter((m) => ids.includes(m));
+        message = has.length ? `Khoá OpenAI hợp lệ — dùng được ${has.join(", ")}` : "Đã lưu khoá OpenAI (chưa thấy model GPT-6 trong danh sách — kiểm tra lại quyền của khoá)";
+      } else await setSetting(d, "openai_key", "");
     }
     if ("studioEngine" in body) {
       if (!ai.ENGINES[body.studioEngine]) throw new HttpError(400, "Model không hợp lệ");

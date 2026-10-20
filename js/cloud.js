@@ -650,7 +650,7 @@ window.Cloud = (() => {
             return `
             <label class="ai-eng-row${off ? " off" : ""}"><input type="radio" name="engine" value="${e.id}" ${e.id === aiEng.studioEngine && !off ? "checked" : ""} ${off ? "disabled" : ""} />
               <span><b>${esc(e.label.split(" · ")[0])}${e.id === "claude-opus" ? ` <em class="ai-eng-best">Hay nhất</em>` : e.id === "gemini-flash" ? ` <em class="ai-eng-best free">Miễn phí tốt nhất</em>` : ""}</b>
-              <small class="muted">${esc(e.label.split(" · ").slice(1).join(" · "))}${off ? ` · cần khoá ${e.needs === "gemini" ? "Gemini (miễn phí)" : "API Claude"} — Cài đặt → Phụ đề studio`
+              <small class="muted">${esc(e.label.split(" · ").slice(1).join(" · "))}${off ? ` · cần khoá ${e.needs === "gemini" ? "Gemini (miễn phí)" : e.needs === "openai" ? "API OpenAI" : "API Claude"} — Cài đặt → Phụ đề studio`
                 : e.paid ? ` · ~${e.cost < 0.1 ? e.cost.toFixed(2) : e.cost.toFixed(1)} USD / tập 45 phút` : ""}</small></span></label>`;
           }).join("")}
             </fieldset>` : ""}
@@ -2673,7 +2673,7 @@ window.Cloud = (() => {
             ${keyForm("omdb-form", "Dán khoá OMDb")}`}
           <p class="form-error" id="omdb-error"></p>
         </div>`}
-        ${aiEng ? `<h2 class="section conn-head" style="margin-top:32px">Phụ đề studio · model dịch ${connPill(aiEng.claude || aiEng.gemini)}</h2>
+        ${aiEng ? `<h2 class="section conn-head" style="margin-top:32px">Phụ đề studio · model dịch ${connPill(aiEng.claude || aiEng.gemini || aiEng.openai)}</h2>
         <div class="tmdb-box">
           <p class="muted small" style="max-width:760px">Model dùng mặc định khi làm phụ đề studio (đổi được cho từng lần làm). <b>Claude</b> (Anthropic) viết tiếng Việt
             tự nhiên nhất, trả phí theo lượng dùng. <b>Gemini 3.8 Flash</b> (Google) hay nhất trong các lựa chọn <b>miễn phí</b> — chỉ cần khoá AI Studio.
@@ -2702,6 +2702,16 @@ window.Cloud = (() => {
             </ol>
             ${keyForm("claude-form", "Dán khoá API Claude (sk-ant-…)")}`}
           <p class="form-error" id="claude-error"></p>
+          <h3 class="ai-key-h">ChatGPT (OpenAI) — trả phí ${connPill(aiEng.openai)}</h3>
+          <p class="muted small" style="max-width:760px"><b>GPT-6.1 Sol</b>: dịch rất hay, ~1,3 USD / tập 45 phút. <b>GPT-6 Luna</b>: nhanh, rất rẻ (~0,07 USD / tập) nhưng kém tự nhiên hơn.</p>
+          ${aiEng.openaiSecret ? `<p class="muted small">Đang dùng khoá OpenAI cố định trên Cloudflare (Secret <code>OPENAI_API_KEY</code>).</p>`
+            : aiEng.openai ? keyChange("openai-form", "Dán khoá API OpenAI mới (để trống + Lưu để xoá)") : `
+            <ol class="steps">
+              <li>Vào <a href="https://platform.openai.com/api-keys" target="_blank" rel="noopener">platform.openai.com/api-keys</a> (tài khoản đã nạp tiền API — gói ChatGPT Plus không dùng được cho API).</li>
+              <li>Bấm <b>Create new secret key</b>, chép khoá (dạng <code>sk-…</code>) dán vào ô dưới. Khoá giữ trên máy chủ của bạn, không lộ ra trình duyệt.</li>
+            </ol>
+            ${keyForm("openai-form", "Dán khoá API OpenAI (sk-…)")}`}
+          <p class="form-error" id="openai-error"></p>
         </div>` : ""}
         <h2 class="section" style="margin-top:32px">Nguồn lưu phim</h2>
         <p class="muted" style="max-width:760px;margin:-8px 0 24px">
@@ -3536,6 +3546,17 @@ window.Cloud = (() => {
         F().toast(r.message || (r.gemini ? "Đã lưu" : "Đã xoá khoá Gemini"));
         F().rerender();
       } catch (err) { document.getElementById("gemini-error").textContent = err.message; btn.disabled = false; }
+      return;
+    }
+    if (form.id === "openai-form") {
+      e.preventDefault();
+      const btn = form.querySelector("button"); btn.disabled = true;
+      try {
+        const r = await post("/api/settings", { openaiKey: form.elements.key.value.trim() }, "PUT");
+        aiEng = r.engines ? r : aiEng;
+        F().toast(r.message || (r.openai ? "Đã lưu" : "Đã xoá khoá OpenAI"));
+        F().rerender();
+      } catch (err) { document.getElementById("openai-error").textContent = err.message; btn.disabled = false; }
       return;
     }
     if (form.id === "claude-form") {
