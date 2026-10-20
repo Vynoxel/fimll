@@ -5756,7 +5756,21 @@ window.Cloud = (() => {
             .map((el) => ({ s: Number(el.dataset.s), e: Number(el.dataset.e) }));
           const mine = got.map((c) => ({ s: +Math.max(g.s - 0.25, c.s).toFixed(3), e: +Math.min(g.e + 0.25, c.e).toFixed(3), t: String(c.src || c.t || "").trim() }))
             .filter((c) => c.e > c.s && c.t && (c.s + c.e) / 2 >= g.s - 0.3 && (c.s + c.e) / 2 <= g.e + 0.3);
-          const right = mine.filter((c) => okText(c.t));
+          // Đoạn nghe được nới rộng có thể dính lời của câu đúng ngay cạnh → bỏ phần trùng lời gốc của câu đúng (trong ±3 giây) để không lặp câu
+          const near = lineEls().filter((el) => !flagged.has(el) && Number(el.dataset.s) < g.e + 3 && Number(el.dataset.e) > g.s - 3)
+            .map(srcText).map((t) => t.replace(/[\s、。,.!?！？…「」]/g, "")).filter((t) => t.length >= 4);
+          for (const c of mine) {
+            let t = c.t;
+            for (const n of near) {
+              const flat = t.replace(/[\s、。,.!?！？…「」]/g, "");
+              if (!flat.includes(n)) continue;
+              // cắt đúng đoạn trùng trên chuỗi gốc (bỏ qua dấu câu / khoảng trắng)
+              const re = new RegExp(n.split("").map((ch) => ch.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("[\\s、。,.!?！？…「」]*"));
+              t = t.replace(re, "").replace(/([。.!?！？])\s*[、,]\s*/g, "$1").replace(/^[\s、。,.!?！？…]+/, "").trim();
+            }
+            c.t = t;
+          }
+          const right = mine.filter((c) => c.t && okText(c.t));
           st.rej += mine.length - right.length;
           const segs = right.filter((c) => !good.some((x) => ov(x, c) > 0.5 * (c.e - c.s)));
           if (segs.length) { pending.push({ els: g.els, segs }); st.heard += g.els.length; st.last = segs[segs.length - 1].t; }
