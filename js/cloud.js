@@ -302,6 +302,7 @@ window.Cloud = (() => {
       vip: v.vip || null, // độc quyền ChillX ({ until }: ChillX xem trước, mở cho mọi người từ lúc đó)
       adult: !!v.adult, // phim 18+
       unlock: v.unlock || null, price: v.price || null, // phim 18+: đã mở khoá xem / phụ đề chưa, giá Coin
+      excl: v.excl || null, // phim độc quyền Góc 18+: "coin" | "chillx"
       created: v.created,
     };
   }
@@ -348,6 +349,7 @@ window.Cloud = (() => {
         // Mở khoá theo cả bộ: tập nào cũng cùng trạng thái
         const ae = show.episodes.find((e) => e.unlock) || first;
         show.unlock = ae.unlock; show.price = ae.price;
+        show.excl = (show.episodes.find((e) => e.excl) || {}).excl || null;
         show.hasSub = show.episodes.some((e) => e.hasSub);
       }
       show.poster = meta?.poster || (show.episodes.find((e) => e.poster) || first).poster;
@@ -2476,10 +2478,19 @@ window.Cloud = (() => {
   }
 
   // Phim 18+: ẩn khỏi trang chủ / tìm kiếm; chỉ nằm trong mục "Phim 18+" của tài khoản được cấp quyền
-  const adultField = (on, { mixed = false } = {}) => `
+  // x: độc quyền Góc 18+ ("coin" mua lẻ | "chillx" | null), xprice: giá riêng (null = giá mặc định trong Cài đặt)
+  const adultField = (on, { mixed = false, x = null, xprice = null } = {}) => `
       <label class="toggle-row adult-row"><span><span><b class="tag-18">18+</b> Phim 18+${mixed ? " <small class='muted'>(đang có tập 18+)</small>" : ""}</span>
         <small>Chỉ Quản trị viên và tài khoản được cấp quyền “Xem phim 18+” mới thấy và xem được. Không hiện ở trang chủ, tìm kiếm, thông báo; hồ sơ trẻ em không bao giờ thấy.</small></span>
-        <input type="checkbox" name="adult" ${on ? "checked" : ""} /></label>`;
+        <input type="checkbox" name="adult" ${on ? "checked" : ""} /></label>
+      <div class="field adult-x"${on ? "" : " hidden"}><span>${F().icon("spark")} Độc quyền Góc 18+</span>
+        <select name="adultX" class="select">
+          <option value=""${!x ? " selected" : ""}>Không — xem miễn phí</option>
+          <option value="coin"${x === "coin" ? " selected" : ""}>Độc quyền — mua bằng Coin</option>
+          <option value="chillx"${x === "chillx" ? " selected" : ""}>Độc quyền — chỉ tài khoản ChillX</option>
+        </select>
+        <input name="adultXPrice" type="number" min="0" step="1000" placeholder="Giá Coin — để trống = giá mặc định" value="${xprice ?? ""}"${x === "coin" ? "" : " hidden"} />
+        <small>Phim bộ: mua một lần xem cả bộ. Thành viên có gói VIP 18+ xem được mọi phim độc quyền.</small></div>`;
   const vipBody = (form) => ({ vip: form.elements.vip.value,
     vipUntil: form.elements.vip.value === "early" ? new Date(form.elements.vipUntil.value + "T00:00:00").getTime() : null });
 
@@ -2493,7 +2504,7 @@ window.Cloud = (() => {
           <textarea name="description" rows="3" maxlength="2000" placeholder="Nội dung bộ phim… (không bắt buộc)">${esc(show.userDescription || "")}</textarea></label>
         ${coverField(show.poster, show.customPoster ? "Đang dùng ảnh bìa riêng của bộ." : "Đang dùng ảnh của tập đầu. Chọn ảnh để đặt ảnh bìa riêng cho cả bộ.")}
         ${vipField(show.vip, { mixed: show.vipEps > 0 && !show.vip })}
-        ${adultField(show.adult, { mixed: show.adult && show.adultEps < show.episodes.length })}
+        ${adultField(show.adult, { mixed: show.adult && show.adultEps < show.episodes.length, x: show.excl, xprice: videos.find((x) => x.id === show.episodes[0]?.cloudId)?.xprice ?? null })}
         ${metaFields(show.meta || {}, { series: true })}
         ${show.customPoster ? `<label class="check"><input type="checkbox" name="resetCover" /> Bỏ ảnh bìa riêng, dùng ảnh của tập đầu</label>` : ""}
         <label class="field"><span>Phần mở đầu kết thúc lúc (phút:giây)</span>
@@ -2937,7 +2948,11 @@ window.Cloud = (() => {
         </label>
         <h2 class="section" style="margin-top:32px"><b class="tag-18">18+</b> Giá Góc 18+</h2>
         <form class="adult-price-form" id="adult-price-form">
-          <label class="field"><span>Mở khoá phụ đề (phim lẻ hoặc cả bộ) — Coin. Xem phim miễn phí.</span>
+          <label class="field"><span>Phim độc quyền (mua lẻ) — giá mặc định, Coin</span>
+            <input name="excl" type="number" min="0" step="1000" required value="${aiEng?.adultPrices?.excl ?? 50000}" /></label>
+          <label class="field"><span>Gói VIP 18+ — Coin / tháng (3 tháng ×2,7 · 6 tháng ×5)</span>
+            <input name="vip" type="number" min="0" step="1000" required value="${aiEng?.adultPrices?.vip ?? 99000}" /></label>
+          <label class="field"><span>Mở khoá phụ đề (phim lẻ hoặc cả bộ) — Coin</span>
             <input name="sub" type="number" min="0" step="1000" required value="${aiEng?.adultPrices?.sub ?? 20000}" /></label>
           <button class="btn btn-red btn-sm" type="submit">Lưu giá</button>
           <small class="muted">0 = miễn phí. Quản trị viên luôn xem miễn phí. Cấp quyền vào Góc 18+ cho từng tài khoản ở Quản trị → Tài khoản.</small>
@@ -3635,7 +3650,7 @@ window.Cloud = (() => {
           <textarea name="description" rows="3" maxlength="2000" placeholder="Nội dung, ghi chú… (không bắt buộc)">${esc(v.description || "")}</textarea></label>
         ${coverField(v.thumb, "Ảnh ngang 16:9 đẹp nhất. Có thể chụp khung hình khi đang xem: nút “Chụp làm ảnh bìa”.")}
         ${vipField(v.vip)}
-        ${adultField(v.adult)}
+        ${adultField(v.adult, { x: v.excl || null, xprice: v.xprice ?? null })}
         <label class="field"><span>Công chiếu lúc <small class="muted">(để trống = chiếu ngay)</small></span>
           <input name="publishAt" type="datetime-local" value="${v.publishAt ? new Date(v.publishAt - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 16) : ""}" />
           <small>Tới giờ phim / tập tự hiện với mọi người, người theo dõi nhận thông báo về máy. Trước giờ đó chỉ hiện ở trang Lịch chiếu.</small></label>
@@ -3974,9 +3989,10 @@ window.Cloud = (() => {
     if (form.id === "adult-price-form") {
       e.preventDefault();
       try {
-        const r = await post("/api/settings", { adultSubPrice: Number(form.elements.sub.value) }, "PUT");
+        const r = await post("/api/settings", { adultSubPrice: Number(form.elements.sub.value), adultXPrice: Number(form.elements.excl.value), adultVipPrice: Number(form.elements.vip.value) }, "PUT");
         if (aiEng) aiEng.adultPrices = r.adultPrices;
-        F().toast(r.adultPrices.sub ? `Đã lưu giá phụ đề: ${r.adultPrices.sub.toLocaleString("vi-VN")} Coin` : "Phụ đề phim 18+ giờ miễn phí");
+        const k = (n) => n.toLocaleString("vi-VN");
+        F().toast(`Đã lưu giá: độc quyền ${k(r.adultPrices.excl)} · VIP ${k(r.adultPrices.vip)}/tháng · phụ đề ${k(r.adultPrices.sub)} Coin`);
       } catch (err) { F().toast(err.message, { error: true }); }
       return;
     }
@@ -3993,7 +4009,7 @@ window.Cloud = (() => {
           description: form.elements.description.value,
           meta: readMeta(form),
           ...vipBody(form),
-          adult: form.elements.adult.checked,
+          adult: form.elements.adult.checked, adultX: form.elements.adultX.value, adultXPrice: form.elements.adultXPrice.value,
           publishAt: form.elements.publishAt.value ? new Date(form.elements.publishAt.value).getTime() : null,
         }, "PATCH");
         const vp = form.elements.vposter.files[0];
@@ -4030,7 +4046,7 @@ window.Cloud = (() => {
         if (name !== from) await bulk("rename-series", form.dataset.ids.split(","), { series: name, from });
         await post("/api/series", { name, description: form.elements.description.value, meta: readMeta(form) }, "PUT");
         if (form.elements.vip.value !== "keep") await bulk("vip", form.dataset.ids.split(","), vipBody(form));
-        await bulk("adult", form.dataset.ids.split(","), { adult: form.elements.adult.checked });
+        await bulk("adult", form.dataset.ids.split(","), { adult: form.elements.adult.checked, adultX: form.elements.adultX.value, adultXPrice: form.elements.adultXPrice.value });
         const vp = form.elements.vposter.files[0];
         if (vp) await uploadVPoster(`/api/series/vposter?name=${encodeURIComponent(name)}`, vp);
         const intro = parseClock(form.elements.introEnd.value);
@@ -4159,6 +4175,11 @@ window.Cloud = (() => {
         const role = btn.dataset.role;
         F().toast(role === "admin" ? "Đã chuyển thành Quản Trị Viên" : "Đã chuyển thành Thành Viên");
         await userOptimistic(id, { role }, () => post(`/api/users/${id}`, { role }, "PATCH"));
+      } else if (action === "user-vip18") {
+        const n = Number(btn.dataset.v), u0 = usersCache?.find((u) => u.id === id);
+        F().toast(n ? "Đã tặng VIP 18+ thêm 1 tháng" : "Đã tắt VIP 18+");
+        await userOptimistic(id, { adult_vip_until: n ? Math.max(Date.now(), u0?.adult_vip_until || 0) + 30 * 86_400_000 : null },
+          () => post(`/api/users/${id}`, { adultVipAdd: n }, "PATCH"));
       } else if (action === "user-clear-pin") {
         F().toast("Đã xoá mã PIN Góc 18+ — thành viên đặt mã mới khi vào lại");
         await userOptimistic(id, { adult_pin: false }, () => post(`/api/users/${id}`, { clearAdultPin: true }, "PATCH"));
@@ -4576,6 +4597,8 @@ window.Cloud = (() => {
       return;
     }
     if (e.target.matches?.("[data-check-deep]")) { check.deep = e.target.checked; return; }
+    if (e.target.matches?.('.adult-row input[name="adult"]')) { const x = e.target.form?.querySelector(".adult-x"); if (x) x.hidden = !e.target.checked; return; }
+    if (e.target.matches?.('.adult-x select[name="adultX"]')) { e.target.parentElement.querySelector('[name="adultXPrice"]').hidden = e.target.value !== "coin"; return; }
     if (e.target.matches?.('.vip-field select[name="vip"]')) {
       e.target.parentElement.querySelector('[name="vipUntil"]').hidden = e.target.value !== "early";
       const h = e.target.parentElement.querySelector("[data-vip-help]"); if (h) h.textContent = VIP_HELP[e.target.value] || "";
@@ -5377,13 +5400,15 @@ window.Cloud = (() => {
             <div class="ua-tags"><span class="role-pill ${u.role}">${u.role === "admin" ? "Quản Trị Viên" : "Thành Viên"}</span>
               ${cx ? `<span class="role-pill chillx">ChillX${u.role === "admin" || u.chillx_life ? "" : ` · ${new Date(u.chillx_until).toLocaleDateString("vi-VN")}`}</span>` : ""}
               ${req ? `<span class="role-pill req">Muốn nâng cấp</span>` : ""}
-              ${u.role !== "admin" && u.adult ? `<span class="role-pill adult">18+</span>` : ""}
+              ${u.role !== "admin" && u.adult ? `<span class="role-pill adult">18+${u.adult_vip_until > Date.now() ? ` · VIP đến ${new Date(u.adult_vip_until).toLocaleDateString("vi-VN")}` : ""}</span>` : ""}
               ${u.disabled ? `<span class="role-pill locked">${F().icon("lock")} Đã khoá</span>` : ""}</div></div>
           <details class="ua-more"><summary aria-label="Thêm thao tác">${F().icon("more")}</summary>
             <div class="ua-menu">
               <button data-cloud="user-role" data-id="${u.id}" data-role="${u.role === "admin" ? "viewer" : "admin"}">${F().icon("user")} ${u.role === "admin" ? "Chuyển thành Thành Viên" : "Chuyển thành Quản Trị Viên"}</button>
               <button data-cloud="user-reset" data-id="${u.id}" data-name="${esc(u.username)}">${F().icon("lock")} Đặt lại mật khẩu</button>
               ${u.sessions ? `<button data-cloud="user-kick" data-id="${u.id}">${F().icon("close")} Đăng xuất mọi máy</button>` : ""}
+              ${u.role !== "admin" && u.adult ? `<button data-cloud="user-vip18" data-id="${u.id}" data-v="1">${F().icon("spark")} Tặng VIP 18+ 1 tháng</button>` : ""}
+              ${u.role !== "admin" && u.adult_vip_until > Date.now() ? `<button data-cloud="user-vip18" data-id="${u.id}" data-v="0">${F().icon("close")} Tắt VIP 18+</button>` : ""}
               ${u.adult_pin ? `<button data-cloud="user-clear-pin" data-id="${u.id}">${F().icon("lock")} Xoá mã PIN Góc 18+</button>` : ""}
               <button class="danger" data-cloud="user-del" data-id="${u.id}" data-name="${esc(u.username)}">${F().icon("trash")} Xoá tài khoản</button>
             </div></details>

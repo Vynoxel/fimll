@@ -3063,3 +3063,39 @@ body.adult-zone .page { padding-top: calc(56px + 16px); }
 .az-priv-list li { display: flex; gap: 10px; align-items: flex-start; color: #ccc; font-size: 14px; line-height: 1.45; }
 .az-priv-list li svg.i { flex: none; width: 18px; height: 18px; color: var(--az, #ffa31a); margin-top: 1px; }
 .az-priv kbd { background: #222; border: 1px solid #444; border-radius: 4px; padding: 0 5px; font-size: 12px; }
+/* Góc 18+: độc quyền & VIP */
+.card-excl { position: absolute; top: 6px; right: 6px; z-index: 2; display: inline-flex; align-items: center; gap: 3px; padding: 2px 7px 2px 5px;
+  border-radius: 4px; background: #ffa31a; color: #000; font-size: 11px; font-weight: 800; box-shadow: 0 1px 4px rgba(0,0,0,.5); }
+.card-excl svg.i { width: 12px; height: 12px; }
+.az-vipbtn { display: inline-flex; align-items: center; gap: 4px; height: 34px; padding: 0 12px; border-radius: 999px; border: 1px solid #3a2a10;
+  background: #151515; color: #ffa31a; font: inherit; font-size: 13px; font-weight: 800; cursor: pointer; }
+.az-vipbtn svg.i { width: 15px; height: 15px; }
+.az-vipbtn.on { background: #ffa31a; color: #000; border-color: transparent; }
+.az-vip-top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+.az-vip-tag { display: inline-flex; align-items: center; gap: 5px; padding: 3px 10px; border-radius: 999px; background: #ffa31a; color: #000; font-size: 13px; font-weight: 800; }
+.az-vip-tag svg.i { width: 14px; height: 14px; }
+.az-vip h2 { margin: 10px 0 14px; }
+.az-plans { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 18px 0 10px; }
+.az-plan { position: relative; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 16px 8px 12px; border-radius: 12px;
+  background: #151515; border: 2px solid #2a2a2a; color: #fff; font: inherit; cursor: pointer; }
+.az-plan:hover { border-color: #ffa31a; }
+.az-plan.best { border-color: #ffa31a; }
+.az-plan em { position: absolute; top: -10px; padding: 1px 8px; border-radius: 999px; background: #ffa31a; color: #000; font-size: 11px; font-style: normal; font-weight: 800; white-space: nowrap; }
+.az-plan b { font-size: 16px; }
+.az-plan span { color: #ffa31a; font-weight: 800; font-size: 18px; }
+.az-plan small { color: #888; font-size: 12px; }
+.az-wall { display: flex; align-items: center; justify-content: center; position: relative; }
+.az-wall::before { content: ""; position: fixed; inset: 0; background: var(--art, none) center / cover; filter: blur(24px) brightness(.3); transform: scale(1.1); }
+.az-wall-card { position: relative; width: min(460px, 100%); padding: 26px 22px; border-radius: 16px; text-align: center;
+  background: rgba(12,12,12,.92); border: 1px solid #3a2a10; box-shadow: 0 30px 80px rgba(0,0,0,.6); }
+.az-wall-card h1 { margin: 12px 0 8px; font-size: 22px; }
+.az-wall-card .btns { justify-content: center; flex-wrap: wrap; margin-top: 16px; }
+.az-back { display: inline-flex; align-items: center; gap: 4px; margin-top: 14px; color: #aaa; font-size: 14px; text-decoration: none; }
+@media (max-width: 480px) {
+  #az-head { gap: 6px; }
+  .az-brand { font-size: 19px; }
+  .az-exit, .az-icon { width: 34px; height: 34px; }
+  .az-vipbtn b { display: none; }
+  .az-vipbtn, .az-coin { padding: 0 9px; height: 32px; }
+  .az-plans { gap: 6px; }
+}

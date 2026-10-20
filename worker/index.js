@@ -80,7 +80,7 @@ async function alter(env, sql) {
 let schemaReady = false, schemaRun = null;
 // Phiên bản cấu trúc cơ sở dữ liệu — TĂNG mỗi khi thêm bảng / cột bên dưới.
 // Máy chủ mới khởi động chỉ cần 1 câu lệnh đọc phiên bản (thay vì ~30 câu kiểm tra) nếu đã đúng phiên bản.
-const SCHEMA_V = "2026-10-29a";
+const SCHEMA_V = "2026-10-30a";
 async function db(env) {
   if (!env.DB) throw new HttpError(503, "Chưa gắn cơ sở dữ liệu D1 (binding DB). Xem README.");
   if (!schemaReady) {
@@ -226,6 +226,9 @@ async function migrate(env) {
     if (!cols.includes("announced")) await alter(env, "ALTER TABLE videos ADD COLUMN announced INTEGER NOT NULL DEFAULT 1"); // 0 = chưa báo người theo dõi
     if (!cols.includes("adult")) await alter(env, "ALTER TABLE videos ADD COLUMN adult INTEGER NOT NULL DEFAULT 0"); // 1 = phim 18+
     if (!ucols.includes("adult")) await alter(env, "ALTER TABLE users ADD COLUMN adult INTEGER NOT NULL DEFAULT 0"); // 1 = được xem mục 18+
+    if (!cols.includes("adult_x")) await alter(env, "ALTER TABLE videos ADD COLUMN adult_x TEXT"); // phim 18+ độc quyền: coin | chillx
+    if (!cols.includes("adult_xprice")) await alter(env, "ALTER TABLE videos ADD COLUMN adult_xprice INTEGER"); // giá Coin riêng (null = giá mặc định)
+    if (!ucols.includes("adult_vip_until")) await alter(env, "ALTER TABLE users ADD COLUMN adult_vip_until INTEGER"); // gói VIP 18+ còn hạn đến
     if (!ucols.includes("adult_pin")) await alter(env, "ALTER TABLE users ADD COLUMN adult_pin TEXT"); // mã PIN vào Góc 18+ (đã băm)
     if (!ucols.includes("chillx_req")) await alter(env, "ALTER TABLE users ADD COLUMN chillx_req INTEGER"); // lúc gửi yêu cầu nâng cấp
     if (!pcols.includes("avatar")) await alter(env, "ALTER TABLE profiles ADD COLUMN avatar INTEGER"); // mốc giờ ảnh đại diện
@@ -510,9 +513,25 @@ const enginesInfo = async (env, d) => ({
   openai: !!(await openaiKey(env, d)), openaiSecret: !!env.OPENAI_API_KEY,
 });
 
+// Mã bình luận của phim 18+ ("u-<id>" phim lẻ, "s-<tên bộ dạng slug>" cả bộ — giống trang web) để giấu / ẩn danh
+const slugOf = (s) => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/gi, "d")
+  .toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "bo-phim";
+let adultKeysMemo = { at: 0, keys: new Set() };
+async function adultTitleKeys(d) {
+  if (Date.now() - adultKeysMemo.at < 60_000) return adultKeysMemo.keys;
+  const keys = new Set();
+  for (const r of (await d.prepare("SELECT id, series FROM videos WHERE adult = 1").all()).results) { keys.add("u-" + r.id); if (r.series) keys.add("s-" + slugOf(r.series)); }
+  adultKeysMemo = { at: Date.now(), keys };
+  return keys;
+}
+// Bình luận phim 18+ luôn ẩn danh (trừ với quản trị viên): cùng người trong cùng phim giữ cùng một số
+const anonName = (uid, title) => { let h = 7; for (const c of uid + "|" + title) h = (h * 31 + c.charCodeAt(0)) >>> 0; return "Ẩn danh #" + (h % 9000 + 1000); };
 // Bình luận & đánh giá của một phim, mới nhất trước.
 async function listComments(d, url, user) {
   const title = String(url.searchParams.get("title") || "").slice(0, 120);
+  const isAdult = (await adultTitleKeys(d)).has(title);
+  if (isAdult && !(user?.role === "admin" || user?.adult)) return [];
+  const anon = isAdult && user?.role !== "admin";
   const rows = (await d.prepare(`SELECT c.id, c.user_id, c.author, c.kind, c.stars, c.text, c.spoiler, c.created, c.parent,
       (SELECT COALESCE(l.emoji, 'like') FROM comment_likes l WHERE l.comment = c.id AND l.user_id = ?) AS my_reaction
       FROM comments c WHERE c.title = ? ORDER BY c.created DESC LIMIT 500`).bind(user?.id || "", title).all()).results;
@@ -532,9 +551,10 @@ async function listComments(d, url, user) {
   }
   return rows.map((r) => {
     const reactions = reacts[r.id] || {};
-    return { id: r.id, author: r.author, kind: r.kind, stars: r.stars, text: r.text, parent: r.parent || null,
+    const mine = !!user && r.user_id === user.id;
+    return { id: r.id, author: anon ? (mine ? "Bạn (ẩn danh)" : anonName(r.user_id, title)) : r.author, kind: r.kind, stars: r.stars, text: r.text, parent: r.parent || null,
       spoiler: !!r.spoiler, created: r.created, reactions, likes: Object.values(reactions).reduce((a, n) => a + n, 0),
-      myReaction: r.my_reaction || null, mine: !!user && r.user_id === user.id, cx: cx.has(r.user_id) };
+      myReaction: r.my_reaction || null, mine, cx: !anon && cx.has(r.user_id), anon };
   });
 }
 // Cảm xúc kiểu mạng xã hội cho bình luận và cho phim: mỗi người một cảm xúc, bấm lại để bỏ.
@@ -547,16 +567,19 @@ async function titleReactions(d, title, user) {
   return { counts: Object.fromEntries(rows.map((r) => [r.emoji, r.n])), mine: rows.filter((r) => r.me).map((r) => r.emoji) };
 }
 // Tổng hợp cho bảng xếp hạng: số bình luận, số đánh giá và điểm trung bình của từng phim.
-async function commentSummary(d) {
+async function commentSummary(d, user = null) {
+  const hide = user?.role === "admin" || user?.adult ? new Set() : await adultTitleKeys(d);
   const rows = (await d.prepare(`SELECT title, COUNT(*) AS n, SUM(kind = 'review') AS reviews,
-      AVG(CASE WHEN kind = 'review' THEN stars END) AS avg, MAX(created) AS last FROM comments GROUP BY title`).all()).results;
+      AVG(CASE WHEN kind = 'review' THEN stars END) AS avg, MAX(created) AS last FROM comments GROUP BY title`).all()).results.filter((r) => !hide.has(r.title));
   return Object.fromEntries(rows.map((r) => [r.title, { n: r.n, reviews: r.reviews || 0,
     avg: r.avg ? Math.round(r.avg * 10) / 10 : null, last: r.last }]));
 }
 // Bình luận mới nhất trên toàn trang (không kèm nội dung tiết lộ).
+// Phim 18+ không bao giờ hiện ở "bình luận mới" của trang chính
 async function recentComments(d) {
+  const hide = await adultTitleKeys(d);
   const rows = (await d.prepare(`SELECT id, title, author, kind, stars, text, spoiler, created FROM comments
-      WHERE parent IS NULL ORDER BY created DESC LIMIT 30`).all()).results;
+      WHERE parent IS NULL ORDER BY created DESC LIMIT 60`).all()).results.filter((r) => !hide.has(r.title)).slice(0, 30);
   return rows.map((r) => ({ id: r.id, title: r.title, author: r.author, kind: r.kind, stars: r.stars,
     text: r.spoiler ? "" : r.text.slice(0, 280), spoiler: !!r.spoiler, created: r.created }));
 }
@@ -607,7 +630,8 @@ async function handleExplore(env, d, url, path, user) {
 
 // ---------- Tài khoản ----------
 const publicUser = (u) => (u ? { username: u.username, role: u.role, owner: !!u.owner, chillx: !!u.chillx, chillxLife: !!u.chillxLife,
-  chillxUntil: u.chillxUntil || null, chillxReq: u.chillxReq || null, balance: u.balance || 0, adult: u.role === "admin" || !!u.adult } : null);
+  chillxUntil: u.chillxUntil || null, chillxReq: u.chillxReq || null, balance: u.balance || 0, adult: u.role === "admin" || !!u.adult,
+  adultVipUntil: u.adultVipUntil || null } : null);
 function vipFields(body) {
   const mode = body.vip;
   if (mode === "chillx") return [1, null];
@@ -779,7 +803,7 @@ function composeCuts(prev, next) {
 }
 
 const videoRows = async (d) => (await d.prepare(`SELECT id, title, duration, size, type, storage, created, updated,
-    series, episode, description, meta, source, hq_of, res, vip, vip_until, adult, publish_at, intro, credits, poster_v IS NOT NULL AS has_vposter,
+    series, episode, description, meta, source, hq_of, res, vip, vip_until, adult, adult_x, adult_xprice, publish_at, intro, credits, poster_v IS NOT NULL AS has_vposter,
     thumb IS NOT NULL AS has_thumb, subtitle IS NOT NULL AS has_sub, ai_sub IS NOT NULL AS has_ai, ai_src IS NOT NULL AS has_src, ai_lang
     FROM videos WHERE status = 'ready' ORDER BY created DESC`).all()).results;
 
@@ -790,27 +814,44 @@ const adminOnly = (v) => v.vip === 2; // "Ai được xem: chỉ quản trị vi
 // Phim 18+: chỉ quản trị viên và tài khoản được quản trị cấp quyền mới thấy / xem được
 const adultBlocked = (v, user) => !!v.adult && !(user?.role === "admin" || user?.adult);
 // Phim 18+: xem miễn phí; phụ đề trả phí, mở khoá theo phim lẻ / cả bộ — 20.000 Coin (quản trị đổi được trong Cài đặt; 0 = miễn phí)
-const ADULT_SUB_PRICE = 20_000;
+// Phim độc quyền: "coin" (mua lẻ, giá riêng hoặc mặc định 50.000) | "chillx" (chỉ ChillX). Gói VIP 18+ (theo tháng) xem mọi phim độc quyền + phụ đề miễn phí
+const ADULT_SUB_PRICE = 20_000, ADULT_X_PRICE = 50_000, ADULT_VIP_PRICE = 99_000;
+const ADULT_VIP_PLANS = { 1: 1, 3: 2.7, 6: 5 }; // số tháng → hệ số giá (mua dài rẻ hơn)
 async function adultPrices(d) {
-  const v = await getSetting(d, "adult_sub_price"), x = Number(v);
-  return { watch: 0, sub: v != null && v !== "" && Number.isFinite(x) && x >= 0 ? Math.round(x) : ADULT_SUB_PRICE };
+  const n = async (k, def) => { const v = await getSetting(d, k), x = Number(v); return v != null && v !== "" && Number.isFinite(x) && x >= 0 ? Math.round(x) : def; };
+  return { watch: 0, sub: await n("adult_sub_price", ADULT_SUB_PRICE), excl: await n("adult_x_price", ADULT_X_PRICE), vip: await n("adult_vip_price", ADULT_VIP_PRICE) };
+}
+const vip18 = (user) => user?.role === "admin" || (user?.adultVipUntil || 0) > Date.now();
+const xPrice = (v, prices) => (v.adult_xprice != null ? v.adult_xprice : prices.excl);
+// Độc quyền: { adultX: "coin" | "chillx" | null, adultXPrice: số Coin | null (giá mặc định) }
+function adultXFields(body) {
+  const x = ["coin", "chillx"].includes(body.adultX) ? body.adultX : null;
+  const p = x === "coin" && body.adultXPrice !== "" && body.adultXPrice != null ? Math.round(Number(body.adultXPrice)) : null;
+  if (p != null && (!Number.isFinite(p) || p < 0 || p > 100_000_000)) throw new HttpError(400, "Giá Coin không hợp lệ");
+  return [x, p];
 }
 const adultKey = (v) => (v.series ? "s:" + String(v.series).toLowerCase() : "v:" + v.id);
 // Phim 18+ gốc của một dòng phim (bản 4K / bản 720p trỏ về phim gốc); không phải 18+ → null
 async function adultBase(d, v) {
   const pid = v.hq_of || v.nx_of;
   if (!pid) return v.adult ? v : null;
-  const p = await d.prepare("SELECT id, title, series, adult FROM videos WHERE id = ?").bind(pid).first();
+  const p = await d.prepare("SELECT id, title, series, adult, adult_x, adult_xprice FROM videos WHERE id = ?").bind(pid).first();
   return p?.adult || v.adult ? p || v : null;
 }
-// Đã trả phí phụ đề (kind "sub") chưa — xem phim ("watch") luôn miễn phí; quản trị viên luôn được
+// Được xem (kind "watch") / bật phụ đề (kind "sub") chưa: phim thường xem miễn phí; độc quyền Coin phải mua (hoặc VIP 18+);
+// độc quyền ChillX cần ChillX (hoặc VIP 18+); phụ đề phải mua (VIP 18+ miễn phí). Quản trị viên luôn được
 async function adultPaid(d, user, base, kind) {
   if (user?.role === "admin") return true;
   if (!user?.adult) return false;
-  if ((await adultPrices(d))[kind] === 0) return true;
+  if (kind === "watch" && !base.adult_x) return true;
+  if (vip18(user)) return true;
+  if (kind === "watch" && base.adult_x === "chillx") return !!user.chillx;
+  const prices = await adultPrices(d);
+  if ((kind === "sub" ? prices.sub : xPrice(base, prices)) === 0) return true;
   return !!(await d.prepare("SELECT 1 FROM adult_unlocks WHERE user_id = ? AND k = ? AND kind = ?").bind(user.id, adultKey(base), kind).first());
 }
-async function videoList(d, { admin = true, adult = admin, userId = null } = {}) {
+async function videoList(d, { admin = true, adult = admin, user = null } = {}) {
+  const userId = user?.id || null;
   const [rows0, st, bk, nx] = await Promise.all([videoRows(d), d.prepare("SELECT id, name FROM storages").all(),
     d.prepare("SELECT id, backup_of, cuts, size, created, updated FROM videos WHERE status = 'backup'").all(),
     d.prepare("SELECT nx_of, size, res FROM videos WHERE status = 'nx'").all()]);
@@ -823,7 +864,10 @@ async function videoList(d, { admin = true, adult = admin, userId = null } = {})
   const prices = adult && adultIds.size ? await adultPrices(d) : null;
   const paid = new Set(!admin && userId && adultIds.size && adult
     ? (await d.prepare("SELECT k, kind FROM adult_unlocks WHERE user_id = ?").bind(userId).all()).results.map((r) => r.k + "|" + r.kind) : []);
-  const unlockOf = (v) => (admin ? { watch: true, sub: true } : { watch: true, sub: prices.sub === 0 || paid.has(adultKey(v) + "|sub") });
+  const vip = vip18(user);
+  const unlockOf = (v) => (admin || vip ? { watch: true, sub: true } : {
+    watch: !v.adult_x || (v.adult_x === "chillx" ? !!user?.chillx : xPrice(v, prices) === 0 || paid.has(adultKey(v) + "|watch")),
+    sub: prices.sub === 0 || paid.has(adultKey(v) + "|sub") });
   const names = Object.fromEntries(st.results.map((s) => [s.id, s.name]));
   // Bản chất lượng cao (4K) không hiện thành phim riêng mà gắn vào phim gốc; chỉ tài khoản ChillX phát được
   const hq = new Map(rows.filter((v) => v.hq_of).map((v) => [v.hq_of, v]));
@@ -835,7 +879,11 @@ async function videoList(d, { admin = true, adult = admin, userId = null } = {})
     const bu = backups.get(v.id);
     // Có bản 720p nhẹ (bản Switch) → trang web dùng khi tiết kiệm dữ liệu 4G (?lite=1)
     const lt = lite.get(v.id);
-    if (v.adult) { out.unlock = unlockOf(v); out.price = prices; }
+    if (v.adult) {
+      out.unlock = unlockOf(v);
+      out.price = { watch: v.adult_x === "coin" ? xPrice(v, prices) : 0, sub: prices.sub };
+      if (v.adult_x) { out.excl = v.adult_x; if (admin) out.xprice = v.adult_xprice; } // phim độc quyền Góc 18+ (giá riêng: chỉ quản trị thấy)
+    }
     if (lt) out.lite = { size: lt.size, res: lt.res || 720 };
     // Đã cắt quảng cáo: bản gốc còn giữ tới hạn (chỉ quản trị viên phát được)
     if (bu) out.backup = { id: bu.id, cuts: parseCutsJson(bu.cuts), size: bu.size, created: bu.created, until: bu.created + BACKUP_DAYS * 86_400_000,
@@ -914,7 +962,7 @@ async function handleApi(request, env, url) {
     ]);
     const out = { enabled: true, configured: !!env.FIMLL_PASSWORD, db: !!env.DB, authed: !!user, publicCatalog, user: publicUser(user) };
     if (user && url.searchParams.get("boot")) {
-      const [videos, series, profiles] = await Promise.all([videoList(d, { admin: user.role === "admin", adult: user.role === "admin" || !!user.adult, userId: user.id }), seriesList(d), profileList(d, user)]);
+      const [videos, series, profiles] = await Promise.all([videoList(d, { admin: user.role === "admin", adult: user.role === "admin" || !!user.adult, user }), seriesList(d), profileList(d, user)]);
       out.boot = { videos, series, profiles };
     }
     return json(out);
@@ -1538,8 +1586,9 @@ async function handleApi(request, env, url) {
   const apm = path.match(/^\/api\/account\/app\/play\/([a-z0-9]{12})$/);
   if (apm && method === "GET") {
     const id = apm[1];
-    const v = await d.prepare("SELECT id, title, series, storage, ref, url, type, hq_of, vip, vip_until, adult, status, publish_at, updated FROM videos WHERE id = ? AND status = 'ready'").bind(id).first();
+    const v = await d.prepare("SELECT id, title, series, storage, ref, url, type, hq_of, vip, vip_until, adult, adult_x, adult_xprice, status, publish_at, updated FROM videos WHERE id = ? AND status = 'ready'").bind(id).first();
     if (!v || adultBlocked(v, user)) throw new HttpError(404, "Không tìm thấy phim");
+    if (v.adult && !(await adultPaid(d, user, v, "watch"))) throw new HttpError(402, "Phim độc quyền Góc 18+ — mở khoá trong trang phim");
     if (unreleased(v) && user.role !== "admin") throw new HttpError(403, "Phim chưa tới giờ công chiếu");
     if (adminOnly(v) && user.role !== "admin") throw new HttpError(404, "Không tìm thấy phim");
     if ((v.hq_of || (v.vip && (!v.vip_until || v.vip_until > Date.now()))) && !user.chillx) throw new HttpError(403, v.hq_of ? "Bản chất lượng cao chỉ dành cho tài khoản ChillX" : "Phim độc quyền ChillX");
@@ -1679,7 +1728,7 @@ async function handleApi(request, env, url) {
     ]);
     return json(await titleReactions(d, title, user));
   }
-  if (path === "/api/comments/summary" && method === "GET") return json(await commentSummary(d));
+  if (path === "/api/comments/summary" && method === "GET") return json(await commentSummary(d, user));
   if (path === "/api/comments/recent" && method === "GET") return json(await recentComments(d));
   if (path === "/api/comments" && method === "GET") {
     return json(await listComments(d, url, user));
@@ -1694,6 +1743,7 @@ async function handleApi(request, env, url) {
       if (!pc || pc.title !== title) throw new HttpError(404, "Bình luận gốc đã bị xoá");
       parent = pc.parent || pc.id;
     }
+    if ((await adultTitleKeys(d)).has(title) && !(user.role === "admin" || user.adult)) throw new HttpError(404, "Không tìm thấy phim");
     const kind = body.kind === "review" && !parent ? "review" : "comment";
     const stars = kind === "review" ? Math.round(Number(body.stars)) : null;
     if (!title) throw new HttpError(400, "Thiếu phim");
@@ -1756,8 +1806,23 @@ async function handleApi(request, env, url) {
   if (path === "/api/account/adult" && method === "GET") {
     if (!user.adult && user.role !== "admin") throw new HttpError(403, "Tài khoản chưa được cấp quyền xem phim 18+");
     const [unlocks, u] = await Promise.all([d.prepare("SELECT k, kind, at, price FROM adult_unlocks WHERE user_id = ? ORDER BY at DESC").bind(user.id).all(),
-      d.prepare("SELECT balance, adult_pin IS NOT NULL AS has_pin FROM users WHERE id = ?").bind(user.id).first()]);
-    return json({ prices: await adultPrices(d), unlocks: unlocks.results, balance: u?.balance || 0, free: user.role === "admin", hasPin: !!u?.has_pin });
+      d.prepare("SELECT balance, adult_vip_until, adult_pin IS NOT NULL AS has_pin FROM users WHERE id = ?").bind(user.id).first()]);
+    const prices = await adultPrices(d);
+    return json({ prices, unlocks: unlocks.results, balance: u?.balance || 0, free: user.role === "admin", hasPin: !!u?.has_pin,
+      vipUntil: u?.adult_vip_until || null, vipPlans: Object.entries(ADULT_VIP_PLANS).map(([m, k]) => ({ months: Number(m), price: Math.round(prices.vip * k / 1000) * 1000 })) });
+  }
+  // Mua / gia hạn gói VIP 18+ bằng Coin
+  if (path === "/api/account/adult/vip" && method === "POST") {
+    if (!user.adult || user.role === "admin" || user.owner) throw new HttpError(400, user.role === "admin" ? "Quản trị viên luôn có VIP 18+" : "Tài khoản chưa được cấp quyền xem phim 18+");
+    const months = Number((await readJson(request)).months);
+    if (!ADULT_VIP_PLANS[months]) throw new HttpError(400, "Gói không hợp lệ");
+    const price = Math.round((await adultPrices(d)).vip * ADULT_VIP_PLANS[months] / 1000) * 1000;
+    const balance = price ? await chillx.debit(d, user.id, price, "adult", `VIP 18+ ${months} tháng`) : (await d.prepare("SELECT balance FROM users WHERE id = ?").bind(user.id).first())?.balance;
+    if (balance == null) throw new HttpError(402, `Không đủ Coin — cần ${price.toLocaleString("vi-VN")} Coin. Nạp thêm trong Ví Coin`);
+    const r = await d.prepare("UPDATE users SET adult_vip_until = MAX(COALESCE(adult_vip_until, 0), ?) + ? WHERE id = ? RETURNING adult_vip_until")
+      .bind(Date.now(), months * 30 * 86_400_000, user.id).first();
+    mediaChillx.clear(); auth.clearSessionMemo();
+    return json({ ok: true, balance, vipUntil: r.adult_vip_until });
   }
   // Mã PIN Góc 18+ (4–6 số): đặt / đổi / bỏ — chủ trang (không có dòng trong bảng users) không dùng được
   if ((path === "/api/account/adult/pin" || path === "/api/account/adult/verify") && method === "POST") {
@@ -1793,17 +1858,19 @@ async function handleApi(request, env, url) {
   }
   if (path === "/api/account/adult/unlock" && method === "POST") {
     const b = await readJson(request);
-    const kind = "sub"; // phim xem miễn phí, chỉ phụ đề trả phí
-    const v = ID_RE.test(String(b.video || "")) && await d.prepare("SELECT id, title, series, adult, hq_of, nx_of FROM videos WHERE id = ? AND status = 'ready'").bind(b.video).first();
+    const kind = b.kind === "watch" ? "watch" : "sub"; // watch: mua phim độc quyền (Coin); sub: mua phụ đề
+    const v = ID_RE.test(String(b.video || "")) && await d.prepare("SELECT id, title, series, adult, adult_x, adult_xprice, hq_of, nx_of FROM videos WHERE id = ? AND status = 'ready'").bind(b.video).first();
     const base = v && await adultBase(d, v);
     if (!base || adultBlocked(base, user)) throw new HttpError(404, "Không tìm thấy phim");
     if (await adultPaid(d, user, base, kind)) return json({ ok: true, already: true });
-    const price = (await adultPrices(d))[kind], key = adultKey(base), now = Date.now();
+    if (kind === "watch" && base.adult_x === "chillx") throw new HttpError(400, "Phim độc quyền ChillX — nâng cấp ChillX hoặc mua VIP 18+ để xem");
+    const prices = await adultPrices(d);
+    const price = kind === "sub" ? prices.sub : xPrice(base, prices), key = adultKey(base), now = Date.now();
     // Ghi quyền trước (bấm 2 lần cũng chỉ trừ 1 lần), trừ Coin không được thì gỡ quyền
     const ins = await d.prepare("INSERT OR IGNORE INTO adult_unlocks (user_id, k, kind, at, price) VALUES (?, ?, ?, ?, ?)").bind(user.id, key, kind, now, price).run();
     if (!ins.meta?.changes) return json({ ok: true, already: true });
     const name = base.series ? `bộ ${base.series}` : base.title;
-    const balance = await chillx.debit(d, user.id, price, "adult", `Mở khoá phụ đề phim 18+: ${name}`).catch(() => null);
+    const balance = await chillx.debit(d, user.id, price, "adult", `Mở khoá ${kind === "sub" ? "phụ đề" : "phim độc quyền"} 18+: ${name}`).catch(() => null);
     if (balance == null) {
       await d.prepare("DELETE FROM adult_unlocks WHERE user_id = ? AND k = ? AND kind = ?").bind(user.id, key, kind).run();
       throw new HttpError(402, `Không đủ Coin — cần ${price.toLocaleString("vi-VN")} Coin. Nạp thêm trong Ví Coin`);
@@ -2128,7 +2195,7 @@ async function handleApi(request, env, url) {
   }
 
   // ----- Phim -----
-  if (path === "/api/videos" && method === "GET") return json(await videoList(d, { admin: user.role === "admin", adult: user.role === "admin" || !!user.adult, userId: user.id }));
+  if (path === "/api/videos" && method === "GET") return json(await videoList(d, { admin: user.role === "admin", adult: user.role === "admin" || !!user.adult, user }));
 
   if (path === "/api/videos/link" && method === "POST") {
     const body = await readJson(request);
@@ -2448,7 +2515,9 @@ async function handleApi(request, env, url) {
     // Độc quyền ChillX cho nhiều phim / cả bộ: mode "all" (mọi người) | "chillx" (chỉ ChillX) | "early" (ChillX xem trước đến until)
     // Đánh dấu / bỏ đánh dấu phim 18+ cho nhiều phim / cả bộ
     if (body.action === "adult") {
-      await d.batch(ids.map((id) => d.prepare("UPDATE videos SET adult = ?, updated = ? WHERE id = ?").bind(body.adult ? 1 : 0, now, id)));
+      const [x, xp] = adultXFields(body);
+      adultKeysMemo.at = 0;
+      await d.batch(ids.map((id) => d.prepare("UPDATE videos SET adult = ?, adult_x = ?, adult_xprice = ?, updated = ? WHERE id = ?").bind(body.adult ? 1 : 0, body.adult ? x : null, body.adult ? xp : null, now, id)));
       mediaVideo.clear();
       return json({ ok: true });
     }
@@ -2484,10 +2553,10 @@ async function handleApi(request, env, url) {
   if (path === "/api/settings" && method === "PUT") {
     const body = await readJson(request);
     if ("publicCatalog" in body) await setSetting(d, "public_catalog", body.publicCatalog ? "1" : "0");
-    if ("adultSubPrice" in body) {
-      const n = Math.round(Number(body.adultSubPrice));
+    for (const [k, key] of [["adultSubPrice", "adult_sub_price"], ["adultXPrice", "adult_x_price"], ["adultVipPrice", "adult_vip_price"]]) if (k in body) {
+      const n = Math.round(Number(body[k]));
       if (!Number.isFinite(n) || n < 0 || n > 100_000_000) throw new HttpError(400, "Giá Coin không hợp lệ");
-      await setSetting(d, "adult_sub_price", String(n));
+      await setSetting(d, key, String(n));
     }
     let message;
     if ("tmdbKey" in body) {
@@ -2730,7 +2799,12 @@ async function handleApi(request, env, url) {
       await touch("UPDATE videos SET title = ?, series = ?, episode = ?, description = ?, updated = ? WHERE id = ?",
         title, series, episode, description);
       if ("vip" in body) { const [vip, until] = vipFields(body); await touch("UPDATE videos SET vip = ?, vip_until = ?, updated = ? WHERE id = ?", vip, until); mediaVideo.clear(); }
-      if ("adult" in body) { await touch("UPDATE videos SET adult = ?, updated = ? WHERE id = ?", body.adult ? 1 : 0); mediaVideo.clear(); }
+      if ("adult" in body) {
+        const [x, xp] = adultXFields(body);
+        adultKeysMemo.at = 0;
+        await touch("UPDATE videos SET adult = ?, adult_x = ?, adult_xprice = ?, updated = ? WHERE id = ?", body.adult ? 1 : 0, body.adult ? x : null, body.adult ? xp : null);
+        mediaVideo.clear(); mediaChillx.clear();
+      }
       // Công chiếu hẹn giờ: { publishAt: ms | null } — tới giờ phim tự hiện và người theo dõi nhận thông báo
       if ("publishAt" in body) {
         const at = Number(body.publishAt) || null;
@@ -3189,7 +3263,7 @@ async function streamVideo(request, env, d, id, { enc = false } = {}) {
   // Chỉ lấy vài cột cần thiết (không kéo theo ảnh bìa / phụ đề) và nhớ ngắn hạn
   let v = mediaVideo.get(id);
   if (!v) {
-    v = await d.prepare("SELECT id, title, series, storage, ref, url, type, hq_of, nx_of, vip, vip_until, adult, status, publish_at, updated FROM videos WHERE id = ? AND status IN ('ready', 'backup', 'nx')").bind(id).first();
+    v = await d.prepare("SELECT id, title, series, storage, ref, url, type, hq_of, nx_of, vip, vip_until, adult, adult_x, adult_xprice, status, publish_at, updated FROM videos WHERE id = ? AND status IN ('ready', 'backup', 'nx')").bind(id).first();
     if (!v) throw new HttpError(404, "Không tìm thấy phim");
     mediaVideo.set(id, v);
   }
@@ -3207,16 +3281,22 @@ async function streamVideo(request, env, d, id, { enc = false } = {}) {
   if (v.status === "backup" && (await auth.currentUser(request, env, d))?.role !== "admin") throw new HttpError(403, "Chỉ quản trị viên xem được bản gốc");
   // Chỉ quản trị viên (link chia sẻ có vé riêng thì vẫn xem được)
   if (adminOnly(v) && !ticket && (await auth.currentUser(request, env, d))?.role !== "admin") throw new HttpError(404, "Không tìm thấy phim");
-  // Phim 18+ (cả bản 4K / 720p của nó): chỉ tài khoản được cấp quyền — xem miễn phí (link chia sẻ của quản trị có vé riêng thì vẫn xem được)
+  // Phim 18+ (cả bản 4K / 720p của nó): chỉ tài khoản được cấp quyền; phim độc quyền phải mở khoá / ChillX / VIP 18+
+  // (link chia sẻ của quản trị có vé riêng thì vẫn xem được)
   if (!ticket && (v.adult || v.hq_of || v.nx_of)) {
     const ck = "a:" + v.id + ":" + (request.headers.get("cookie") || "");
     let ok = mediaChillx.get(ck);
     if (ok === undefined) {
       const base = await adultBase(d, v);
-      ok = !base || !adultBlocked(base, await auth.currentUser(request, env, d));
+      if (!base) ok = 1;
+      else {
+        const u = await auth.currentUser(request, env, d);
+        ok = adultBlocked(base, u) ? 0 : (await adultPaid(d, u, base, "watch")) ? 1 : 2;
+      }
       mediaChillx.set(ck, ok);
     }
     if (!ok) throw new HttpError(404, "Không tìm thấy phim");
+    if (ok === 2) throw new HttpError(402, "Phim độc quyền Góc 18+ — mở khoá trong trang phim");
   }
   // Bản 4K và phim độc quyền / xem trước: chỉ tài khoản ChillX còn hạn
   const vipNow = v.vip && (!v.vip_until || v.vip_until > Date.now());

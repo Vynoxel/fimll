@@ -562,6 +562,7 @@
         <div ${bgAttr(vp ? { ...m, poster: m.vposter } : m, "thumb", true)}${vp && m.poster ? ` data-fb="${esc(m.poster)}"` : ""}>
           ${m.badge ? `<span class="card-new">${esc(m.badge)}</span>` : ""}
           ${vipTag(m)}
+          ${exclOf(m) && m.adult ? `<span class="card-excl">${icon(adultLocked(m) ? "lock" : "spark")}Độc quyền</span>` : ""}
           ${m.adult ? `<span class="card-18">18+</span>` : ""}
           ${m.show ? `<span class="card-badge">${m.episodes.length} tập</span>` : ""}
           <div class="card-label"${p ? ' style="padding-bottom:14px"' : ""}>${esc(m.label || m.title)}</div>
@@ -1396,7 +1397,7 @@
               ${status}
             </details>
             <div class="btns title-actions">
-              <a class="btn btn-white" href="${playHref(m)}">${icon(locked ? "lock" : "play")} ${playLabel}</a>
+              ${adultLocked(m) ? exclBtns(m) : `<a class="btn btn-white" href="${playHref(m)}">${icon(locked ? "lock" : "play")} ${playLabel}</a>`}
               ${m.adult && m.hasSub && !unlockOf(m).sub ? subBtn(m) : ""}
               ${m.meta?.trailer ? `<button class="btn btn-gray" data-trailer="${esc(m.meta.trailer)}">${icon("film")} Trailer</button>` : ""}
               ${(m.show ? eps : [m]).some((x) => progress[x.id])
@@ -1466,7 +1467,7 @@
   // Sắp bấm xem (rê chuột / chạm vào nút Phát): khởi động trước đường tải phim để bấm là phát ngay
   const warmed = new Set();
   const warm = (m) => {
-    if (!m?.video || m.locked || vipLocked(m) || warmed.has(m.id) || dataSaver()) return; // tiết kiệm dữ liệu: không tải trước
+    if (!m?.video || m.locked || vipLocked(m) || adultLocked(m) || warmed.has(m.id) || dataSaver()) return; // tiết kiệm dữ liệu: không tải trước
     warmed.add(m.id);
     // Dùng thẻ video ẩn (chỉ đọc phần đầu file) thay vì fetch: máy chủ chỉ trả phim cho trình phát (chống tải phim)
     const v = document.createElement("video");
@@ -1503,29 +1504,41 @@
       </div>`;
   }
 
-  // ---------- Góc 18+: giao diện riêng — xem phim miễn phí, phụ đề Việt mở khoá bằng Coin (phim lẻ / cả bộ) ----------
+  // ---------- Góc 18+: giao diện riêng — phim thường xem miễn phí; phim độc quyền mua bằng Coin / chỉ ChillX; gói VIP 18+;
+  //            phụ đề Việt mở khoá bằng Coin (phim lẻ / cả bộ) ----------
   const unlockOf = (m) => (m?.show ? m.unlock || m.episodes[0]?.unlock : m?.unlock) || { watch: true, sub: true };
   const adultPrice = (m) => m?.price || m?.episodes?.[0]?.price || { watch: 0, sub: 20_000 };
   const coinFmt = (n) => Number(n || 0).toLocaleString("vi-VN");
   const kShort = (n) => (n >= 1000 && n % 1000 === 0 ? `${n / 1000}K` : coinFmt(n));
+  const adultLocked = (m) => !!m?.adult && !unlockOf(m).watch;
+  const exclOf = (m) => m?.excl || m?.episodes?.[0]?.excl || (m?.showId ? byId(m.showId)?.excl : null) || null;
+  const vipActive = () => Cloud.user()?.role === "admin" || (adultInfo?.vipUntil ?? Cloud.user()?.adultVipUntil ?? 0) > Date.now();
   const subBtn = (m) => {
     const target = m.show ? m.episodes[0] : m, price = adultPrice(m).sub;
-    return `<button class="btn az-btn ghost" data-az-unlock="${target.cloudId}" data-price="${price}" data-name="${esc(m.showId ? byId(m.showId)?.title || m.title : m.title)}">
+    return `<button class="btn az-btn ghost" data-az-unlock="${target.cloudId}" data-kind="sub" data-price="${price}" data-name="${esc(m.showId ? byId(m.showId)?.title || m.title : m.title)}">
       ${icon("cc")} Mở khoá phụ đề${m.show ? " cả bộ" : ""} · ${kShort(price)} Coin</button>`;
   };
+  // Nút mở khoá phim độc quyền: mua bằng Coin, hoặc (độc quyền ChillX) nâng cấp ChillX; luôn kèm lời mời VIP 18+
+  const exclBtns = (m) => {
+    const t = m.showId ? byId(m.showId) || m : m, target = t.show ? t.episodes[0] : t, price = adultPrice(t).watch;
+    return exclOf(t) === "chillx"
+      ? `<a class="btn az-btn" href="#/chillx">${icon("spark")} Độc quyền ChillX — nâng cấp</a><button class="btn az-btn ghost" data-az-vip>${icon("star")} VIP 18+</button>`
+      : `<button class="btn az-btn" data-az-unlock="${target.cloudId}" data-kind="watch" data-price="${price}" data-name="${esc(t.title)}">${icon("lock")} Mở khoá${t.show ? " cả bộ" : ""} · ${kShort(price)} Coin</button>
+         <button class="btn az-btn ghost" data-az-vip>${icon("star")} VIP 18+</button>`;
+  };
   async function adultUnlock(btn) {
-    const price = Number(btn.dataset.price);
+    const price = Number(btn.dataset.price), sub = btn.dataset.kind !== "watch";
     const bal = adultInfo?.balance ?? Cloud.user()?.balance ?? 0;
     if (price > bal && !adultInfo?.free) {
       if (confirm(`Cần ${coinFmt(price)} Coin, ví của bạn còn ${coinFmt(bal)} Coin. Nạp thêm Coin ngay?`)) location.hash = "#/wallet";
       return;
     }
-    if (!confirm(`Mở khoá phụ đề Việt “${btn.dataset.name}” với giá ${coinFmt(price)} Coin?\nMở một lần, dùng mãi.`)) return;
+    if (!confirm(`${sub ? "Mở khoá phụ đề Việt" : "Mở khoá phim độc quyền"} “${btn.dataset.name}” với giá ${coinFmt(price)} Coin?\nMở một lần, dùng mãi.`)) return;
     btn.disabled = true;
     try {
-      const r = await Cloud.send("/api/account/adult/unlock", { video: btn.dataset.azUnlock, kind: "sub" });
+      const r = await Cloud.send("/api/account/adult/unlock", { video: btn.dataset.azUnlock, kind: sub ? "sub" : "watch" });
       if (adultInfo && r.balance != null) adultInfo.balance = r.balance;
-      toast(r.already ? "Phụ đề phim này đã mở khoá từ trước" : `🔓 Đã mở khoá phụ đề${r.balance != null ? ` — ví còn ${coinFmt(r.balance)} Coin` : ""}`);
+      toast(r.already ? "Đã mở khoá từ trước" : `🔓 Đã mở khoá ${sub ? "phụ đề" : "phim"}${r.balance != null ? ` — ví còn ${coinFmt(r.balance)} Coin` : ""}`);
       await Cloud.refresh();
       Cloud.refreshMe().catch(() => {});
       rerender();
@@ -1533,6 +1546,56 @@
       toast(err.message, { error: true });
       btn.disabled = false;
     }
+  }
+  // Gói VIP 18+: xem mọi phim độc quyền + mọi phụ đề, không cần mua lẻ
+  async function adultVip() {
+    if (!adultInfo?.vipPlans) { try { adultInfo = { ...(await Cloud.call("/api/account/adult")), at: Date.now() }; } catch (e) { toast(e.message, { error: true }); return; } }
+    const u = Cloud.user(), until = adultInfo.vipUntil, on = vipActive(), admin = u?.role === "admin";
+    const plans = adultInfo.vipPlans || [];
+    openModal(`
+      <div class="form-pad az-vip">
+        <div class="az-vip-top"><span class="az-brand"><span>Chill</span><b>18+</b></span><span class="az-vip-tag">${icon("star")} VIP</span></div>
+        <h2>${admin ? "Quản trị viên luôn có VIP 18+" : on ? `VIP 18+ còn hạn đến ${new Date(until).toLocaleDateString("vi-VN")}` : "Nâng cấp VIP 18+"}</h2>
+        <ul class="az-priv-list">
+          <li>${icon("spark")} <span>Xem <b>mọi phim độc quyền</b> — cả phim mua bằng Coin lẫn phim chỉ dành cho ChillX</span></li>
+          <li>${icon("cc")} <span><b>Phụ đề Việt miễn phí</b> cho mọi phim trong Góc 18+</span></li>
+          <li>${icon("star")} <span>Huy hiệu VIP trên thanh đầu trang</span></li>
+        </ul>
+        ${admin || u?.owner ? "" : `<div class="az-plans">${plans.map((p, i) => `
+          <button class="az-plan${i === plans.length - 1 ? " best" : ""}" data-az-vip-buy="${p.months}" data-price="${p.price}">
+            ${i === plans.length - 1 ? `<em>Tiết kiệm nhất</em>` : ""}<b>${p.months} tháng</b><span>${kShort(p.price)}</span>
+            <small>Coin · ${kShort(Math.round(p.price / p.months / 1000) * 1000)}/tháng</small></button>`).join("")}</div>
+        <p class="muted small">Ví còn <b>${coinFmt(adultInfo.balance)}</b> Coin · <a href="#/wallet" data-close><u>Nạp Coin</u></a>${on ? " · mua thêm sẽ cộng nối vào hạn hiện tại" : ""}</p>`}
+        <div class="btns"><button class="btn btn-gray btn-sm" data-close>Đóng</button></div>
+      </div>`, { narrow: true });
+  }
+  async function adultVipBuy(btn) {
+    const months = Number(btn.dataset.azVipBuy), price = Number(btn.dataset.price);
+    if (price > (adultInfo?.balance ?? 0)) { if (confirm(`Cần ${coinFmt(price)} Coin, ví còn ${coinFmt(adultInfo?.balance)} Coin. Nạp thêm Coin ngay?`)) { closeModal(); location.hash = "#/wallet"; } return; }
+    if (!confirm(`Mua VIP 18+ ${months} tháng với giá ${coinFmt(price)} Coin?`)) return;
+    btn.disabled = true;
+    try {
+      const r = await Cloud.send("/api/account/adult/vip", { months });
+      adultInfo = { ...adultInfo, balance: r.balance, vipUntil: r.vipUntil };
+      closeModal();
+      toast(`⭐ Đã kích hoạt VIP 18+ đến ${new Date(r.vipUntil).toLocaleDateString("vi-VN")}`);
+      await Cloud.refresh(); await Cloud.refreshMe().catch(() => {});
+      rerender();
+    } catch (e) { toast(e.message, { error: true }); btn.disabled = false; }
+  }
+  function adultExclWall(m) {
+    const t = m.showId ? byId(m.showId) || m : m, art = t.poster || m.poster, x = exclOf(t);
+    app.innerHTML = `
+      <div class="az-page az-wall"${art ? ` style="--art:url('${esc(art)}')"` : ""}>
+        <div class="az-wall-card">
+          <span class="az-vip-tag">${icon("spark")} Độc quyền ${x === "chillx" ? "ChillX" : "Góc 18+"}</span>
+          <h1>${esc(t.title)}</h1>
+          <p class="muted">${x === "chillx" ? "Phim chỉ dành cho tài khoản ChillX." : `Mở khoá một lần, xem lại không giới hạn${t.show ? ` — cả ${t.episodes.length} tập` : ""}.`}
+            Hoặc mua <b>VIP 18+</b> để xem mọi phim độc quyền.</p>
+          <div class="btns">${exclBtns(t)}</div>
+          <a class="az-back" href="#/title/${encodeURIComponent(t.id)}">${icon("left")} Trang phim</a>
+        </div>
+      </div>`;
   }
   // Thanh đầu trang riêng của Góc 18+ (ẩn thanh trên / thanh dưới của trang chính)
   function paintAdultHead(on) {
@@ -1547,6 +1610,7 @@
       ${Cloud.canEdit() ? `<a class="az-icon${currentPage === "adult-mine" ? " on" : ""}" href="#/adult-mine" title="Đăng & quản lý phim 18+" aria-label="Đăng phim 18+">${icon("upload")}</a>` : ""}
       ${currentPage === "adult" ? `<button class="az-icon${adultSearch ? " on" : ""}" data-az-search aria-label="Tìm phim">${icon("search")}</button>` : ""}
       ${u && !u.owner ? `<button class="az-icon" data-az-privacy title="Riêng tư & mã PIN" aria-label="Riêng tư & mã PIN">${icon(adultInfo?.hasPin ? "lock" : "eyeoff")}</button>` : ""}
+      ${u && !u.owner ? `<button class="az-vipbtn${vipActive() ? " on" : ""}" data-az-vip title="Gói VIP 18+">${icon("star")}<b>VIP</b></button>` : ""}
       ${u && !u.owner && u.role !== "admin" ? `<a class="az-coin" href="#/wallet" title="Ví Coin">${icon("wallet")}<b>${coinFmt(bal)}</b></a>` : ""}`;
   }
   let adultQ = "", adultSearch = false, adultInfo = null, adultHero = null;
@@ -1685,7 +1749,10 @@
         </section>` : ""}
       <div class="rows az-rows">
         ${row("Xem tiếp", cont, { wide: true })}
+        ${row("Độc quyền Góc 18+", all.filter((m) => exclOf(m)).sort((a, b) => (b.created || 0) - (a.created || 0)).slice(0, 20))}
         ${row("Mới cập nhật", fresh.slice(0, 20))}
+        ${row("Danh sách của tôi", getFavs().map(byId).filter((m) => m?.adult))}
+        ${row("Bạn đã thích", all.filter((m) => ratingOf(m.id) >= 2))}
         ${top.length >= 4 ? row("Top 10 Góc 18+", top, { top10: true }) : ""}
         ${series.length && movies.length ? row("Phim bộ", series.slice(0, 20)) + row("Phim lẻ", movies.slice(0, 20)) : ""}
         ${row("Đã có phụ đề Việt", subbed.slice(0, 20))}
@@ -1872,6 +1939,7 @@
     }
     if (m.locked) { location.replace(loginHref("#/watch/" + m.id)); return; }
     if (vipLocked(m)) { vipWall(m); return; }
+    if (adultLocked(m)) { adultExclWall(m); return; }
     if (m.adult && m.subLocked && m.hasSub) setTimeout(() => toast(`Phim có phụ đề Việt — mở khoá ${kShort(adultPrice(m).sub)} Coin ở trang phim`), 1200);
     document.body.classList.add("watching");
     const show = m.showId ? byId(m.showId) : null;
@@ -5314,6 +5382,9 @@
     if (azu) { adultUnlock(azu); return; }
     if (t.closest(".az-exit")) { e.preventDefault(); azLeave(); return; }
     if (t.closest("[data-az-privacy]")) { adultPrivacy(); return; }
+    if (t.closest("[data-az-vip]")) { adultVip(); return; }
+    const vb = t.closest("[data-az-vip-buy]");
+    if (vb) { adultVipBuy(vb); return; }
     if (t.closest("[data-az-pin-off]")) { azPinSave(t.closest("form"), true); return; }
     if (t.closest("[data-az-search]")) { adultSearch = !adultSearch; if (!adultSearch) adultQ = ""; paintAdultHead(true); renderAdult(); return; }
     if (t.closest("[data-bclear]")) { Object.assign(browse, { genre: "Tất cả", country: "Tất cả", decade: "all" }); renderBrowse(); return; }
