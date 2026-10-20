@@ -762,12 +762,17 @@ window.Cloud = (() => {
     return ALIENS.some((a) => name === a || name === a.replace(/ /g, "")) || /^(it'?s hero time|đến giờ làm anh hùng( rồi)?)$/.test(x);
   };
   // Gọi AI có thử lại (mạng chập chờn / AI bận); hết lượt AI hoặc lỗi dữ liệu thì dừng ngay
-  const postRetry = async (path, body, method) => {
+  // timeout (ms): AI không trả lời kịp → huỷ yêu cầu, báo lỗi 504 để thử lại (không treo mãi)
+  const postRetry = async (path, body, method, { timeout = 0 } = {}) => {
     for (let attempt = 0; ; attempt++) {
-      try { return await post(path, body, method); } catch (e) {
+      const ac = timeout ? new AbortController() : null, tm = ac && setTimeout(() => ac.abort(), timeout);
+      try {
+        return await api(path, { method: method || "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body ?? {}), ...(ac ? { signal: ac.signal } : {}) })
+          .catch((e) => { throw e?.name === "AbortError" ? Object.assign(new Error(`AI không trả lời sau ${Math.round(timeout / 1000)} giây`), { status: 504 }) : e; });
+      } catch (e) {
         if (e.quota || attempt >= 2 || [400, 402, 403, 404, 413, 422].includes(e.status)) throw e;
         await new Promise((res) => setTimeout(res, 3000 * (attempt + 1)));
-      }
+      } finally { clearTimeout(tm); }
     }
   };
   const getText = async (url) => { const r = await fetch(url, { credentials: "same-origin" }); if (!r.ok) throw new Error("Không tải được phụ đề"); return r.text(); };
@@ -802,15 +807,22 @@ window.Cloud = (() => {
       if (job.engine) st.engine = job.engine;
       if (job.deep != null) st.deep = job.deep; // nghe chuyên sâu: nhớ cùng tiến độ (Làm tiếp vẫn nghe kỹ)
       // Gọi AI dịch: model có giới hạn lượt (Gemini / Claude) hết lượt giữa chừng → tự chuyển sang DeepSeek (Workers AI) và dịch tiếp
+      // Mỗi lượt AI tối đa 3 phút (thử lại 2 lần); trong lúc chờ, nhãn tiến độ đếm giây để biết vẫn đang chạy
+      const AI_WAIT = 180_000;
       const aiPost = async (path, body) => {
-        try { return await postRetry(path, { ...body, engine: st.engine }); } catch (e) {
+        const base = job.state, t0 = Date.now();
+        const tick = setInterval(() => { const s = Math.round((Date.now() - t0) / 1000); if (s >= 10) { job.state = `${base} · AI đang trả lời ${s}s`; paintUploads(); } }, 5000);
+        try { return await aiPostOnce(path, body); } finally { clearInterval(tick); job.state = base; }
+      };
+      const aiPostOnce = async (path, body) => {
+        try { return await postRetry(path, { ...body, engine: st.engine }, "POST", { timeout: AI_WAIT }); } catch (e) {
           const fb = "cf-deepseek";
           if (!e.quota || !st.engine || st.engine === fb) throw e;
           const from = aiEng?.engines?.find((x) => x.id === st.engine)?.label?.split(" · ")[0] || "Model đang dùng";
           st.engine = fb;
           F().toast(`${from} hết lượt — tự chuyển sang DeepSeek V4 Pro (Workers AI) để dịch tiếp`);
           await save(true).catch(() => {});
-          return postRetry(path, { ...body, engine: st.engine });
+          return postRetry(path, { ...body, engine: st.engine }, "POST", { timeout: AI_WAIT });
         }
       };
       const W = { listen: 40, translate: 57 }; // phần thanh tiến độ: nghe 0–40%, hồ sơ 40–43%, dịch 43–100%
@@ -919,9 +931,16 @@ window.Cloud = (() => {
           stop();
           step(`${name} · đọc lại toàn phim ${Math.min(i + R, st.out.length)}/${st.out.length} câu`, W.listen + 3 + W.translate * (0.8 + (0.2 * (i + R)) / st.out.length));
           const vi = st.out.slice(i, i + R);
-          const r = await aiPost("/api/ai/studio", { id: job.aiFor, lang: st.lang, bible: st.bible, engine: st.engine, step: "review", before: st.rev.slice(-8),
-            vi, lines: job.kind === "upgrade" ? [] : lines.slice(i, i + R) });
-          st.rev.push(...(r.lines?.length === vi.length ? r.lines : vi));
+          // Đọc lại chỉ là bước làm đẹp: đoạn nào AI từ chối (vd phim 18+) / không trả lời → giữ bản dịch, đi tiếp (không dừng cả bộ)
+          let r = null;
+          try {
+            r = await aiPost("/api/ai/studio", { id: job.aiFor, lang: st.lang, bible: st.bible, engine: st.engine, step: "review", before: st.rev.slice(-8),
+              vi, lines: job.kind === "upgrade" ? [] : lines.slice(i, i + R) });
+          } catch (e) {
+            if (e.quota || e.cancelled || job.cancelled) throw e;
+            job.revSkip = (job.revSkip || 0) + 1;
+          }
+          st.rev.push(...(r?.lines?.length === vi.length ? r.lines : vi));
           await save(true);
         }
         st.out = st.rev; st.rev = null;
@@ -941,7 +960,7 @@ window.Cloud = (() => {
       const r = await postRetry(`/api/subs/${job.subId}/result`, { cues, lang: job.kind === "upgrade" ? null : st.lang }, "PUT");
       remove();
       subsBadge = null; emit();
-      F().toast(`“${job.title}”: ${r.lines} câu đã vào Kho sub — chờ duyệt`);
+      F().toast(`“${job.title}”: ${r.lines} câu đã vào Kho sub — chờ duyệt${job.revSkip ? ` (${job.revSkip} đoạn AI không đọc lại được — giữ bản dịch)` : ""}`);
     } catch (e) {
       // Hết lượt AI / lỗi / huỷ: phần đã làm vẫn nằm trong Kho sub
       const paused = e.cancelled || job.cancelled;
