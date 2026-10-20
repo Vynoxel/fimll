@@ -1396,8 +1396,8 @@
               ${status}
             </details>
             <div class="btns title-actions">
-              ${adultLocked(m) ? adultBtn(m, "watch") : `<a class="btn btn-white" href="${playHref(m)}">${icon(locked ? "lock" : "play")} ${playLabel}</a>`}
-              ${m.adult && !adultLocked(m) && m.hasSub && !unlockOf(m).sub ? adultBtn(m, "sub") : ""}
+              <a class="btn btn-white" href="${playHref(m)}">${icon(locked ? "lock" : "play")} ${playLabel}</a>
+              ${m.adult && m.hasSub && !unlockOf(m).sub ? subBtn(m) : ""}
               ${m.meta?.trailer ? `<button class="btn btn-gray" data-trailer="${esc(m.meta.trailer)}">${icon("film")} Trailer</button>` : ""}
               ${(m.show ? eps : [m]).some((x) => progress[x.id])
                 ? `<button class="btn btn-gray btn-sm" data-clear-progress="${m.id}">${icon("close")} Xoá khỏi Xem tiếp</button>` : ""}
@@ -1466,7 +1466,7 @@
   // Sắp bấm xem (rê chuột / chạm vào nút Phát): khởi động trước đường tải phim để bấm là phát ngay
   const warmed = new Set();
   const warm = (m) => {
-    if (!m?.video || m.locked || vipLocked(m) || adultLocked(m) || warmed.has(m.id) || dataSaver()) return; // tiết kiệm dữ liệu: không tải trước
+    if (!m?.video || m.locked || vipLocked(m) || warmed.has(m.id) || dataSaver()) return; // tiết kiệm dữ liệu: không tải trước
     warmed.add(m.id);
     // Dùng thẻ video ẩn (chỉ đọc phần đầu file) thay vì fetch: máy chủ chỉ trả phim cho trình phát (chống tải phim)
     const v = document.createElement("video");
@@ -1503,31 +1503,30 @@
       </div>`;
   }
 
-  // ---------- Góc 18+: giao diện riêng, mở khoá bằng Coin (xem: phim lẻ / cả bộ; phụ đề riêng) ----------
+  // ---------- Góc 18+: giao diện riêng — xem phim miễn phí, phụ đề Việt mở khoá bằng Coin (phim lẻ / cả bộ) ----------
   const unlockOf = (m) => (m?.show ? m.unlock || m.episodes[0]?.unlock : m?.unlock) || { watch: true, sub: true };
-  const adultLocked = (m) => !!m?.adult && !unlockOf(m).watch;
-  const adultPrice = (m) => m?.price || m?.episodes?.[0]?.price || { watch: 100_000, sub: 20_000 };
+  const adultPrice = (m) => m?.price || m?.episodes?.[0]?.price || { watch: 0, sub: 20_000 };
   const coinFmt = (n) => Number(n || 0).toLocaleString("vi-VN");
   const kShort = (n) => (n >= 1000 && n % 1000 === 0 ? `${n / 1000}K` : coinFmt(n));
-  const adultBtn = (m, kind) => {
-    const target = m.show ? m.episodes[0] : m, price = adultPrice(m)[kind];
-    return `<button class="btn az-btn${kind === "sub" ? " ghost" : ""}" data-az-unlock="${target.cloudId}" data-kind="${kind}" data-price="${price}" data-name="${esc(m.showId ? byId(m.showId)?.title || m.title : m.title)}">
-      ${icon(kind === "sub" ? "cc" : "lock")} ${kind === "sub" ? "Mở khoá phụ đề" : m.show ? "Mở khoá cả bộ" : "Mở khoá xem"} · ${kShort(price)} Coin</button>`;
+  const subBtn = (m) => {
+    const target = m.show ? m.episodes[0] : m, price = adultPrice(m).sub;
+    return `<button class="btn az-btn ghost" data-az-unlock="${target.cloudId}" data-price="${price}" data-name="${esc(m.showId ? byId(m.showId)?.title || m.title : m.title)}">
+      ${icon("cc")} Mở khoá phụ đề${m.show ? " cả bộ" : ""} · ${kShort(price)} Coin</button>`;
   };
   let adultTab = "all", adultSort = "new", adultInfo = null;
   async function adultUnlock(btn) {
-    const kind = btn.dataset.kind, price = Number(btn.dataset.price);
+    const price = Number(btn.dataset.price);
     const bal = adultInfo?.balance ?? Cloud.user()?.balance ?? 0;
     if (price > bal && !adultInfo?.free) {
       if (confirm(`Cần ${coinFmt(price)} Coin, ví của bạn còn ${coinFmt(bal)} Coin. Nạp thêm Coin ngay?`)) location.hash = "#/wallet";
       return;
     }
-    if (!confirm(`${kind === "sub" ? "Mở khoá phụ đề" : "Mở khoá xem"} “${btn.dataset.name}” với giá ${coinFmt(price)} Coin?\nMở một lần, xem lại không giới hạn.`)) return;
+    if (!confirm(`Mở khoá phụ đề Việt “${btn.dataset.name}” với giá ${coinFmt(price)} Coin?\nMở một lần, dùng mãi.`)) return;
     btn.disabled = true;
     try {
-      const r = await Cloud.send("/api/account/adult/unlock", { video: btn.dataset.azUnlock, kind });
+      const r = await Cloud.send("/api/account/adult/unlock", { video: btn.dataset.azUnlock, kind: "sub" });
       if (adultInfo && r.balance != null) adultInfo.balance = r.balance;
-      toast(r.already ? "Phim này đã mở khoá từ trước" : `🔓 Đã mở khoá ${kind === "sub" ? "phụ đề" : "phim"}${r.balance != null ? ` — ví còn ${coinFmt(r.balance)} Coin` : ""}`);
+      toast(r.already ? "Phụ đề phim này đã mở khoá từ trước" : `🔓 Đã mở khoá phụ đề${r.balance != null ? ` — ví còn ${coinFmt(r.balance)} Coin` : ""}`);
       await Cloud.refresh();
       Cloud.refreshMe().catch(() => {});
       rerender();
@@ -1537,14 +1536,14 @@
     }
   }
   function adultCard(m) {
-    const open = unlockOf(m).watch, sub = unlockOf(m).sub;
+    const sub = unlockOf(m).sub;
     const p = m.show ? null : progressPct(m.id);
     return `
-      <button class="az-card${open ? " open" : ""}" data-card="${m.id}" aria-label="${esc(m.title)}">
+      <button class="az-card" data-card="${m.id}" aria-label="${esc(m.title)}">
         <span ${bgAttr({ ...m, poster: m.vposter || m.poster }, "az-poster", true)}${m.vposter && m.poster ? ` data-fb="${esc(m.poster)}"` : ""}></span>
         <span class="az-shade"></span>
         <span class="az-tag">18+</span>
-        ${open ? `<span class="az-state open">${icon("check")} Đã mở${m.hasSub ? sub ? " · có sub" : "" : ""}</span>` : `<span class="az-state">${icon("lock")} ${kShort(adultPrice(m).watch)} C</span>`}
+        ${!m.hasSub ? "" : sub ? `<span class="az-state open">${icon("cc")} Có sub</span>` : `<span class="az-state">${icon("cc")} Sub ${kShort(adultPrice(m).sub)}</span>`}
         <span class="az-meta"><b>${esc(m.title)}</b><small>${m.show ? `${m.episodes.length} tập` : esc(m.duration || "")}${m.year ? ` · ${m.year}` : ""}</small></span>
         ${p ? `<span class="az-progress"><i style="width:${p}%"></i></span>` : ""}
       </button>`;
@@ -1558,7 +1557,7 @@
     const all = adultList(), u = Cloud.user();
     const pr = adultInfo?.prices || adultPrice(all[0]);
     const bal = adultInfo?.balance ?? u?.balance ?? 0;
-    const tabs = [["all", "Tất cả", () => true], ["open", "Đã mở khoá", (m) => unlockOf(m).watch], ["lock", "Chưa mở khoá", (m) => !unlockOf(m).watch]];
+    const tabs = [["all", "Tất cả", () => true], ["open", "Có phụ đề", (m) => m.hasSub && unlockOf(m).sub], ["lock", "Phụ đề chưa mở", (m) => m.hasSub && !unlockOf(m).sub]];
     const test = tabs.find(([k]) => k === adultTab)?.[2] || (() => true);
     const list = all.filter(test).sort((a, b) => adultSort === "az" ? a.title.localeCompare(b.title, "vi")
       : adultSort === "year" ? (b.year || 0) - (a.year || 0) : (b.created || 0) - (a.created || 0));
@@ -1568,10 +1567,10 @@
         <section class="az-hero">
           <span class="az-badge">18+</span>
           <h1>Góc 18+</h1>
-          <p>Phòng chiếu riêng cho tài khoản được Quản trị viên cấp quyền. Mở khoá một lần, xem lại không giới hạn.</p>
+          <p>Phòng chiếu riêng cho tài khoản được Quản trị viên cấp quyền. Xem phim miễn phí — phụ đề Việt mở khoá một lần, dùng mãi.</p>
           <div class="az-prices">
-            <div class="az-pc"><b>${free ? "Miễn phí" : kShort(pr.watch)}</b><small>${free ? "Quản trị viên" : "Coin · mở khoá xem"}<br>phim lẻ hoặc cả bộ</small></div>
-            <div class="az-pc"><b>${free ? "Miễn phí" : kShort(pr.sub)}</b><small>${free ? "Quản trị viên" : "Coin · mở khoá"}<br>phụ đề Việt</small></div>
+            <div class="az-pc"><b>Miễn phí</b><small>xem phim<br>không giới hạn</small></div>
+            <div class="az-pc"><b>${free || !pr.sub ? "Miễn phí" : kShort(pr.sub)}</b><small>${free ? "Quản trị viên" : pr.sub ? "Coin · mở khoá phụ đề" : "phụ đề Việt"}<br>phim lẻ hoặc cả bộ</small></div>
             ${free || u?.owner ? "" : `<a class="az-wallet" href="#/wallet">${icon("wallet")}<span><small>Ví của bạn</small><b data-az-bal>${coinFmt(bal)} C</b></span><em>Nạp</em></a>`}
           </div>
         </section>
@@ -1591,27 +1590,6 @@
       }).catch(() => {});
     }
   }
-  function adultWall(m) {
-    const t = m.showId ? byId(m.showId) || m : m, pr = adultPrice(m);
-    const bal = adultInfo?.balance ?? Cloud.user()?.balance ?? 0;
-    const art = t.vposter || t.poster || m.poster;
-    app.innerHTML = `
-      <div class="page az-wall">
-        <div class="az-wall-art" ${art ? `style="background-image:url('${esc(art)}')"` : ""}></div>
-        <div class="az-pay">
-          <span class="az-badge">18+</span>
-          <h1>${esc(t.title)}</h1>
-          ${m.showId ? `<p class="muted">Tập ${m.episode ?? "?"} · cả bộ ${t.episodes?.length || "?"} tập</p>` : ""}
-          <div class="az-price"><b>${coinFmt(pr.watch)}</b><span>Coin</span></div>
-          <p class="muted">${t.show ? `Mở khoá một lần xem được cả ${t.episodes.length} tập (kể cả tập ra sau).` : "Mở khoá một lần, xem lại không giới hạn."}
-            ${m.hasSub || t.hasSub ? `<br>Phụ đề Việt mở khoá riêng: ${coinFmt(pr.sub)} Coin.` : ""}</p>
-          <p class="az-bal">${icon("wallet")} Ví còn <b>${coinFmt(bal)}</b> Coin</p>
-          <div class="btns">${adultBtn(t, "watch")}<a class="btn btn-gray" href="#/wallet">${icon("wallet")} Nạp Coin</a></div>
-          <a class="az-back" href="#/title/${encodeURIComponent(t.id)}">${icon("left")} Quay lại</a>
-        </div>
-      </div>`;
-  }
-
   // Thời gian xem theo ngày (trên thiết bị này, theo hồ sơ) — cho trang Thống kê xem phim
   const daysKey = () => `fimll:p:${P.active()?.id || "local"}:days`;
   const dayOf = (t = Date.now()) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
@@ -1783,7 +1761,6 @@
     }
     if (m.locked) { location.replace(loginHref("#/watch/" + m.id)); return; }
     if (vipLocked(m)) { vipWall(m); return; }
-    if (adultLocked(m)) { adultWall(m); return; }
     if (m.adult && m.subLocked && m.hasSub) setTimeout(() => toast(`Phim có phụ đề Việt — mở khoá ${kShort(adultPrice(m).sub)} Coin ở trang phim`), 1200);
     document.body.classList.add("watching");
     const show = m.showId ? byId(m.showId) : null;

@@ -3032,19 +3032,6 @@ body.adult-zone .logo::after { content: "18+"; margin-left: 6px; padding: 0 5px;
 .btn.az-btn:hover { filter: brightness(1.08); }
 .btn.az-btn.ghost { background: rgba(255,196,107,.12); color: var(--az-gold, #ffc46b); box-shadow: inset 0 0 0 1px rgba(255,196,107,.45); }
 .btn.az-btn:disabled { opacity: .6; }
-.az-wall { position: relative; min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: calc(var(--header-h) + 20px) 16px 40px; }
-.az-wall-art { position: fixed; inset: 0; background-size: cover; background-position: center; filter: blur(22px) brightness(.35) saturate(.8); transform: scale(1.1); }
-.az-pay { position: relative; width: min(440px, 100%); text-align: center; padding: 28px 22px 20px; border-radius: 20px;
-  background: linear-gradient(180deg, rgba(40,12,22,.92), rgba(16,6,10,.95)); border: 1px solid rgba(255,45,85,.35);
-  box-shadow: 0 30px 80px rgba(0,0,0,.6), 0 0 0 1px rgba(255,255,255,.03) inset; }
-.az-pay .az-badge { margin: 0 auto 6px; }
-.az-pay h1 { margin: 8px 0 4px; font-size: 22px; }
-.az-price { margin: 14px 0 6px; display: flex; align-items: baseline; justify-content: center; gap: 6px; }
-.az-price b { font-size: 40px; color: var(--az-gold, #ffc46b); letter-spacing: -.02em; }
-.az-price span { color: #e8c9d1; font-weight: 700; }
-.az-bal { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 999px; background: rgba(255,255,255,.06); color: #e9d6db; font-size: 14px; }
-.az-pay .btns { justify-content: center; margin-top: 14px; flex-wrap: wrap; }
-.az-back { display: inline-flex; align-items: center; gap: 4px; margin-top: 14px; color: #cfb3ba; font-size: 14px; text-decoration: none; }
 body.adult-zone .title-page .title-backdrop { filter: saturate(.8) hue-rotate(-8deg); }
 .adult-price-form { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: flex-end; max-width: 760px; }
 .adult-price-form .field { flex: 1 1 200px; margin: 0; }

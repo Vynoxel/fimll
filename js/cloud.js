@@ -2933,9 +2933,7 @@ window.Cloud = (() => {
         </label>
         <h2 class="section" style="margin-top:32px"><b class="tag-18">18+</b> Giá Góc 18+</h2>
         <form class="adult-price-form" id="adult-price-form">
-          <label class="field"><span>Mở khoá xem (phim lẻ hoặc cả bộ) — Coin</span>
-            <input name="watch" type="number" min="0" step="1000" required value="${aiEng?.adultPrices?.watch ?? 100000}" /></label>
-          <label class="field"><span>Mở khoá phụ đề — Coin</span>
+          <label class="field"><span>Mở khoá phụ đề (phim lẻ hoặc cả bộ) — Coin. Xem phim miễn phí.</span>
             <input name="sub" type="number" min="0" step="1000" required value="${aiEng?.adultPrices?.sub ?? 20000}" /></label>
           <button class="btn btn-red btn-sm" type="submit">Lưu giá</button>
           <small class="muted">0 = miễn phí. Quản trị viên luôn xem miễn phí. Cấp quyền vào Góc 18+ cho từng tài khoản ở Quản trị → Tài khoản.</small>
@@ -3972,9 +3970,9 @@ window.Cloud = (() => {
     if (form.id === "adult-price-form") {
       e.preventDefault();
       try {
-        const r = await post("/api/settings", { adultPrice: Number(form.elements.watch.value), adultSubPrice: Number(form.elements.sub.value) }, "PUT");
+        const r = await post("/api/settings", { adultSubPrice: Number(form.elements.sub.value) }, "PUT");
         if (aiEng) aiEng.adultPrices = r.adultPrices;
-        F().toast(`Đã lưu giá: xem ${r.adultPrices.watch.toLocaleString("vi-VN")} Coin, phụ đề ${r.adultPrices.sub.toLocaleString("vi-VN")} Coin`);
+        F().toast(r.adultPrices.sub ? `Đã lưu giá phụ đề: ${r.adultPrices.sub.toLocaleString("vi-VN")} Coin` : "Phụ đề phim 18+ giờ miễn phí");
       } catch (err) { F().toast(err.message, { error: true }); }
       return;
     }

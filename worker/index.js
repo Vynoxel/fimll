@@ -788,11 +788,11 @@ const unreleased = (v) => v.publish_at && v.publish_at > Date.now();
 const adminOnly = (v) => v.vip === 2; // "Ai được xem: chỉ quản trị viên"
 // Phim 18+: chỉ quản trị viên và tài khoản được quản trị cấp quyền mới thấy / xem được
 const adultBlocked = (v, user) => !!v.adult && !(user?.role === "admin" || user?.adult);
-// Phim 18+ trả phí: mở khoá theo phim lẻ / cả bộ — xem 100.000 Coin, phụ đề 20.000 Coin (quản trị đổi được trong Cài đặt; 0 = miễn phí)
-const ADULT_PRICE = { watch: 100_000, sub: 20_000 };
+// Phim 18+: xem miễn phí; phụ đề trả phí, mở khoá theo phim lẻ / cả bộ — 20.000 Coin (quản trị đổi được trong Cài đặt; 0 = miễn phí)
+const ADULT_SUB_PRICE = 20_000;
 async function adultPrices(d) {
-  const n = (v, def) => { const x = Number(v); return v != null && v !== "" && Number.isFinite(x) && x >= 0 ? Math.round(x) : def; };
-  return { watch: n(await getSetting(d, "adult_price"), ADULT_PRICE.watch), sub: n(await getSetting(d, "adult_sub_price"), ADULT_PRICE.sub) };
+  const v = await getSetting(d, "adult_sub_price"), x = Number(v);
+  return { watch: 0, sub: v != null && v !== "" && Number.isFinite(x) && x >= 0 ? Math.round(x) : ADULT_SUB_PRICE };
 }
 const adultKey = (v) => (v.series ? "s:" + String(v.series).toLowerCase() : "v:" + v.id);
 // Phim 18+ gốc của một dòng phim (bản 4K / bản 720p trỏ về phim gốc); không phải 18+ → null
@@ -802,7 +802,7 @@ async function adultBase(d, v) {
   const p = await d.prepare("SELECT id, title, series, adult FROM videos WHERE id = ?").bind(pid).first();
   return p?.adult || v.adult ? p || v : null;
 }
-// Đã trả phí xem (kind "watch") / phụ đề (kind "sub") chưa — quản trị viên luôn được
+// Đã trả phí phụ đề (kind "sub") chưa — xem phim ("watch") luôn miễn phí; quản trị viên luôn được
 async function adultPaid(d, user, base, kind) {
   if (user?.role === "admin") return true;
   if (!user?.adult) return false;
@@ -822,8 +822,7 @@ async function videoList(d, { admin = true, adult = admin, userId = null } = {})
   const prices = adult && adultIds.size ? await adultPrices(d) : null;
   const paid = new Set(!admin && userId && adultIds.size && adult
     ? (await d.prepare("SELECT k, kind FROM adult_unlocks WHERE user_id = ?").bind(userId).all()).results.map((r) => r.k + "|" + r.kind) : []);
-  const unlockOf = (v) => (admin ? { watch: true, sub: true }
-    : { watch: prices.watch === 0 || paid.has(adultKey(v) + "|watch"), sub: prices.sub === 0 || paid.has(adultKey(v) + "|sub") });
+  const unlockOf = (v) => (admin ? { watch: true, sub: true } : { watch: true, sub: prices.sub === 0 || paid.has(adultKey(v) + "|sub") });
   const names = Object.fromEntries(st.results.map((s) => [s.id, s.name]));
   // Bản chất lượng cao (4K) không hiện thành phim riêng mà gắn vào phim gốc; chỉ tài khoản ChillX phát được
   const hq = new Map(rows.filter((v) => v.hq_of).map((v) => [v.hq_of, v]));
@@ -1540,7 +1539,6 @@ async function handleApi(request, env, url) {
     const id = apm[1];
     const v = await d.prepare("SELECT id, title, series, storage, ref, url, type, hq_of, vip, vip_until, adult, status, publish_at, updated FROM videos WHERE id = ? AND status = 'ready'").bind(id).first();
     if (!v || adultBlocked(v, user)) throw new HttpError(404, "Không tìm thấy phim");
-    if (v.adult && !(await adultPaid(d, user, v, "watch"))) throw new HttpError(402, "Phim 18+ cần mở khoá bằng Coin");
     if (unreleased(v) && user.role !== "admin") throw new HttpError(403, "Phim chưa tới giờ công chiếu");
     if (adminOnly(v) && user.role !== "admin") throw new HttpError(404, "Không tìm thấy phim");
     if ((v.hq_of || (v.vip && (!v.vip_until || v.vip_until > Date.now()))) && !user.chillx) throw new HttpError(403, v.hq_of ? "Bản chất lượng cao chỉ dành cho tài khoản ChillX" : "Phim độc quyền ChillX");
@@ -1762,18 +1760,17 @@ async function handleApi(request, env, url) {
   }
   if (path === "/api/account/adult/unlock" && method === "POST") {
     const b = await readJson(request);
-    const kind = b.kind === "sub" ? "sub" : "watch";
+    const kind = "sub"; // phim xem miễn phí, chỉ phụ đề trả phí
     const v = ID_RE.test(String(b.video || "")) && await d.prepare("SELECT id, title, series, adult, hq_of, nx_of FROM videos WHERE id = ? AND status = 'ready'").bind(b.video).first();
     const base = v && await adultBase(d, v);
     if (!base || adultBlocked(base, user)) throw new HttpError(404, "Không tìm thấy phim");
     if (await adultPaid(d, user, base, kind)) return json({ ok: true, already: true });
-    if (kind === "sub" && !(await adultPaid(d, user, base, "watch"))) throw new HttpError(400, "Mở khoá xem phim trước rồi mới mở khoá phụ đề");
     const price = (await adultPrices(d))[kind], key = adultKey(base), now = Date.now();
     // Ghi quyền trước (bấm 2 lần cũng chỉ trừ 1 lần), trừ Coin không được thì gỡ quyền
     const ins = await d.prepare("INSERT OR IGNORE INTO adult_unlocks (user_id, k, kind, at, price) VALUES (?, ?, ?, ?, ?)").bind(user.id, key, kind, now, price).run();
     if (!ins.meta?.changes) return json({ ok: true, already: true });
     const name = base.series ? `bộ ${base.series}` : base.title;
-    const balance = await chillx.debit(d, user.id, price, "adult", `Mở khoá ${kind === "sub" ? "phụ đề" : "xem"} phim 18+: ${name}`).catch(() => null);
+    const balance = await chillx.debit(d, user.id, price, "adult", `Mở khoá phụ đề phim 18+: ${name}`).catch(() => null);
     if (balance == null) {
       await d.prepare("DELETE FROM adult_unlocks WHERE user_id = ? AND k = ? AND kind = ?").bind(user.id, key, kind).run();
       throw new HttpError(402, `Không đủ Coin — cần ${price.toLocaleString("vi-VN")} Coin. Nạp thêm trong Ví Coin`);
@@ -2450,10 +2447,10 @@ async function handleApi(request, env, url) {
   if (path === "/api/settings" && method === "PUT") {
     const body = await readJson(request);
     if ("publicCatalog" in body) await setSetting(d, "public_catalog", body.publicCatalog ? "1" : "0");
-    for (const [k, key] of [["adultPrice", "adult_price"], ["adultSubPrice", "adult_sub_price"]]) if (k in body) {
-      const n = Math.round(Number(body[k]));
+    if ("adultSubPrice" in body) {
+      const n = Math.round(Number(body.adultSubPrice));
       if (!Number.isFinite(n) || n < 0 || n > 100_000_000) throw new HttpError(400, "Giá Coin không hợp lệ");
-      await setSetting(d, key, String(n));
+      await setSetting(d, "adult_sub_price", String(n));
     }
     let message;
     if ("tmdbKey" in body) {
@@ -3173,21 +3170,16 @@ async function streamVideo(request, env, d, id, { enc = false } = {}) {
   if (v.status === "backup" && (await auth.currentUser(request, env, d))?.role !== "admin") throw new HttpError(403, "Chỉ quản trị viên xem được bản gốc");
   // Chỉ quản trị viên (link chia sẻ có vé riêng thì vẫn xem được)
   if (adminOnly(v) && !ticket && (await auth.currentUser(request, env, d))?.role !== "admin") throw new HttpError(404, "Không tìm thấy phim");
-  // Phim 18+ (cả bản 4K / 720p của nó): tài khoản được cấp quyền VÀ đã mở khoá bằng Coin (link chia sẻ của quản trị có vé riêng thì vẫn xem được)
+  // Phim 18+ (cả bản 4K / 720p của nó): chỉ tài khoản được cấp quyền — xem miễn phí (link chia sẻ của quản trị có vé riêng thì vẫn xem được)
   if (!ticket && (v.adult || v.hq_of || v.nx_of)) {
     const ck = "a:" + v.id + ":" + (request.headers.get("cookie") || "");
     let ok = mediaChillx.get(ck);
     if (ok === undefined) {
       const base = await adultBase(d, v);
-      if (!base) ok = 1;
-      else {
-        const u = await auth.currentUser(request, env, d);
-        ok = adultBlocked(base, u) ? 0 : (await adultPaid(d, u, base, "watch")) ? 1 : 2;
-      }
+      ok = !base || !adultBlocked(base, await auth.currentUser(request, env, d));
       mediaChillx.set(ck, ok);
     }
-    if (ok === 0) throw new HttpError(404, "Không tìm thấy phim");
-    if (ok === 2) throw new HttpError(402, "Phim 18+ cần mở khoá bằng Coin");
+    if (!ok) throw new HttpError(404, "Không tìm thấy phim");
   }
   // Bản 4K và phim độc quyền / xem trước: chỉ tài khoản ChillX còn hạn
   const vipNow = v.vip && (!v.vip_until || v.vip_until > Date.now());
