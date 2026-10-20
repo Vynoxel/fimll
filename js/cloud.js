@@ -967,10 +967,15 @@ window.Cloud = (() => {
       "Jetray", "Goop", "Brainstorm", "Chromastone", "Way Big", "Rath", "Armodrillo", "Water Hazard", "Nanomech", "Lodestar", "Terraspin", "NRG", "Ultimate"] : [];
     return [...new Set([...extra, ...top])].join(", ").slice(0, 500);
   }
+  // Câu "ảo" Whisper hay bịa khi chỉ có nhạc / im lặng → không bao giờ thêm vào phụ đề
+  const HALLU = /(subscribe|đăng ký kênh|đăng kí kênh|cảm ơn các bạn đã (theo dõi|xem)|hẹn gặp lại các bạn|thank(s| you) (so much )?for watching|subtitles? by|ghiền mì gõ|amara\.org|字幕|請不吝點贊|ご視聴ありがとう|satsang|mooji|transcribed by|transcript(ion)? by|captions? by|www\.|\.com\b|©|♪|♫|продолжение следует|sous-titr|mbc 뉴스|untertitel|see you (in the )?next (video|time)|like and subscribe|don't forget to subscribe|please like|bye[- ]bye\.?$|^\W*(music|applause|laughter|silence|nhạc|tiếng nhạc)\W*$)/i;
+  // Có tiếng người thật trong [s, e] (theo bản đồ tiếng nói) ít nhất 35% thời gian
+  const voiced = (vad, s, e) => { if (!vad) return true; let k = 0, n = 0; for (let t = s; t < e; t += 1 / vad.fps) { n++; if (vad.map[Math.round(t * vad.fps)]) k++; } return n && k / n >= 0.35; };
   async function fillMissing({ v, cues, vad, heard = [], lang, onProgress }) {
     const A = await import(new URL("js/aisub.js", document.baseURI).href);
     const free = (q, list) => !list.some((c) => q.s < c.e - 0.2 && q.e > c.s + 0.2);
-    let found = heard.filter((q) => String(q.src || q.t || "").trim() && free(q, cues)).map((q) => ({ s: q.s, e: q.e, src: String(q.src || q.t).trim() }));
+    const ok = (q) => { const t = String(q.src || q.t || "").trim(); return t && !HALLU.test(t) && voiced(vad, q.s, q.e); };
+    let found = heard.filter((q) => ok(q) && free(q, cues)).map((q) => ({ s: q.s, e: q.e, src: String(q.src || q.t).trim() }));
     // Chỗ có tiếng người mà cả phụ đề lẫn lời AI vừa nghe đều trống → nghe lại riêng từng chỗ (Gemini nếu có, giọng đã làm rõ)
     if (vad) {
       const known = [...cues, ...found];
@@ -978,7 +983,7 @@ window.Cloud = (() => {
       if (ranges.length) {
         const extra = await A.transcribeRanges({ url: new URL(v.video, location.href).href, ranges, lang, order: hearOrder(), hint: hearHint(v, cues.map((c) => c.src || c.t)),
           send: (chunk) => post("/api/ai/transcribe", { id: v.id, ...chunk, translate: false }), onProgress: (p) => onProgress?.(`Nghe lại ${ranges.length} chỗ thiếu (nhiều lớp)… ${Math.round(p)}%`) });
-        for (const q of extra) { const t = String(q.src || q.t || "").trim(); if (t && free(q, [...cues, ...found])) found.push({ s: q.s, e: Math.max(q.e, q.s + 0.8), src: t }); }
+        for (const q of extra) { const t = String(q.src || q.t || "").trim(); if (ok(q) && free(q, [...cues, ...found])) found.push({ s: q.s, e: Math.max(q.e, q.s + 0.8), src: t }); }
         // Chắc chắn có người nói (≥ 0,8 giây) mà mọi cách đều không nghe ra → vẫn đặt câu "[không nghe rõ]" để điền tay, không bỏ trống
         for (const r of extra.unheard || []) {
           const s = r.s + 0.5, e = r.e - 0.5;
@@ -4707,7 +4712,8 @@ window.Cloud = (() => {
           <div class="sub-col">${editable ? `<div class="sub-tools">
             <div class="sub-find"><input data-find placeholder="Tìm chữ trong phụ đề…" /><input data-repl placeholder="Thay bằng…" />
               <button type="button" class="btn btn-gray btn-sm" data-find-next>Tìm</button><button type="button" class="btn btn-gray btn-sm" data-repl-all>Thay tất cả</button>
-              ${undoOf(sid) ? `<button type="button" class="btn btn-gray btn-sm" data-sub-undo>↶ Hoàn tác lần chỉnh tự động</button>` : ""}</div>
+              ${undoOf(sid) ? `<button type="button" class="btn btn-gray btn-sm" data-sub-undo>↶ Hoàn tác lần chỉnh tự động</button>` : ""}
+              <button type="button" class="btn btn-gray btn-sm" data-del-added hidden>✕ Bỏ hết câu vừa thêm</button></div>
             <div class="sub-qa" data-qa></div></div>` : ""}
           <div class="sub-lines">${cur.map((c, i) => {
             const o = old.length ? near(old, c, i) : "", s0 = src.length ? near(src, c, i) : "";
@@ -4715,7 +4721,8 @@ window.Cloud = (() => {
               <div class="sub-tcol"><button type="button" class="sub-time" data-sub-seek="${c.s}">${clock(c.s)}</button>
                 ${editable ? `<span class="sub-nudge"><button type="button" data-nudge="-0.3" title="Sớm hơn 0,3 giây">−</button><button type="button" data-nudge="0.3" title="Muộn hơn 0,3 giây">+</button>
                   <button type="button" data-set-now title="Đặt đầu câu = chỗ video đang dừng">⏱</button>
-                  <button type="button" data-loop title="Nghe lặp câu này (chậm lại) để chép / dịch tay">🔁</button></span>` : ""}</div>
+                  <button type="button" data-loop title="Nghe lặp câu này (chậm lại) để chép / dịch tay">🔁</button>
+                  <button type="button" data-del-line title="Xoá câu này">✕</button></span>` : ""}</div>
               <div>${s0 ? `<small class="sub-src">${esc(s0)}</small>` : ""}${o && !same(o, c.t) ? `<small class="sub-old">Cũ: ${esc(o)}</small>` : ""}
                 ${editable ? `<textarea rows="${c.t.includes("\n") ? 2 : 1}" data-sub-text>${esc(c.t)}</textarea>
                   <span class="sub-fx${c.fx ? " on" : ""}"><select class="select" data-sub-fx aria-label="Hiệu ứng">${Object.entries(FX_NAMES).map(([k, l]) => `<option value="${k}"${(c.fx || "") === k ? " selected" : ""}>${l}</option>`).join("")}</select>
@@ -4770,8 +4777,15 @@ window.Cloud = (() => {
         <span class="sub-fx${fx ? " on" : ""}"><select class="select" data-sub-fx>${Object.entries(FX_NAMES).map(([k, l]) => `<option value="${k}"${k === fx ? " selected" : ""}>${l}</option>`).join("")}</select>
         <select class="select" data-sub-fxpos${fx ? "" : " hidden"}>${Object.entries(FX_POS).map(([k, l]) => `<option value="${k}">${l}</option>`).join("")}</select></span></div></div>`;
     page.addEventListener("click", (e) => {
-      const add = e.target.closest("[data-add-line], [data-add-fx]"), del = e.target.closest("[data-del-line]");
-      if (del) { del.closest(".sub-line").remove(); attach(); return; }
+      const add = e.target.closest("[data-add-line], [data-add-fx]"), del = e.target.closest("[data-del-line]"), dall = e.target.closest("[data-del-added]");
+      if (del) { del.closest(".sub-line").remove(); attach(); F().toast("Đã xoá câu — nhớ bấm Lưu chỉnh sửa"); return; }
+      if (dall) {
+        const list = [...page.querySelectorAll(".sub-line.added")];
+        if (!list.length || !confirm(`Bỏ ${list.length} câu vừa thêm tự động?`)) return;
+        list.forEach((el) => el.remove()); dall.hidden = true; attach();
+        try { sessionStorage.removeItem(addedKey(sid)); } catch {}
+        F().toast(`Đã bỏ ${list.length} câu — nhớ bấm Lưu chỉnh sửa`); return;
+      }
       if (!add || !vid) return;
       vid.pause();
       let text = "", fx = "";
@@ -4845,10 +4859,18 @@ window.Cloud = (() => {
       F().toast(n ? `Đã gắn hiệu ứng biến hình cho ${n} câu — xem thử rồi bấm Lưu chỉnh sửa / Duyệt & đăng` : "Không thấy câu biến hình nào", { error: !n });
     }, true);
     page._cues = editedCues;
+    // Ô chữ tự giãn cho đủ dòng (trình duyệt chưa hỗ trợ field-sizing: tự tính chiều cao)
+    if (!CSS.supports?.("field-sizing", "content")) {
+      const grow = (ta) => { ta.style.height = "auto"; ta.style.height = Math.min(ta.scrollHeight + 2, 150) + "px"; };
+      page.querySelectorAll("[data-sub-text]").forEach(grow);
+      page.addEventListener("input", (e) => { if (e.target.matches("[data-sub-text]")) grow(e.target); });
+    }
     // Câu vừa thêm tự động (nghe lại chỗ thiếu / căn chuyên sâu) → viền xanh
     try {
       const added = JSON.parse(sessionStorage.getItem(addedKey(sid)) || "[]");
       if (added.length) page.querySelectorAll(".sub-line").forEach((el) => { if (added.some((t) => Math.abs(Number(el.dataset.s) - t) < 0.6)) el.classList.add("added"); });
+      const da = page.querySelector("[data-del-added]");
+      if (da && page.querySelector(".sub-line.added")) da.hidden = false;
     } catch {}
     // Kiểm tra chất lượng (tính lại khi sửa chữ / giờ), bấm lỗi để nhảy tới câu đó
     const qaBox = page.querySelector("[data-qa]");

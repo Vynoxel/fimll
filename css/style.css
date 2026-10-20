@@ -2954,3 +2954,5 @@ video.cue-custom::cue { color: transparent; background: transparent; text-shadow
 @keyframes sub-flash { 0% { background: rgba(61,220,132,.35); } 100% { background: var(--surface-2, #1b1c21); } }
 .sub-line.looping { box-shadow: inset 3px 0 0 #f5b301; background: rgba(245,179,1,.08); }
 .sub-nudge { flex-wrap: wrap; }
+/* Ô chữ trang duyệt tự giãn theo nội dung (không cắt chữ) */
+.sub-line textarea { field-sizing: content; min-height: 2.6em; max-height: 9em; resize: vertical; overflow: auto; line-height: 1.35; }
