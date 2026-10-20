@@ -282,6 +282,7 @@ async function openaiHear(key, { audio, lang, prompt }) {
 }
 // GPT nghe (gpt-4o-transcribe-diarize, khoá OpenAI): chính xác hơn Whisper, trả từng đoạn kèm giờ bắt đầu / kết thúc.
 // Tài khoản chưa dùng được bản diarize → gpt-4o-transcribe (chỉ có chữ, không có giờ) → chia câu theo độ dài chữ trong đoạn
+let noDiarize = false; // tài khoản không dùng được bản diarize → các đoạn sau gọi thẳng bản thường (không tốn 1 lượt thử mỗi đoạn)
 async function gptHear(key, { audio, lang }) {
   const bin = Uint8Array.from(atob(audio), (c) => c.charCodeAt(0));
   const dur = Math.max(0.5, (bin.length - 44) / 32000); // WAV 16 kHz, 16-bit, mono
@@ -298,14 +299,14 @@ async function gptHear(key, { audio, lang }) {
     if (res.status === 401) throw httpErr(400, "Khoá API OpenAI không đúng — sửa trong Cài đặt → Phụ đề studio");
     if (j.error?.code === "insufficient_quota") throw Object.assign(httpErr(402, "Tài khoản OpenAI hết tiền — nạp thêm ở platform.openai.com"), { quota: true });
     if (res.status === 429) throw Object.assign(httpErr(429, "OpenAI đang giới hạn lượt — đợi một lúc rồi thử lại"), { quota: true });
-    if (!res.ok) throw Object.assign(httpErr(503, `GPT không nghe được đoạn này (${res.status})`), { soft: res.status === 400 || res.status === 404 });
+    if (!res.ok) throw Object.assign(httpErr(503, `GPT không nghe được đoạn này (${res.status})`), { soft: res.status === 404 || (res.status === 400 && /model|diariz|response_format/i.test(String(j.error?.message || ""))) });
     return j;
   };
-  try {
+  if (!noDiarize) try {
     const j = await call("gpt-4o-transcribe-diarize", "diarized_json");
     const segs = (j.segments || []).map((x) => ({ start: Number(x.start) || 0, end: Number(x.end) || Number(x.start) || 0, text: String(x.text || "") }));
     return { transcription_info: { language: lang || "" }, segments: segs };
-  } catch (e) { if (!e.soft) throw e; }
+  } catch (e) { if (!e.soft) throw e; noDiarize = true; }
   // Chỉ có chữ: tách câu, chia thời gian của đoạn theo số ký tự mỗi câu
   const j = await call("gpt-4o-transcribe", "json");
   const parts = String(j.text || "").split(/(?<=[.!?。！？…])\s*/).map((x) => x.trim()).filter(Boolean);

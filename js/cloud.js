@@ -758,7 +758,7 @@ window.Cloud = (() => {
     ["gemini", "Gemini", "Nghe tốt, miễn phí có giới hạn", "gemini"], ["whisper", "Workers AI Whisper", "Miễn phí (Cloudflare)"]];
   const pickPref = () => { try { return JSON.parse(localStorage.getItem("fimll:aiPick") || "{}"); } catch { return {}; } };
   const hearOrderOf = (way) => (way === "gpt" ? ["gpt"] : way === "openai" ? ["openai"] : way === "gemini" ? ["gemini"] : way === "whisper" ? ["whisper", "raw"] : hearOrder());
-  function aiPickDialog({ title, desc = "", engine = true, engineLabel = "Model", hear = false, lang = null, n = 0 }) {
+  function aiPickDialog({ title, desc = "", engine = true, engineLabel = "Model", hear = false, lang = null, n = 0, note = "" }) {
     return new Promise(async (resolve) => {
       if (!aiEng) await loadSettings().catch(() => {});
       const pref = pickPref(), engines = aiEng?.engines || [];
@@ -778,7 +778,8 @@ window.Cloud = (() => {
           ${engine && engines.length ? `<fieldset class="sq-box ai-eng"><legend>${engineLabel}</legend>${engines.map((e) => `
             <label class="ai-eng-row${usable(e) ? "" : " off"}"><input type="radio" name="engine" value="${e.id}" ${e.id === engPick && usable(e) ? "checked" : ""} ${usable(e) ? "" : "disabled"} />
               <span><b>${esc(e.label.split(" · ")[0])}</b><small class="muted">${esc(e.label.split(" · ").slice(1).join(" · "))}${usable(e) ? "" : ` · cần khoá ${KEY_NAMES[e.needs]}`}</small></span></label>`).join("")}</fieldset>` : ""}
-          ${n ? `<p class="muted small">${n} câu — tiến độ hiện ngay dưới khung Kiểm tra chất lượng, bấm Dừng bất cứ lúc nào.</p>` : ""}
+          ${note ? `<div class="callout ai-cost"><span>💰 ${note}</span></div>` : ""}
+          ${n ? `<p class="muted small">${n} câu — tiến độ hiện ngay dưới khung Kiểm tra chất lượng, bấm Dừng bất cứ lúc nào (phần đã nghe / đã dịch được giữ lại, không tốn lại).</p>` : ""}
           <div class="btns"><button class="btn btn-red btn-sm">${F().icon("spark")} Bắt đầu</button><button type="button" class="btn btn-gray btn-sm" data-close>Huỷ</button></div>
         </form>`);
       const form = document.getElementById("aipick-form");
@@ -5552,8 +5553,8 @@ window.Cloud = (() => {
       const du = e.target.closest("[data-qa-del-unheard]");
       if (du) {
         // Câu lời gốc lệch mà AI nghe lại không ra lời → thường là nhạc / tiếng ồn bị nghe thành chữ → xoá hàng loạt (hoàn tác được)
-        const skipS = new Set(relState()?.skip || []), off = new Set(offLangEls());
-        const list = lineEls().filter((el) => skipS.has(el.dataset.s) && off.has(el));
+        const sk = (relState()?.skip || []).map((k) => (typeof k === "string" ? { s: Number(k), t: null } : k)), off = new Set(offLangEls());
+        const list = lineEls().filter((el) => off.has(el) && sk.some((k) => Math.abs(Number(el.dataset.s) - k.s) < (k.t == null ? 0.05 : 1) && (k.t == null || srcText(el) === k.t)));
         if (!list.length) { relSave(null); paintQa(); return F().toast("Các câu đó đã được sửa / xoá"); }
         if (!confirm(`Xoá ${list.length} câu mà AI nghe lại không ra lời (thường là nhạc / tiếng ồn)? Hoàn tác được.`)) return;
         keepUndo(sid, editedCues());
@@ -5636,6 +5637,8 @@ window.Cloud = (() => {
       if ((wantS || wantL) && v) {
         const iss = subQa(r.cues).issues.filter((x) => (wantS && x.kind === "cps") || (wantL && x.kind === "long"));
         const idx = [...new Set(iss.map((x) => x.i))].filter((i) => !/<c\./.test(r.cues[i].t));
+        // Hỏi trước khi gọi AI (model dịch mặc định có thể trả phí); không đồng ý → chỉ sửa phần không cần AI
+        if (idx.length && !confirm(`AI rút gọn ${idx.length} câu đọc không kịp / quá dài: ~${Math.ceil(idx.length / 30)} lượt gọi ${engName(aiEng?.studioEngine) || "model dịch mặc định"}. Đồng ý?\n(Huỷ = chỉ sửa giờ / câu lặp / chú thích, không gọi AI)`)) idx.length = 0;
         const ac = (page._qaAbort = new AbortController()), t0 = Date.now();
         lockEdit(page, true);
         try {
@@ -5662,61 +5665,86 @@ window.Cloud = (() => {
     };
     // Nghe lại tất cả câu lời gốc lệch ngôn ngữ: AI nghe đúng đoạn đó, ép đúng ngôn ngữ phim → dịch lại, thay chữ.
     // Câu lệch liền nhau gom thành cụm (≤ 25 giây) cho ít lượt nghe; mỗi đợt xong là lưu luôn (đóng trang giữa chừng không mất phần đã sửa)
-    const relisten = async (btn) => {
-      if (page._qaAbort || !v) return;
-      const prev0 = relState(), prev = prev0?.done ? null : prev0, skip = new Set(prev?.skip || []);
-      const els = offLangEls().filter((el) => !skip.has(el.dataset.s));
-      if (!els.length) { relSave(null); paintQa(); return F().toast(prev ? "Đã nghe lại hết các câu còn lại" : "Không còn câu nào lệch ngôn ngữ"); }
-      const { want, film } = offLang(srcEls().map((el) => el.querySelector(".sub-src").textContent), page.dataset.lang, filmLang);
-      const all = srcEls().map((el) => el.querySelector(".sub-src").textContent).join("");
-      const saved = page.dataset.lang && (LANG_SCRIPT[page.dataset.lang.slice(0, 2)] || "latin") === want ? page.dataset.lang : "";
-      const guess = filmLang || prev?.lang || film || saved || { cjk: /[\u3040-\u30ff]/.test(all) ? "ja" : "zh", hangul: "ko", cyr: "ru", thai: "th", arab: "ar", deva: "hi" }[want] || "";
-      const pick = await aiPickDialog({ title: prev ? `▶ Làm tiếp nghe lại ${els.length} câu còn lại` : `🎧 Nghe lại ${els.length} câu lời gốc lệch ngôn ngữ`,
-        desc: prev ? `Lần trước tạm dừng: ${esc(prev.reason || "")} — đã sửa ${prev.fixed || 0} câu. Hết credit model cũ thì chọn model khác.` : "AI nghe lại đúng đoạn của từng câu, ép đúng ngôn ngữ phim, rồi dịch lại.",
-        hear: true, lang: guess || "en", engineLabel: "Model dịch lại", n: els.length });
-      if (!pick?.lang) return;
-      const lang = pick.lang;
-      if (lang !== filmLang) { setFilmLang(lang); paintQa(); } // ngôn ngữ vừa chọn = ngôn ngữ phim (đánh dấu lại theo đó)
-      const els2 = offLangEls().filter((el) => !skip.has(el.dataset.s));
-      els.length = 0; els.push(...els2);
-      if (!els.length) return F().toast("Theo ngôn ngữ vừa chọn, không còn câu nào lệch");
+    const srcText = (el) => el.querySelector(".sub-src")?.textContent || "";
+    const keyOf = (el) => ({ s: Number(el.dataset.s), t: srcText(el) });
+    // Tìm lại dòng theo khoá đã lưu (giờ có thể đã được Sửa giờ dời chút ít; lời gốc phải trùng)
+    const findEl = (k) => lineEls().find((el) => Math.abs(Number(el.dataset.s) - k.s) < (k.t == null ? 0.05 : 1) && (k.t == null || srcText(el) === k.t));
+    const groupsOf = (list) => {
       const groups = [];
-      for (const el of els) {
+      for (const el of list) {
         const s0 = Number(el.dataset.s), e0 = Number(el.dataset.e), g = groups[groups.length - 1];
         if (g && s0 - g.e < 1.5 && e0 - g.s <= 25) { g.e = Math.max(g.e, e0); g.els.push(el); } else groups.push({ s: s0, e: e0, els: [el] });
       }
-      const ac = (page._qaAbort = new AbortController()), t0 = Date.now(), wantScript = LANG_SCRIPT[lang.slice(0, 2)] || "latin";
-      let doneN = 0, fixed = 0;
-      const show = (part) => { const f = (doneN + part) / els.length; jobUi(`🎧 Nghe lại lời gốc lệch ngôn ngữ · ${HEAR_WAYS.find((w) => w[0] === pick.hear)?.[1] || "Tự động"} + ${engName(pick.engine)}`, f * 100, `${Math.round(doneN + part)}/${els.length} câu · đã sửa ${fixed}${eta(t0, f)}`); };
-      // Mỗi cụm câu lệch → thay bằng đúng các câu AI vừa nghe được trong cụm (giờ theo AI; một tràng nói phủ nhiều dòng vẫn giữ trọn),
-      // bỏ lời trùng câu đúng nằm xen giữa → dịch bằng model đã chọn → thay vào trang. Cụm chưa dịch được thì giữ nguyên (còn đánh dấu, làm tiếp sau)
+      return groups;
+    };
+    // Nghe lại câu lời gốc lệch ngôn ngữ — tiết kiệm lượt gọi AI trả phí:
+    // · câu đã nghe mà không ra lời / đã nghe nhưng chưa dịch được được nhớ lại → không bao giờ nghe lại (chỉ dịch nốt)
+    // · gom đủ 25 câu mới gọi dịch một lần; hết credit / bấm Dừng / lỗi → giữ mọi phần đã nghe, lưu chỗ dừng để Làm tiếp
+    const relisten = async () => {
+      if (page._qaAbort || !v) return;
+      const prev0 = relState(), prev = prev0?.done ? null : prev0;
+      const skip = (prev?.skip || []).map((k) => (typeof k === "string" ? { s: Number(k), t: null } : k));
+      const skipHas = (el) => skip.some((k) => Math.abs(Number(el.dataset.s) - k.s) < (k.t == null ? 0.05 : 1) && (k.t == null || srcText(el) === k.t));
+      let pending = (prev?.pend || []).map((p) => ({ els: p.keys.map(findEl), segs: p.segs })).filter((p) => p.els.every(Boolean));
+      const todoEls = () => { const pe = new Set(pending.flatMap((p) => p.els)); return offLangEls().filter((el) => !skipHas(el) && !pe.has(el)); };
+      let els = todoEls();
+      const pendSegs = pending.reduce((n, p) => n + p.segs.filter((x) => !x.vi).length, 0);
+      if (!els.length && !pending.length) { relSave(null); paintQa(); return F().toast(prev ? "Đã nghe lại hết các câu còn lại" : "Không còn câu nào lệch ngôn ngữ"); }
+      const { want, film } = offLang(srcEls().map(srcText), page.dataset.lang, filmLang);
+      const all = srcEls().map(srcText).join("");
+      const saved = page.dataset.lang && (LANG_SCRIPT[page.dataset.lang.slice(0, 2)] || "latin") === want ? page.dataset.lang : "";
+      const guess = filmLang || prev?.lang || film || saved || { cjk: /[\u3040-\u30ff]/.test(all) ? "ja" : "zh", hangul: "ko", cyr: "ru", thai: "th", arab: "ar", deva: "hi" }[want] || "";
+      // Ước tính trước khi chạy: số lượt nghe (mỗi cụm 1 lượt), số phút âm thanh, tiền nếu nghe bằng GPT / OpenAI (~0,006 USD / phút)
+      const est = groupsOf(els), sec = est.reduce((n, g) => n + (g.e - g.s + 0.5), 0), tCalls = Math.ceil((els.length + pendSegs) / 25);
+      const note = `${est.length ? `${est.length} lượt nghe (gom ${els.length} câu thành ${est.length} cụm) · ${fmtDur(sec) || Math.round(sec) + " giây"} âm thanh — nếu nghe bằng GPT / OpenAI Whisper ≈ ${(Math.max(0.01, (sec / 60) * 0.006)).toFixed(2).replace(".", ",")} USD. ` : ""}`
+        + `Dịch: ~${tCalls} lượt gọi model dịch (25 câu / lượt).${pendSegs ? ` ${pendSegs} câu đã nghe từ lần trước chỉ cần dịch, không nghe lại.` : ""}${skip.length ? ` Bỏ qua ${skip.length} câu đã nghe mà không ra lời.` : ""}`;
+      const pick = await aiPickDialog({ title: prev ? `▶ Làm tiếp nghe lại ${els.length} câu còn lại` : `🎧 Nghe lại ${els.length} câu lời gốc lệch ngôn ngữ`,
+        desc: prev ? `Lần trước tạm dừng: ${esc(prev.reason || "")} — đã sửa ${prev.fixed || 0} câu. Hết credit model cũ thì chọn model khác.` : "AI nghe lại đúng đoạn của từng câu, ép đúng ngôn ngữ phim, rồi dịch lại.",
+        hear: true, lang: guess || "en", engineLabel: "Model dịch lại", n: els.length + pendSegs, note });
+      if (!pick?.lang) return;
+      const lang = pick.lang;
+      if (lang !== filmLang) { setFilmLang(lang); paintQa(); els = todoEls(); } // ngôn ngữ vừa chọn = ngôn ngữ phim (đánh dấu lại theo đó)
+      if (!els.length && !pending.length) return F().toast("Theo ngôn ngữ vừa chọn, không còn câu nào lệch");
+      const groups = groupsOf(els);
+      // Dừng "mềm": để AI trả lời xong đoạn đang nghe / lô đang dịch (đã trả tiền) rồi mới dừng — không huỷ ngang, không mất kết quả
+      let stopReq = false;
+      const t0 = Date.now(), wantScript = LANG_SCRIPT[lang.slice(0, 2)] || "latin";
+      page._qaAbort = { abort: () => { stopReq = true; const b = jobBox?.querySelector("[data-qa-cancel]"); if (b) { b.disabled = true; b.textContent = "Đang dừng sau đoạn đang chạy…"; } } };
+      const stopNow = () => { if (stopReq) throw Object.assign(new Error("Đã dừng"), { cancelled: true }); };
+      let doneN = 0, fixed = 0, trQuota = false;
+      const show = (part) => { if (stopReq) return; const f = els.length ? (doneN + part) / els.length : 1; jobUi(`🎧 Nghe lại lời gốc lệch ngôn ngữ · ${HEAR_WAYS.find((w) => w[0] === pick.hear)?.[1] || "Tự động"} + ${engName(pick.engine)}`, f * 100, `${Math.round(doneN + part)}/${els.length} câu · đã sửa ${fixed}${eta(t0, f)}`); };
       const ov = (a, x) => Math.min(a.e, x.e) - Math.max(a.s, x.s);
-      const applyHeard = async (got, gs) => {
-        const okText = (t) => t && scriptOf(t) === wantScript && !(wantScript === "latin" && latinLang(t) && latinLang(t) !== lang.slice(0, 2));
-        const todo = [];
+      const okText = (t) => t && scriptOf(t) === wantScript && !(wantScript === "latin" && latinLang(t) && latinLang(t) !== lang.slice(0, 2));
+      // Lời AI vừa nghe trong mỗi cụm → các câu mới (giờ theo AI, tràng nói phủ nhiều dòng giữ trọn), bỏ lời trùng câu đúng xen giữa → chờ dịch
+      const collect = (got, gs) => {
         for (const g of gs) {
           const flagged = new Set(g.els);
           const good = lineEls().filter((el) => !flagged.has(el) && Number(el.dataset.s) < g.e + 0.3 && Number(el.dataset.e) > g.s - 0.3)
             .map((el) => ({ s: Number(el.dataset.s), e: Number(el.dataset.e) }));
-          const segs = got.map((c) => ({ s: Math.max(g.s - 0.25, c.s), e: Math.min(g.e + 0.25, c.e), t: String(c.src || c.t || "").trim() }))
+          const segs = got.map((c) => ({ s: +Math.max(g.s - 0.25, c.s).toFixed(3), e: +Math.min(g.e + 0.25, c.e).toFixed(3), t: String(c.src || c.t || "").trim() }))
             .filter((c) => c.e > c.s && okText(c.t) && (c.s + c.e) / 2 >= g.s - 0.3 && (c.s + c.e) / 2 <= g.e + 0.3)
-            .filter((c) => !good.some((x) => ov(x, c) > 0.5 * (c.e - c.s))); // trùng câu đúng → bỏ
-          if (!segs.length) { g.els.forEach((el) => skip.add(el.dataset.s)); continue; } // nghe rồi mà không ra lời (thường là tiếng ồn / nhạc)
-          todo.push({ g, segs });
+            .filter((c) => !good.some((x) => ov(x, c) > 0.5 * (c.e - c.s)));
+          if (segs.length) pending.push({ els: g.els, segs }); else skip.push(...g.els.map(keyOf)); // nghe rồi mà không ra lời (thường là nhạc / tiếng ồn)
         }
-        const flat = todo.flatMap((x) => x.segs);
-        for (let i = 0; i < flat.length; i += 25) {
-          const part = flat.slice(i, i + 25);
+      };
+      // Dịch các câu đang chờ (đủ 25 câu mới gọi, trừ lúc kết thúc) rồi thay vào trang; câu dịch lỗi giữ lại (không nghe lại), lần sau dịch nốt
+      const flush = async (force) => {
+        const wait = pending.flatMap((p) => p.segs).filter((x) => !x.vi && !x.failed);
+        if (!wait.length && !pending.some((p) => p.segs.every((x) => x.vi))) return;
+        if (!force && wait.length < 25) return;
+        for (let i = 0; i < wait.length; i += 25) {
+          const part = wait.slice(i, i + 25);
           const before = lineEls().filter((el) => Number(el.dataset.s) < part[0].s).slice(-5).map((el) => el.querySelector("textarea")?.value || "");
-          // Dịch bằng model đã chọn (lệch số câu → dịch nhanh câu đơn giản); hết lượt → dừng (báo lên trên)
-          const tr = (path, body) => postRetry(path, body, "POST", { timeout: 180_000, signal: ac.signal }).catch((e) => { if (e.cancelled || e.quota) throw e; return null; });
+          const tr = (path, body) => postRetry(path, body, "POST", { timeout: 180_000 }).catch((e) => { if (e.quota) trQuota = true; if (e.quota) throw e; return null; });
           let r = /^vi/.test(lang) ? { lines: part.map((x) => x.t) } : await tr("/api/ai/studio", { id: v.id, lang, engine: pick.engine, lines: part.map((x) => x.t), before });
-          if (!r || r.fallback) r = await tr("/api/ai/translate", { id: v.id, lines: part.map((x) => x.t), context: before, lang });
-          part.forEach((x, k) => { if (r?.lines?.[k]) x.vi = String(r.lines[k]).trim(); });
+          if (!r || r.fallback) r = await tr("/api/ai/translate", { id: v.id, lines: part.map((x) => x.t), context: before, lang }); // dự phòng miễn phí (Workers AI)
+          part.forEach((x, k) => { const t = String(r?.lines?.[k] || "").trim(); if (t) x.vi = t; else x.failed = true; });
         }
-        for (const { g, segs } of todo) {
-          if (!segs.every((x) => x.vi)) continue;
-          const old = new Set(g.els), box = page.querySelector(".sub-lines");
+        const done = pending.filter((p) => p.segs.every((x) => x.vi));
+        pending = pending.filter((p) => !done.includes(p));
+        const box = page.querySelector(".sub-lines");
+        for (const { els: old0, segs } of done) {
+          const old = new Set(old0);
           for (const x of segs) {
             // chèn đúng chỗ theo giờ (câu đúng xen giữa cụm vẫn đứng đúng thứ tự)
             const at = [...box.querySelectorAll(".sub-line")].find((el) => !old.has(el) && Number(el.dataset.s) > x.s);
@@ -5726,13 +5754,15 @@ window.Cloud = (() => {
             el.dataset.e = Math.max(x.e, x.s + 0.6).toFixed(3);
             el.dataset.src = x.t;
             el.querySelector(".sub-src").textContent = x.t;
-            const b = el.querySelector(".sub-time"); b.classList.remove("moved");
+            el.querySelector(".sub-time").classList.remove("moved");
           }
-          g.els.forEach((el) => el.remove());
-          fixed += g.els.length;
+          old0.forEach((el) => el.remove());
+          fixed += old0.length;
         }
+        if (done.length) await saveNow();
       };
       const saveNow = () => { page.dataset.lang = lang; page.dataset.langSet = "1"; return post(`/api/subs/${sid}/lines`, { cues: editedCues(), lang }, "PUT"); };
+      const state = (extra) => ({ lang, fixed: (prev?.fixed || 0) + fixed, skip, pend: pending.map((p) => ({ keys: p.els.map(keyOf), segs: p.segs.map(({ s, e, t, vi }) => ({ s, e, t, ...(vi ? { vi } : {}) })) })), at: Date.now(), ...extra });
       if (!prev) keepUndo(sid, editedCues());
       lockEdit(page, true); show(0);
       try {
@@ -5742,28 +5772,31 @@ window.Cloud = (() => {
           const ranges = batch.map((g) => ({ s: Math.max(0, g.s - 0.25), e: g.e + 0.25 }));
           let got;
           try {
-            got = await A.transcribeRanges({ url: new URL(v.video, location.href).href, ranges, lang, signal: ac.signal, order: hearOrderOf(pick.hear), hint: hearHint(v, all.slice(0, 2000).split(/\s+/)),
+            got = await A.transcribeRanges({ url: new URL(v.video, location.href).href, ranges, lang, shouldStop: () => stopReq, order: hearOrderOf(pick.hear), hint: hearHint(v, all.slice(0, 2000).split(/\s+/)),
               send: (chunk, o) => post("/api/ai/transcribe", { id: v.id, ...chunk, translate: false }, "POST", o), onProgress: (p) => show((bEls.length * p) / 100) });
           } catch (err) {
-            // Hết credit giữa đợt: vẫn dịch & giữ phần đã nghe được của các khoảng đã xong
-            if (err.quota && err.doneRanges) await applyHeard(err.partial || [], batch.slice(0, err.doneRanges)).catch((e) => { if (!e.quota) throw e; });
+            // Hết credit / bấm Dừng giữa đợt: giữ phần đã nghe của các khoảng đã xong (đã trả tiền nghe → không bỏ)
+            if (err.doneRanges) collect(err.partial || [], batch.slice(0, err.doneRanges));
             throw err;
           }
-          await applyHeard(got, batch);
+          collect(got, batch);
           doneN += bEls.length;
-          await saveNow(); // lưu sau mỗi đợt
+          await flush(false);
+          stopNow();
           show(0);
         }
-        const miss = skip.size;
-        relSave(miss ? { done: true, lang, reason: "", fixed: (prev?.fixed || 0) + fixed, skip: [...skip], at: Date.now() } : null);
-        F().toast(`Đã nghe lại ${(prev?.fixed || 0) + fixed} câu đúng ngôn ngữ (đã lưu)${miss ? `. ${miss} câu không nghe ra lời (thường là tiếng ồn / nhạc) — bấm “Xoá câu không nghe ra lời” hoặc nghe thử 🔁 từng câu` : ""}`, { error: !fixed });
+        await flush(true);
+        const failed = pending.length;
+        relSave(skip.length || failed ? state({ done: !failed, reason: failed ? "một số câu đã nghe nhưng dịch lỗi — bấm Làm tiếp để dịch nốt (không nghe lại)" : "" }) : null);
+        F().toast(`Đã nghe lại ${(prev?.fixed || 0) + fixed} câu đúng ngôn ngữ (đã lưu)${skip.length ? `. ${skip.length} câu không nghe ra lời (thường là nhạc / tiếng ồn) — bấm “Xoá câu không nghe ra lời” hoặc nghe thử 🔁 từng câu` : ""}${failed ? `. ${failed} cụm dịch lỗi — bấm Làm tiếp để dịch nốt` : ""}`, { error: !fixed });
       } catch (err) {
-        // Hết credit / bấm Dừng / lỗi: lưu phần đã sửa + chỗ tạm dừng để Làm tiếp (đổi model được)
+        // Hết credit / bấm Dừng / lỗi: dịch nốt phần đã nghe (nếu không phải hết credit model dịch), lưu, nhớ chỗ dừng để Làm tiếp (đổi model được)
+        if (!trQuota && !err.cancelled) await flush(true).catch(() => {}); // bấm Dừng: không gọi thêm AI, phần đã nghe nằm chờ trong chỗ dừng
         await saveNow().catch(() => {});
         const reason = err.cancelled ? "bạn bấm Dừng" : err.quota ? err.message : "lỗi: " + err.message;
-        relSave({ lang, reason: String(reason).slice(0, 160), fixed: (prev?.fixed || 0) + fixed, skip: [...skip], at: Date.now() });
-        F().toast(err.quota ? `⏸ Tạm dừng — ${err.message}. Đã lưu ${fixed} câu vừa sửa; bấm “Làm tiếp” (có thể chọn model khác)`
-          : err.cancelled ? `Đã dừng — ${fixed} câu đã sửa đã được lưu, bấm “Làm tiếp” để nghe tiếp` : "Không nghe lại được: " + err.message + " — đã lưu phần đã sửa", { error: !err.cancelled });
+        relSave(state({ reason: String(reason).slice(0, 160) }));
+        F().toast(err.quota ? `⏸ Tạm dừng — ${err.message}. Đã lưu ${fixed} câu vừa sửa và ${pending.reduce((n, p) => n + p.segs.length, 0)} câu đã nghe chờ dịch; bấm “Làm tiếp” (có thể chọn model khác)`
+          : err.cancelled ? `Đã dừng — ${fixed} câu đã sửa đã được lưu, phần đã nghe được giữ lại; bấm “Làm tiếp” để tiếp tục` : "Không nghe lại được: " + err.message + " — đã lưu phần đã sửa", { error: !err.cancelled });
       } finally { lockEdit(page, false); jobDone(); attach(); paintQa(); }
     };
     const relistenOff = relisten;
@@ -5828,7 +5861,9 @@ window.Cloud = (() => {
         if (use) F().toast("Đã thay câu — nhớ bấm Lưu chỉnh sửa / Duyệt & đăng");
       } else if (run) {
         if (page.dataset.grading || !v) return;
-        const pick = await aiPickDialog({ title: "🧪 AI chấm điểm bản dịch", desc: "AI đọc lại như giám khảo: cho điểm /10 và đánh dấu câu nghi lỗi kèm câu sửa đề xuất (~1 lượt AI / 40 câu).", engineLabel: "Model chấm điểm" });
+        const nCalls = Math.ceil(lineEls().length / 40);
+        const pick = await aiPickDialog({ title: "🧪 AI chấm điểm bản dịch", desc: "AI đọc lại như giám khảo: cho điểm /10 và đánh dấu câu nghi lỗi kèm câu sửa đề xuất.", engineLabel: "Model chấm điểm",
+          note: `${lineEls().length} câu → ${nCalls} lượt gọi model (40 câu / lượt).${aiQa ? " Bản này đã được chấm — chấm lại sẽ tốn thêm ngần ấy lượt." : ""}` });
         if (!pick) return;
         // Chấm bản đang sửa trên trang (gồm cả chữ vừa sửa tay), từng đoạn 40 câu, kèm lời gốc nếu có
         const els = lineEls(), cues = editedCues().map((c) => ({ ...c, t: c.t.replace(/<[^>]+>/g, "") }));

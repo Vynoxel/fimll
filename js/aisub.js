@@ -222,7 +222,8 @@ export async function generate({ url, send, onProgress, signal, lang, startAt = 
 // Nghe lại riêng từng khoảng (chỗ có tiếng người mà chưa có phụ đề): ranges [{ s, e }] → cues (mốc giờ trong phim)
 // "Bằng mọi giá": mỗi khoảng thử lần lượt các cách nghe (order) tới khi nghe ra: OpenAI → Gemini → Workers AI (giọng đã làm rõ)
 // → Workers AI (âm thanh gốc, khung rộng thêm 1,5 giây mỗi bên). Khoảng nào vẫn không ra → trả trong `unheard`.
-export async function transcribeRanges({ url, ranges, send, lang, signal, onProgress, order = ["gemini", "whisper", "raw"], hint = "" }) {
+// shouldStop(): dừng "mềm" — nghe xong khoảng đang nghe (đã trả tiền) rồi mới dừng, không huỷ ngang yêu cầu
+export async function transcribeRanges({ url, ranges, send, lang, signal, onProgress, order = ["gemini", "whisper", "raw"], hint = "", shouldStop = null }) {
   const MB = await import(LIB);
   const input = new MB.Input({ source: new MB.UrlSource(url, { requestInit: { credentials: "same-origin", headers: { "x-fimll-tool": "1" } }, parallelism: 4 }), formats: MB.ALL_FORMATS });
   try {
@@ -246,12 +247,17 @@ export async function transcribeRanges({ url, ranges, send, lang, signal, onProg
     // Hết lượt / hết credit ở một cách nghe → bỏ cách đó cho các khoảng sau; mọi cách đều hết → dừng hẳn, báo kèm phần đã nghe được
     // (err.partial: câu đã nghe, err.doneRanges: số khoảng đã xong) để lưu lại và làm tiếp sau
     const dead = new Set(), kindOf = (how) => (how === "raw" || how === "whisper" ? "wai" : how);
+    // Model trả phí (GPT, OpenAI Whisper): một khoảng đã có model trả lời (kể cả không ra lời) thì không gọi thêm model trả phí khác
+    // — đoạn nhạc / tiếng ồn không tốn tiền 2 lần; chỉ thử tiếp cách nghe miễn phí (Gemini, Workers AI)
+    const PAID = new Set(["gpt", "openai"]);
+    const stopped = (k) => Object.assign(new Error("Đã huỷ"), { cancelled: true, partial: out, doneRanges: k });
     for (let k = 0; k < ranges.length; k++) {
-      if (signal?.aborted) throw Object.assign(new Error("Đã huỷ"), { cancelled: true });
+      if (signal?.aborted || shouldStop?.()) throw stopped(k);
       const r0 = ranges[k];
-      let got = [], quota = null, tried = 0;
+      let got = [], quota = null, tried = 0, answered = false;
       for (const how of order) {
         if (dead.has(kindOf(how))) continue;
+        if (answered && PAID.has(how)) continue;
         const wide = how === "raw" ? 1.5 : 0, s = Math.max(0, r0.s - wide), e = r0.e + wide;
         const pcm = await clip(s, e, how !== "raw");
         if (!pcm) { tried++; break; }
@@ -263,10 +269,10 @@ export async function transcribeRanges({ url, ranges, send, lang, signal, onProg
             hear: ["openai", "gemini", "gpt"].includes(how) ? how : null }, { signal: ac.signal }),
             new Promise((_, rej) => { tm = setTimeout(() => { ac.abort(); rej(new Error("AI không trả lời")); }, 60_000); })])
             .finally(() => { clearTimeout(tm); signal?.removeEventListener("abort", kill); });
-          tried++;
+          tried++; answered = true;
           got = (r.cues || []).filter((c) => String(c.src || c.t || "").trim() && inside(c, r0));
         } catch (err) {
-          if (err.cancelled || signal?.aborted) throw Object.assign(new Error("Đã huỷ"), { cancelled: true });
+          if (err.cancelled || signal?.aborted) throw stopped(k);
           if (err.quota) { quota ||= err; dead.add(kindOf(how)); } else tried++;
         }
         if (got.length) break;
