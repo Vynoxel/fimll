@@ -2609,7 +2609,7 @@ window.Cloud = (() => {
           // Thẻ công cụ: [thuộc tính bấm, biểu tượng, màu, tên, mô tả, số đếm]
           const fzTodo = adult ? fanzaTodo() : [];
           const tools = [
-            ...(adult ? [['data-cloud="fz-bulk"', "search", "gold", "Dò mã phim 18+", "Tự điền tên, diễn viên, thể loại, ảnh bìa theo mã trong tên file (FANZA)", fzTodo.length]] : []),
+            ...(adult ? [['data-cloud="fz-bulk"', "search", "gold", "Dò mã phim 18+", "Tự điền / bổ sung diễn viên, thể loại, hãng, ngày phát hành, ảnh bìa theo mã", fzTodo.length]] : []),
             ['href="#/premiere"', "clock", "red", "Công chiếu hẹn giờ", "Đăng phim, hẹn giờ — tới giờ tự lên sóng & báo người xem", videos.filter((v) => v.publishAt > Date.now()).length],
             ['data-cloud="adscan-pick"', "search", "red", "Dò quảng cáo", "AI tìm đoạn quảng cáo cờ bạc chèn trong phim & cắt bỏ"],
             ['href="#/subs"', "cc", "gold", "Kho sub", "Duyệt, sửa & đăng phụ đề AI; làm tiếp khi hết lượt", subsBadge],
@@ -2963,6 +2963,9 @@ window.Cloud = (() => {
         <p class="muted" style="max-width:760px;margin:0 0 10px">Dùng API chính thức của FANZA (DMM Affiliate API — đăng ký miễn phí tại affiliate.dmm.com, lấy <b>API ID</b> và <b>Affiliate ID</b>).
           Phim tải lên ở “Phim 18+ của tôi” tự nhận mã trong tên file (vd <b>JUFD-832</b>). <b>Không có khoá vẫn dùng được</b>: lấy ảnh bìa & poster theo mã, tên lấy từ tên file.
           Có khoá thì điền thêm tên gốc, diễn viên, thể loại, hãng, ngày phát hành. (Trang đăng ký của DMM chặn truy cập từ ngoài Nhật Bản.)</p>
+        <p class="callout-lite" style="max-width:760px">${aiEng?.gemini || aiEng?.openai
+          ? `${F().icon("check")} Không có khoá FANZA thì <b>AI tìm trên web</b> (${[aiEng?.gemini && "Gemini + Google Search", aiEng?.openai && "ChatGPT"].filter(Boolean).join(", lỗi thì ")}) sẽ lấy <b>diễn viên, thể loại, hãng, ngày phát hành</b>.`
+          : `${F().icon("info")} Muốn có <b>diễn viên, thể loại, hãng, ngày phát hành</b> mà không cần khoá FANZA: lấy khoá <b>Gemini miễn phí</b> tại <b>aistudio.google.com</b> (dùng được ở Việt Nam) → dán vào mục <b>Phụ đề studio</b> bên dưới. AI sẽ tự tìm trên Google theo mã phim.`}</p>
         ${aiEng?.fanzaSecret ? `<p class="muted">${F().icon("check")} Đang dùng khoá FANZA trong Cloudflare Secrets.</p>` : `
         <form class="adult-price-form" id="fanza-form">
           <label class="field"><span>API ID ${aiEng?.fanza ? `<small class="gold">✓ đã lưu</small>` : ""}</span><input name="apiId" autocomplete="off" placeholder="${aiEng?.fanza ? "Để trống + Lưu để xoá khoá" : "API ID"}" /></label>
@@ -3369,8 +3372,9 @@ window.Cloud = (() => {
   // ---------- Phim 18+: thông tin theo mã (FANZA) ----------
   const fanzaCode = (s) => { const m = String(s || "").toUpperCase().match(/(?:^|[^A-Z0-9])(\d{0,3}[A-Z]{2,6})[-_]?(\d{2,5})(?![0-9])/); return m ? `${m[1]}-${m[2]}` : null; };
   const codeOfVideo = (v) => v.meta?.code || fanzaCode(v.source) || fanzaCode(v.title);
-  // Phim 18+ chưa có thông tin FANZA mà tên file / tên phim có mã
-  const fanzaTodo = () => videos.filter((v) => v.adult && !v.hqOf && !v.meta?.code && (fanzaCode(v.source) || fanzaCode(v.title)));
+  // Phim 18+ có mã (trong thông tin / tên file / tên phim) mà còn thiếu thông tin (mã, diễn viên, hãng, ngày phát hành)
+  const fanzaFull = (v) => !!(v.meta?.code && v.meta?.cast?.length && v.meta?.studio && v.meta?.release);
+  const fanzaTodo = () => videos.filter((v) => v.adult && !v.hqOf && !fanzaFull(v) && codeOfVideo(v));
   // Ảnh bìa FANZA (pl.jpg) là bìa đĩa trải ngang: nửa phải là mặt trước → cắt làm poster dọc
   async function frontCover(blob) {
     const img = await createImageBitmap(blob);
@@ -3450,18 +3454,21 @@ window.Cloud = (() => {
   // Tự dò: mã trong tên file → kết quả đúng mã đầu tiên → điền (sau khi tải lên ở Phim 18+ của tôi / công cụ Dò mã)
   async function fanzaAuto(id) {
     await loadVideos();
-    const v = videos.find((x) => x.id === id), code = v && !v.meta?.code && codeOfVideo(v);
+    const v = videos.find((x) => x.id === id), code = v && !fanzaFull(v) && codeOfVideo(v);
     if (!code) return false;
     const r = await api("/api/adult/lookup?q=" + encodeURIComponent(code));
     const it = r.items.find((x) => x.code);
-    if (!it) return false;
+    // Không có gì mới (đã có mã + ảnh mà AI không tra thêm được) → không ghi đè
+    if (!it || (v.meta?.code && it.noKey && !it.ai)) return false;
     await fanzaApply(id, it, { rename: true, translate: true, cover: true });
     return true;
   }
   async function fanzaBulk(btn) {
     const list = fanzaTodo();
-    if (!list.length) { F().toast("Không còn phim 18+ nào có mã trong tên mà chưa có thông tin"); return; }
-    if (!confirm(`Dò thông tin cho ${list.length} phim 18+ theo mã trong tên file?`)) return;
+    if (!list.length) { F().toast("Mọi phim 18+ có mã đều đã đủ thông tin"); return; }
+    if (aiEng == null) await loadSettings();
+    if (!aiEng?.gemini && !aiEng?.openai && !confirm("Chưa có khoá Gemini / OpenAI nên AI không tra được diễn viên, thể loại, hãng, ngày phát hành — chỉ lấy được ảnh bìa. Vẫn dò?")) return;
+    if (!confirm(`Dò / bổ sung thông tin cho ${list.length} phim 18+ theo mã?`)) return;
     btn.disabled = true;
     let ok = 0, miss = [];
     for (const [i, v] of list.entries()) {
@@ -3511,7 +3518,7 @@ window.Cloud = (() => {
 
   const GENRE_HINTS = ["Hành động", "Hình sự", "Chính kịch", "Hài hước", "Tình cảm", "Kinh dị", "Bí ẩn", "Phiêu lưu",
     "Khoa học viễn tưởng", "Giả tưởng", "Hoạt hình", "Gia đình", "Tâm lý", "Cổ trang", "Tài liệu", "Âm nhạc"];
-  function metaFields(meta = {}, { series = false } = {}) {
+  function metaFields(meta = {}, { series = false, adult = false } = {}) {
     meta = meta || {};
     const tmdbLinked = meta.ratingSource === "tmdb" || !!meta.tmdbId;
     const legacyImdb = !tmdbLinked && meta.imdbRating == null && meta.rating != null; // bản cũ: ô "Điểm IMDb" lưu vào rating
@@ -3544,6 +3551,15 @@ window.Cloud = (() => {
               <option value="done" ${meta.status === "done" ? "selected" : ""}>Hoàn tất</option>
             </select></label>
         </div>` : ""}
+        ${adult ? `
+        <div class="field-row">
+          <label class="field"><span>Mã phim</span><input name="m_code" maxlength="20" value="${esc(meta.code || "")}" placeholder="JUFD-832" style="text-transform:uppercase" /></label>
+          <label class="field"><span>Hãng</span><input name="m_studio" maxlength="60" value="${esc(meta.studio || "")}" placeholder="Fitch" /></label>
+        </div>
+        <div class="field-row">
+          <label class="field"><span>Ngày phát hành</span><input name="m_release" type="date" value="${esc(meta.release || "")}" /></label>
+          <label class="field"><span>Thời lượng (phút)</span><input name="m_minutes" type="number" min="1" max="2000" value="${meta.minutes ?? ""}" /></label>
+        </div>` : ""}
         <label class="field"><span>Diễn viên (cách nhau bằng dấu phẩy)</span>
           <input name="m_cast" maxlength="800" value="${esc((meta.cast || []).join(", "))}" placeholder="Tên diễn viên 1, Tên diễn viên 2" /></label>
         <label class="field"><span>Quốc gia (cách nhau bằng dấu phẩy)</span>
@@ -3566,6 +3582,8 @@ window.Cloud = (() => {
     originalTitle: f.elements.m_originalTitle.value, year: f.elements.m_year.value, age: f.elements.m_age.value,
     rating: f.elements.m_rating.value, imdbRating: f.elements.m_imdbRating.value, genres: f.elements.m_genres.value, countries: f.elements.m_countries.value, cast: f.elements.m_cast.value,
     season: f.elements.m_season?.value, totalEpisodes: f.elements.m_totalEpisodes?.value, status: f.elements.m_status?.value,
+    // Phim 18+: mã, hãng, ngày phát hành, thời lượng (ô chỉ có ở phim 18+ — phim thường không gửi, giữ nguyên giá trị cũ)
+    code: f.elements.m_code?.value.trim().toUpperCase(), studio: f.elements.m_studio?.value, release: f.elements.m_release?.value, minutes: f.elements.m_minutes?.value,
   });
   const uploadVPoster = async (path, file) => api(path, { method: "PUT", body: await toCover(file, 900) });
 
@@ -3773,7 +3791,7 @@ window.Cloud = (() => {
         <label class="field"><span>Công chiếu lúc <small class="muted">(để trống = chiếu ngay)</small></span>
           <input name="publishAt" type="datetime-local" value="${v.publishAt ? new Date(v.publishAt - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 16) : ""}" />
           <small>Tới giờ phim / tập tự hiện với mọi người, người theo dõi nhận thông báo về máy. Trước giờ đó chỉ hiện ở trang Lịch chiếu.</small></label>
-        ${metaFields(v.meta || {})}
+        ${metaFields(v.meta || {}, { adult: !!v.adult })}
         <p class="form-error" id="edit-error"></p>
         <div class="btns">
           <button class="btn btn-red btn-sm" type="submit">Lưu</button>

@@ -1390,6 +1390,7 @@
                 ${m.year ? `<span class="badge-outline">${m.year}</span>` : ""}
                 ${m.meta?.code ? `<span class="badge-outline az-code">${esc(m.meta.code)}</span>` : ""}
                 ${m.meta?.studio ? `<span class="badge-outline">${esc(m.meta.studio)}</span>` : ""}
+                ${m.meta?.release ? `<span class="badge-outline">${icon("clock")} ${esc(m.meta.release.split("-").reverse().join("/"))}</span>` : ""}
                 ${m.season ? `<span class="badge-outline">Phần ${m.season}</span>` : ""}
                 ${epInfo ? `<span class="badge-outline">${epInfo}</span>` : m.duration ? `<span class="badge-outline">${esc(m.duration)}</span>` : ""}
               </div>
