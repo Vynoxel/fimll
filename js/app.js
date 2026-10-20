@@ -2896,40 +2896,88 @@
       flash(night?.on ? "Chế độ đêm: bật — lời thoại rõ, tiếng ồn lớn nhỏ lại" : "Chế độ đêm: tắt");
     });
     // Nâng cấp hình ảnh bằng GPU của máy (phóng to bicubic + làm nét thích ứng) — Tắt / Nhẹ / Vừa / Mạnh, nhớ trên máy này
-    const UP_LEVELS = { off: ["Tắt", 0], low: ["Nhẹ", 0.3], mid: ["Vừa", 0.6], high: ["Mạnh", 0.9] };
-    const UP_HELP = { off: "Hình gốc", low: "Mịn, hợp phim người đóng", mid: "Cân bằng — nên dùng", high: "Rất nét, hợp hoạt hình / phim nén nhiều" };
-    let upMode = store.get("fimll:upscale", "off"), upscaler = null;
+    // strength: độ nét · denoise: khử nhiễu / vỡ khối · deband: hạt chống sọc màu. "auto": chọn theo độ phân giải phim (mặc định)
+    const UP_LEVELS = {
+      auto: ["Tự động", null, "Theo độ phân giải phim — nên dùng"],
+      off: ["Tắt", null, "Hình gốc"],
+      low: ["Nhẹ", { strength: 0.3, denoise: 0, deband: 1 }, "Mịn, hợp phim người đóng đẹp sẵn"],
+      mid: ["Vừa", { strength: 0.6, denoise: 0.15, deband: 1 }, "Cân bằng"],
+      high: ["Mạnh", { strength: 0.9, denoise: 0.2, deband: 1 }, "Rất nét, hợp hoạt hình"],
+      old: ["Phim cũ", { strength: 0.8, denoise: 0.85, deband: 2 }, "Khử nhiễu, vỡ hình rồi làm nét — phim 480p, phim trước 2010"],
+    };
+    // Tự động: phim đã đủ nét so với màn hình → không cần (đỡ tốn pin); càng thấp càng khử nhiễu & làm nét mạnh
+    const autoParams = () => {
+      const vh = video.videoHeight, need = (video.clientHeight || 360) * Math.min(window.devicePixelRatio || 1, 3);
+      if (!vh || vh >= need * 0.95) return null;
+      return vh <= 576 ? { strength: 0.75, denoise: 0.55, deband: 1.5 } : vh <= 800 ? { strength: 0.6, denoise: 0.2, deband: 1 } : { strength: 0.45, denoise: 0, deband: 1 };
+    };
+    const upParams = () => (upMode === "auto" ? autoParams() : UP_LEVELS[upMode]?.[1] || null);
+    let upMode = store.get("fimll:upscale", "auto"), upscaler = null;
+    if (!UP_LEVELS[upMode]) upMode = "auto";
     const upLabel = $p("[data-up-label]");
+    const niceP = (n) => [480, 540, 576, 720, 1080, 1440, 2160].find((x) => Math.abs(x - n) <= 4) || n; // 1079 → 1080
     const paintUp = () => {
       if (!upLabel) return;
-      const i = upscaler?.info();
+      const i = upscaler?.info(), name = UP_LEVELS[upMode][0];
       // Màn hình nhỏ hơn phim (điện thoại dọc…) thì chỉ làm nét, không phóng to
-      upLabel.textContent = upMode === "off" ? "" : ` · ${UP_LEVELS[upMode][0]}${i?.from ? i.to > i.from ? ` (${i.from}p → ${i.to}p)` : " (làm nét)" : ""}`;
+      upLabel.textContent = upMode === "off" ? "" : !upscaler ? (upMode === "auto" && video.videoHeight ? ` · ${name} (phim đã đủ nét)` : ` · ${name}`)
+        : ` · ${name}${i?.from ? i.to > i.from ? ` (${niceP(i.from)}p → ${niceP(i.to)}p)` : " (làm nét)" : ""}`;
     };
-    const setUp = async (mode) => {
-      upMode = UP_LEVELS[mode] ? mode : "off";
-      store.set("fimll:upscale", upMode);
-      if (upMode === "off") { upscaler?.destroy(); upscaler = null; paintUp(); return; }
-      if (upscaler) upscaler.set(UP_LEVELS[upMode][1]);
+    const applyUp = async () => {
+      const prm = upParams();
+      if (!prm) { stopCompare(); upscaler?.destroy(); upscaler = null; paintUp(); return; }
+      if (upscaler) upscaler.set(prm);
       else {
         const U = await import(new URL("js/upscale.js", document.baseURI).href);
-        if (upMode === "off" || upscaler) return;
-        upscaler = U.attachUpscaler(video, { strength: UP_LEVELS[upMode][1], onFail: (msg) => {
-          upscaler = null; upMode = "off"; store.set("fimll:upscale", "off"); paintUp(); toast(msg, { error: true });
+        if (upscaler || !upParams()) return;
+        upscaler = U.attachUpscaler(video, { ...prm, onFail: (msg) => {
+          stopCompare(); upscaler = null; upMode = "off"; store.set("fimll:upscale", "off"); paintUp(); toast(msg, { error: true });
         } });
       }
       paintUp();
     };
-    if (upMode !== "off" && upscaleOk()) setUp(upMode);
-    video.addEventListener("loadedmetadata", paintUp);
+    const setUp = (mode) => { upMode = UP_LEVELS[mode] ? mode : "auto"; store.set("fimll:upscale", upMode); return applyUp(); };
+    // So sánh trước / sau: kéo vạch ngang màn hình — bên trái hình gốc, bên phải hình đã nâng cấp
+    let cmp = null;
+    const stopCompare = () => { if (!cmp) return; cmp.remove(); cmp = null; page.classList.remove("cmp-on"); video.classList.remove("vp-cmp"); video.style.removeProperty("--split"); };
+    const startCompare = () => {
+      if (!upscaler) { flash(upMode === "auto" ? "Phim này đã đủ nét so với màn hình — chọn mức Vừa / Mạnh / Phim cũ để so sánh" : "Bật Nâng cấp hình ảnh trước rồi so sánh"); return; }
+      stopCompare();
+      cmp = document.createElement("div");
+      cmp.className = "vp-compare";
+      cmp.innerHTML = `<span class="vp-cmp-tag l">Gốc</span><span class="vp-cmp-tag r">Nâng cấp · ${esc(UP_LEVELS[upMode][0])}</span>
+        <i class="vp-cmp-bar"><b>${icon("left")}${icon("right")}</b></i><button type="button" class="vp-cmp-done">Xong</button>`;
+      page.append(cmp);
+      page.classList.add("cmp-on");
+      video.classList.add("vp-cmp");
+      const setX = (x) => {
+        const r = cmp.getBoundingClientRect(), pct = Math.min(95, Math.max(5, ((x - r.left) / r.width) * 100)) + "%";
+        cmp.style.setProperty("--split", pct); video.style.setProperty("--split", pct);
+      };
+      setX(cmp.getBoundingClientRect().left + cmp.getBoundingClientRect().width / 2);
+      cmp.addEventListener("pointerdown", (e) => {
+        if (e.target.closest(".vp-cmp-done")) return;
+        cmp.setPointerCapture?.(e.pointerId); setX(e.clientX);
+        const mv = (ev) => setX(ev.clientX);
+        cmp.addEventListener("pointermove", mv);
+        cmp.addEventListener("pointerup", () => cmp?.removeEventListener("pointermove", mv), { once: true });
+      });
+      for (const ev of ["pointerdown", "pointerup", "click", "touchstart", "touchmove", "touchend", "dblclick"]) cmp.addEventListener(ev, (e) => e.stopPropagation());
+      cmp.querySelector(".vp-cmp-done").addEventListener("click", stopCompare);
+    };
+    // Tự động cần biết độ phân giải phim → đợi thông tin phim (đổi bản 4K / bản nhẹ cũng tính lại)
+    if (upscaleOk()) { if (video.videoHeight) applyUp(); video.addEventListener("loadedmetadata", () => { applyUp(); }); }
     $p("[data-vp-up]")?.addEventListener("click", (e) => {
       e.stopPropagation();
-      openSheet("Nâng cấp hình ảnh", Object.entries(UP_LEVELS).map(([k, [l]]) => [k, `${l} — ${UP_HELP[k]}`]), upMode, (v) => {
+      openSheet("Nâng cấp hình ảnh", Object.entries(UP_LEVELS).map(([k, [l, , help]]) => [k, `${l} — ${help}`]), upMode, (v) => {
         setUp(v).then(() => {
           const i = upscaler?.info();
-          flash(v === "off" ? "Đã tắt nâng cấp hình ảnh" : `Nâng cấp hình ảnh: ${UP_LEVELS[v][0]}${i?.from && i.to > i.from ? ` · ${i.from}p → ${i.to}p` : ""}`);
+          flash(v === "off" ? "Đã tắt nâng cấp hình ảnh" : !upscaler ? `${UP_LEVELS[v][0]}: phim đã đủ nét so với màn hình`
+            : `Nâng cấp hình ảnh: ${UP_LEVELS[v][0]}${i?.from && i.to > i.from ? ` · ${niceP(i.from)}p → ${niceP(i.to)}p` : ""}`);
         });
       });
+      sheet.insertAdjacentHTML("beforeend", `<button class="vp-sheet-extra" data-up-compare>${icon("aspect")}<span>So sánh trước / sau</span></button>`);
+      sheet.querySelector("[data-up-compare]").addEventListener("click", (ev) => { ev.stopPropagation(); closePanels(); startCompare(); });
     });
     $p("[data-vp-sleep]").addEventListener("click", (e) => {
       e.stopPropagation();
@@ -3377,7 +3425,7 @@
       cancelAnimationFrame(raf); clearTimeout(spinT); clearTimeout(learnTick); if (learn.on) stopLearn();
       clearInterval(stallTick); removeEventListener("offline", onOffline); removeEventListener("online", onOnline);
       night?.ctx.close?.().catch?.(() => {});
-      upscaler?.destroy();
+      stopCompare(); upscaler?.destroy();
       if (ms) {
         ms.metadata = null;
         for (const k of ["play", "pause", "seekbackward", "seekforward", "seekto", "previoustrack", "nexttrack"]) { try { ms.setActionHandler(k, null); } catch {} }
