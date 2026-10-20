@@ -1351,17 +1351,51 @@ window.Cloud = (() => {
         job.pct = Math.max(job.pct || 0, Math.min(100, (done / file.size) * 100));
         const speed = (done - base0) / Math.max(1, (Date.now() - t0) / 1000);
         const left = (file.size - done) / Math.max(1, speed);
-        job.state = `→ ${job.target} · ${job.pct.toFixed(0)}% · ${(speed / 1e6).toFixed(1)} MB/s · còn ${fmtDur(left) || "vài giây"}` +
+        job.state = `→ ${job.target}${job.direct ? " (thẳng tới kho)" : ""} · ${job.pct.toFixed(0)}% · ${(speed / 1e6).toFixed(1)} MB/s · còn ${fmtDur(left) || "vài giây"}` +
           (inflight.size > 1 ? ` · ${inflight.size} luồng` : "") + (job.retrying ? ` · đang gửi lại ${job.retrying} phần lỗi mạng` : "");
         paintUploads();
       };
       let next = 0, failed = null;
+      // Tải thẳng lên kho (S3 / R2 có khoá): xin sẵn link có chữ ký theo lô; kho không cho (CORS, kho tích hợp, Drive) → qua máy chủ như cũ
+      const parallelOk = !(job.start.parallel === false || job.resume?.parallel === false);
+      if (job.direct === undefined) job.direct = parallelOk ? null : false;
+      job.urls ||= new Map();
+      const directUrl = async (n) => {
+        const hit = job.urls.get(n);
+        if (hit && hit.exp > Date.now()) return hit.url;
+        const want = todo.filter((x) => !job.done.has(x) && x >= n).slice(0, 40);
+        const r = await post(`/api/upload/${uploadId}/urls`, { parts: want.length ? want : [n] }).catch(() => ({ direct: false }));
+        if (!r.direct) { job.direct = false; return null; }
+        for (const [k, u] of Object.entries(r.urls)) job.urls.set(Number(k), { url: u, exp: Date.now() + 5 * 3_600_000 });
+        return job.urls.get(n)?.url || null;
+      };
+      let directOk = 0;
       const sendPart = async (n) => {
         const offset = (n - 1) * chunkSize;
         const blob = file.slice(offset, Math.min(file.size, offset + chunkSize));
         for (let attempt = 0; attempt < 5; attempt++) {
           if (job.cancelled) throw Object.assign(new Error("Đã huỷ"), { cancelled: true });
           if (failed) return;
+          const du = job.direct !== false ? await directUrl(n) : null;
+          if (du) {
+            try {
+              await putPart(job, du, blob, (loaded) => { inflight.set(n, loaded); report(); });
+              await post(`/api/upload/${uploadId}/part?n=${n}&direct=1`, {});
+              directOk++; job.direct = true;
+              inflight.delete(n); job.done.add(n); report();
+              return;
+            } catch (e) {
+              inflight.delete(n);
+              if (e.cancelled) throw e;
+              job.urls.delete(n);
+              // Chưa phần nào tải thẳng được (kho chặn trình duyệt) → chuyển hẳn sang đường qua máy chủ, gửi lại ngay phần này
+              if (!directOk && (!e.status || e.status === 403)) { job.direct = false; attempt--; continue; }
+              if (attempt === 4) throw Object.assign(e, { resumable: true });
+              job.state = `Lỗi mạng, thử lại (${attempt + 1}/5)…`; paintUploads();
+              await new Promise((r) => setTimeout(r, 2000 * (attempt + 1)));
+              continue;
+            }
+          }
           try {
             await putPart(job, `/api/upload/${uploadId}/part?n=${n}`, blob, (loaded) => { inflight.set(n, loaded); report(); });
             inflight.delete(n);

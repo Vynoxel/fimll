@@ -84,7 +84,8 @@ export async function createBucket(c) {
 }
 
 // Link tải có chữ ký (query string, SigV4) — ứng dụng Android phát thẳng từ kho lưu trữ, không đi qua Worker
-export async function presignS3({ url, accessKeyId, secretAccessKey, region, expires = 21600 }) {
+// method PUT + query { partNumber, uploadId }: trình duyệt tải thẳng một phần phim lên kho (không qua Worker)
+export async function presignS3({ url, accessKeyId, secretAccessKey, region, expires = 21600, method = "GET" }) {
   const u = new URL(url);
   const amzDate = new Date().toISOString().replace(/[:-]|\.\d{3}/g, "");
   const date = amzDate.slice(0, 8), scope = `${date}/${region}/s3/aws4_request`;
@@ -96,7 +97,7 @@ export async function presignS3({ url, accessKeyId, secretAccessKey, region, exp
   const canonicalUri = u.pathname.split("/").map((seg) => rfc3986(decodeURIComponent(seg))).join("/");
   const canonicalQuery = [...u.searchParams].map(([k, v]) => [rfc3986(k), rfc3986(v)])
     .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] < b[1] ? -1 : 1)).map(([k, v]) => `${k}=${v}`).join("&");
-  const creq = ["GET", canonicalUri, canonicalQuery, `host:${u.host}\n`, "host", "UNSIGNED-PAYLOAD"].join("\n");
+  const creq = [method, canonicalUri, canonicalQuery, `host:${u.host}\n`, "host", "UNSIGNED-PAYLOAD"].join("\n");
   const sts = ["AWS4-HMAC-SHA256", amzDate, scope, await sha256Hex(creq)].join("\n");
   let key = await hmac("AWS4" + secretAccessKey, date);
   key = await hmac(key, region);
@@ -167,6 +168,43 @@ export const s3 = {
 
   presign(c, ref, expires) {
     return presignS3({ url: objectUrl(c, ref), accessKeyId: c.accessKeyId, secretAccessKey: c.secretAccessKey, region: c.region || "auto", expires });
+  },
+
+  // ----- Tải thẳng từ trình duyệt lên kho -----
+  // Link PUT có chữ ký cho phần n của phiên multipart
+  presignPart(c, state, n, expires = 21600) {
+    return presignS3({ url: objectUrl(c, state.key, { partNumber: String(n), uploadId: state.uploadId }), method: "PUT",
+      accessKeyId: c.accessKeyId, secretAccessKey: c.secretAccessKey, region: c.region || "auto", expires });
+  },
+  // Các phần kho đã nhận (ETag do kho trả) — trình duyệt không đọc được ETag nên máy chủ hỏi lại kho khi hoàn tất
+  async listParts(c, state) {
+    const out = [];
+    for (let marker = "", i = 0; i < 20; i++) {
+      const res = await ensureOk(await s3fetch(c, "GET", state.key, {
+        query: { uploadId: state.uploadId, "max-parts": "1000", ...(marker ? { "part-number-marker": marker } : {}) } }), "Đọc danh sách phần");
+      const text = await res.text();
+      for (const m of text.matchAll(/<Part>([\s\S]*?)<\/Part>/g)) {
+        out.push({ n: Number(xmlTag(m[1], "PartNumber")), etag: xmlTag(m[1], "ETag")?.replace(/&quot;/g, '"'), size: Number(xmlTag(m[1], "Size")) });
+      }
+      if (xmlTag(text, "IsTruncated") !== "true") break;
+      marker = xmlTag(text, "NextPartNumberMarker") || "";
+      if (!marker) break;
+    }
+    return out;
+  },
+  // Bucket phải cho trình duyệt PUT (CORS). Chưa có cấu hình CORS → tự thêm; đã có cấu hình khác thì không đụng (dùng đường qua máy chủ).
+  async ensureCors(c) {
+    const res = await s3fetch(c, "GET", "", { query: { cors: "" } }).catch(() => null);
+    if (!res) return false;
+    const text = await res.text().catch(() => "");
+    if (res.ok) return /<AllowedOrigin>\*<\/AllowedOrigin>/.test(text) && /<AllowedMethod>PUT<\/AllowedMethod>/.test(text);
+    if (!/NoSuchCORSConfiguration/.test(text) && res.status !== 404) return false;
+    const xml = "<CORSConfiguration><CORSRule><AllowedOrigin>*</AllowedOrigin><AllowedMethod>PUT</AllowedMethod><AllowedMethod>GET</AllowedMethod>" +
+      "<AllowedMethod>HEAD</AllowedMethod><AllowedHeader>*</AllowedHeader><ExposeHeader>ETag</ExposeHeader><MaxAgeSeconds>86400</MaxAgeSeconds></CORSRule></CORSConfiguration>";
+    let md5 = "";
+    try { md5 = btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.digest("MD5", enc.encode(xml))))); } catch {}
+    const put = await s3fetch(c, "PUT", "", { query: { cors: "" }, headers: { "content-type": "application/xml", ...(md5 ? { "content-md5": md5 } : {}) }, body: xml }).catch(() => null);
+    return !!put?.ok;
   },
 
   async serve(c, ref, request) {

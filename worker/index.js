@@ -2077,7 +2077,7 @@ async function handleApi(request, env, url) {
     }));
   }
 
-  const um = path.match(/^\/api\/upload\/([a-z0-9]{12})\/(part|complete|abort|copy)$/);
+  const um = path.match(/^\/api\/upload\/([a-z0-9]{12})\/(part|complete|abort|copy|urls)$/);
   if (um) {
     const [, uploadId, action] = um;
     const up = await d.prepare("SELECT * FROM uploads WHERE id = ?").bind(uploadId).first();
@@ -2128,6 +2128,31 @@ async function handleApi(request, env, url) {
       await d.prepare("UPDATE uploads SET state = ? WHERE id = ?").bind(JSON.stringify(next), uploadId).run();
       return json({ ok: true });
     }
+    // Tải thẳng lên kho S3 (R2 có khoá, B2…): { parts: [n…] } → link PUT có chữ ký cho từng phần; trình duyệt gửi phim thẳng tới kho,
+    // không qua Worker (nhanh hơn, không tốn CPU / giới hạn của Worker). Kho chưa cho trình duyệt PUT (CORS) → { direct: false }.
+    if (action === "urls" && method === "POST") {
+      if (!provider.presignPart || !Array.isArray(state.parts) || env.DIRECT_UPLOAD === "0") return json({ direct: false });
+      const cfg = storage.config;
+      if (cfg.cors !== "ok" && !(cfg.cors === "no" && Date.now() - (cfg.corsAt || 0) < 86_400_000)) {
+        const ok = await provider.ensureCors(cfg).catch(() => false);
+        Object.assign(cfg, { cors: ok ? "ok" : "no", corsAt: Date.now() });
+        await d.prepare("UPDATE storages SET config = ? WHERE id = ?").bind(JSON.stringify(cfg), storage.id).run();
+      }
+      if (cfg.cors !== "ok") return json({ direct: false });
+      const chunk = chunkOf(state), total = Math.ceil(state.size / chunk);
+      const ns = [...new Set((await readJson(request)).parts || [])].map(Number).filter((n) => Number.isInteger(n) && n >= 1 && n <= total).slice(0, 100);
+      const urls = {};
+      for (const n of ns) urls[n] = await provider.presignPart(cfg, state, n, 6 * 3600);
+      return json({ direct: true, urls });
+    }
+    // Phần đã tải thẳng lên kho xong: ghi nhận (để "Tải tiếp" biết phần nào xong); ETag lấy lại từ kho khi hoàn tất
+    if (action === "part" && method === "POST" && url.searchParams.get("direct") === "1") {
+      const n = Number(url.searchParams.get("n"));
+      if (!(Number.isInteger(n) && n >= 1 && n <= Math.ceil(state.size / chunkOf(state)))) throw new HttpError(400, "Số thứ tự phần không hợp lệ");
+      await d.prepare(`INSERT INTO upload_parts (upload, n, info) VALUES (?, ?, ?) ON CONFLICT(upload, n) DO UPDATE SET info = excluded.info`)
+        .bind(uploadId, n, JSON.stringify({ n, etag: null })).run();
+      return json({ ok: true });
+    }
     if (action === "part" && method === "PUT") {
       const n = Number(url.searchParams.get("n"));
       const chunk = chunkOf(state);
@@ -2165,6 +2190,17 @@ async function handleApi(request, env, url) {
         for (const r of rows) byN.set(r.n, JSON.parse(r.info));
         const total = Math.ceil(state.size / chunkOf(state));
         const missing = Array.from({ length: total }, (_, i) => i + 1).filter((n) => !byN.has(n));
+        // Phần tải thẳng lên kho: hỏi kho ETag (và kiểm tra kho đã nhận đủ)
+        if ([...byN.values()].some((x) => !x.etag)) {
+          const listed = await provider.listParts(storage.config, state).catch((e) => { throw new HttpError(502, e.message); });
+          const got = new Map(listed.map((x) => [x.n, x]));
+          for (const [n, x] of byN) if (!x.etag) {
+            const g = got.get(n);
+            if (g?.etag) byN.set(n, { n, etag: g.etag }); else { byN.delete(n); await d.prepare("DELETE FROM upload_parts WHERE upload = ? AND n = ?").bind(uploadId, n).run(); }
+          }
+          const lost = Array.from({ length: total }, (_, i) => i + 1).filter((n) => !byN.has(n));
+          if (lost.length) throw new HttpError(409, `Kho chưa nhận đủ ${lost.length} phần, hãy tải tiếp`);
+        }
         if (missing.length) throw new HttpError(409, `Còn thiếu ${missing.length} phần, hãy tải tiếp`);
         state.parts = [...byN.values()];
       }
