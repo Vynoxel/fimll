@@ -952,6 +952,39 @@ window.Cloud = (() => {
     for (const r of raw) { const l = merged[merged.length - 1]; if (l && r.s - l.e < 1.2 && r.e - l.s <= 14) l.e = r.e; else merged.push({ ...r }); }
     return merged.map((r) => ({ s: Math.max(0, r.s - 0.5), e: r.e + 0.5 })).sort((a, b) => (b.e - b.s) - (a.e - a.s)).slice(0, 80).sort((a, b) => a.s - b.s);
   }
+  // Câu bị thiếu: lời AI nghe được (heard) / nghe lại riêng các chỗ có tiếng người mà phụ đề trống → dịch sang tiếng Việt → chèn vào
+  // cues: phụ đề hiện tại; trả { cues (đã chèn), added: [{ s, t }] }
+  async function fillMissing({ v, cues, vad, heard = [], lang, onProgress }) {
+    const A = await import(new URL("js/aisub.js", document.baseURI).href);
+    const free = (q, list) => !list.some((c) => q.s < c.e - 0.2 && q.e > c.s + 0.2);
+    let found = heard.filter((q) => String(q.src || q.t || "").trim() && free(q, cues)).map((q) => ({ s: q.s, e: q.e, src: String(q.src || q.t).trim() }));
+    // Chỗ có tiếng người mà cả phụ đề lẫn lời AI vừa nghe đều trống → nghe lại riêng từng chỗ (Gemini nếu có, giọng đã làm rõ)
+    if (vad) {
+      const known = [...cues, ...found];
+      const ranges = speechGaps(known, vad);
+      if (ranges.length) {
+        const extra = await A.transcribeRanges({ url: new URL(v.video, location.href).href, ranges, lang,
+          send: (chunk) => post("/api/ai/transcribe", { id: v.id, ...chunk, translate: false }), onProgress: (p) => onProgress?.(`Nghe lại ${ranges.length} chỗ thiếu… ${Math.round(p)}%`) });
+        for (const q of extra) { const t = String(q.src || q.t || "").trim(); if (t && free(q, [...cues, ...found])) found.push({ s: q.s, e: Math.max(q.e, q.s + 0.8), src: t }); }
+      }
+    }
+    if (!found.length) return { cues, added: [] };
+    found.sort((a, b) => a.s - b.s);
+    // Dịch theo lô, kèm câu phụ đề ngay trước làm ngữ cảnh; tiếng Việt sẵn thì giữ nguyên
+    const vi = /^vi/.test(lang || "");
+    for (let i = 0; i < found.length; i += 25) {
+      onProgress?.(`Dịch ${Math.min(i + 25, found.length)} / ${found.length} câu bị thiếu…`);
+      const part = found.slice(i, i + 25);
+      if (vi) { part.forEach((q) => { q.t = q.src; }); continue; }
+      const before = cues.filter((c) => c.s < part[0].s).slice(-5).map((c) => String(c.t).replace(/<[^>]+>/g, ""));
+      const r = await postRetry("/api/ai/translate", { id: v.id, lines: part.map((q) => q.src), context: before, lang: lang || "" }).catch(() => null);
+      part.forEach((q, k) => { q.t = r?.lines?.[k] || q.src; });
+    }
+    const all = [...cues, ...found.map((q) => ({ s: +q.s.toFixed(3), e: +q.e.toFixed(3), t: q.t }))].sort((a, b) => a.s - b.s);
+    return { cues: all, added: found.map((q) => ({ s: q.s, t: q.t })) };
+  }
+  const addedKey = (sid) => "fimll:subAdded:" + sid;
+
   // Hoàn tác thao tác tự động (chia câu, căn giờ, dời cả bộ): giữ bản ngay trước đó trên máy này
   const undoKey = (sid) => "fimll:subUndo:" + sid;
   const undoOf = (sid) => { try { return JSON.parse(sessionStorage.getItem(undoKey(sid)) || "null"); } catch { return null; } };
@@ -4246,10 +4279,31 @@ window.Cloud = (() => {
           const srcOf = (c) => srcList.reduce((best, y) => (Math.abs(y.s - c.s) < Math.abs((best?.s ?? Infinity) - c.s) ? y : best), null)?.t || "";
           const r = S.alignToSegments(rough.cues, heard.cues.map((q) => ({ s: q.s, e: q.e, t: q.src || q.t })), { srcOf });
           keepUndo(btn.dataset.sid, page._cues());
-          await post(`/api/subs/${btn.dataset.sid}/lines`, { cues: fitTiming(r.cues) }, "PUT");
-          F().toast(`Đã căn chuyên sâu: khớp ${r.matched} / ${r.cues.length} câu với lời AI nghe được, chỉnh ${r.moved} câu. Xem thử rồi Duyệt & đăng`);
+          // Câu AI nghe được mà phụ đề chưa có (+ nghe lại chỗ có tiếng người còn trống) → dịch, chèn vào
+          const fill = await fillMissing({ v, cues: r.cues, vad, heard: heard.cues, lang: page.dataset.lang || heard.lang, onProgress: (t) => { btn.textContent = t; } });
+          await post(`/api/subs/${btn.dataset.sid}/lines`, { cues: fitTiming(fill.cues) }, "PUT");
+          try { sessionStorage.setItem(addedKey(btn.dataset.sid), JSON.stringify(fill.added.map((q) => q.s))); } catch {}
+          F().toast(`Đã căn chuyên sâu: khớp ${r.matched} / ${r.cues.length} câu, chỉnh ${r.moved} câu${fill.added.length ? `, thêm ${fill.added.length} câu bị thiếu (viền xanh)` : ""}. Xem thử rồi Duyệt & đăng`);
           renderSubReview(document.getElementById("app"), btn.dataset.sid);
         } catch (err) { F().toast("Không căn được: " + err.message, { error: true, quota: err.quota }); btn.disabled = false; btn.innerHTML = label; }
+      } else if (action === "sub-fill") {
+        const page = document.querySelector(".sub-review"), v = videos.find((x) => x.id === page?.dataset.vid);
+        if (!v) { F().toast("Không tìm thấy phim của phụ đề này", { error: true }); return; }
+        const S = await import(new URL("js/subsync.js", document.baseURI).href);
+        btn.disabled = true;
+        const label = btn.innerHTML;
+        try {
+          const vad = await S.speechMap(new URL(v.video, location.href).href, { onProgress: (p) => { btn.textContent = `Dò chỗ có tiếng người… ${Math.round(p)}%`; } });
+          const before = page._cues();
+          const fill = await fillMissing({ v, cues: before, vad, lang: page.dataset.lang || "", onProgress: (t) => { btn.textContent = t; } });
+          if (!fill.added.length) { F().toast("Không thấy chỗ nào có tiếng người mà thiếu phụ đề"); btn.disabled = false; btn.innerHTML = label; return; }
+          keepUndo(btn.dataset.sid, before);
+          await post(`/api/subs/${btn.dataset.sid}/lines`, { cues: fitTiming(fill.cues) }, "PUT");
+          try { sessionStorage.setItem(addedKey(btn.dataset.sid), JSON.stringify(fill.added.map((q) => q.s))); } catch {}
+          const fmt = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
+          F().toast(`Đã thêm ${fill.added.length} câu bị thiếu (viền xanh): ${fill.added.slice(0, 4).map((q) => `${fmt(q.s)} “${q.t}”`).join(", ")}${fill.added.length > 4 ? "…" : ""}`);
+          renderSubReview(document.getElementById("app"), btn.dataset.sid);
+        } catch (err) { F().toast("Không nghe lại được: " + err.message, { error: true }); btn.disabled = false; btn.innerHTML = label; }
       } else if (action === "sub-shift") {
         const page = document.querySelector(".sub-review"), d = Number(btn.dataset.d);
         keepUndo(btn.dataset.sid, page._cues());
@@ -4602,13 +4656,15 @@ window.Cloud = (() => {
               <div class="sub-sync">
                 <button class="btn btn-white btn-sm" data-cloud="sub-sync" data-sid="${sid}">${F().icon("spark")} Tự căn khớp tiếng</button>
                 <button class="btn btn-white btn-sm" data-cloud="sub-sync-ai" data-sid="${sid}">🎧 Căn chuyên sâu bằng AI</button>
+                <button class="btn btn-white btn-sm" data-cloud="sub-fill" data-sid="${sid}">🔎 Nghe lại chỗ thiếu phụ đề</button>
                 <span class="sub-add"><button type="button" class="btn btn-gray btn-sm" data-add-line>${F().icon("plus")} Thêm câu tại chỗ đang xem</button>
                   <button type="button" class="btn btn-gray btn-sm" data-add-fx>✨ Thêm câu biến hình</button></span>
                 ${cur.some((c) => !c.fx && isTransform(c.t)) || src.some((c) => isTransform(c.t)) ? `<button class="btn btn-gray btn-sm" data-cloud="sub-fx-auto">✨ Tự thêm hiệu ứng biến hình</button>` : ""}
                 <span class="sub-shift"><span class="muted small">Lệch cả bộ:</span>${[-0.5, -0.1, 0.1, 0.5].map((d) =>
                   `<button class="chip" data-cloud="sub-shift" data-sid="${sid}" data-d="${d}">${d > 0 ? "+" : "−"}${Math.abs(d).toString().replace(".", ",")}s</button>`).join("")}</span>
                 <p class="muted small">Tự căn: nghe tiếng phim ngay trên máy (không tốn lượt AI), dời cả bộ cho khớp rồi kéo đầu / cuối từng câu về đúng lúc nhân vật nói.
-                  <b>Căn chuyên sâu</b>: AI nghe lại cả phim (làm rõ giọng, lọc nhạc / tiếng ồn) để lấy mốc giờ thật của từng câu nói, đối chiếu cả lời gốc — chính xác nhất ở đoạn ồn, tốn lượt AI.
+                  <b>Căn chuyên sâu</b>: AI nghe lại cả phim (làm rõ giọng, lọc nhạc / tiếng ồn) để lấy mốc giờ thật của từng câu nói, đối chiếu cả lời gốc, <b>thêm cả câu bị thiếu</b> — chính xác nhất, tốn lượt AI.
+                  <b>Nghe lại chỗ thiếu</b>: chỉ dò những đoạn có tiếng người mà chưa có phụ đề (vd tiếng hô biến hình), nghe lại riêng từng đoạn, dịch rồi chèn vào — nhanh, ít tốn lượt.
                   Chữ hiện <b>sớm</b> hơn tiếng → bấm <b>+</b>; hiện <b>muộn</b> → bấm <b>−</b>.</p>
               </div>` : ""}
             <div class="btns sub-dl"><span class="muted small">Tải phụ đề về máy:</span>
@@ -4742,6 +4798,11 @@ window.Cloud = (() => {
       F().toast(n ? `Đã gắn hiệu ứng biến hình cho ${n} câu — xem thử rồi bấm Lưu chỉnh sửa / Duyệt & đăng` : "Không thấy câu biến hình nào", { error: !n });
     }, true);
     page._cues = editedCues;
+    // Câu vừa thêm tự động (nghe lại chỗ thiếu / căn chuyên sâu) → viền xanh
+    try {
+      const added = JSON.parse(sessionStorage.getItem(addedKey(sid)) || "[]");
+      if (added.length) page.querySelectorAll(".sub-line").forEach((el) => { if (added.some((t) => Math.abs(Number(el.dataset.s) - t) < 0.6)) el.classList.add("added"); });
+    } catch {}
     // Kiểm tra chất lượng (tính lại khi sửa chữ / giờ), bấm lỗi để nhảy tới câu đó
     const qaBox = page.querySelector("[data-qa]");
     const lineEls = () => [...page.querySelectorAll(".sub-line")];
