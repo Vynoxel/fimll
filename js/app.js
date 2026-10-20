@@ -195,9 +195,10 @@
     return { key: `${c.startTime}|${c.text}`, name: m[1].toLowerCase(), pos, text: m[3].replace(/<[^>]+>/g, "").trim() };
   };
   const FX_BADGE = {
-    omni: `<svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="46" fill="#0b0f0b" stroke="#3dff3a" stroke-width="7"/>
-      <circle cx="50" cy="50" r="34" fill="#0f2a0f" stroke="#1b5e1b" stroke-width="3"/><path d="M30 24h40L55 50l15 26H30l15-26z" fill="#3dff3a"/>
-      <path d="M38 30h24L50 47z M38 70h24L50 53z" fill="#0b0f0b"/></svg>`,
+    // Omnitrix: vòng xám 2 tông (sáng trên-trái, tối dưới-phải), nền đen, đồng hồ cát xanh chanh có cạnh cong
+    omni: `<svg viewBox="0 0 554 554" aria-hidden="true"><circle cx="277" cy="277" r="272" fill="#5b6878" stroke="#000" stroke-width="6"/>
+      <path d="M5 277A272 272 0 0 1 469.3 84.7L277 277Z" fill="#c5d1da"/><circle cx="277" cy="277" r="232" fill="#000"/>
+      <path d="M145 135A194 194 0 0 1 410 135L320 277L410 419A194 194 0 0 1 145 419L235 277Z" fill="#9ff23a"/></svg>`,
     gold: `<svg viewBox="0 0 80 100" aria-hidden="true"><rect x="5" y="5" width="70" height="90" rx="8" fill="#2a1d00" stroke="#f5c518" stroke-width="6"/>
       <rect x="15" y="15" width="50" height="70" rx="4" fill="none" stroke="#b08000" stroke-width="3"/><path d="M40 28l9 14-9 30-9-30z M24 50l16-6 16 6-16 6z" fill="#ffd84a"/></svg>`,
   };
