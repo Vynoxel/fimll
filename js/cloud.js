@@ -749,7 +749,8 @@ window.Cloud = (() => {
   // Ngôn ngữ gốc chọn tay khi làm phụ đề studio (mã ISO gửi cho AI nghe)
   const SRC_LANGS = [["", "Tự nhận"], ["ja", "Tiếng Nhật"], ["ko", "Tiếng Hàn"], ["zh", "Tiếng Trung"], ["en", "Tiếng Anh"], ["th", "Tiếng Thái"],
     ["fr", "Tiếng Pháp"], ["es", "Tiếng Tây Ban Nha"], ["de", "Tiếng Đức"], ["ru", "Tiếng Nga"], ["id", "Tiếng Indonesia"], ["hi", "Tiếng Hindi"],
-    ["pt", "Tiếng Bồ Đào Nha"], ["it", "Tiếng Ý"], ["tl", "Tiếng Philippines"], ["vi", "Tiếng Việt"]];
+    ["pt", "Tiếng Bồ Đào Nha"], ["it", "Tiếng Ý"], ["tl", "Tiếng Philippines"], ["pl", "Tiếng Ba Lan"], ["nl", "Tiếng Hà Lan"], ["tr", "Tiếng Thổ Nhĩ Kỳ"],
+    ["uk", "Tiếng Ukraina"], ["ar", "Tiếng Ả Rập"], ["ms", "Tiếng Malaysia"], ["vi", "Tiếng Việt"]];
   // Chọn model cho việc AI ở trang duyệt (chấm điểm, nghe lại): model dịch / chấm, cách nghe, ngôn ngữ gốc — nhớ lựa chọn lần trước
   const HEAR_WAYS = [["auto", "Tự động", "Thử lần lượt GPT → OpenAI Whisper → Gemini → Workers AI tới khi nghe ra"],
     ["gpt", "GPT-4o Transcribe", "Mô hình nghe mới của OpenAI: chính xác hơn Whisper, ít bịa lời, tách từng người nói · trả phí (~0,006 USD / phút)", "openai"],
@@ -1227,12 +1228,18 @@ window.Cloud = (() => {
   }
   const LOANS = /^(ok|okay|hi|bye|no|yes|oh|ah|eh|uh|um|hm+|wow|hey)[.!?…]*$/i;
   // → { want: hệ chữ của phim, film: mã ngôn ngữ (phim chữ Latin), idx: vị trí câu lệch }
-  function offLang(texts, lang) {
+  // forced: ngôn ngữ phim người duyệt đã chọn (chắc chắn) — có thì theo đúng ngôn ngữ đó, không tự đoán
+  function offLang(texts, lang, forced = "") {
     const groups = texts.map((t) => (t && /\p{L}|\d/u.test(t) ? scriptOf(t) || "digit" : null)), count = {};
     for (const g of groups) if (g && g !== "digit") count[g] = (count[g] || 0) + 1;
     const code = String(lang || "").slice(0, 2);
-    // Theo hệ chữ chiếm đa số (mã ngôn ngữ đã lưu có thể sai — chính là lúc AI nghe nhầm); không có lời gốc thì theo mã
-    const want = Object.entries(count).sort((a, b) => b[1] - a[1])[0]?.[0] || LANG_SCRIPT[code] || null;
+    // Tự đoán: AI hay nghe nhầm tiếng Nhật / Hàn / Trung… thành chữ Latin (Ba Lan, Anh, Bồ Đào Nha…) nhưng gần như không nghe tiếng châu Âu
+    // thành chữ Nhật → hệ chữ không phải Latin chiếm từ 20% câu trở lên là ngôn ngữ phim; còn lại theo số đông (mã đã lưu có thể sai)
+    const total = Object.values(count).reduce((a, b) => a + b, 0);
+    const nonLatin = Object.entries(count).filter(([g]) => g !== "latin").sort((a, b) => b[1] - a[1])[0];
+    const fc = String(forced || "").slice(0, 2);
+    const want = fc ? LANG_SCRIPT[fc] || "latin"
+      : nonLatin && nonLatin[1] >= total * 0.2 ? nonLatin[0] : Object.entries(count).sort((a, b) => b[1] - a[1])[0]?.[0] || LANG_SCRIPT[code] || null;
     if (!want) return { want: null, film: null, idx: [] };
     let film = null;
     if (want === "latin") {
@@ -1240,7 +1247,7 @@ window.Cloud = (() => {
       const votes = {};
       texts.forEach((t, i) => { if (groups[i] === "latin") { const l = latinLang(t); if (l) votes[l] = (votes[l] || 0) + 1; } });
       const top = Object.entries(votes).sort((a, b) => b[1] - a[1])[0];
-      film = top && top[1] >= 3 ? top[0] : LATIN_LANGS[code] ? code : top?.[0] || null;
+      film = fc && want === "latin" ? fc : top && top[1] >= 3 ? top[0] : LATIN_LANGS[code] ? code : top?.[0] || null;
     }
     const idx = groups.flatMap((g, i) => {
       const t = texts[i].trim();
@@ -5455,7 +5462,19 @@ window.Cloud = (() => {
     const goLine = (i) => { const el = lineEls()[i]; if (!el) return; el.scrollIntoView({ block: "center", behavior: "smooth" }); el.classList.add("flash"); setTimeout(() => el.classList.remove("flash"), 1200); if (vid) { attach(); vid.currentTime = Math.max(0, Number(el.dataset.s) - 0.4); } };
     // Câu có lời gốc lệch ngôn ngữ phim (câu thêm tay / câu AI vừa nghe lại không xét)
     const srcEls = () => lineEls().filter((el) => !el.classList.contains("added") && el.querySelector(".sub-src"));
-    const offLangEls = () => { const els = srcEls(); return offLang(els.map((el) => el.querySelector(".sub-src").textContent), page.dataset.lang).idx.map((i) => els[i]); };
+    // Ngôn ngữ phim người duyệt chọn (nhớ theo bản sub) — chắc chắn hơn tự đoán khi AI nghe nhầm quá nhiều
+    const flKey = "fimll:filmLang:" + sid;
+    let filmLang = ""; try { filmLang = localStorage.getItem(flKey) || ""; } catch {}
+    const setFilmLang = (l) => { filmLang = l || ""; try { l ? localStorage.setItem(flKey, l) : localStorage.removeItem(flKey); } catch {} if (l) { page.dataset.lang = l; page.dataset.langSet = "1"; } };
+    const offLangEls = () => { const els = srcEls(); return offLang(els.map((el) => el.querySelector(".sub-src").textContent), page.dataset.lang, filmLang).idx.map((i) => els[i]); };
+    const SCRIPT_NAMES = { cjk: "chữ Nhật / Trung", hangul: "tiếng Hàn", cyr: "chữ Nga", thai: "tiếng Thái", arab: "chữ Ả Rập", deva: "chữ Hindi" };
+    const langSel = () => {
+      if (!srcEls().length) return "";
+      const g = offLang(srcEls().map((el) => el.querySelector(".sub-src").textContent), page.dataset.lang);
+      const auto = g.want === "latin" ? SRC_LANGS.find(([k]) => k === g.film)?.[1] || "chữ Latin" : SCRIPT_NAMES[g.want] || "?";
+      return `<select class="select qa-sel" data-qa-lang aria-label="Ngôn ngữ gốc của phim" title="Ngôn ngữ gốc của phim — chọn đúng để đánh dấu đúng câu lời gốc bị AI nghe nhầm">
+        <option value="">🗣 Phim: tự đoán (${auto})</option>${SRC_LANGS.filter(([k]) => k).map(([k, l]) => `<option value="${k}"${k === filmLang ? " selected" : ""}>🗣 Phim: ${l}</option>`).join("")}</select>`;
+    };
     // Chỗ tạm dừng của lượt nghe lại (hết credit / bấm Dừng): ngôn ngữ, số câu đã sửa, câu đã nghe mà không ra lời (làm tiếp thì bỏ qua)
     const relKey = "fimll:relisten:" + sid;
     const relState = () => { try { return JSON.parse(localStorage.getItem(relKey) || "null"); } catch { return null; } };
@@ -5484,7 +5503,7 @@ window.Cloud = (() => {
       page.classList.toggle("qa-filter", !!qaFilter && !!by[qaFilter === "bad" ? Object.keys(by)[0] : qaFilter]);
       els.forEach((el) => el.classList.toggle("qa-match", qaFilter === "bad" ? !!el.dataset.qak : el.dataset.qak.includes(" " + qaFilter)));
       const bad = new Set(issues.map((x) => x.i)).size, ok = cues.length ? Math.round((1 - bad / cues.length) * 100) : 100;
-      if (!issues.length && !names.length) { qaBox.innerHTML = `<span class="qa-ok">✓ Không thấy lỗi nào (tốc độ đọc, độ dài, giờ, câu lặp, chú thích âm thanh, câu chưa dịch, ngôn ngữ lời gốc, tên riêng)</span>`; return; }
+      if (!issues.length && !names.length) { qaBox.innerHTML = `<div class="qa-head"><span class="qa-ok">✓ Không thấy lỗi nào (tốc độ đọc, độ dài, giờ, câu lặp, chú thích âm thanh, câu chưa dịch, ngôn ngữ lời gốc, tên riêng)</span>${langSel()}</div>`; return; }
       const auto = new Set(Object.keys(by).map((k) => QA_INFO[k]?.[2]).filter(Boolean));
       const kinds = Object.keys(QA_INFO).filter((k) => by[k]);
       qaBox.innerHTML = `<div class="qa-head"><b>Kiểm tra chất lượng</b>
@@ -5493,7 +5512,7 @@ window.Cloud = (() => {
             title="Bỏ chú thích âm thanh, gộp câu lặp, sửa giờ, AI rút gọn câu đọc không kịp / quá dài — hoàn tác được">✨ Sửa tự động tất cả</button>` : ""}
           <select class="select qa-sel" data-qa-filter aria-label="Lọc câu"><option value="">Hiện mọi câu</option><option value="bad"${qaFilter === "bad" ? " selected" : ""}>Chỉ câu có lỗi</option>
             ${kinds.map((k) => `<option value="${k}"${qaFilter === k ? " selected" : ""}>Chỉ: ${QA_INFO[k][0]}</option>`).join("")}</select>
-          <button type="button" class="btn btn-gray btn-sm" data-qa-toggle>${qaOpen ? "Thu gọn ▴" : "Chi tiết ▾"}</button></div>
+          ${langSel()}<button type="button" class="btn btn-gray btn-sm" data-qa-toggle>${qaOpen ? "Thu gọn ▴" : "Chi tiết ▾"}</button></div>
         <div class="qa-rows"${qaOpen ? "" : " hidden"}>${kinds.map((k) => {
           const [label, desc, fix, fixLabel] = QA_INFO[k], n = by[k].length;
           const rs = k === "lang" && relState();
@@ -5517,6 +5536,12 @@ window.Cloud = (() => {
     const qaSoon = () => { clearTimeout(qaT); qaT = setTimeout(paintQa, 400); };
     page.addEventListener("input", (e) => { if (e.target.matches("[data-sub-text]")) qaSoon(); });
     page.addEventListener("click", (e) => { if (!e.target.closest("select, [data-qa-toggle]")) qaSoon(); }); // không vẽ lại khi đang mở ô chọn
+    page.addEventListener("change", (e) => {
+      if (!e.target.matches("[data-qa-lang]")) return;
+      setFilmLang(e.target.value); paintQa();
+      if (e.target.value) post(`/api/subs/${sid}/lines`, { cues: editedCues(), lang: e.target.value }, "PUT").catch(() => {}); // lưu ngôn ngữ gốc đúng vào bản sub
+      F().toast(e.target.value ? "Đã đặt ngôn ngữ phim — đánh dấu lại câu lời gốc lệch theo ngôn ngữ này" : "Tự đoán ngôn ngữ phim");
+    });
     page.addEventListener("change", (e) => { if (e.target.matches("[data-qa-filter]")) { qaFilter = e.target.value; paintQa(); qaBox.scrollIntoView({ block: "nearest" }); } });
     paintQa();
     const qaIdx = {};
@@ -5642,15 +5667,19 @@ window.Cloud = (() => {
       const prev0 = relState(), prev = prev0?.done ? null : prev0, skip = new Set(prev?.skip || []);
       const els = offLangEls().filter((el) => !skip.has(el.dataset.s));
       if (!els.length) { relSave(null); paintQa(); return F().toast(prev ? "Đã nghe lại hết các câu còn lại" : "Không còn câu nào lệch ngôn ngữ"); }
-      const { want, film } = offLang(srcEls().map((el) => el.querySelector(".sub-src").textContent), page.dataset.lang);
+      const { want, film } = offLang(srcEls().map((el) => el.querySelector(".sub-src").textContent), page.dataset.lang, filmLang);
       const all = srcEls().map((el) => el.querySelector(".sub-src").textContent).join("");
       const saved = page.dataset.lang && (LANG_SCRIPT[page.dataset.lang.slice(0, 2)] || "latin") === want ? page.dataset.lang : "";
-      const guess = prev?.lang || film || saved || { cjk: /[\u3040-\u30ff]/.test(all) ? "ja" : "zh", hangul: "ko", cyr: "ru", thai: "th", arab: "ar", deva: "hi" }[want] || "";
+      const guess = filmLang || prev?.lang || film || saved || { cjk: /[\u3040-\u30ff]/.test(all) ? "ja" : "zh", hangul: "ko", cyr: "ru", thai: "th", arab: "ar", deva: "hi" }[want] || "";
       const pick = await aiPickDialog({ title: prev ? `▶ Làm tiếp nghe lại ${els.length} câu còn lại` : `🎧 Nghe lại ${els.length} câu lời gốc lệch ngôn ngữ`,
         desc: prev ? `Lần trước tạm dừng: ${esc(prev.reason || "")} — đã sửa ${prev.fixed || 0} câu. Hết credit model cũ thì chọn model khác.` : "AI nghe lại đúng đoạn của từng câu, ép đúng ngôn ngữ phim, rồi dịch lại.",
         hear: true, lang: guess || "en", engineLabel: "Model dịch lại", n: els.length });
       if (!pick?.lang) return;
       const lang = pick.lang;
+      if (lang !== filmLang) { setFilmLang(lang); paintQa(); } // ngôn ngữ vừa chọn = ngôn ngữ phim (đánh dấu lại theo đó)
+      const els2 = offLangEls().filter((el) => !skip.has(el.dataset.s));
+      els.length = 0; els.push(...els2);
+      if (!els.length) return F().toast("Theo ngôn ngữ vừa chọn, không còn câu nào lệch");
       const groups = [];
       for (const el of els) {
         const s0 = Number(el.dataset.s), e0 = Number(el.dataset.e), g = groups[groups.length - 1];
