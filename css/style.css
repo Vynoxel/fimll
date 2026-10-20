@@ -1016,6 +1016,18 @@ label.circle-btn { cursor: pointer; }
 .az-person-btn:hover .cast-avatar { border-color: #f5b301; }
 .az-person-btn .cast-name { font-size: .86rem; line-height: 1.25; max-width: 112px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .az-person-edit { position: absolute; top: 0; right: 4px; padding: 5px; }
+/* Quản trị → Diễn viên 18+ */
+.pp-tools { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 12px 0 16px; }
+.pp-tools .input { flex: 1 1 220px; max-width: 360px; }
+.pp-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 10px; }
+.pp-card { display: flex; gap: 14px; align-items: center; padding: 12px; border-radius: 12px; background: rgba(255,255,255,.05); }
+.pp-avatar { flex: none; border: 0; cursor: pointer; color: #fff; }
+.pp-avatar, .pp-avatar.photo { width: 72px; height: 72px; }
+.pp-info { display: grid; gap: 4px; min-width: 0; }
+.pp-info small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pp-btns { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.pp-btns .btn { padding: 4px 10px; font-size: .78rem; }
+@media (max-width: 600px) { .pp-list { grid-template-columns: 1fr; } }
 .cast-role { color: var(--muted); font-size: .8rem; }
 .cast small { display: block; line-height: 1.3; }
 .trailer-wrap { position: relative; aspect-ratio: 16 / 9; background: #000; }

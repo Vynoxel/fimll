@@ -1963,6 +1963,27 @@ async function handleApi(request, env, url) {
     const rows = (await d.prepare("SELECT name, updated FROM adult_people WHERE photo IS NOT NULL").all()).results;
     return json({ people: rows.map((r) => ({ name: r.name, v: r.updated })) });
   }
+  // Đổi tên / gộp diễn viên trong mọi phim 18+ (vd "Marina Yuzuki" → "Yuzuki Marina"); ảnh đi theo tên mới (tên mới đã có ảnh thì giữ ảnh đó)
+  if (path === "/api/adult/people/rename" && method === "POST") {
+    if (user.role !== "admin") throw new HttpError(403, "Chỉ quản trị viên");
+    const b = await readJson(request);
+    const from = String(b.from || "").trim().slice(0, 80), to = String(b.to || "").trim().slice(0, 80);
+    if (!from || !to || from === to) throw new HttpError(400, "Tên cũ / tên mới không hợp lệ");
+    const rows = (await d.prepare("SELECT id, meta FROM videos WHERE adult = 1 AND meta LIKE ?").bind(`%${from.replace(/[%_]/g, "")}%`).all()).results;
+    const now = Date.now(), ops = [];
+    for (const r of rows) {
+      let meta; try { meta = JSON.parse(r.meta); } catch { continue; }
+      if (!Array.isArray(meta?.cast) || !meta.cast.includes(from)) continue;
+      meta.cast = [...new Set(meta.cast.map((c) => (c === from ? to : c)))];
+      if (Array.isArray(meta.castInfo)) meta.castInfo = meta.castInfo.map((c) => (c?.name === from ? { ...c, name: to } : c));
+      ops.push(d.prepare("UPDATE videos SET meta = ?, updated = ? WHERE id = ?").bind(JSON.stringify(meta), now, r.id));
+    }
+    const pf = await d.prepare("SELECT name FROM adult_people WHERE name = ?").bind(from).first(), pt = await d.prepare("SELECT name FROM adult_people WHERE name = ?").bind(to).first();
+    if (pf && !pt) ops.push(d.prepare("UPDATE adult_people SET name = ?, updated = ? WHERE name = ?").bind(to, now, from));
+    else if (pf) ops.push(d.prepare("DELETE FROM adult_people WHERE name = ?").bind(from));
+    if (ops.length) await d.batch(ops);
+    return json({ ok: true, films: ops.length - (pf ? 1 : 0) });
+  }
   if (path === "/api/adult/people/photo") {
     const name = String(url.searchParams.get("name") || "").trim().slice(0, 80);
     if (!name) throw new HttpError(400, "Thiếu tên diễn viên");

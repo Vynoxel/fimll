@@ -3812,6 +3812,7 @@
         ${sec("Phim", `
           ${tile("#/mine", "upload", "Phim của tôi", "Tải phim lên, sửa thông tin, gộp bộ, nén, dò quảng cáo, kiểm tra định dạng")}
           ${tile("#/adult-mine", "lock", "Phim 18+", "Đăng & quản lý riêng phim 18+ — tải lên ở đây tự vào Góc 18+")}
+          ${tile("#/people", "users", "Diễn viên 18+", "Ảnh diễn viên, đổi tên / gộp tên viết khác nhau, xem phim của từng người")}
           ${tile("#/premiere", "clock", "Đăng phim & hẹn giờ công chiếu", "Lên lịch tập mới, chọn ai được xem trước")}
           ${tile("#/subs", "cc", "Kho phụ đề", "Phụ đề AI, phụ đề studio, xuất / tải phụ đề")}
           ${tile("#/check", "search", "Dò tập lỗi", "Tìm tập hỏng, thiếu ảnh, thiếu phụ đề")}
@@ -3829,6 +3830,69 @@
     Cloud.crashUnseen?.().then((n) => { const el = app.querySelector("[data-rp-num]"); if (el) el.textContent = n; }).catch(() => {});
     paintBadges();
   }
+
+  // ---------- Quản trị → Diễn viên 18+: ảnh, đổi tên / gộp, phim của từng người ----------
+  let ppQ = "", ppFilter = "all";
+  // Diễn viên trong mọi phim 18+ (kể cả từng tập của phim bộ) → [{ name, films: [phim] }]; thêm cả tên chỉ còn ảnh (không còn phim nào)
+  const peopleIndex = () => {
+    const map = new Map();
+    for (const m of Cloud.movies().filter((x) => x.adult)) {
+      const names = new Set([...(m.cast || []), ...(m.show ? m.episodes.flatMap((e) => e.cast || []) : [])]);
+      for (const n of names) { if (!map.has(n)) map.set(n, []); map.get(n).push(m); }
+    }
+    for (const n of Object.keys(adultPeople || {})) if (!map.has(n)) map.set(n, []);
+    return [...map].map(([name, films]) => ({ name, films })).sort((a, b) => b.films.length - a.films.length || a.name.localeCompare(b.name, "vi"));
+  };
+  function renderPeople() {
+    if (!Cloud.authed() || !isAdminUser()) { location.replace("#/account"); return; }
+    loadAdultPeople();
+    const all = peopleIndex(), withPhoto = all.filter((p) => personPhoto(p.name)).length;
+    app.innerHTML = `<div class="page pp-page">
+      <div class="page-head"><h1>Diễn viên 18+</h1><a class="btn btn-gray btn-sm" href="#/admin">← Quản trị</a></div>
+      <p class="muted">${all.length} diễn viên · ${withPhoto} đã có ảnh. Ảnh đặt theo tên, dùng chung cho mọi phim 18+ có diễn viên đó.
+        Cùng một người mà viết tên khác nhau (vd “Marina Yuzuki” / “Yuzuki Marina”) → bấm <b>Đổi tên / gộp</b> để gộp lại.</p>
+      <div class="pp-tools"><input class="input" data-pp-q type="search" placeholder="Tìm diễn viên…" value="${esc(ppQ)}" autocomplete="off" />
+        <div class="seg">${[["all", "Tất cả"], ["nophoto", "Chưa có ảnh"], ["photo", "Có ảnh"]].map(([k, l]) => `<button aria-selected="${ppFilter === k}" data-pp-filter="${k}">${l}</button>`).join("")}</div></div>
+      <div class="pp-list" data-pp-list></div></div>`;
+    paintPeople();
+  }
+  function paintPeople() {
+    const box = app.querySelector("[data-pp-list]");
+    if (!box) return;
+    const q = fold(ppQ.trim());
+    const list = peopleIndex().filter((p) => (!q || fold(p.name).includes(q))
+      && (ppFilter === "all" || (ppFilter === "photo") === !!personPhoto(p.name)));
+    box.innerHTML = list.length ? list.map((p) => {
+      const ph = personPhoto(p.name);
+      return `<div class="pp-card">
+        <button class="pp-avatar cast-avatar${ph ? " photo" : ""}" data-cast-photo="${esc(p.name)}" title="Đổi ảnh" style="--hue:${hueOf(p.name)}${ph ? `;background-image:url('${esc(ph)}')` : ""}">${ph ? "" : esc(p.name.trim()[0] || "?")}</button>
+        <div class="pp-info"><b>${esc(p.name)}</b>
+          <small class="muted">${p.films.length ? `${p.films.length} phim: ${p.films.slice(0, 3).map((m) => esc(m.title)).join(", ")}${p.films.length > 3 ? "…" : ""}` : "Không còn phim nào (chỉ còn ảnh)"}</small>
+          <span class="pp-btns"><button type="button" class="btn btn-white btn-sm" data-cast-photo="${esc(p.name)}">${icon("image")} ${ph ? "Đổi ảnh" : "Thêm ảnh"}</button>
+            ${ph ? `<button type="button" class="btn btn-gray btn-sm" data-cast-photo-del="${esc(p.name)}">Xoá ảnh</button>` : ""}
+            ${p.films.length ? `<button type="button" class="btn btn-gray btn-sm" data-pp-rename="${esc(p.name)}">Đổi tên / gộp</button>
+              <button type="button" class="btn btn-gray btn-sm" data-cast-search="${esc(p.name)}" data-cast-adult>Xem phim</button>` : ""}</span></div></div>`;
+    }).join("") : `<p class="empty">${ppQ ? "Không tìm thấy diễn viên nào." : ppFilter === "nophoto" ? "Diễn viên nào cũng có ảnh rồi." : "Chưa có diễn viên nào — thêm tên diễn viên ở Sửa → Thông tin phim của phim 18+."}</p>`;
+  }
+  document.addEventListener("input", (e) => { if (e.target.matches?.("[data-pp-q]")) { ppQ = e.target.value; paintPeople(); } });
+  document.addEventListener("click", async (e) => {
+    if (!e.target.closest?.(".pp-page")) return;
+    const f = e.target.closest("[data-pp-filter]"), rn = e.target.closest("[data-pp-rename]");
+    if (f) { ppFilter = f.dataset.ppFilter; renderPeople(); return; }
+    if (rn) {
+      const from = rn.dataset.ppRename, names = peopleIndex().map((p) => p.name);
+      const to = (prompt(`Đổi tên “${from}” thành (gõ đúng tên người khác để gộp vào người đó):`, from) || "").trim();
+      if (!to || to === from) return;
+      const merge = names.includes(to);
+      if (merge && !confirm(`“${to}” đã có trong danh sách — gộp “${from}” vào “${to}”? Mọi phim của “${from}” sẽ ghi là “${to}”.`)) return;
+      try {
+        const r = await Cloud.send("/api/adult/people/rename", { from, to });
+        await Cloud.refresh(); loadAdultPeople(true);
+        toast(`${merge ? "Đã gộp" : "Đã đổi tên"} “${from}” → “${to}” trong ${r.films} phim`);
+        renderPeople();
+      } catch (err) { toast(err.message, { error: true }); }
+    }
+  });
 
   // ---------- Của tôi: mọi tiện ích của thành viên gom một chỗ (giống trang Quản trị) ----------
   // Chia sẻ phim (quản trị viên): link trang phim (người nhận cần tài khoản) hoặc link xem không cần tài khoản (tự hết hạn, thu hồi được)
@@ -5167,7 +5231,7 @@
     const azOn = page === "adult" || page === "adult-mine" || ((page === "title" || page === "watch") && !!byId(arg.split("?t=")[0])?.adult);
     document.body.classList.toggle("adult-zone", azOn);
     paintAdultHead(azOn);
-    const ADMIN_PAGES = ["admin", "mine", "adult-mine", "premiere", "subs", "check", "users", "settings", "reports", "shares", "chillx-admin", "giftcode-admin"];
+    const ADMIN_PAGES = ["admin", "people", "mine", "adult-mine", "premiere", "subs", "check", "users", "settings", "reports", "shares", "chillx-admin", "giftcode-admin"];
     document.querySelectorAll("[data-nav]").forEach((a) => a.classList.toggle("active", a.dataset.nav === currentPage || (a.dataset.nav === "admin" && ADMIN_PAGES.includes(currentPage))));
     topbar.classList.toggle("solid", scrollY > 10);
 
@@ -5229,6 +5293,7 @@
     else if (page === "settings") Cloud.renderSettings(app);
     else if (page === "reports") Cloud.renderReports(app);
     else if (page === "admin") renderAdmin();
+    else if (page === "people") renderPeople();
     else if (page === "member") location.replace("#/account"); // đã gộp vào trang Tài khoản
     else if (page === "shares") { if (Cloud.authed()) renderShares(); else location.replace("#/login"); }
     else renderHome();
