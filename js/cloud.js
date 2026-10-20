@@ -4595,9 +4595,11 @@ window.Cloud = (() => {
       } else if (action === "sub-sync-ai") {
         const page = document.querySelector(".sub-review"), v = videos.find((x) => x.id === page?.dataset.vid);
         if (!v) { F().toast("Không tìm thấy phim của phụ đề này", { error: true }); return; }
+        // Đang chạy → bấm lại để dừng
+        if (btn._ac) { btn._ac.abort(); btn.textContent = "Đang dừng…"; return; }
         if (!confirm("Căn chuyên sâu: AI nghe lại cả phim để lấy mốc giờ thật (tốn lượt AI, khoảng vài phút / tập). Giữ trang mở. Tiếp tục?")) return;
         const [S, A] = await Promise.all([import(new URL("js/subsync.js", document.baseURI).href), import(new URL("js/aisub.js", document.baseURI).href)]);
-        btn.disabled = true;
+        const ac = (btn._ac = new AbortController());
         const label = btn.innerHTML;
         try {
           const url = new URL(v.video, location.href).href;
@@ -4612,9 +4614,15 @@ window.Cloud = (() => {
           if (heard && !confirm(`Đã có kết quả AI nghe phim này lần trước (${heard.cues.length} câu${heard.words?.length ? ", có mốc giờ từng chữ" : ""}). Dùng lại cho nhanh?\n(Huỷ = nghe lại từ đầu)`)) heard = null;
           if (!heard) {
             const hear = aiEng?.openai ? "openai" : null;
-            heard = await A.generate({ url, deep: true, lang: page.dataset.lang || undefined, hear, hint: hearHint(v, (page._src || []).map((c) => c.t)),
+            const who = hear ? "OpenAI" : "AI";
+            heard = await A.generate({ url, deep: true, lang: page.dataset.lang || undefined, hear, hint: hearHint(v, (page._src || []).map((c) => c.t)), signal: ac.signal,
               send: (chunk) => post("/api/ai/transcribe", { id: v.id, ...chunk, translate: false }),
-              onProgress: ({ pct }) => { btn.textContent = `${hear ? "OpenAI" : "AI"} đang nghe lại… ${Math.round(pct)}%`; } });
+              // Chưa đoạn nào xong: cho biết đã đọc phim tới đâu và đang chờ AI bao lâu; đã chạy: còn khoảng mấy phút
+              onProgress: ({ pct, left, read, wait }) => {
+                if (ac.signal.aborted) return;
+                btn.textContent = `${who} đang nghe lại… ${Math.round(pct)}%` + (pct < 1 ? ` · đã đọc ${Math.round(read || 0)}%${wait >= 5 ? ` · chờ AI ${wait}s` : ""}`
+                  : left ? ` · còn ~${Math.max(1, Math.round(left / 60))} phút` : "") + " · bấm để dừng";
+              } });
             try { localStorage.setItem(hk, JSON.stringify({ cues: heard.cues.map((q) => ({ s: q.s, e: q.e, t: q.src || q.t })), words: heard.words || [], lang: heard.lang })); } catch {}
           }
           const srcList = page._src || [];
@@ -4626,8 +4634,12 @@ window.Cloud = (() => {
           await post(`/api/subs/${btn.dataset.sid}/lines`, { cues: fitTiming(fill.cues) }, "PUT");
           try { sessionStorage.setItem(addedKey(btn.dataset.sid), JSON.stringify(fill.added.map((q) => ({ s: q.s, src: q.src })))); } catch {}
           F().toast(`Đã căn chuyên sâu: khớp ${r.matched} / ${r.cues.length} câu, chỉnh ${r.moved} câu${fill.added.length ? `, thêm ${fill.added.length} câu bị thiếu (viền xanh)` : ""}. Xem thử rồi Duyệt & đăng`);
+          btn._ac = null;
           renderSubReview(document.getElementById("app"), btn.dataset.sid);
-        } catch (err) { F().toast("Không căn được: " + err.message, { error: true, quota: err.quota }); btn.disabled = false; btn.innerHTML = label; }
+        } catch (err) {
+          btn._ac = null; btn.disabled = false; btn.innerHTML = label;
+          F().toast(err.cancelled ? "Đã dừng căn chuyên sâu" : "Không căn được: " + err.message, { error: !err.cancelled, quota: err.quota });
+        }
       } else if (action === "sub-fill") {
         const page = document.querySelector(".sub-review"), v = videos.find((x) => x.id === page?.dataset.vid);
         if (!v) { F().toast("Không tìm thấy phim của phụ đề này", { error: true }); return; }

@@ -94,6 +94,10 @@ export async function generate({ url, send, onProgress, signal, lang, startAt = 
   const MB = await import(LIB);
   const input = new MB.Input({ source: new MB.UrlSource(url, { requestInit: { credentials: "same-origin", headers: { "x-fimll-tool": "1" } }, parallelism: 4 }), formats: MB.ALL_FORMATS });
   const stop = () => { if (signal?.aborted) throw Object.assign(new Error("Đã huỷ"), { cancelled: true }); };
+  let ticker = null; // nhắc tiến độ mỗi 2 giây (kể cả khi đang chờ AI)
+  // Bấm dừng → thôi chờ ngay cả những đoạn đang chờ AI trả lời
+  const aborted = new Promise((_, rej) => signal?.addEventListener("abort", () => rej(Object.assign(new Error("Đã huỷ"), { cancelled: true })), { once: true }));
+  aborted.catch(() => {});
   try {
     const track = await input.getPrimaryAudioTrack();
     if (!track) throw new Error("Phim không có tiếng");
@@ -106,10 +110,14 @@ export async function generate({ url, send, onProgress, signal, lang, startAt = 
     let detected = lang || null, sent = 0, doneSec = startAt, err = null;
     let glossary = ""; // sổ tên riêng / xưng hô do AI ghi lại, gửi kèm đoạn sau để cả phim dịch nhất quán
     const t0 = Date.now();
+    let readSec = startAt, lastAsk = 0; // đã đọc (giải mã) tới giây nào; lúc gửi đoạn gần nhất chưa có trả lời
+    // pct: phần AI đã nghe xong; read: phần tiếng phim đã đọc; wait: số giây đang chờ AI trả lời (khi chưa có đoạn nào xong)
     const report = () => {
-      const pct = total ? Math.min(99, (doneSec / total) * 100) : 0, spent = (Date.now() - t0) / 1000;
-      onProgress?.({ pct, left: pct > 2 ? (spent / pct) * (100 - pct) : null });
+      const pct = total ? Math.min(99, ((doneSec - startAt) / Math.max(1, total - startAt)) * 100) : 0, spent = (Date.now() - t0) / 1000;
+      onProgress?.({ pct, left: pct > 2 ? (spent / pct) * (100 - pct) : null, read: total ? Math.min(100, (readSec / total) * 100) : 0,
+        sent, waiting: pending.size, wait: pending.size && lastAsk ? Math.round((Date.now() - lastAsk) / 1000) : 0 });
     };
+    ticker = setInterval(report, 2000);
     const flush = async (samples, start) => {
       // Đoạn quá lặng (nhạc nền nhỏ, im lặng) → bỏ qua, không tốn lượt AI
       let e = 0;
@@ -118,21 +126,29 @@ export async function generate({ url, send, onProgress, signal, lang, startAt = 
       const end = start + samples.length / RATE;
       if (e / (samples.length / 8) < 1e-6) { doneSec += samples.length / RATE; report(); onChunk?.({ n, start, end, cues: [], lang: detected }); return; }
       const ctx = results.slice(-1)[0]?.cues.slice(-3).map((c) => c.src || c.t) || [];
-      while (pending.size >= PARALLEL) await Promise.race(pending);
+      while (pending.size >= PARALLEL) await Promise.race([...pending, aborted]);
       if (err) throw err;
       stop();
       const p = (async () => {
         for (let attempt = 0; ; attempt++) {
           try {
-            const r = await send({ audio: b64(wav(deep ? enhance(samples) : samples)), start, lang: detected, context: ctx, glossary, deep,
-              ...(hear ? { hear } : {}), ...(hint ? { hint } : {}) });
+            // Mỗi đoạn tối đa 90 giây: AI không trả lời → thử lại (không treo mãi ở 0%)
+            lastAsk ||= Date.now();
+            let tm;
+            const r = await Promise.race([
+              send({ audio: b64(wav(deep ? enhance(samples) : samples)), start, lang: detected, context: ctx, glossary, deep,
+                ...(hear ? { hear } : {}), ...(hint ? { hint } : {}) }),
+              new Promise((_, rej) => { tm = setTimeout(() => rej(Object.assign(new Error("AI không trả lời sau 90 giây"), { status: 504 })), 90_000); }),
+              aborted,
+            ]).finally(() => clearTimeout(tm));
+            lastAsk = Date.now();
             if (!detected && r.lang && r.cues.length) detected = r.lang; // giữ ngôn ngữ nhận được ở đoạn đầu có lời
             if (r.glossary) glossary = r.glossary;
             results[n] = r;
             onChunk?.({ n, start, end, cues: r.cues, lang: r.lang || detected });
             return;
           } catch (e2) {
-            if (e2.quota || attempt >= 3 || e2.status === 400 || e2.status === 403 || e2.status === 413) throw e2;
+            if (e2.cancelled || e2.quota || attempt >= 3 || e2.status === 400 || e2.status === 403 || e2.status === 413) throw e2;
             await new Promise((res) => setTimeout(res, 3000 * (attempt + 1)));
           }
         }
@@ -143,6 +159,7 @@ export async function generate({ url, send, onProgress, signal, lang, startAt = 
       stop();
       if (err) throw err;
       const { buffer, timestamp } = buf;
+      readSec = timestamp + buffer.duration;
       // Gộp các kênh thành 1 (mono) rồi đổi về 16 kHz
       const part = resample(toMono(buffer, deep), buffer.sampleRate);
       if (pcmStart == null) pcmStart = Math.max(0, timestamp);
@@ -156,14 +173,15 @@ export async function generate({ url, send, onProgress, signal, lang, startAt = 
       }
     }
     if (used > RATE / 2) await flush(pcm.slice(0, used), pcmStart ?? 0);
-    await Promise.all(pending);
+    await Promise.race([Promise.all(pending), aborted]);
     if (err) throw err;
     stop();
     const cues = results.filter(Boolean).flatMap((r) => r.cues).sort((a, b) => a.s - b.s);
     const words = results.filter(Boolean).flatMap((r) => r.words || []).sort((a, b) => a.s - b.s);
-    onProgress?.({ pct: 100, left: 0 });
+    onProgress?.({ pct: 100, left: 0, read: 100 });
     return { cues, lang: detected, words };
   } finally {
+    clearInterval(ticker);
     input.dispose?.();
   }
 }
@@ -201,8 +219,10 @@ export async function transcribeRanges({ url, ranges, send, lang, signal, onProg
         const pcm = await clip(s, e, how !== "raw");
         if (!pcm) break;
         try {
-          const r = await send({ audio: b64(wav(how === "raw" ? pcm : enhance(pcm))), start: s, lang, deep: true, hint,
-            hear: how === "openai" || how === "gemini" ? how : null });
+          let tm; // tối đa 60 giây mỗi lần nghe — không trả lời thì thử cách nghe kế tiếp
+          const r = await Promise.race([send({ audio: b64(wav(how === "raw" ? pcm : enhance(pcm))), start: s, lang, deep: true, hint,
+            hear: how === "openai" || how === "gemini" ? how : null }),
+            new Promise((_, rej) => { tm = setTimeout(() => rej(new Error("AI không trả lời")), 60_000); })]).finally(() => clearTimeout(tm));
           got = (r.cues || []).filter((c) => String(c.src || c.t || "").trim() && inside(c, r0));
         } catch (err) { if (err.quota && how !== "openai" && how !== "gemini") throw err; }
         if (got.length) break;
