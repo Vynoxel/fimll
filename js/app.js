@@ -771,16 +771,10 @@
   const browse = { genre: "Tất cả", country: "Tất cả", type: "all", decade: "all", sort: "new" };
   // Gộp thể loại trùng nhau: "Chính kịch" / "Chính Kịch" / "Phim Chính Kịch" (TMDB)
   const genreKey = (g) => g.toLocaleLowerCase("vi").replace(/^phim\s+(?=\S+\s)/, "");
-  let browseKind = null; // null = Duyệt phim, "series" = Phim bộ, "movie" = Phim lẻ, "adult" = Phim 18+
+  let browseKind = null; // null = Duyệt phim, "series" = Phim bộ, "movie" = Phim lẻ
   function renderBrowse(kind = browseKind) {
     browseKind = kind;
-    const adult = kind === "adult";
-    if (adult && !adultOk()) {
-      app.innerHTML = `<div class="page"><div class="page-head"><h1>Phim 18+</h1></div>
-        <p class="empty">${icon("lock")} Mục này chỉ dành cho tài khoản được Quản trị viên cấp quyền${P.isKids() ? " (hồ sơ trẻ em không xem được)" : ""}.</p></div>`;
-      return;
-    }
-    const all = adult ? adultList() : catalog().filter((m) => !kind || (kind === "series" ? m.show : !m.show));
+    const all = catalog().filter((m) => !kind || (kind === "series" ? m.show : !m.show));
     // Gom nhãn trùng (hoa / thường, "Phim …") và đếm số phim mỗi nhãn
     const labelsOf = (keyOf) => {
       const labels = new Map();
@@ -800,7 +794,7 @@
     const list = all
       .filter((m) => browse.genre === "Tất cả" || has(m.genres, browse.genre))
       .filter((m) => browse.country === "Tất cả" || has(m.countries || [], browse.country))
-      .filter((m) => (kind && !adult) || browse.type === "all" || (browse.type === "series" ? m.show : !m.show))
+      .filter((m) => kind || browse.type === "all" || (browse.type === "series" ? m.show : !m.show))
       .filter((m) => browse.decade === "all" || Math.floor((m.year || 0) / 10) * 10 === Number(browse.decade))
       .sort((a, b) => browse.sort === "score" ? (scoreOf(b)?.value || 0) - (scoreOf(a)?.value || 0)
         : browse.sort === "year" ? (b.year || 0) - (a.year || 0)
@@ -813,17 +807,17 @@
       `<button class="chip ${genreKey(g) === genreKey(browse[key]) ? "active" : ""}" data-bfilter="${key}" data-v="${esc(g)}">${esc(g)}<small>${n}</small></button>`).join("")}</div>`;
     app.innerHTML = `
       <div class="page">
-        <div class="page-head"><h1>${kind === "series" ? "Phim bộ" : kind === "movie" ? "Phim lẻ" : adult ? `<span class="tag-18">18+</span> Phim 18+` : "Duyệt phim"}</h1></div>
+        <div class="page-head"><h1>${kind === "series" ? "Phim bộ" : kind === "movie" ? "Phim lẻ" : "Duyệt phim"}</h1></div>
         ${countries.length ? `<div class="filter-label">Quốc gia</div>${chips("country", countries)}` : ""}
         ${genres.length ? `<div class="filter-label">Thể loại</div>${chips("genre", genres)}` : ""}
         <div class="filters">
-          ${kind && !adult ? "" : sel("type", [["all", "Phim bộ & phim lẻ"], ["movie", "Phim lẻ"], ["series", "Phim bộ"]])}
+          ${kind ? "" : sel("type", [["all", "Phim bộ & phim lẻ"], ["movie", "Phim lẻ"], ["series", "Phim bộ"]])}
           ${sel("decade", [["all", "Mọi năm"], ...decades.map((d) => [d, `Thập niên ${d}`])])}
           ${sel("sort", [["new", "Mới thêm"], ["score", "Điểm cao"], ["match", "Phù hợp với bạn"], ["year", "Năm mới nhất"], ["az", "Tên A → Z"]])}
           <span class="muted small">${list.length} phim</span>
           ${browse.genre !== "Tất cả" || browse.country !== "Tất cả" || browse.decade !== "all" ? `<button class="btn btn-gray btn-sm" data-bclear>${icon("close")} Bỏ lọc</button>` : ""}
         </div>
-        ${list.length ? `<div class="grid">${list.map(card).join("")}</div>` : `<p class="empty">${adult && !all.length ? "Chưa có phim 18+ nào." : "Không có phim nào khớp bộ lọc."}</p>`}
+        ${list.length ? `<div class="grid">${list.map(card).join("")}</div>` : `<p class="empty">Không có phim nào khớp bộ lọc.</p>`}
       </div>`;
   }
 
@@ -1360,11 +1354,11 @@
     const status = m.show && m.status
       ? `<span class="status-pill ${m.status}">${icon(m.status === "done" ? "check" : "clock")} ${
           m.status === "done" ? "Hoàn tất" : "Đang cập nhật"}${total ? ` (${eps.length}/${total})` : ""}</span>` : "";
-    const similar = catalog()
+    const similar = (m.adult ? adultList() : catalog())
       .filter((x) => x.id !== m.id && x.genres.some((g) => !NEUTRAL.includes(g) && m.genres.includes(g)) && ratingOf(x.id) !== 1)
       .sort((a, b) => (matchOf(b) ?? b.rating ?? 0) - (matchOf(a) ?? a.rating ?? 0)).slice(0, 12);
     // Ít phim cùng thể loại → thêm các phim khác (cùng loại phim bộ / phim lẻ trước, mới nhất trước) cho đủ hàng
-    if (similar.length < 12) similar.push(...catalog()
+    if (similar.length < 12) similar.push(...(m.adult ? adultList() : catalog())
       .filter((x) => x.id !== m.id && !similar.includes(x) && ratingOf(x.id) !== 1)
       .sort((a, b) => (!!b.show === !!m.show) - (!!a.show === !!m.show) || (b.created || 0) - (a.created || 0))
       .slice(0, 12 - similar.length));
@@ -1402,7 +1396,8 @@
               ${status}
             </details>
             <div class="btns title-actions">
-              <a class="btn btn-white" href="${playHref(m)}">${icon(locked ? "lock" : "play")} ${playLabel}</a>
+              ${adultLocked(m) ? adultBtn(m, "watch") : `<a class="btn btn-white" href="${playHref(m)}">${icon(locked ? "lock" : "play")} ${playLabel}</a>`}
+              ${m.adult && !adultLocked(m) && m.hasSub && !unlockOf(m).sub ? adultBtn(m, "sub") : ""}
               ${m.meta?.trailer ? `<button class="btn btn-gray" data-trailer="${esc(m.meta.trailer)}">${icon("film")} Trailer</button>` : ""}
               ${(m.show ? eps : [m]).some((x) => progress[x.id])
                 ? `<button class="btn btn-gray btn-sm" data-clear-progress="${m.id}">${icon("close")} Xoá khỏi Xem tiếp</button>` : ""}
@@ -1415,7 +1410,7 @@
               ${m.show && Cloud.authed() ? followBtn(m.title, m.title) : ""}
               ${(() => {
                 // Phim / tập chưa có phụ đề → thành viên xin phụ đề (quản trị viên thấy trong Kho sub)
-                const need = (m.show ? eps : [m]).filter((x) => x.cloudId && !x.subtitle && !x.aiSub);
+                const need = (m.show ? eps : [m]).filter((x) => x.cloudId && !x.subtitle && !x.aiSub && !x.subLocked);
                 if (!Cloud.authed() || !need.length) return "";
                 const asked = need.every((x) => store.get("fimll:subreq", []).includes(x.cloudId));
                 return `<button class="act${asked ? " on" : ""}" data-subreq="${need.map((x) => x.cloudId).join(",")}" ${asked ? "disabled" : ""}>
@@ -1471,7 +1466,7 @@
   // Sắp bấm xem (rê chuột / chạm vào nút Phát): khởi động trước đường tải phim để bấm là phát ngay
   const warmed = new Set();
   const warm = (m) => {
-    if (!m?.video || m.locked || vipLocked(m) || warmed.has(m.id) || dataSaver()) return; // tiết kiệm dữ liệu: không tải trước
+    if (!m?.video || m.locked || vipLocked(m) || adultLocked(m) || warmed.has(m.id) || dataSaver()) return; // tiết kiệm dữ liệu: không tải trước
     warmed.add(m.id);
     // Dùng thẻ video ẩn (chỉ đọc phần đầu file) thay vì fetch: máy chủ chỉ trả phim cho trình phát (chống tải phim)
     const v = document.createElement("video");
@@ -1504,6 +1499,115 @@
             ${Cloud.authed() ? `<a class="cx-agree inline" href="#/chillx">${icon("spark")} Nâng cấp ChillX</a>` : `<a class="cx-agree inline" href="${loginHref("#/watch/" + m.id)}">Đăng nhập</a>`}
             <a class="cx-close inline" href="#/title/${encodeURIComponent(m.showId || m.id)}">Quay lại</a>
           </div>
+        </div>
+      </div>`;
+  }
+
+  // ---------- Góc 18+: giao diện riêng, mở khoá bằng Coin (xem: phim lẻ / cả bộ; phụ đề riêng) ----------
+  const unlockOf = (m) => (m?.show ? m.unlock || m.episodes[0]?.unlock : m?.unlock) || { watch: true, sub: true };
+  const adultLocked = (m) => !!m?.adult && !unlockOf(m).watch;
+  const adultPrice = (m) => m?.price || m?.episodes?.[0]?.price || { watch: 100_000, sub: 20_000 };
+  const coinFmt = (n) => Number(n || 0).toLocaleString("vi-VN");
+  const kShort = (n) => (n >= 1000 && n % 1000 === 0 ? `${n / 1000}K` : coinFmt(n));
+  const adultBtn = (m, kind) => {
+    const target = m.show ? m.episodes[0] : m, price = adultPrice(m)[kind];
+    return `<button class="btn az-btn${kind === "sub" ? " ghost" : ""}" data-az-unlock="${target.cloudId}" data-kind="${kind}" data-price="${price}" data-name="${esc(m.showId ? byId(m.showId)?.title || m.title : m.title)}">
+      ${icon(kind === "sub" ? "cc" : "lock")} ${kind === "sub" ? "Mở khoá phụ đề" : m.show ? "Mở khoá cả bộ" : "Mở khoá xem"} · ${kShort(price)} Coin</button>`;
+  };
+  let adultTab = "all", adultSort = "new", adultInfo = null;
+  async function adultUnlock(btn) {
+    const kind = btn.dataset.kind, price = Number(btn.dataset.price);
+    const bal = adultInfo?.balance ?? Cloud.user()?.balance ?? 0;
+    if (price > bal && !adultInfo?.free) {
+      if (confirm(`Cần ${coinFmt(price)} Coin, ví của bạn còn ${coinFmt(bal)} Coin. Nạp thêm Coin ngay?`)) location.hash = "#/wallet";
+      return;
+    }
+    if (!confirm(`${kind === "sub" ? "Mở khoá phụ đề" : "Mở khoá xem"} “${btn.dataset.name}” với giá ${coinFmt(price)} Coin?\nMở một lần, xem lại không giới hạn.`)) return;
+    btn.disabled = true;
+    try {
+      const r = await Cloud.send("/api/account/adult/unlock", { video: btn.dataset.azUnlock, kind });
+      if (adultInfo && r.balance != null) adultInfo.balance = r.balance;
+      toast(r.already ? "Phim này đã mở khoá từ trước" : `🔓 Đã mở khoá ${kind === "sub" ? "phụ đề" : "phim"}${r.balance != null ? ` — ví còn ${coinFmt(r.balance)} Coin` : ""}`);
+      await Cloud.refresh();
+      Cloud.refreshMe().catch(() => {});
+      rerender();
+    } catch (err) {
+      toast(err.message, { error: true });
+      btn.disabled = false;
+    }
+  }
+  function adultCard(m) {
+    const open = unlockOf(m).watch, sub = unlockOf(m).sub;
+    const p = m.show ? null : progressPct(m.id);
+    return `
+      <button class="az-card${open ? " open" : ""}" data-card="${m.id}" aria-label="${esc(m.title)}">
+        <span ${bgAttr({ ...m, poster: m.vposter || m.poster }, "az-poster", true)}${m.vposter && m.poster ? ` data-fb="${esc(m.poster)}"` : ""}></span>
+        <span class="az-shade"></span>
+        <span class="az-tag">18+</span>
+        ${open ? `<span class="az-state open">${icon("check")} Đã mở${m.hasSub ? sub ? " · có sub" : "" : ""}</span>` : `<span class="az-state">${icon("lock")} ${kShort(adultPrice(m).watch)} C</span>`}
+        <span class="az-meta"><b>${esc(m.title)}</b><small>${m.show ? `${m.episodes.length} tập` : esc(m.duration || "")}${m.year ? ` · ${m.year}` : ""}</small></span>
+        ${p ? `<span class="az-progress"><i style="width:${p}%"></i></span>` : ""}
+      </button>`;
+  }
+  function renderAdult() {
+    if (!adultOk()) {
+      app.innerHTML = `<div class="page az-page"><section class="az-hero az-closed"><span class="az-badge">18+</span><h1>Góc 18+</h1>
+        <p>${icon("lock")} Chỉ dành cho tài khoản được Quản trị viên cấp quyền${P.isKids() ? " — hồ sơ trẻ em không vào được" : ""}.</p></section></div>`;
+      return;
+    }
+    const all = adultList(), u = Cloud.user();
+    const pr = adultInfo?.prices || adultPrice(all[0]);
+    const bal = adultInfo?.balance ?? u?.balance ?? 0;
+    const tabs = [["all", "Tất cả", () => true], ["open", "Đã mở khoá", (m) => unlockOf(m).watch], ["lock", "Chưa mở khoá", (m) => !unlockOf(m).watch]];
+    const test = tabs.find(([k]) => k === adultTab)?.[2] || (() => true);
+    const list = all.filter(test).sort((a, b) => adultSort === "az" ? a.title.localeCompare(b.title, "vi")
+      : adultSort === "year" ? (b.year || 0) - (a.year || 0) : (b.created || 0) - (a.created || 0));
+    const free = adultInfo?.free || u?.role === "admin";
+    app.innerHTML = `
+      <div class="page az-page">
+        <section class="az-hero">
+          <span class="az-badge">18+</span>
+          <h1>Góc 18+</h1>
+          <p>Phòng chiếu riêng cho tài khoản được Quản trị viên cấp quyền. Mở khoá một lần, xem lại không giới hạn.</p>
+          <div class="az-prices">
+            <div class="az-pc"><b>${free ? "Miễn phí" : kShort(pr.watch)}</b><small>${free ? "Quản trị viên" : "Coin · mở khoá xem"}<br>phim lẻ hoặc cả bộ</small></div>
+            <div class="az-pc"><b>${free ? "Miễn phí" : kShort(pr.sub)}</b><small>${free ? "Quản trị viên" : "Coin · mở khoá"}<br>phụ đề Việt</small></div>
+            ${free || u?.owner ? "" : `<a class="az-wallet" href="#/wallet">${icon("wallet")}<span><small>Ví của bạn</small><b data-az-bal>${coinFmt(bal)} C</b></span><em>Nạp</em></a>`}
+          </div>
+        </section>
+        <div class="az-bar">
+          <div class="az-tabs">${tabs.map(([k, l, f]) => `<button class="az-tab${adultTab === k ? " on" : ""}" data-az-tab="${k}">${l}<small>${all.filter(f).length}</small></button>`).join("")}</div>
+          <select class="az-sort" data-az-sort aria-label="Sắp xếp">${[["new", "Mới thêm"], ["year", "Năm mới nhất"], ["az", "Tên A → Z"]].map(([v, l]) => `<option value="${v}"${adultSort === v ? " selected" : ""}>${l}</option>`).join("")}</select>
+        </div>
+        ${list.length ? `<div class="az-grid">${list.map(adultCard).join("")}</div>`
+          : `<p class="empty az-empty">${all.length ? "Không có phim nào trong mục này." : "Chưa có phim 18+ nào."}</p>`}
+      </div>`;
+    // Số dư / giá mới nhất từ máy chủ (không chặn vẽ trang)
+    if (!adultInfo || Date.now() - adultInfo.at > 30_000) {
+      Cloud.call("/api/account/adult").then((r) => {
+        const changed = JSON.stringify([r.prices, r.balance, r.free]) !== JSON.stringify([adultInfo?.prices, adultInfo?.balance, adultInfo?.free]);
+        adultInfo = { ...r, at: Date.now() };
+        if (changed && currentPage === "adult") renderAdult();
+      }).catch(() => {});
+    }
+  }
+  function adultWall(m) {
+    const t = m.showId ? byId(m.showId) || m : m, pr = adultPrice(m);
+    const bal = adultInfo?.balance ?? Cloud.user()?.balance ?? 0;
+    const art = t.vposter || t.poster || m.poster;
+    app.innerHTML = `
+      <div class="page az-wall">
+        <div class="az-wall-art" ${art ? `style="background-image:url('${esc(art)}')"` : ""}></div>
+        <div class="az-pay">
+          <span class="az-badge">18+</span>
+          <h1>${esc(t.title)}</h1>
+          ${m.showId ? `<p class="muted">Tập ${m.episode ?? "?"} · cả bộ ${t.episodes?.length || "?"} tập</p>` : ""}
+          <div class="az-price"><b>${coinFmt(pr.watch)}</b><span>Coin</span></div>
+          <p class="muted">${t.show ? `Mở khoá một lần xem được cả ${t.episodes.length} tập (kể cả tập ra sau).` : "Mở khoá một lần, xem lại không giới hạn."}
+            ${m.hasSub || t.hasSub ? `<br>Phụ đề Việt mở khoá riêng: ${coinFmt(pr.sub)} Coin.` : ""}</p>
+          <p class="az-bal">${icon("wallet")} Ví còn <b>${coinFmt(bal)}</b> Coin</p>
+          <div class="btns">${adultBtn(t, "watch")}<a class="btn btn-gray" href="#/wallet">${icon("wallet")} Nạp Coin</a></div>
+          <a class="az-back" href="#/title/${encodeURIComponent(t.id)}">${icon("left")} Quay lại</a>
         </div>
       </div>`;
   }
@@ -1679,6 +1783,8 @@
     }
     if (m.locked) { location.replace(loginHref("#/watch/" + m.id)); return; }
     if (vipLocked(m)) { vipWall(m); return; }
+    if (adultLocked(m)) { adultWall(m); return; }
+    if (m.adult && m.subLocked && m.hasSub) setTimeout(() => toast(`Phim có phụ đề Việt — mở khoá ${kShort(adultPrice(m).sub)} Coin ở trang phim`), 1200);
     document.body.classList.add("watching");
     const show = m.showId ? byId(m.showId) : null;
     const epIdx = show ? show.episodes.findIndex((e) => e.id === m.id) : -1;
@@ -3195,7 +3301,7 @@
         ${kids ? tile("#/playback", "play", "teal", "Cài đặt phát") : tile("#/notices", "bell", "amber", "Thông báo")}
         ${authed && !kids ? tile("#/schedule", "clock", "purple", "Lịch chiếu") : ""}
         ${authed && !kids ? tile("#/chillx", "spark", "gold", Cloud.chillx() ? "ChillX" : "Nâng cấp") : ""}
-        ${authed && !kids && u?.adult ? tile("#/adult", "lock", "red", "Phim 18+") : ""}
+        ${authed && !kids && u?.adult ? tile("#/adult", "lock", "red", "Góc 18+") : ""}
       </div>
       ${admin ? `<a class="pm-admin" href="#/admin" role="menuitem">${icon("lock")}<span>Trang quản trị</span><em class="rp-badge" data-rp-badge hidden></em>${icon("right")}</a>` : ""}
       <div class="pm-list">
@@ -3553,7 +3659,7 @@
             ${item("#/liked", "heart", "pink", "Yêu thích", "Phim bạn đã thả tim")}
             ${kids ? "" : item("#/notices", "bell", "amber", "Thông báo", "Tập mới, tin từ Net & Chill", notices ? ` <em class="rp-badge">${notices} mới</em>` : "")}
             ${authed && !kids ? item("#/schedule", "clock", "purple", "Lịch chiếu", "Tập mới sắp lên sóng") : ""}
-            ${authed && !kids && u?.adult ? item("#/adult", "lock", "red", "Phim 18+", "Chỉ tài khoản được quản trị cấp quyền") : ""}
+            ${authed && !kids && u?.adult ? item("#/adult", "lock", "red", "Góc 18+", "Phòng chiếu riêng · mở khoá bằng Coin") : ""}
             ${authed && !kids ? item("#/stats", "star", "teal", "Thống kê xem phim", "Giờ xem, thể loại, chuỗi ngày xem") : ""}
             ${authed && !kids ? item("#/notebook", "cc", "green", "Sổ tay ngoại ngữ", "Từ, câu thoại đã lưu khi học qua phim") : ""}
             ${Explore.available() && !kids ? item("#/explore/want", "film", "gray", "Muốn xem", "Phim đánh dấu từ Tra cứu") : ""}`)}
@@ -4729,6 +4835,7 @@
     let arg = rest.join("/");
     try { arg = decodeURIComponent(arg); } catch {} // địa chỉ gõ tay sai mã hoá (vd "50%") vẫn mở được
     currentPage = page || "home";
+    document.body.classList.toggle("adult-zone", page === "adult" || ((page === "title" || page === "watch") && !!byId(arg.split("?t=")[0])?.adult));
     const ADMIN_PAGES = ["admin", "mine", "premiere", "subs", "check", "users", "settings", "reports", "shares", "chillx-admin", "giftcode-admin"];
     document.querySelectorAll("[data-nav]").forEach((a) => a.classList.toggle("active", a.dataset.nav === currentPage || (a.dataset.nav === "admin" && ADMIN_PAGES.includes(currentPage))));
     topbar.classList.toggle("solid", scrollY > 10);
@@ -4776,7 +4883,7 @@
     else if (page === "t") Explore.renderTitle(app, arg);
     else if (page === "series") renderBrowse("series");
     else if (page === "movies") renderBrowse("movie");
-    else if (page === "adult") renderBrowse("adult");
+    else if (page === "adult") renderAdult();
     else if (page === "ranking") { if (Date.now() - rankData.at > 60_000) rankData.at = 0; renderRanking(); }
     else if (page === "list") renderList();
     else if (page === "search") {
@@ -5095,6 +5202,10 @@
     }
     const bf = t.closest("[data-bfilter]");
     if (bf) { browse[bf.dataset.bfilter] = bf.dataset.v; renderBrowse(); return; }
+    const azu = t.closest("[data-az-unlock]");
+    if (azu) { adultUnlock(azu); return; }
+    const azt = t.closest("[data-az-tab]");
+    if (azt) { adultTab = azt.dataset.azTab; renderAdult(); return; }
     if (t.closest("[data-bclear]")) { Object.assign(browse, { genre: "Tất cả", country: "Tất cả", decade: "all" }); renderBrowse(); return; }
     const gf = t.closest("[data-goto-filter]");
     if (gf) {
@@ -5290,6 +5401,7 @@
   window.addEventListener("resize", updateSliders);
 
   document.addEventListener("change", (e) => {
+    if (e.target.matches("[data-az-sort]")) { adultSort = e.target.value; renderAdult(); return; }
     if (e.target.matches("[data-browse]")) { browse[e.target.dataset.browse] = e.target.value; renderBrowse(); return; }
     if (!e.target.matches("[data-csort]")) return;
     commentSort = e.target.value;

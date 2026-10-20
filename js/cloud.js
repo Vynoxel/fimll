@@ -275,6 +275,8 @@ window.Cloud = (() => {
   const fileTitle = (name) => name.replace(/\.[a-z0-9]{2,5}$/i, "").trim().slice(0, 200) || name;
 
   function toMovie(v) {
+    // Phim 18+ chưa mở khoá phụ đề: không đưa link phụ đề cho trình phát (máy chủ cũng chặn)
+    const subOk = !v.adult || !v.unlock || v.unlock.sub;
     return {
       id: "u-" + v.id, cloudId: v.id, title: v.title, mine: true, source: v.source || null,
       series: v.series, episode: v.episode,
@@ -288,8 +290,9 @@ window.Cloud = (() => {
       description: v.description || "",
       locked: !!v.locked,
       userDescription: v.description || "",
-      video: v.video, poster: v.thumb, subtitle: v.subtitle, storageName: v.storageName, size: v.size, res: v.res || null,
-      aiSub: v.aiSub || null, // phụ đề AI tiếng Việt (ChillX)
+      video: v.video, poster: v.thumb, subtitle: subOk ? v.subtitle : null, storageName: v.storageName, size: v.size, res: v.res || null,
+      aiSub: subOk ? v.aiSub || null : null, // phụ đề AI tiếng Việt (ChillX)
+      hasSub: !!(v.subtitle || v.aiSub), subLocked: !subOk,
       backup: v.backup || null, // bản gốc trước khi cắt quảng cáo (giữ 7 ngày)
       publishAt: v.publishAt || null, // hẹn giờ công chiếu (chỉ quản trị viên thấy trước)
       airedAt: v.airedAt || null, // lúc phim hẹn giờ lên sóng
@@ -298,6 +301,7 @@ window.Cloud = (() => {
       lite: v.lite || null, // có bản 720p nhẹ → phát khi tiết kiệm dữ liệu 4G
       vip: v.vip || null, // độc quyền ChillX ({ until }: ChillX xem trước, mở cho mọi người từ lúc đó)
       adult: !!v.adult, // phim 18+
+      unlock: v.unlock || null, price: v.price || null, // phim 18+: đã mở khoá xem / phụ đề chưa, giá Coin
       created: v.created,
     };
   }
@@ -339,7 +343,13 @@ window.Cloud = (() => {
       // Một tập 18+ thì cả bộ vào mục 18+
       show.adultEps = show.episodes.filter((e) => e.adult).length;
       show.adult = show.adultEps > 0;
-      if (show.adult) show.episodes.forEach((e) => { e.adult = true; });
+      if (show.adult) {
+        show.episodes.forEach((e) => { e.adult = true; });
+        // Mở khoá theo cả bộ: tập nào cũng cùng trạng thái
+        const ae = show.episodes.find((e) => e.unlock) || first;
+        show.unlock = ae.unlock; show.price = ae.price;
+        show.hasSub = show.episodes.some((e) => e.hasSub);
+      }
       show.poster = meta?.poster || (show.episodes.find((e) => e.poster) || first).poster;
       show.created = Math.max(...show.episodes.map((e) => e.created));
       show.year = show.meta?.year || new Date(first.created).getFullYear();
@@ -2921,6 +2931,15 @@ window.Cloud = (() => {
             <small class="muted">Khách thấy tên, ảnh bìa, mô tả và danh sách tập. Muốn xem phim vẫn phải đăng nhập —
               file phim và phụ đề không bao giờ phát cho người chưa đăng nhập.</small></span>
         </label>
+        <h2 class="section" style="margin-top:32px"><b class="tag-18">18+</b> Giá Góc 18+</h2>
+        <form class="adult-price-form" id="adult-price-form">
+          <label class="field"><span>Mở khoá xem (phim lẻ hoặc cả bộ) — Coin</span>
+            <input name="watch" type="number" min="0" step="1000" required value="${aiEng?.adultPrices?.watch ?? 100000}" /></label>
+          <label class="field"><span>Mở khoá phụ đề — Coin</span>
+            <input name="sub" type="number" min="0" step="1000" required value="${aiEng?.adultPrices?.sub ?? 20000}" /></label>
+          <button class="btn btn-red btn-sm" type="submit">Lưu giá</button>
+          <small class="muted">0 = miễn phí. Quản trị viên luôn xem miễn phí. Cấp quyền vào Góc 18+ cho từng tài khoản ở Quản trị → Tài khoản.</small>
+        </form>
         <h2 class="section" style="margin-top:32px">Chặn tải phim</h2>
         <p class="muted" style="max-width:760px;margin:-8px 0 12px">Phim chỉ phát trong trình phát của Net & Chill. Mở link phim trực tiếp, nút
           Tải của Cốc Cốc, IDM, ADM, trang khác nhúng phim… đều bị chặn. Danh sách dưới là các lần thử tải bị chặn trong 30 ngày.</p>
@@ -3948,6 +3967,15 @@ window.Cloud = (() => {
         F().closeModal();
         await afterChange("Đã gắn bản 4K");
       } catch (err) { document.getElementById("hq-error").textContent = err.message; }
+      return;
+    }
+    if (form.id === "adult-price-form") {
+      e.preventDefault();
+      try {
+        const r = await post("/api/settings", { adultPrice: Number(form.elements.watch.value), adultSubPrice: Number(form.elements.sub.value) }, "PUT");
+        if (aiEng) aiEng.adultPrices = r.adultPrices;
+        F().toast(`Đã lưu giá: xem ${r.adultPrices.watch.toLocaleString("vi-VN")} Coin, phụ đề ${r.adultPrices.sub.toLocaleString("vi-VN")} Coin`);
+      } catch (err) { F().toast(err.message, { error: true }); }
       return;
     }
     if (form.id === "edit-form") {

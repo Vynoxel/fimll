@@ -114,7 +114,7 @@ export async function credit(d, userId, amount, kind, note) {
   await logTx(d, userId, amount, r.balance, kind, note);
   return r.balance;
 }
-async function debit(d, userId, amount, kind, note) {
+export async function debit(d, userId, amount, kind, note) {
   const r = await d.prepare("UPDATE users SET balance = balance - ? WHERE id = ? AND balance >= ? RETURNING balance")
     .bind(amount, userId, amount).first();
   if (!r) return null;
