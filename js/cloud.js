@@ -1161,22 +1161,55 @@ window.Cloud = (() => {
   const LANG_SCRIPT = { ja: "cjk", zh: "cjk", ko: "hangul", ru: "cyr", uk: "cyr", th: "thai", ar: "arab", hi: "deva" };
   const scriptOf = (t) => SCRIPT_RE.find(([, re]) => re.test(t))?.[0] || null;
   const accented = /[À-ÖØ-öø-ÿĀ-ž]/; // chữ Latin có dấu kiểu châu Âu (veículo, Dziękuję)
+  // Phim nói tiếng dùng chữ Latin: nhận ngôn ngữ từng câu theo từ hay gặp + chữ cái riêng của từng tiếng (đủ chắc mới kết luận)
+  const LATIN_LANGS = {
+    en: ["the you and is are i i'm it's to that what this was have not don't can just we be my me your for of he she they", null],
+    fr: ["le la les et est je tu vous nous pas que qui une un des ce c'est il elle mais pour avec sur dans moi toi oui merci", /[èêëàâçœùûî]/i],
+    es: ["el la los las y es yo tú que no un una de por para con pero qué está muy eso esto aquí sí gracias", /[ñ¿¡]/i],
+    pt: ["o os as e é eu você não que um uma do da em para com mas isso está muito obrigado aqui sim", /[ãõ]/i],
+    de: ["der die das und ist ich du nicht ein eine zu mit was es wir sie aber auch ja danke", /[äöüß]/i],
+    it: ["il lo gli e è io tu non che un una di per con ma cosa sono questo grazie sì", null],
+    pl: ["nie to jest ja ty się że co na w z do jak tak ale dziękuję", /[ąęłńśźżć]/i],
+    id: ["aku kamu saya tidak yang ini itu ada dan di ke apa dia kita mereka sudah", null],
+    nl: ["het een en is ik je niet dat wat van op met maar", null],
+    tl: ["ang ng mga sa ako ka hindi ito na siya kami tayo po", null],
+  };
+  const LATIN_SETS = Object.entries(LATIN_LANGS).map(([k, [w, re]]) => [k, new Set(w.split(" ")), re]);
+  function latinLang(t) {
+    const words = String(t).toLowerCase().match(/[\p{L}']+/gu) || [];
+    const sc = LATIN_SETS.map(([k, set, re]) => [k, words.filter((w) => set.has(w)).length + (re?.test(t) ? 2 : 0)]).sort((a, b) => b[1] - a[1]);
+    return sc[0][1] >= 2 && sc[0][1] > sc[1][1] ? sc[0][0] : null;
+  }
+  const LOANS = /^(ok|okay|hi|bye|no|yes|oh|ah|eh|uh|um|hm+|wow|hey)[.!?…]*$/i;
+  // → { want: hệ chữ của phim, film: mã ngôn ngữ (phim chữ Latin), idx: vị trí câu lệch }
   function offLang(texts, lang) {
-    const groups = texts.map((t) => (t ? scriptOf(t) : null)), count = {};
-    for (const g of groups) if (g) count[g] = (count[g] || 0) + 1;
+    const groups = texts.map((t) => (t && /\p{L}|\d/u.test(t) ? scriptOf(t) || "digit" : null)), count = {};
+    for (const g of groups) if (g && g !== "digit") count[g] = (count[g] || 0) + 1;
     const code = String(lang || "").slice(0, 2);
     // Theo hệ chữ chiếm đa số (mã ngôn ngữ đã lưu có thể sai — chính là lúc AI nghe nhầm); không có lời gốc thì theo mã
     const want = Object.entries(count).sort((a, b) => b[1] - a[1])[0]?.[0] || LANG_SCRIPT[code] || null;
-    if (!want) return { want: null, idx: [] };
+    if (!want) return { want: null, film: null, idx: [] };
+    let film = null;
+    if (want === "latin") {
+      // Tiếng của phim chữ Latin: tiếng có nhiều câu nhận chắc nhất (mã đã lưu chỉ dùng khi chưa đủ câu để đoán)
+      const votes = {};
+      texts.forEach((t, i) => { if (groups[i] === "latin") { const l = latinLang(t); if (l) votes[l] = (votes[l] || 0) + 1; } });
+      const top = Object.entries(votes).sort((a, b) => b[1] - a[1])[0];
+      film = top && top[1] >= 3 ? top[0] : LATIN_LANGS[code] ? code : top?.[0] || null;
+    }
     const idx = groups.flatMap((g, i) => {
-      const t = texts[i];
+      const t = texts[i].trim();
       if (!g) return [];
-      if (g === want) return want === "latin" && code === "en" && accented.test(t) ? [i] : [];
-      // Phim không dùng chữ Latin: 1 chữ Latin lẻ (tên, "OK", "U.S.") vẫn được; câu Latin ≥ 2 chữ hoặc có dấu châu Âu → lệch
-      if (g === "latin") return t.split(/\s+/).filter((w) => /[a-z]{2,}/i.test(w)).length >= 2 || accented.test(t) ? [i] : [];
+      if (g === want) {
+        if (want !== "latin" || !film) return [];
+        const l = latinLang(t);
+        return (l && l !== film) || (film === "en" && accented.test(t)) ? [i] : [];
+      }
+      // Phim không dùng chữ Latin mà câu chỉ có chữ Latin / chỉ có số (vd "U.S.", "Vcraper", "5") → AI nghe nhầm; trừ vài tiếng đệm quen thuộc ("OK", "Oh")
+      if (g === "latin" || g === "digit") return LOANS.test(t) ? [] : [i];
       return [i];
     });
-    return { want, idx };
+    return { want, film, idx };
   }
   function subQa(cues) {
     const issues = [];
@@ -4784,7 +4817,7 @@ window.Cloud = (() => {
         renderSubReview(document.getElementById("app"), btn.dataset.sid);
       } else if (action === "sub-save" || action === "sub-approve") {
         const page = document.querySelector(".sub-review");
-        await post(`/api/subs/${btn.dataset.sid}/lines`, { cues: page._cues() }, "PUT");
+        await post(`/api/subs/${btn.dataset.sid}/lines`, { cues: page._cues(), ...(page.dataset.langSet ? { lang: page.dataset.lang } : {}) }, "PUT");
         if (action === "sub-save") { F().toast("Đã lưu chỉnh sửa"); return; }
         if (!confirm("Duyệt & đăng? Phụ đề này sẽ thành phụ đề chính của phim cho mọi tài khoản.")) return;
         await post(`/api/subs/${btn.dataset.sid}/approve`);
@@ -5175,7 +5208,9 @@ window.Cloud = (() => {
       const fx = el.querySelector("[data-sub-fx]")?.value ?? base.fx ?? "", pos = el.querySelector("[data-sub-fxpos]")?.value || base.fxPos || "bot";
       // dòng trống giữa chữ sẽ cắt câu làm đôi trong file VTT → gộp
       const t = (el.querySelector("textarea")?.value.trim() || base.t).replace(/\n\s*\n+/g, "\n");
-      return { s: Number(el.dataset.s), e: Number(el.dataset.e), t: withFx({ t, fx, fxPos: pos }) };
+      // Lời gốc đi kèm (để lời gốc nghe lại không bị mất khi lưu); câu thêm tay không có
+      const src = el.dataset.src || (!el.classList.contains("added") && el.querySelector(".sub-src")?.textContent) || undefined;
+      return { s: Number(el.dataset.s), e: Number(el.dataset.e), t: withFx({ t, fx, fxPos: pos }), ...(src ? { src } : {}) };
     });
     let trackUrl = null;
     // Gắn phụ đề đang sửa vào trình xem thử (tạo lại mỗi lần xem để thấy ngay chữ vừa sửa)
@@ -5406,10 +5441,10 @@ window.Cloud = (() => {
       if (page.dataset.relisten || !v) return;
       const els = offLangEls();
       if (!els.length) return;
-      const { want } = offLang(srcEls().map((el) => el.querySelector(".sub-src").textContent), page.dataset.lang);
+      const { want, film } = offLang(srcEls().map((el) => el.querySelector(".sub-src").textContent), page.dataset.lang);
       const all = srcEls().map((el) => el.querySelector(".sub-src").textContent).join("");
       const saved = page.dataset.lang && (LANG_SCRIPT[page.dataset.lang.slice(0, 2)] || "latin") === want ? page.dataset.lang : "";
-      const guess = saved || { cjk: /[\u3040-\u30ff]/.test(all) ? "ja" : "zh", hangul: "ko", cyr: "ru", thai: "th", arab: "ar", deva: "hi" }[want] || "";
+      const guess = film || saved || { cjk: /[\u3040-\u30ff]/.test(all) ? "ja" : "zh", hangul: "ko", cyr: "ru", thai: "th", arab: "ar", deva: "hi" }[want] || "";
       const lang = (prompt("Ngôn ngữ gốc của phim (mã: ja Nhật, ko Hàn, zh Trung, en Anh, th Thái, fr Pháp…):", guess || "en") || "").trim().toLowerCase().slice(0, 5);
       if (!lang) return;
       page.dataset.relisten = "1"; btn.disabled = true; lockEdit(page, true);
@@ -5424,6 +5459,7 @@ window.Cloud = (() => {
         for (const c of got) {
           const t = String(c.src || c.t || "").trim();
           if (!t || scriptOf(t) !== wantScript) continue;
+          if (wantScript === "latin" && latinLang(t) && latinLang(t) !== lang.slice(0, 2)) continue; // phim chữ Latin: vẫn lệch tiếng thì bỏ
           const ov = ranges.map((r) => Math.min(r.e, c.e) - Math.max(r.s, c.s)), k = ov.indexOf(Math.max(...ov));
           if (ov[k] > 0) heard[k].push(t);
         }
@@ -5437,10 +5473,11 @@ window.Cloud = (() => {
             const ta = x.el.querySelector("textarea");
             if (ta && r?.lines?.[k]) { ta.value = r.lines[k]; ta.dispatchEvent(new Event("input", { bubbles: true })); }
             x.el.querySelector(".sub-src").textContent = x.src;
+            x.el.dataset.src = x.src; // lưu cùng chỉnh sửa (lời gốc mới)
             x.el.classList.add("relistened");
           });
         }
-        page.dataset.lang = lang;
+        page.dataset.lang = lang; page.dataset.langSet = "1"; // mã ngôn ngữ đúng: lưu cùng lần Lưu / Duyệt
         const miss = els.length - todo.length;
         F().toast(`Đã nghe lại ${todo.length} câu đúng ngôn ngữ — nhớ bấm Lưu chỉnh sửa${miss ? `. ${miss} câu không nghe ra lời (thường là tiếng ồn / nhạc) — nghe thử 🔁 rồi bấm ✕ để xoá` : ""}`, { error: !todo.length });
       } catch (err) { F().toast("Không nghe lại được: " + err.message, { error: true }); }

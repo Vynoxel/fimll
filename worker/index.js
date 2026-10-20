@@ -1580,7 +1580,10 @@ async function handleApi(request, env, url) {
     if (act === "lines" && method === "PUT") {
       const vtt = vttOf(b.cues, "t");
       if (!vtt) throw new HttpError(400, "Phụ đề trống");
-      await d.prepare("UPDATE subs SET vtt = ?, lines = ?, updated = ? WHERE id = ?").bind(vtt, (vtt.match(/-->/g) || []).length, now, sid).run();
+      // Kèm lời gốc (câu nghe lại) / mã ngôn ngữ gốc đã sửa → lưu luôn; không gửi thì giữ như cũ
+      const src = vttOf(b.cues, "src"), lang = /^[a-z]{2,3}(-[a-z]{2})?$/i.test(String(b.lang || "")) ? String(b.lang).toLowerCase() : null;
+      await d.prepare("UPDATE subs SET vtt = ?, src = COALESCE(?, src), lang = COALESCE(?, lang), lines = ?, updated = ? WHERE id = ?")
+        .bind(vtt, src, lang, (vtt.match(/-->/g) || []).length, now, sid).run();
       return json({ ok: true });
     }
     // Duyệt & đăng: thành phụ đề chính của phim (mọi tài khoản xem được) + phụ đề AI / lời gốc cho chế độ học
