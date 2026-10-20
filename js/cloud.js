@@ -5690,7 +5690,7 @@ window.Cloud = (() => {
       const log = readLog();
       F().openModal(`<div class="form-pad rel-log"><h2>📋 AI nghe lại được gì</h2>${head ? `<p class="muted small">${head}</p>` : ""}
         ${log.length ? `<div class="rel-log-list">${log.slice(0, 200).map((x) => `<div class="rel-log-row"><button type="button" class="sub-time" data-log-seek="${x.s}">${clock(x.s)}</button>
-          <span><small class="muted">Cũ: ${esc(x.old)}</small><br>${x.heard ? `AI nghe: <b>${esc(x.heard)}</b>` : `<i class="muted">AI không nghe ra lời nào</i>`}</span>
+          <span><small class="muted">Cũ: ${esc(x.old)}</small><br>${x.heard ? `AI nghe: <b>${esc(x.heard)}</b>${x.res === "lang" ? `<small class="muted">${tagLang(x.heard)}</small>` : ""}` : `<i class="muted">AI không nghe ra lời nào</i>`}</span>
           <span class="up-tag ${RES[x.res]?.[1] || ""}">${RES[x.res]?.[0] || x.res}</span></div>`).join("")}</div>` : `<p class="muted">Chưa có.</p>`}
         <div class="btns"><button type="button" class="btn btn-gray btn-sm" data-close>Đóng</button></div></div>`);
       document.querySelector(".rel-log")?.addEventListener("click", (e) => {
@@ -5865,7 +5865,13 @@ window.Cloud = (() => {
     // 🔍 Kiểm tra câu "không nghe ra lời": bước 1 dò tiếng người ngay trên máy (miễn phí) → câu không có tiếng người chắc chắn là nhạc / tiếng động;
     // bước 2 AI nghe kỹ từng câu còn lại: lời thoại (chép lời) / tiếng người không thành lời (rên, thở, cười) / nhạc / tiếng động
     const KIND = { speech: ["Có lời thoại", "green"], vocal: ["Rên / thở / cười — không thành lời", "gold"], music: ["Nhạc", ""], noise: ["Tiếng động", ""],
-      silence: ["Im lặng", ""], novoice: ["Không có tiếng người (dò trên máy)", ""], err: ["AI lỗi — chưa kiểm tra", "red"] };
+      silence: ["Im lặng", ""], novoice: ["Không có tiếng người (dò trên máy)", ""], err: ["AI lỗi — chưa kiểm tra", "red"],
+      garble: ["Không có lời thật — AI đoán bừa", ""] };
+    // Tên ngôn ngữ theo hệ chữ / theo từ (để nói rõ "AI nghe ra tiếng gì")
+    const LANG_NAME = { ja: "Nhật", zh: "Trung", ko: "Hàn", ru: "Nga", th: "Thái", ar: "Ả Rập", hi: "Hindi", en: "Anh", fr: "Pháp", es: "Tây Ban Nha", pt: "Bồ Đào Nha",
+      de: "Đức", it: "Ý", pl: "Ba Lan", id: "Indonesia", nl: "Hà Lan", tl: "Philippines" };
+    const langOf = (t) => { const g = scriptOf(t); return g === "cjk" ? (/[\u3040-\u30ff]/.test(t) ? "ja" : "zh") : g === "hangul" ? "ko" : g === "cyr" ? "ru" : g === "thai" ? "th" : g === "arab" ? "ar" : g === "deva" ? "hi" : latinLang(t) || ""; };
+    const tagLang = (t) => { const l = langOf(t); return l ? ` (tiếng ${LANG_NAME[l] || l})` : ""; };
     const checkUnheard = async () => {
       if (page._qaAbort || !v) return;
       const sk = (relState()?.skip || []).map((k) => (typeof k === "string" ? { s: Number(k), t: null } : k));
@@ -5903,7 +5909,8 @@ window.Cloud = (() => {
               } });
             if (!cls) {
               const text = heard.map((c) => String(c.src || c.t || "").trim()).filter(Boolean).join(" ");
-              got = text && scriptOf(text) === wantScript ? { kind: "speech", text } : { kind: text ? "noise" : "silence", text: "" };
+              // nghe ra chữ nhưng không phải tiếng của phim → AI đoán bừa trên tiếng thở / tiếng động (mỗi lần nghe một thứ tiếng khác)
+              got = text && scriptOf(text) === wantScript ? { kind: "speech", text } : { kind: text ? "garble" : "silence", text: "" };
               if (text && scriptOf(text) !== wantScript) got.note = text;
             }
             if (heard.failed?.size && !got) got = { kind: "err" };
@@ -5915,13 +5922,15 @@ window.Cloud = (() => {
       if (res.size) showCheck(res, { lang, engine: pick.engine });
     };
     // Bảng kết quả kiểm tra: nghe thử từng câu, chọn rồi Dùng lời thoại tìm được (dịch → thay vào) / Xoá câu không có lời
+    const prevHeard = (el) => readLog().find((x) => x.heard && Math.abs(x.s - Number(el.dataset.s)) < 1.5)?.heard || "";
     const showCheck = (res, { lang, engine }) => {
       const rows = [...res].sort((a, b) => Number(a[0].dataset.s) - Number(b[0].dataset.s));
       const speech = rows.filter(([, r]) => r.kind === "speech"), none = rows.filter(([, r]) => !["speech", "err"].includes(r.kind));
       F().openModal(`<div class="form-pad rel-log chk-log"><h2>🔍 Kết quả kiểm tra</h2>
         <p class="muted small">${speech.length} câu có lời thoại · ${none.length} câu không có lời${rows.length - speech.length - none.length ? ` · ${rows.length - speech.length - none.length} câu AI lỗi (chưa kiểm tra)` : ""}. Bấm giờ để tự nghe thử; bỏ chọn câu nào không muốn xử lý.</p>
         <div class="rel-log-list">${rows.map(([el, r], i) => `<div class="rel-log-row"><button type="button" class="sub-time" data-log-seek="${el.dataset.s}">${clock(Number(el.dataset.s))}</button>
-          <span><small class="muted">Cũ: ${esc(srcText(el))}</small><br>${r.kind === "speech" ? `Lời thoại: <b>${esc(r.text)}</b>` : `<i class="muted">${r.note ? `AI nghe: ${esc(r.note)} (sai ngôn ngữ)` : "Không có lời"}</i>`}</span>
+          <span><small class="muted">Cũ: ${esc(srcText(el))}${tagLang(srcText(el))}${prevHeard(el) ? ` · Lần nghe lại trước: ${esc(prevHeard(el))}${tagLang(prevHeard(el))}` : ""}</small><br>
+            ${r.kind === "speech" ? `Lời thoại: <b>${esc(r.text)}</b>` : `<i class="muted">${r.note ? `Lần này AI nghe: ${esc(r.note)}${tagLang(r.note)} — mỗi lần nghe ra một thứ tiếng khác ⇒ chỗ này không có lời thật` : "Không có lời"}</i>`}</span>
           <label class="chk-pick"><span class="up-tag ${KIND[r.kind]?.[1] || ""}">${KIND[r.kind]?.[0] || r.kind}</span>${r.kind !== "err" ? `<input type="checkbox" data-chk="${i}" checked />` : ""}</label></div>`).join("")}</div>
         <div class="btns">${speech.length ? `<button type="button" class="btn btn-red btn-sm" data-chk-use>✓ Dùng lời thoại tìm được (${speech.length})</button>` : ""}
           ${none.length ? `<button type="button" class="btn btn-white btn-sm" data-chk-del>🗑 Xoá câu không có lời (${none.length})</button>` : ""}
