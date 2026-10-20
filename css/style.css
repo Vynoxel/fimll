@@ -2779,3 +2779,37 @@ video.cue-custom::cue { color: transparent; background: transparent; text-shadow
 .sub-off small { color: #888; }
 .sub-off button { padding: 6px 10px; border-radius: 8px; border: 0; background: rgba(255,255,255,.1); color: #fff; font: inherit; cursor: pointer; }
 .sub-off b { min-width: 52px; text-align: center; color: #f5b301; }
+/* Báo lỗi bản dịch — người xem (trình phát) */
+.sub-fb { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-top: 12px; padding-top: 10px; border-top: 1px solid rgba(255,255,255,.08); }
+.sub-fb [data-sub-report] { padding: 8px 12px; border-radius: 10px; border: 1px solid rgba(255,90,99,.45); background: rgba(229,9,20,.15); color: #ffb4b8; font: inherit; font-size: .88rem; cursor: pointer; }
+.sub-rate { display: flex; align-items: center; gap: 2px; font-size: .85rem; color: #bbb; }
+.sub-rate button { background: none; border: 0; color: #f5b301; font-size: 1.25rem; line-height: 1; padding: 2px; cursor: pointer; }
+.sub-rate small { margin-left: 6px; color: #888; }
+.vp-report { width: min(520px, calc(100vw - 32px)); max-height: calc(100vh - 40px); overflow: auto; text-align: left; }
+.vp-report h3 { margin: 0 0 10px; }
+.rp-cue { display: flex; align-items: center; gap: 8px; padding: 10px; border-radius: 12px; background: rgba(255,255,255,.06); }
+.rp-cue > div { flex: 1; min-width: 0; display: grid; gap: 4px; }
+.rp-cue small { color: #f5b301; font-variant-numeric: tabular-nums; }
+.rp-cue q { font-weight: 600; }
+.rp-cue button { width: 34px; height: 34px; border-radius: 50%; border: 0; background: rgba(255,255,255,.1); color: #fff; font-size: 1.3rem; cursor: pointer; }
+.rp-cue button:disabled { opacity: .3; }
+.rp-kinds { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0; }
+.rp-kinds label span { display: inline-block; padding: 6px 12px; border-radius: 999px; border: 1px solid rgba(255,255,255,.2); font-size: .85rem; cursor: pointer; }
+.rp-kinds input { position: absolute; opacity: 0; pointer-events: none; }
+.rp-kinds input:checked + span { background: #fff; color: #000; border-color: #fff; font-weight: 600; }
+.rp-field { display: grid; gap: 4px; margin-bottom: 10px; font-size: .85rem; color: #bbb; }
+.rp-field textarea, .rp-field input { width: 100%; padding: 8px 10px; border-radius: 10px; border: 1px solid rgba(255,255,255,.18); background: #111; color: #fff; font: inherit; font-size: .95rem; }
+.vp-cancel { background: rgba(255,255,255,.1); color: #fff; border: 0; border-radius: 10px; padding: 10px 18px; font: inherit; cursor: pointer; }
+/* Báo lỗi bản dịch — quản trị (Kho sub) */
+.chip.has-alert { border-color: rgba(229,9,20,.7); }
+.rp-st { margin: 6px 0 10px; }
+.rp-group { margin: 18px 0; }
+.rp-group h3 { margin: 0 0 8px; font-size: 1.02rem; }
+.rp-item { display: grid; gap: 6px; padding: 12px; border-radius: 12px; background: var(--surface-2, #1b1c21); margin-bottom: 8px; }
+.rp-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.rp-text { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.rp-text q { color: #ddd; }
+.rp-arrow { color: #f5b301; font-weight: 700; }
+.rp-text textarea { flex: 1 1 260px; min-width: 0; padding: 6px 10px; border-radius: 8px; border: 1px solid rgba(245,179,1,.4); background: #111; color: #fff; font: inherit; resize: vertical; }
+.rp-note { margin: 0; color: #bbb; font-size: .88rem; }
+.vp-sheet .sub-rate button, .vp-sheet .sub-rate button.on { color: #f5b301; background: none; width: auto; padding: 2px; }

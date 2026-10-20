@@ -4075,6 +4075,16 @@ window.Cloud = (() => {
         if (n && !location.hash.startsWith("#/mine")) location.hash = "#/mine"; else F().rerender();
       } else if (action === "subs-tab") {
         subsTab = btn.dataset.tab; renderSubs(document.getElementById("app"));
+      } else if (action === "report-st") {
+        reportSt = btn.dataset.st; renderSubs(document.getElementById("app"));
+      } else if (action === "report-apply") {
+        const item = btn.closest(".rp-item"), text = item?.querySelector("[data-rp-fix]")?.value.trim();
+        if (!text) return;
+        await post(`/api/subreports/${btn.dataset.rid}/apply`, { text });
+        F().toast("Đã sửa câu trong phụ đề đang đăng"); await loadVideos(); renderSubs(document.getElementById("app"));
+      } else if (action === "report-mark") {
+        await post(`/api/subreports/${btn.dataset.rid}`, { status: btn.dataset.st }, "PUT");
+        renderSubs(document.getElementById("app"));
       } else if (action === "sub-resume") {
         const n = startAiSub([id], { kind: btn.dataset.kind });
         F().toast(n ? "Đang làm tiếp từ chỗ đã lưu — giữ trang mở" : "Phim này đang được làm", { error: !n });
@@ -4352,13 +4362,15 @@ window.Cloud = (() => {
     if (await gate(app)) return;
     if (arg) return renderSubReview(app, arg);
     let data;
-    try { data = await api("/api/subs"); } catch (err) { return messagePage(app, "Kho sub", esc(err.message)); }
+    let rep = { reports: [], counts: {}, ratings: [] };
+    try { [data, rep] = await Promise.all([api("/api/subs"), api(`/api/subreports?status=${subsTab === "reports" ? reportSt : "open"}`).catch(() => rep)]); }
+    catch (err) { return messagePage(app, "Kho sub", esc(err.message)); }
     subsBadge = data.subs.filter((x) => x.status === "pending" || x.status === "paused").length + data.requests.length;
     const busy = new Set(queue.filter((j) => j.ai && !j.error && !j.cancelled).map((j) => j.aiFor));
     const TABS = [["pending", "Chờ duyệt", (x) => x.status === "pending"], ["work", "Đang làm / tạm dừng", (x) => x.status === "working" || x.status === "paused"],
       ["approved", "Đã duyệt", (x) => x.status === "approved" || x.status === "replaced"], ["rejected", "Từ chối", (x) => x.status === "rejected"]];
-    const tab = TABS.find((t) => t[0] === subsTab) || TABS[0];
-    const rows = data.subs.filter(tab[2]);
+    const tab = subsTab === "reports" ? ["reports"] : TABS.find((t) => t[0] === subsTab) || TABS[0];
+    const rows = tab[2] ? data.subs.filter(tab[2]) : [];
     const when = (t) => new Date(t).toLocaleString("vi-VN", { hour: "2-digit", minute: "2-digit", day: "2-digit", month: "2-digit" });
     app.innerHTML = `
       <div class="page subs-page">
@@ -4368,8 +4380,9 @@ window.Cloud = (() => {
         ${data.requests.length ? `<section class="subs-req"><h2 class="section">${F().icon("bell")} Thành viên đang xin phụ đề</h2>
           ${data.requests.map((r) => `<div class="sub-row"><div><b>${esc(r.title)}</b><small class="muted">${r.n} người xin · ${when(r.at)}</small></div>
             <div class="btns">${busy.has(r.video) ? `<span class="up-tag gold">Đang làm</span>` : `<button class="btn btn-red btn-sm" data-cloud="ai-sub" data-id="${r.video}">${F().icon("spark")} Làm phụ đề</button>`}</div></div>`).join("")}</section>` : ""}
-        <div class="chips subs-tabs">${TABS.map(([k, l, f]) => `<button class="chip${k === tab[0] ? " active" : ""}" data-cloud="subs-tab" data-tab="${k}">${l} <small>${data.subs.filter(f).length}</small></button>`).join("")}</div>
-        ${rows.length ? rows.map((x) => {
+        <div class="chips subs-tabs">${TABS.map(([k, l, f]) => `<button class="chip${k === tab[0] ? " active" : ""}" data-cloud="subs-tab" data-tab="${k}">${l} <small>${data.subs.filter(f).length}</small></button>`).join("")}
+          <button class="chip${tab[0] === "reports" ? " active" : ""}${rep.counts.open ? " has-alert" : ""}" data-cloud="subs-tab" data-tab="reports">⚑ Báo lỗi bản dịch <small>${rep.counts.open || 0}</small></button></div>
+        ${tab[0] === "reports" ? subReportsHtml(rep) : rows.length ? rows.map((x) => {
           const [kl, kc] = SUB_KIND[x.kind] || SUB_KIND.studio;
           const running = busy.has(x.video) && (x.status === "working" || x.status === "paused");
           return `<div class="sub-row">
@@ -4386,6 +4399,31 @@ window.Cloud = (() => {
             </div></div>`;
         }).join("") : `<p class="empty">${{ pending: "Không có bản nào chờ duyệt.", work: "Không có bản nào đang làm.", approved: "Chưa duyệt bản nào.", rejected: "Không có bản bị từ chối." }[tab[0]]}</p>`}
       </div>`;
+  }
+  // Báo lỗi bản dịch của thành viên: gom theo phim, mỗi báo lỗi có câu gốc, loại lỗi, câu đề xuất → Áp dụng / Đã sửa / Bỏ qua
+  let reportSt = "open";
+  const REPORT_KINDS = { meaning: "Sai nghĩa", spelling: "Chính tả / ngữ pháp", name: "Tên, xưng hô", timing: "Lệch giờ", missing: "Thiếu câu", other: "Khác" };
+  function subReportsHtml(rep) {
+    const clock = (t) => { t = Math.max(0, Math.floor(t)); const h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), x = String(t % 60).padStart(2, "0"); return h ? `${h}:${String(m).padStart(2, "0")}:${x}` : `${m}:${x}`; };
+    const when = (t) => new Date(t).toLocaleString("vi-VN", { hour: "2-digit", minute: "2-digit", day: "2-digit", month: "2-digit" });
+    const groups = new Map();
+    for (const r of rep.reports) { if (!groups.has(r.video)) groups.set(r.video, []); groups.get(r.video).push(r); }
+    const rateOf = (video) => rep.ratings.filter((x) => x.video === video).map((x) => `${x.track === "ai" ? "Phụ đề AI" : "Phụ đề"} ${String(x.avg).replace(".", ",")}★ (${x.n})`).join(" · ");
+    return `<div class="chips rp-st">${[["open", "Chưa xử lý"], ["fixed", "Đã sửa"], ["dismissed", "Bỏ qua"]].map(([k, l]) =>
+        `<button class="chip${reportSt === k ? " active" : ""}" data-cloud="report-st" data-st="${k}">${l} <small>${rep.counts[k] || 0}</small></button>`).join("")}</div>
+      <p class="muted small">Thành viên bấm <b>⚑ Báo lỗi câu đang hiện</b> trong nút Phụ đề khi xem phim. <b>Áp dụng</b> sửa ngay câu đó trong phụ đề đang đăng.</p>
+      ${groups.size ? [...groups].map(([video, list]) => `<section class="rp-group"><h3>${esc(list[0].title)} <small class="muted">${list.length} báo lỗi${rateOf(video) ? " · " + rateOf(video) : ""}</small></h3>
+        ${list.map((r) => `<div class="rp-item" data-rid="${r.id}">
+          <div class="rp-meta"><a class="sub-time" href="#/watch/u-${esc(r.video)}?t=${Math.floor(r.t)}">${clock(r.t)}</a>
+            <span class="up-tag ${r.kind === "meaning" ? "red" : r.kind === "timing" ? "" : "gold"}">${REPORT_KINDS[r.kind] || r.kind}</span>${r.track === "ai" ? `<span class="up-tag">Phụ đề AI</span>` : ""}
+            <small class="muted">${esc(r.username || "?")} · ${when(r.created)}${r.handled_by ? ` · xử lý: ${esc(r.handled_by)}` : ""}</small></div>
+          <div class="rp-text"><q>${esc(r.text || "")}</q>${r.fix ? `<span class="rp-arrow">→</span><textarea rows="1" data-rp-fix>${esc(r.fix)}</textarea>` : ""}</div>
+          ${r.note ? `<p class="rp-note">💬 ${esc(r.note)}</p>` : ""}
+          ${r.status === "open" ? `<div class="btns">${r.fix ? `<button class="btn btn-red btn-sm" data-cloud="report-apply" data-rid="${r.id}">${F().icon("check")} Áp dụng sửa</button>` : ""}
+            <button class="btn btn-gray btn-sm" data-cloud="report-mark" data-rid="${r.id}" data-st="fixed">Đã sửa</button>
+            <button class="btn btn-gray btn-sm" data-cloud="report-mark" data-rid="${r.id}" data-st="dismissed">Bỏ qua</button></div>`
+            : `<div class="btns"><button class="btn btn-gray btn-sm" data-cloud="report-mark" data-rid="${r.id}" data-st="open">Mở lại</button></div>`}
+        </div>`).join("")}</section>`).join("") : `<p class="empty">${reportSt === "open" ? "Chưa có báo lỗi nào cần xử lý." : "Trống."}</p>`}`;
   }
   async function renderSubReview(app, sid) {
     let x;

@@ -1722,6 +1722,7 @@
             <div class="vp-dialog-btns"><button class="vp-ok" data-gestures-ok>OK</button></div>
           </div>
         </div>
+        <div class="vp-dialog-wrap vp-report-wrap" hidden><div class="vp-dialog vp-report" role="dialog" aria-label="Báo lỗi bản dịch"></div></div>
         <div class="osd" hidden></div>
         ${introRange ? `<button class="btn btn-white skip-intro" data-skip-intro hidden>${icon("skip")} Bỏ qua phần mở đầu</button>` : ""}
         <div class="player-msg" hidden></div>
@@ -1765,6 +1766,63 @@
       store.set(offKey, all); applyOff();
       return v;
     };
+    // ---------- Thành viên báo lỗi bản dịch & chấm điểm phụ đề ----------
+    const subTrackKey = () => ([...video.textTracks].find((x) => x.mode === "showing")?.label === "Phụ đề AI" ? "ai" : "sub");
+    let rateCache = null;
+    const paintSubRate = async () => {
+      const box = sheet.querySelector(".sub-rate");
+      if (!box) return;
+      try { rateCache ||= await Cloud.call(`/api/account/subrate?video=${m.cloudId}`); } catch { return; }
+      const r = rateCache[subTrackKey()] || { avg: 0, n: 0, mine: 0 };
+      box.querySelectorAll("[data-rate-sub]").forEach((b) => { const n = Number(b.dataset.rateSub); b.textContent = n <= r.mine ? "★" : "☆"; b.classList.toggle("on", n <= r.mine); });
+      box.querySelector("[data-rate-info]").textContent = r.n ? `${String(r.avg).replace(".", ",")}★ · ${r.n} phiếu` : "chưa ai chấm";
+    };
+    const rateSub = async (stars) => {
+      try { rateCache = await Cloud.send("/api/account/subrate", { video: m.cloudId, track: subTrackKey(), stars }); paintSubRate(); flash(`Cảm ơn bạn đã chấm ${stars}★ cho bản dịch`); }
+      catch (err) { flash(err.message); }
+    };
+    const KINDS = [["meaning", "Sai nghĩa"], ["spelling", "Chính tả / ngữ pháp"], ["name", "Tên, xưng hô"], ["timing", "Lệch giờ"], ["missing", "Thiếu câu"], ["other", "Khác"]];
+    const reportBox = $p(".vp-report"), reportWrap = $p(".vp-report-wrap");
+    function openSubReport() {
+      const tr = [...video.textTracks].find((x) => x.mode === "showing");
+      const cues = tr?.cues ? [...tr.cues] : [];
+      if (!cues.length) { flash("Chưa có phụ đề đang hiện"); return; }
+      const wasPlaying = !video.paused;
+      video.pause();
+      sheet.hidden = true;
+      // Câu đang hiện; giữa 2 câu thì lấy câu vừa qua
+      let i = cues.findIndex((c) => video.currentTime >= c.startTime && video.currentTime <= c.endTime);
+      if (i < 0) i = Math.max(0, cues.reduce((k, c, j) => (c.startTime <= video.currentTime ? j : k), 0));
+      const off = subOff();
+      const paint = () => {
+        const c = cues[i], txt = String(c.text || "").replace(/<[^>]+>/g, "");
+        reportBox.innerHTML = `<h3>⚑ Báo lỗi bản dịch</h3>
+          <div class="rp-cue"><button data-rp-step="-1" ${i ? "" : "disabled"} aria-label="Câu trước">‹</button>
+            <div><small>${fmtTime(c.startTime - off)}</small><q>${esc(txt)}</q></div>
+            <button data-rp-step="1" ${i < cues.length - 1 ? "" : "disabled"} aria-label="Câu sau">›</button></div>
+          <div class="rp-kinds">${KINDS.map(([k, l], j) => `<label><input type="radio" name="rpk" value="${k}" ${j ? "" : "checked"} /><span>${l}</span></label>`).join("")}</div>
+          <label class="rp-field"><span>Nên dịch / sửa thành</span><textarea rows="2" data-rp-fix>${esc(txt)}</textarea></label>
+          <label class="rp-field"><span>Ghi chú <small>(không bắt buộc)</small></span><input data-rp-note maxlength="300" placeholder="vd: nhân vật đang nói đùa, không phải mắng" /></label>
+          <div class="vp-dialog-btns"><button class="vp-cancel" data-rp-cancel>Huỷ</button><button class="vp-ok" data-rp-send>Gửi báo lỗi</button></div>`;
+      };
+      paint();
+      reportWrap.hidden = false;
+      reportWrap.onclick = async (e) => {
+        e.stopPropagation();
+        const step = e.target.closest("[data-rp-step]");
+        if (step) { i = Math.min(cues.length - 1, Math.max(0, i + Number(step.dataset.rpStep))); paint(); return; }
+        const done = () => { reportWrap.hidden = true; if (wasPlaying) video.play().catch(() => {}); };
+        if (e.target === reportWrap || e.target.closest("[data-rp-cancel]")) { done(); return; }
+        if (!e.target.closest("[data-rp-send]")) return;
+        const c = cues[i], txt = String(c.text || "").replace(/<[^>]+>/g, ""), fix = reportBox.querySelector("[data-rp-fix]").value.trim();
+        const kind = reportBox.querySelector('input[name="rpk"]:checked')?.value || "other";
+        try {
+          await Cloud.send("/api/account/subreport", { video: m.cloudId, track: subTrackKey(), t: Math.max(0, c.startTime - off), e: c.endTime - off, text: txt,
+            kind, fix: fix && fix !== txt ? fix : "", note: reportBox.querySelector("[data-rp-note]").value });
+          done(); flash("Đã gửi báo lỗi — cảm ơn bạn giúp bản dịch hay hơn!");
+        } catch (err) { flash(err.message); }
+      };
+    }
 
     // ---------- Thông báo nhỏ giữa màn hình ----------
     const osd = $p(".osd");
@@ -1794,7 +1852,7 @@
       idleTimer = setTimeout(() => { if (!video.paused && !openPanel()) page.classList.add("idle"); }, 3500);
     };
     const hideUi = () => { clearTimeout(idleTimer); if (!video.paused) page.classList.add("idle"); };
-    const openPanel = () => !$p(".vp-menu").hidden || !$p(".vp-sheet").hidden || !$p(".vp-dialog-wrap").hidden;
+    const openPanel = () => !$p(".vp-menu").hidden || !$p(".vp-sheet").hidden || [...page.querySelectorAll(".vp-dialog-wrap")].some((w) => !w.hidden);
     // Chạm trên điện thoại còn sinh thêm "di chuột" giả: bỏ qua để chạm ẩn / hiện không bị bật hai lần
     let lastTouch = 0;
     page.addEventListener("touchstart", () => { lastTouch = Date.now(); }, { passive: true, capture: true });
@@ -1935,7 +1993,7 @@
 
     // ---------- Menu ⋮ và các bảng chọn ----------
     const menu = $p(".vp-menu"), sheet = $p(".vp-sheet"), dlgWrap = $p(".vp-dialog-wrap");
-    const closePanels = () => { menu.hidden = true; sheet.hidden = true; dlgWrap.hidden = true; showUi(); };
+    const closePanels = () => { menu.hidden = true; sheet.hidden = true; page.querySelectorAll(".vp-dialog-wrap").forEach((w) => { w.hidden = true; }); showUi(); };
     const openSheet = (title, items, current, onPick) => {
       menu.hidden = true;
       sheet.innerHTML = `<div class="vp-sheet-title">${title}</div>` + items.map(([v, l]) =>
@@ -1972,9 +2030,15 @@
       sheet.insertAdjacentHTML("beforeend", `<div class="vp-sheet-look">${subLookHtml()}
         <div class="sub-off"><span>Lệch phụ đề <small>(chữ sớm hơn tiếng → +)</small></span>
           ${[-0.5, -0.1].map((d) => `<button data-off="${d}">${d === -0.5 ? "−0,5" : "−0,1"}</button>`).join("")}<b data-off-val>${offTxt()}</b>
-          ${[0.1, 0.5].map((d) => `<button data-off="${d}">+${String(d).replace(".", ",")}</button>`).join("")}<button data-off="reset">Về 0</button></div></div>`);
+          ${[0.1, 0.5].map((d) => `<button data-off="${d}">+${String(d).replace(".", ",")}</button>`).join("")}<button data-off="reset">Về 0</button></div>
+        ${subNow() !== "off" && Cloud.authed() && m.cloudId ? `<div class="sub-fb"><button data-sub-report>⚑ Báo lỗi câu đang hiện</button>
+          <span class="sub-rate"><span>Bản dịch:</span>${[1, 2, 3, 4, 5].map((n) => `<button data-rate-sub="${n}" aria-label="${n} sao">☆</button>`).join("")}<small data-rate-info></small></span></div>` : ""}</div>`);
+      paintSubRate();
       sheet.querySelector(".vp-sheet-look").addEventListener("click", (ev) => {
         ev.stopPropagation();
+        if (ev.target.closest("[data-sub-report]")) { openSubReport(); return; }
+        const rs = ev.target.closest("[data-rate-sub]");
+        if (rs) { rateSub(Number(rs.dataset.rateSub)); return; }
         const b = ev.target.closest("[data-off]");
         if (!b) return;
         if (b.dataset.off === "reset") setSubOff(-subOff()); else setSubOff(Number(b.dataset.off));

@@ -80,7 +80,7 @@ async function alter(env, sql) {
 let schemaReady = false, schemaRun = null;
 // Phiên bản cấu trúc cơ sở dữ liệu — TĂNG mỗi khi thêm bảng / cột bên dưới.
 // Máy chủ mới khởi động chỉ cần 1 câu lệnh đọc phiên bản (thay vì ~30 câu kiểm tra) nếu đã đúng phiên bản.
-const SCHEMA_V = "2026-10-26a";
+const SCHEMA_V = "2026-10-27a";
 async function db(env) {
   if (!env.DB) throw new HttpError(503, "Chưa gắn cơ sở dữ liệu D1 (binding DB). Xem README.");
   if (!schemaReady) {
@@ -123,6 +123,12 @@ async function migrate(env) {
       env.DB.prepare(`CREATE TABLE IF NOT EXISTS shares (token TEXT PRIMARY KEY, video TEXT NOT NULL, created INTEGER NOT NULL, expires INTEGER NOT NULL,
         views INTEGER NOT NULL DEFAULT 0, by_user TEXT)`),
       env.DB.prepare(`CREATE TABLE IF NOT EXISTS sub_requests (video TEXT NOT NULL, user_id TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (video, user_id))`),
+      // Thành viên báo lỗi bản dịch phụ đề (câu nào, sai gì, đề xuất sửa) và chấm điểm bản dịch
+      env.DB.prepare(`CREATE TABLE IF NOT EXISTS sub_reports (id TEXT PRIMARY KEY, video TEXT NOT NULL, track TEXT NOT NULL, t REAL NOT NULL, e REAL,
+        text TEXT, kind TEXT NOT NULL, fix TEXT, note TEXT, user_id TEXT NOT NULL, username TEXT, status TEXT NOT NULL DEFAULT 'open', created INTEGER NOT NULL, handled_by TEXT)`),
+      env.DB.prepare(`CREATE INDEX IF NOT EXISTS sub_reports_status ON sub_reports (status, created)`),
+      env.DB.prepare(`CREATE TABLE IF NOT EXISTS sub_ratings (video TEXT NOT NULL, track TEXT NOT NULL, user_id TEXT NOT NULL, stars INTEGER NOT NULL, updated INTEGER NOT NULL,
+        PRIMARY KEY (video, track, user_id))`),
       env.DB.prepare(`CREATE TABLE IF NOT EXISTS cut_log (id TEXT PRIMARY KEY, video TEXT NOT NULL, title TEXT, at INTEGER NOT NULL, user_id TEXT, username TEXT,
         mode TEXT, cuts TEXT NOT NULL, orig TEXT, notes TEXT, dur_before REAL, dur_after REAL, size_before INTEGER, size_after INTEGER, restored_at INTEGER)`),
       env.DB.prepare(`CREATE INDEX IF NOT EXISTS cut_log_at ON cut_log (at)`),
@@ -1153,6 +1159,38 @@ async function handleApi(request, env, url) {
     const n = await d.prepare("SELECT COUNT(*) AS n FROM sub_requests WHERE video = ?").bind(b.video).first();
     return json({ ok: true, n: n?.n || 0 });
   }
+  // ----- Báo lỗi bản dịch phụ đề & chấm điểm (mọi thành viên) -----
+  // { video, track: "sub" | "ai", t, e, text, kind, fix, note }
+  if (path === "/api/account/subreport" && method === "POST") {
+    const b = await readJson(request);
+    if (!ID_RE.test(String(b.video || ""))) throw new HttpError(400, "Phim không hợp lệ");
+    const kind = ["meaning", "spelling", "name", "timing", "missing", "other"].includes(b.kind) ? b.kind : "other";
+    const t = Number(b.t);
+    if (!Number.isFinite(t) || t < 0) throw new HttpError(400, "Thiếu thời điểm của câu");
+    const now = Date.now();
+    const n = await d.prepare("SELECT COUNT(*) AS n FROM sub_reports WHERE user_id = ? AND created > ?").bind(user.id, now - 86_400_000).first();
+    if ((n?.n || 0) >= 40) throw new HttpError(429, "Hôm nay bạn đã báo 40 lỗi — cảm ơn bạn! Mai báo tiếp nhé");
+    const cut = (x, k) => String(x ?? "").trim().slice(0, k) || null;
+    await d.prepare(`INSERT INTO sub_reports (id, video, track, t, e, text, kind, fix, note, user_id, username, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .bind(newId(), b.video, b.track === "ai" ? "ai" : "sub", t, Number.isFinite(Number(b.e)) ? Number(b.e) : null, cut(b.text, 400), kind, cut(b.fix, 400), cut(b.note, 500),
+        user.id, user.username || null, now).run();
+    return json({ ok: true });
+  }
+  // Chấm điểm bản dịch 1–5 sao (mỗi tài khoản một phiếu / phim / loại phụ đề); GET trả trung bình + phiếu của mình
+  if (path === "/api/account/subrate") {
+    const video = method === "GET" ? url.searchParams.get("video") : (await readJson(request.clone())).video;
+    if (!ID_RE.test(String(video || ""))) throw new HttpError(400, "Phim không hợp lệ");
+    if (method === "POST") {
+      const b = await readJson(request);
+      const stars = Math.round(Number(b.stars));
+      if (!(stars >= 1 && stars <= 5)) throw new HttpError(400, "Chọn từ 1 đến 5 sao");
+      await d.prepare(`INSERT INTO sub_ratings (video, track, user_id, stars, updated) VALUES (?, ?, ?, ?, ?)
+          ON CONFLICT(video, track, user_id) DO UPDATE SET stars = excluded.stars, updated = excluded.updated`).bind(video, b.track === "ai" ? "ai" : "sub", user.id, stars, Date.now()).run();
+    }
+    const rows = (await d.prepare("SELECT track, AVG(stars) AS avg, COUNT(*) AS n, SUM(CASE WHEN user_id = ? THEN stars ELSE 0 END) AS mine FROM sub_ratings WHERE video = ? GROUP BY track")
+      .bind(user.id, video).all()).results;
+    return json(Object.fromEntries(rows.map((r) => [r.track, { avg: Math.round(r.avg * 10) / 10, n: r.n, mine: r.mine || 0 }])));
+  }
   if (path === "/api/account/subreq" && method === "GET") {
     return json((await d.prepare("SELECT video FROM sub_requests WHERE user_id = ?").bind(user.id).all()).results.map((r) => r.video));
   }
@@ -1275,6 +1313,54 @@ async function handleApi(request, env, url) {
       subs: rows.results.map((r) => ({ ...r, title: name(r) })),
       requests: reqs.results.filter((r) => !r.has_sub).map((r) => ({ video: r.video, n: r.n, at: r.at, title: name(r) })),
     });
+  }
+  // ----- Quản trị: báo lỗi bản dịch của thành viên -----
+  if (path === "/api/subreports" && method === "GET") {
+    const st = ["open", "fixed", "dismissed"].includes(url.searchParams.get("status")) ? url.searchParams.get("status") : "open";
+    const [rows, rates] = await Promise.all([
+      d.prepare(`SELECT r.*, v.title, v.series, v.episode FROM sub_reports r LEFT JOIN videos v ON v.id = r.video WHERE r.status = ? ORDER BY r.created DESC LIMIT 500`).bind(st).all(),
+      d.prepare(`SELECT video, track, AVG(stars) AS avg, COUNT(*) AS n FROM sub_ratings GROUP BY video, track`).all(),
+    ]);
+    const counts = Object.fromEntries((await d.prepare("SELECT status, COUNT(*) AS n FROM sub_reports GROUP BY status").all()).results.map((r) => [r.status, r.n]));
+    const name = (r) => (r.series ? `${r.series} · Tập ${r.episode ?? "?"}` : r.title || "Phim đã xoá");
+    return json({ reports: rows.results.map((r) => ({ ...r, title: name(r) })), counts,
+      ratings: rates.results.map((r) => ({ video: r.video, track: r.track, avg: Math.round(r.avg * 10) / 10, n: r.n })) });
+  }
+  const srm = path.match(/^\/api\/subreports\/([a-z0-9]{12})(?:\/(apply))?$/);
+  if (srm) {
+    const r = await d.prepare("SELECT * FROM sub_reports WHERE id = ?").bind(srm[1]).first();
+    if (!r) throw new HttpError(404, "Không tìm thấy báo lỗi");
+    const who = user.username || user.id;
+    // Áp dụng câu sửa đề xuất (hoặc chữ quản trị viên gõ lại) vào phụ đề đang đăng của phim, đúng câu ở thời điểm đó
+    if (srm[2] === "apply" && method === "POST") {
+      const b = await readJson(request);
+      const fix = String(b.text ?? r.fix ?? "").trim().slice(0, 400);
+      if (!fix) throw new HttpError(400, "Chưa có câu sửa");
+      const col = r.track === "ai" ? "ai_sub" : "subtitle";
+      const v = await d.prepare(`SELECT ${col} AS vtt FROM videos WHERE id = ?`).bind(r.video).first();
+      if (!v?.vtt) throw new HttpError(404, "Phim không còn phụ đề này");
+      const cues = ai.parseCues(v.vtt);
+      let k = cues.findIndex((c) => r.t >= c.s - 0.05 && r.t <= c.e + 0.05);
+      if (k < 0) k = cues.reduce((best, c, i) => (Math.abs(c.s - r.t) < Math.abs((cues[best]?.s ?? Infinity) - r.t) ? i : best), -1);
+      if (k < 0 || Math.abs(cues[k].s - r.t) > 10) throw new HttpError(404, "Không tìm thấy câu ở thời điểm này");
+      cues[k] = { ...cues[k], t: fix };
+      await d.batch([
+        d.prepare(`UPDATE videos SET ${col} = ?, updated = ? WHERE id = ?`).bind(ai.toVtt(cues), Date.now(), r.video),
+        d.prepare("UPDATE sub_reports SET status = 'fixed', handled_by = ? WHERE id = ?").bind(who, r.id),
+      ]);
+      mediaVideo.clear();
+      return json({ ok: true, old: cues[k] && r.text, now: fix });
+    }
+    if (method === "PUT") {
+      const b = await readJson(request);
+      const st = ["open", "fixed", "dismissed"].includes(b.status) ? b.status : "dismissed";
+      await d.prepare("UPDATE sub_reports SET status = ?, handled_by = ? WHERE id = ?").bind(st, who, r.id).run();
+      return json({ ok: true });
+    }
+    if (method === "DELETE") {
+      await d.prepare("DELETE FROM sub_reports WHERE id = ?").bind(r.id).run();
+      return json({ ok: true });
+    }
   }
   if (path === "/api/subs" && method === "POST") {
     const b = await readJson(request);
