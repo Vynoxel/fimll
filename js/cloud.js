@@ -1830,10 +1830,24 @@ window.Cloud = (() => {
     pump();
   });
 
+  // Việc trong hàng đợi: đang chạy (đang tải / nén / làm phụ đề…) hay đang chờ tới lượt
+  const jobLive = (j) => !j.error && !j.cancelled && !j.review;
+  const jobRunning = (j) => jobLive(j) && !!(j.begun || j.squeezeBusy);
+  const jobWaiting = (j) => jobLive(j) && !jobRunning(j);
+  const jobVideos = (j) => [j.parent, j.nxOf, j.aiFor, j.adFor, j.move?.id, j.hqOf, j.start?.id, ...(j.group || [])].filter(Boolean);
+  const jobShown = (j) => mineFilter === "running" ? jobRunning(j) : mineFilter === "waiting" ? jobWaiting(j) : true;
+  function jobChipsHtml() {
+    const run = queue.filter(jobRunning).length, wait = queue.filter(jobWaiting).length;
+    if (!run && !wait && !["running", "waiting"].includes(mineFilter)) return "";
+    return `<button class="chip job-chip ${mineFilter === "running" ? "active" : ""}" data-cloud="filter" data-value="running">${run ? `<i class="live-dot"></i>` : ""}Đang chạy (${run})</button>
+      <button class="chip job-chip ${mineFilter === "waiting" ? "active" : ""}" data-cloud="filter" data-value="waiting">Đang chờ (${wait})</button>`;
+  }
   function uploadsHtml() {
     const active = queue.some((j) => !j.error && !j.cancelled && !j.bg);
+    const list = queue.filter(jobShown);
     return (active ? `<p class="upload-hint">${F().icon("info")} Giữ trang này mở và màn hình sáng cho tới khi tải xong.
-      Nếu bị gián đoạn, phim sẽ nằm ở mục “Phim tải dở” để tải tiếp — không mất phần đã tải.</p>` : "") + queue.map((j) => `
+      Nếu bị gián đoạn, phim sẽ nằm ở mục “Phim tải dở” để tải tiếp — không mất phần đã tải.</p>` : "") +
+      (!list.length && mineFilter === "running" ? `<p class="empty">Không có việc nào đang chạy.</p>` : !list.length && mineFilter === "waiting" ? `<p class="empty">Không có việc nào đang chờ.</p>` : "") + list.map((j) => `
       <div class="upload-item ${j.error ? "failed" : ""}" data-up="${j.key}">
         <div class="upload-name">${esc(j.parent || j.ai || j.adscan || j.move ? j.title : j.file.name)} ${j.ai || j.adscan ? "" : `<span class="muted">· ${fmtSize(j.file.size)}</span>`}
           ${j.move ? `<span class="up-tag">Chuyển kho → ${esc(j.move.toName)}</span>` : j.adscan ? `<span class="up-tag red">Dò quảng cáo</span>` : j.squeeze?.cut ? `<span class="up-tag red">Cắt quảng cáo</span>` : j.nxOf ? `<span class="up-tag">Bản Switch 720p</span>` : j.ai ? `<span class="up-tag gold">Phụ đề AI</span>` : j.hqOf ? `<span class="up-tag gold">Bản gốc · ChillX</span>` : j.publishAt ? `<span class="up-tag">Công chiếu ${premWhen(j.publishAt)}</span>` : j.squeeze && !j.squeezeSkipped ? `<span class="up-tag">Nén ${j.squeeze.preset}p</span>` : ""}</div>
@@ -1850,9 +1864,11 @@ window.Cloud = (() => {
   // → nút Huỷ / Tải tiếp không bị thay mới giữa lúc đang bấm.
   let uploadsSig = "";
   function paintUploads() {
-    const sig = queue.map((j) => `${j.key}:${j.error ? 1 : 0}${j.resumable ? 1 : 0}${j.cancelled ? 1 : 0}${j.bg ? 1 : 0}${j.review ? 1 : 0}`).join("|");
+    const sig = mineFilter + queue.map((j) => `${j.key}:${j.error ? 1 : 0}${j.resumable ? 1 : 0}${j.cancelled ? 1 : 0}${j.bg ? 1 : 0}${j.review ? 1 : 0}${jobRunning(j) ? 1 : 0}`).join("|");
     const changed = sig !== uploadsSig;
     if (changed) queueMicrotask(() => F().paintBell?.()); // thêm / bớt phim đang tải → chuông tính lại (ở mọi trang)
+    const chips = document.getElementById("job-chips");
+    if (chips && changed) chips.innerHTML = jobChipsHtml();
     const box = document.getElementById("uploads");
     if (!box) { uploadsSig = sig; return; }
     if (changed || box.children.length === 0 && queue.length) {
@@ -1860,7 +1876,7 @@ window.Cloud = (() => {
       box.innerHTML = uploadsHtml();
       return;
     }
-    for (const j of queue) {
+    for (const j of queue.filter(jobShown)) {
       const row = box.querySelector(`[data-up="${j.key}"]`);
       if (!row) { box.innerHTML = uploadsHtml(); return; }
       row.querySelector(".upload-bar i").style.width = `${j.pct.toFixed(1)}%`;
@@ -2288,8 +2304,10 @@ window.Cloud = (() => {
     }
     if (!renderMine.pendingAt || Date.now() - renderMine.pendingAt > 15_000) { renderMine.pendingAt = Date.now(); loadPending(); }
     const all = library();
+    // Lọc "Đang chạy / Đang chờ": phim (bộ) có việc tương ứng trong hàng đợi
+    const jobIds = ["running", "waiting"].includes(mineFilter) ? new Set(queue.filter(jobShown).flatMap(jobVideos)) : null;
     const movies = all
-      .filter((m) => mineFilter === "all" || (mineFilter === "series" ? m.show : !m.show))
+      .filter((m) => jobIds ? (m.show ? m.episodes : [m]).some((e) => jobIds.has(e.cloudId)) : mineFilter === "all" || (mineFilter === "series" ? m.show : !m.show))
       .sort(SORTS[mineSort].fn);
     const count = (f) => all.filter((m) => f === "all" || (f === "series" ? m.show : !m.show)).length;
     // Phim lẻ trùng tên một bộ đã có (thường do tải từ điện thoại) → gợi ý gộp vào bộ
@@ -2359,6 +2377,7 @@ window.Cloud = (() => {
             <div class="chips">
               ${[["all", "Tất cả"], ["series", "Phim bộ"], ["single", "Phim lẻ"]].map(([k, label]) =>
                 `<button class="chip ${mineFilter === k ? "active" : ""}" data-cloud="filter" data-value="${k}">${label} (${count(k)})</button>`).join("")}
+              <span id="job-chips" class="job-chips">${jobChipsHtml()}</span>
             </div>
             <label class="muted">Sắp xếp
               <select class="select" data-cloud-sort>
@@ -2369,7 +2388,7 @@ window.Cloud = (() => {
           ${selecting ? `<p class="muted select-hint">Bấm vào phim để chọn. Chọn một bộ phim là chọn tất cả các tập của bộ đó.</p>` : ""}` : ""}
         ${movies.length
           ? `<div class="grid">${movies.map(mineCard).join("")}</div>`
-          : `<p class="empty">${all.length ? "Không có phim nào trong mục này." : `Chưa có phim nào.${storages.length ? " Kéo thả video vào trang này hoặc bấm “Tải phim lên”." : ""}`}</p>`}
+          : jobIds ? "" : `<p class="empty">${all.length ? "Không có phim nào trong mục này." : `Chưa có phim nào.${storages.length ? " Kéo thả video vào trang này hoặc bấm “Tải phim lên”." : ""}`}</p>`}
         ${selecting ? selectBarHtml() : ""}
       </div>`;
   }

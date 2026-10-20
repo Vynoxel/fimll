@@ -2742,3 +2742,9 @@ button.adm-tile { width: 100%; text-align: left; font: inherit; cursor: pointer;
 .ai-key-inline { display: flex; gap: 8px; margin: 2px 0 10px 30px; }
 .ai-key-inline input { flex: 1; min-width: 0; padding: 8px 12px; border-radius: 10px; border: 1px solid rgba(255,255,255,.18); background: #111; color: #fff; font: inherit; font-size: .88rem; }
 @media (max-width: 480px) { .ai-key-inline { margin-left: 0; } }
+
+/* Phim của tôi: lọc việc đang chạy / đang chờ */
+.job-chips { display: contents; }
+.job-chip { display: inline-flex; align-items: center; gap: 7px; }
+.live-dot { width: 8px; height: 8px; border-radius: 50%; background: #3ddc84; box-shadow: 0 0 0 0 rgba(61,220,132,.6); animation: live-dot 1.6s infinite; font-style: normal; }
+@keyframes live-dot { 0% { box-shadow: 0 0 0 0 rgba(61,220,132,.6); } 70% { box-shadow: 0 0 0 7px rgba(61,220,132,0); } 100% { box-shadow: 0 0 0 0 rgba(61,220,132,0); } }
