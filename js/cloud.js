@@ -4175,6 +4175,29 @@ window.Cloud = (() => {
           F().toast(`Đã căn khớp tiếng: ${r.offset ? `dời cả bộ ${r.offset > 0 ? "+" : ""}${r.offset.toFixed(1)} giây, ` : ""}chỉnh ${r.moved} / ${r.cues.length} câu. Xem thử rồi Duyệt & đăng`);
           renderSubReview(document.getElementById("app"), btn.dataset.sid);
         } catch (err) { F().toast("Không căn được: " + err.message, { error: true }); btn.disabled = false; btn.innerHTML = label; }
+      } else if (action === "sub-sync-ai") {
+        const page = document.querySelector(".sub-review"), v = videos.find((x) => x.id === page?.dataset.vid);
+        if (!v) { F().toast("Không tìm thấy phim của phụ đề này", { error: true }); return; }
+        if (!confirm("Căn chuyên sâu: AI nghe lại cả phim để lấy mốc giờ thật (tốn lượt AI, khoảng vài phút / tập). Giữ trang mở. Tiếp tục?")) return;
+        const [S, A] = await Promise.all([import(new URL("js/subsync.js", document.baseURI).href), import(new URL("js/aisub.js", document.baseURI).href)]);
+        btn.disabled = true;
+        const label = btn.innerHTML;
+        try {
+          const url = new URL(v.video, location.href).href;
+          // 1) Dời cả bộ cho khớp (bộ dò tiếng nói, miễn phí) — để AI so đúng chỗ
+          const vad = await S.speechMap(url, { onProgress: (p) => { btn.textContent = `Dò tiếng nói… ${Math.round(p)}%`; } });
+          const rough = S.align(page._cues(), vad);
+          // 2) AI nghe lại cả phim ở chế độ chuyên sâu → mốc giờ thật từng câu nói
+          const heard = await A.generate({ url, deep: true, lang: page.dataset.lang || undefined,
+            send: (chunk) => post("/api/ai/transcribe", { id: v.id, ...chunk, translate: false }),
+            onProgress: ({ pct }) => { btn.textContent = `AI đang nghe lại… ${Math.round(pct)}%`; } });
+          const srcList = page._src || [];
+          const srcOf = (c) => srcList.reduce((best, y) => (Math.abs(y.s - c.s) < Math.abs((best?.s ?? Infinity) - c.s) ? y : best), null)?.t || "";
+          const r = S.alignToSegments(rough.cues, heard.cues.map((q) => ({ s: q.s, e: q.e, t: q.src || q.t })), { srcOf });
+          await post(`/api/subs/${btn.dataset.sid}/lines`, { cues: fitTiming(r.cues) }, "PUT");
+          F().toast(`Đã căn chuyên sâu: khớp ${r.matched} / ${r.cues.length} câu với lời AI nghe được, chỉnh ${r.moved} câu. Xem thử rồi Duyệt & đăng`);
+          renderSubReview(document.getElementById("app"), btn.dataset.sid);
+        } catch (err) { F().toast("Không căn được: " + err.message, { error: true, quota: err.quota }); btn.disabled = false; btn.innerHTML = label; }
       } else if (action === "sub-shift") {
         const page = document.querySelector(".sub-review"), d = Number(btn.dataset.d);
         const cues = page._cues().map((c) => ({ ...c, s: Math.max(0, +(c.s + d).toFixed(3)), e: Math.max(0.3, +(c.e + d).toFixed(3)) }));
@@ -4507,7 +4530,7 @@ window.Cloud = (() => {
     const editable = x.status === "pending";
     const changed = cur.filter((c, i) => old.length && !same(near(old, c, i), c.t)).length;
     app.innerHTML = `
-      <div class="page sub-review" data-sid="${sid}" data-vid="${esc(v?.id || "")}">
+      <div class="page sub-review" data-sid="${sid}" data-vid="${esc(v?.id || "")}" data-lang="${esc(x.lang && x.lang !== "vi" ? x.lang : "")}">
         <div class="page-head"><h1>${esc(x.title)}</h1><a class="btn btn-gray btn-sm" href="#/subs">← Kho sub</a></div>
         <p><span class="up-tag ${kc}">${kl}</span> <span class="up-tag">${SUB_ST[x.status] || x.status}</span>
           <span class="muted small">${cur.length} câu${x.lang && x.lang !== "vi" ? ` · dịch từ ${esc(x.lang)}` : ""}${old.length ? ` · AI đã sửa ${changed} / ${old.length} câu` : ""}
@@ -4524,12 +4547,14 @@ window.Cloud = (() => {
               <p class="muted small">Bấm giờ của câu để xem thử đúng đoạn đó với phụ đề mới. Sửa chữ trực tiếp trong ô; <b>Duyệt & đăng</b> sẽ lưu luôn chỉnh sửa.</p>
               <div class="sub-sync">
                 <button class="btn btn-white btn-sm" data-cloud="sub-sync" data-sid="${sid}">${F().icon("spark")} Tự căn khớp tiếng</button>
+                <button class="btn btn-white btn-sm" data-cloud="sub-sync-ai" data-sid="${sid}">🎧 Căn chuyên sâu bằng AI</button>
                 <span class="sub-add"><button type="button" class="btn btn-gray btn-sm" data-add-line>${F().icon("plus")} Thêm câu tại chỗ đang xem</button>
                   <button type="button" class="btn btn-gray btn-sm" data-add-fx>✨ Thêm câu biến hình</button></span>
                 ${cur.some((c) => !c.fx && isTransform(c.t)) || src.some((c) => isTransform(c.t)) ? `<button class="btn btn-gray btn-sm" data-cloud="sub-fx-auto">✨ Tự thêm hiệu ứng biến hình</button>` : ""}
                 <span class="sub-shift"><span class="muted small">Lệch cả bộ:</span>${[-0.5, -0.1, 0.1, 0.5].map((d) =>
                   `<button class="chip" data-cloud="sub-shift" data-sid="${sid}" data-d="${d}">${d > 0 ? "+" : "−"}${Math.abs(d).toString().replace(".", ",")}s</button>`).join("")}</span>
                 <p class="muted small">Tự căn: nghe tiếng phim ngay trên máy (không tốn lượt AI), dời cả bộ cho khớp rồi kéo đầu / cuối từng câu về đúng lúc nhân vật nói.
+                  <b>Căn chuyên sâu</b>: AI nghe lại cả phim (làm rõ giọng, lọc nhạc / tiếng ồn) để lấy mốc giờ thật của từng câu nói, đối chiếu cả lời gốc — chính xác nhất ở đoạn ồn, tốn lượt AI.
                   Chữ hiện <b>sớm</b> hơn tiếng → bấm <b>+</b>; hiện <b>muộn</b> → bấm <b>−</b>.</p>
               </div>` : ""}
             <div class="btns sub-dl"><span class="muted small">Tải phụ đề về máy:</span>
@@ -4658,6 +4683,7 @@ window.Cloud = (() => {
       F().toast(n ? `Đã gắn hiệu ứng biến hình cho ${n} câu — xem thử rồi bấm Lưu chỉnh sửa / Duyệt & đăng` : "Không thấy câu biến hình nào", { error: !n });
     }, true);
     page._cues = editedCues;
+    page._src = src; // lời gốc (mốc giờ cũ) — căn chuyên sâu đối chiếu chữ
     // Tải phụ đề (gồm cả chữ vừa sửa trong ô) dạng .srt (máy tính / TV / VLC) hoặc .vtt (web)
     page.addEventListener("click", (e) => {
       const b = e.target.closest("[data-sub-dl]");

@@ -13,7 +13,7 @@ export async function speechMap(url, { onProgress, signal } = {}) {
     if (!track) throw new Error("Phim không có tiếng");
     if (!(await track.canDecode())) throw new Error("Trình duyệt không đọc được tiếng của phim này (thử Chrome / Edge bản mới)");
     const total = await input.computeDuration();
-    const energy = new Float32Array(Math.ceil(total * FPS) + FPS);
+    const energy = new Float32Array(Math.ceil(total * FPS) + FPS), full = new Float32Array(energy.length);
     // Lọc dải tiếng nói (~250–3500 Hz) bằng 2 bộ lọc một cực, cộng năng lượng theo khung
     let lp1 = 0, lp2 = 0, t0 = Date.now();
     for await (const { buffer, timestamp } of new MB.AudioBufferSink(track).buffers()) {
@@ -21,16 +21,18 @@ export async function speechMap(url, { onProgress, signal } = {}) {
       const sr = buffer.sampleRate, ch = buffer.numberOfChannels, n = buffer.length;
       const aHi = Math.exp((-2 * Math.PI * 3500) / sr), aLo = Math.exp((-2 * Math.PI * 250) / sr);
       const data = [...Array(ch)].map((_, c) => buffer.getChannelData(c));
+      // Phim 5.1: lời thoại nằm ở kênh giữa (C) → ưu tiên kênh đó, bớt nhạc / hiệu ứng ở các kênh khác
+      const wt = ch >= 6 ? [0.25, 0.25, 1.5, 0, 0.1, 0.1] : Array(ch).fill(1), wsum = wt.reduce((a, b) => a + b, 0);
       const per = sr / FPS;
       for (let i = 0; i < n; i++) {
         let x = 0;
-        for (let c = 0; c < ch; c++) x += data[c][i];
-        x /= ch;
+        for (let c = 0; c < ch; c++) if (wt[c]) x += data[c][i] * (wt[c] ?? 0.1);
+        x /= wsum;
         lp1 = aHi * lp1 + (1 - aHi) * x;     // bỏ tiếng rít cao
         lp2 = aLo * lp2 + (1 - aLo) * lp1;   // phần trầm (tiếng bass, tiếng động)
         const v = lp1 - lp2;                 // còn lại dải tiếng nói
         const f = Math.floor((timestamp + i / sr) * FPS);
-        if (f >= 0 && f < energy.length) energy[f] += (v * v) / per;
+        if (f >= 0 && f < energy.length) { energy[f] += (v * v) / per; full[f] += (x * x) / per; }
       }
       if (Date.now() - t0 > 400) { t0 = Date.now(); onProgress?.(Math.min(99, (timestamp / total) * 100)); }
     }
@@ -42,6 +44,16 @@ export async function speechMap(url, { onProgress, signal } = {}) {
       const floor = win[Math.floor(win.length * 0.2)], peak = win[Math.floor(win.length * 0.95)];
       const thr = Math.max(floor + 6, floor + (peak - floor) * 0.35, -70);
       for (let k = i; k < Math.min(db.length, i + FPS / 2); k++) out[k] = db[k] > thr ? 1 : 0;
+    }
+    // Phân biệt giọng người với nhạc / tiếng ồn: giọng tập trung ở dải lời (tỷ lệ cao) và lên xuống theo nhịp âm tiết (dao động mạnh trong ~0,5 giây);
+    // nhạc nền, tiếng máy đều đều → bỏ
+    for (let i = 0; i < out.length; i++) {
+      if (!out[i]) continue;
+      const ratio = energy[i] / (full[i] + 1e-10);
+      let m = 0, m2 = 0, k = 0;
+      for (let j = Math.max(0, i - 5); j <= Math.min(db.length - 1, i + 5); j++) { m += db[j]; m2 += db[j] * db[j]; k++; }
+      const sd = Math.sqrt(Math.max(0, m2 / k - (m / k) ** 2)); // độ dao động (dB)
+      if (ratio < 0.25 && sd < 4) out[i] = 0;
     }
     // Lấp lỗ ngắn (< 0,25 s giữa các tiếng), bỏ tiếng động lẻ (< 0,15 s)
     const fill = (val, maxLen) => { for (let i = 0; i < out.length;) { if (out[i] === val) { i++; continue; } let j = i; while (j < out.length && out[j] !== val) j++; if (j - i <= maxLen && i > 0 && j < out.length) out.fill(val, i, j); i = j; } };
@@ -81,4 +93,42 @@ export function align(cues, { map, fps }) {
     c.s = +s.toFixed(3); c.e = +Math.max(e, s + 0.4).toFixed(3);
   });
   return { cues: out, offset: best, moved };
+}
+
+// Căn chuyên sâu bằng AI: segs = câu AI nghe được (mốc giờ thật, có chữ gốc). Kéo đầu / cuối từng câu phụ đề về mốc gần nhất;
+// có lời gốc (srcOf) thì ưu tiên đoạn AI có chữ giống nhất. Trả { cues, moved, matched }
+const words = (t) => new Set(String(t || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9' ]+/g, " ").split(" ").filter((w) => w.length > 1));
+const similar = (a, b) => { const A = words(a), B = words(b); if (!A.size || !B.size) return 0; let k = 0; for (const w of A) if (B.has(w)) k++; return k / Math.min(A.size, B.size); };
+export function alignToSegments(cues, segs, { srcOf = () => "" } = {}) {
+  const S = segs.filter((x) => x.e > x.s).sort((a, b) => a.s - b.s);
+  // Độ lệch chung: trung vị khoảng cách từ đầu mỗi câu tới đầu đoạn AI gần nhất (trong 4 giây)
+  const near = (t, w) => { let best = null; for (const x of S) { if (x.s < t - w) continue; if (x.s > t + w) break; if (!best || Math.abs(x.s - t) < Math.abs(best.s - t)) best = x; } return best; };
+  const diffs = cues.map((c) => near(c.s, 4)).map((x, i) => (x ? x.s - cues[i].s : null)).filter((d) => d != null).sort((a, b) => a - b);
+  const shift = diffs.length >= Math.max(5, cues.length * 0.2) ? diffs[Math.floor(diffs.length / 2)] : 0;
+  let moved = 0, matched = 0;
+  const out = cues.map((c) => ({ ...c, s: c.s + (Math.abs(shift) > 0.15 ? shift : 0), e: c.e + (Math.abs(shift) > 0.15 ? shift : 0) }));
+  out.forEach((c, i) => {
+    const prevEnd = i ? out[i - 1].e : 0, nextS = cues[i + 1] ? cues[i + 1].s + shift : Infinity;
+    const src = srcOf(cues[i], i);
+    // Ứng viên: đoạn AI chồng lên câu (±1,5 giây); điểm = trùng giờ + giống chữ
+    let best = null, bestScore = 0;
+    for (const x of S) {
+      if (x.e < c.s - 1.5) continue;
+      if (x.s > c.e + 1.5) break;
+      const ov = Math.max(0, Math.min(x.e, c.e) - Math.max(x.s, c.s)) / Math.max(0.3, Math.min(x.e - x.s, c.e - c.s));
+      const score = ov + (src ? similar(src, x.t) * 1.5 : 0) - Math.abs(x.s - c.s) * 0.15;
+      if (score > bestScore) { bestScore = score; best = x; }
+    }
+    if (!best || bestScore < 0.25) return;
+    matched++;
+    // Một đoạn AI chứa nhiều câu (câu đã chia nhỏ) → chỉ kéo đầu câu đầu tiên / cuối câu cuối cùng của đoạn
+    const sameStart = i > 0 && out[i - 1]._seg === best, sameEnd = cues[i + 1] && Math.abs((cues[i + 1].s + shift) - c.s) < best.e - best.s && best.e > cues[i + 1].s + shift + 0.3;
+    let s = sameStart ? c.s : Math.max(prevEnd, best.s - 0.05);
+    let e = sameEnd ? c.e : best.e + 0.2;
+    e = Math.min(Math.max(e, s + 0.7), nextS - 0.05, s + 8);
+    if (Math.abs(s - c.s) > 0.08 || Math.abs(e - c.e) > 0.08) moved++;
+    c.s = +s.toFixed(3); c.e = +Math.max(e, s + 0.5).toFixed(3); c._seg = best;
+  });
+  out.forEach((c) => delete c._seg);
+  return { cues: out, moved, matched, offset: +shift.toFixed(2) };
 }
