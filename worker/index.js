@@ -2106,9 +2106,10 @@ async function handleApi(request, env, url) {
       decodeURIComponent(link.pathname.split("/").pop() || "Phim").replace(/\.[^.]+$/, "");
     const id = newId(), now = Date.now();
     const { series, episode } = seriesFields(body);
-    await d.prepare(`INSERT INTO videos (id, title, duration, storage, url, status, created, updated, series, episode, announced)
-        VALUES (?, ?, ?, 'link', ?, 'ready', ?, ?, ?, ?, 0)`)
-      .bind(id, title, Number(body.duration) || null, link.href, now, now, series, episode).run();
+    const adult = body.adult || (series && await d.prepare("SELECT 1 FROM videos WHERE series = ? AND adult = 1 LIMIT 1").bind(series).first()) ? 1 : 0;
+    await d.prepare(`INSERT INTO videos (id, title, duration, storage, url, status, created, updated, series, episode, announced, adult)
+        VALUES (?, ?, ?, 'link', ?, 'ready', ?, ?, ?, ?, 0, ?)`)
+      .bind(id, title, Number(body.duration) || null, link.href, now, now, series, episode, adult).run();
     return json({ id });
   }
 
@@ -2170,17 +2171,20 @@ async function handleApi(request, env, url) {
     if (nxOf && !(ID_RE.test(nxOf) && await d.prepare("SELECT 1 FROM videos WHERE id = ? AND status = 'ready'").bind(nxOf).first())) throw new HttpError(404, "Không tìm thấy phim gốc để gắn bản Switch");
     const res = Math.round(Number(body.res)) || null;
     const id = newId(), uploadId = newId(), now = Date.now();
+    // Đăng ở mục Phim 18+, hoặc thêm tập vào một bộ 18+ → phim 18+ ngay từ đầu (không lúc nào lộ ra danh sách thường)
+    const sf = hqOf || nxOf ? { series: null, episode: null } : seriesFields(body);
+    const adult = body.adult || (sf.series && await d.prepare("SELECT 1 FROM videos WHERE series = ? AND adult = 1 LIMIT 1").bind(sf.series).first()) ? 1 : 0;
     // Đăng phim hẹn giờ công chiếu: phim ẩn với người xem tới đúng giờ này (cron tự công bố và gửi thông báo)
     const publishAt = !hqOf && Number(body.publishAt) > now + 60_000 ? Math.min(Number(body.publishAt), now + 366 * 86_400_000) : null;
     const key = provider.keyFor(storage.config, id, ext);
     const state = await provider.start(storage.config, { key, type, size })
       .catch((e) => { throw new HttpError(502, e.message); });
     await d.batch([
-      d.prepare(`INSERT INTO videos (id, title, duration, size, type, storage, ref, status, created, updated, series, episode, source, hq_of, nx_of, res, publish_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, 'uploading', ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      d.prepare(`INSERT INTO videos (id, title, duration, size, type, storage, ref, status, created, updated, series, episode, source, hq_of, nx_of, res, publish_at, adult)
+          VALUES (?, ?, ?, ?, ?, ?, ?, 'uploading', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
         .bind(id, title, Number(body.duration) || null, size, type, storageId, key, now, now,
-          ...Object.values(hqOf || nxOf ? { series: null, episode: null } : seriesFields(body)), String(body.filename || "").slice(0, 300) || null,
-          hqOf, nxOf, res > 0 && res < 10000 ? res : null, nxOf ? null : publishAt),
+          sf.series, sf.episode, String(body.filename || "").slice(0, 300) || null,
+          hqOf, nxOf, res > 0 && res < 10000 ? res : null, nxOf ? null : publishAt, adult),
       d.prepare("INSERT INTO uploads (id, video, state, created) VALUES (?, ?, ?, ?)")
         .bind(uploadId, id, JSON.stringify({ ...state, size, storage: storageId, chunk: CHUNK }), now),
     ]);

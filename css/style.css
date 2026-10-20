@@ -3035,3 +3035,15 @@ body.adult-zone .title-page { padding-top: 56px; }
 .adult-price-form { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: flex-end; max-width: 760px; }
 .adult-price-form .field { flex: 1 1 200px; margin: 0; }
 .adult-price-form small { flex-basis: 100%; }
+/* Góc 18+ kiểu trang chủ */
+body.adult-zone .card-18 { display: none; }
+body.adult-zone .billboard-info .btn-white { background: var(--az); color: #000; }
+.az-top { padding-bottom: 0; min-height: 0; }
+.az-kicker { display: inline-flex; align-items: center; gap: 8px; margin-bottom: 10px; color: #ddd; font-size: 14px; font-weight: 600; }
+.az-kicker b { background: var(--az, #ffa31a); color: #000; padding: 1px 6px; border-radius: 4px; font-weight: 900; }
+body.adult-zone .billboard { margin-top: 56px; }
+body.adult-zone .az-top + .billboard { margin-top: 0; }
+body.adult-zone .row-title, body.adult-zone .row-title a { color: #fff; }
+body.adult-zone .row-title::before { content: ""; display: inline-block; width: 4px; height: .9em; margin-right: 8px; border-radius: 2px; background: var(--az); vertical-align: -1px; }
+body.adult-zone .card:hover .thumb, body.adult-zone .card:focus-visible .thumb { box-shadow: 0 0 0 2px var(--az); }
+body.adult-zone .page { padding-top: calc(56px + 16px); }

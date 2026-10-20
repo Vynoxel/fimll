@@ -1534,18 +1534,6 @@
       btn.disabled = false;
     }
   }
-  // Thẻ ngang (ảnh 16:9) — tên phim nằm dưới ảnh; mua phụ đề chỉ có trong trang phim
-  function adultCard(m) {
-    const p = m.show ? null : progressPct(m.id);
-    return `
-      <button class="az-card" data-card="${m.id}" aria-label="${esc(m.title)}">
-        <span class="az-thumb"><span ${bgAttr(m, "az-img", true)}></span>
-          <span class="az-dur">${m.show ? `${m.episodes.length} tập` : esc(m.duration || "")}</span>
-          ${m.hasSub && unlockOf(m).sub ? `<span class="az-cc">CC</span>` : ""}
-          ${p ? `<span class="az-progress"><i style="width:${p}%"></i></span>` : ""}</span>
-        <span class="az-info"><b>${esc(m.title)}</b><small>${[m.show ? "Phim bộ" : "Phim lẻ", m.year, ...(m.countries || []).slice(0, 1)].filter(Boolean).map(esc).join(" · ")}</small></span>
-      </button>`;
-  }
   // Thanh đầu trang riêng của Góc 18+ (ẩn thanh trên / thanh dưới của trang chính)
   function paintAdultHead(on) {
     let h = document.getElementById("az-head");
@@ -1556,11 +1544,13 @@
       <a class="az-exit" href="#/" title="Về Net &amp; Chill" aria-label="Về Net & Chill">${icon("left")}</a>
       <a class="az-brand" href="#/adult" aria-label="Góc 18+"><span>Chill</span><b>18+</b></a>
       <span class="az-sp"></span>
+      ${Cloud.canEdit() ? `<a class="az-icon${currentPage === "adult-mine" ? " on" : ""}" href="#/adult-mine" title="Đăng & quản lý phim 18+" aria-label="Đăng phim 18+">${icon("upload")}</a>` : ""}
       ${currentPage === "adult" ? `<button class="az-icon${adultSearch ? " on" : ""}" data-az-search aria-label="Tìm phim">${icon("search")}</button>` : ""}
       ${u && !u.owner && u.role !== "admin" ? `<a class="az-coin" href="#/wallet" title="Ví Coin">${icon("wallet")}<b>${coinFmt(bal)}</b></a>` : ""}`;
   }
-  let adultKind = "all", adultSort = "new", adultQ = "", adultSearch = false, adultInfo = null;
+  let adultQ = "", adultSearch = false, adultInfo = null, adultHero = null;
   const fold = (t) => String(t || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/g, "d");
+  // Góc 18+: bố cục như trang chủ (ảnh lớn đầu trang + các hàng phim trượt ngang), tông đen – vàng, thanh đầu trang riêng
   function renderAdult() {
     if (!adultOk()) {
       app.innerHTML = `<div class="az-page"><div class="az-closed"><span class="az-brand big"><span>Chill</span><b>18+</b></span>
@@ -1569,28 +1559,65 @@
       return;
     }
     const all = adultList(), q = fold(adultQ.trim()), prog = getProgress();
-    const kinds = [["all", "Tất cả", () => true], ["movie", "Phim lẻ", (m) => !m.show], ["series", "Phim bộ", (m) => m.show]];
-    const test = kinds.find(([k]) => k === adultKind)?.[2] || (() => true);
-    const list = all.filter(test).filter((m) => !q || fold(m.title).includes(q) || fold(m.originalTitle).includes(q))
-      .sort((a, b) => adultSort === "az" ? a.title.localeCompare(b.title, "vi")
-        : adultSort === "year" ? (b.year || 0) - (a.year || 0) : (b.created || 0) - (a.created || 0));
-    const cont = q || adultKind !== "all" ? [] : all.filter((m) => (m.show ? m.episodes : [m]).some((e) => prog[e.id]))
-      .sort((a, b) => Math.max(...(b.show ? b.episodes : [b]).map((e) => prog[e.id]?.updated || 0)) - Math.max(...(a.show ? a.episodes : [a]).map((e) => prog[e.id]?.updated || 0)));
+    const search = adultSearch ? `<label class="az-search">${icon("search")}<input data-az-q type="search" placeholder="Tìm trong Góc 18+…" value="${esc(adultQ)}" autocomplete="off" /></label>` : "";
+    const refocus = () => { if (adultSearch) { const i = app.querySelector("[data-az-q]"); i?.focus(); i?.setSelectionRange(i.value.length, i.value.length); } };
+    if (q) {
+      const found = all.filter((m) => fold(m.title).includes(q) || fold(m.originalTitle).includes(q) || (m.show && m.episodes.some((e) => fold(e.title).includes(q))));
+      app.innerHTML = `<div class="az-page">${search}
+        <section class="az-sec"><h2>Kết quả cho “${esc(adultQ.trim())}” <small>${found.length}</small></h2>
+          ${found.length ? `<div class="grid">${found.map((m) => card(m)).join("")}</div>` : `<p class="az-empty">Không có phim nào khớp.</p>`}</section></div>`;
+      refocus();
+      return;
+    }
+    if (!all.length) {
+      app.innerHTML = `<div class="az-page">${search}<div class="az-closed"><span class="az-brand big"><span>Chill</span><b>18+</b></span><p>Chưa có phim nào.</p>
+        ${Cloud.canEdit() ? `<a class="btn az-btn" href="#/adult-mine">${icon("upload")} Đăng phim 18+</a>` : ""}</div></div>`;
+      refocus();
+      return;
+    }
+    const withPoster = all.filter((m) => m.poster && ratingOf(m.id) !== 1);
+    if (!adultHero || !all.some((m) => m.id === adultHero)) adultHero = (withPoster[Math.floor(Math.random() * withPoster.length)] || all[0]).id;
+    const hero = all.find((m) => m.id === adultHero);
+    const lastAt = (m) => Math.max(0, ...(m.show ? m.episodes : [m]).map((e) => prog[e.id]?.updated || 0));
+    const cont = Object.entries(prog).sort((a, b) => b[1].updated - a[1].updated).map(([id]) => byId(id)).filter((m) => m?.adult);
+    const fresh = [...all].sort((a, b) => (b.created || 0) - (a.created || 0));
+    const top = [...all].sort((a, b) => (likes[b.id] || 0) - (likes[a.id] || 0) || lastAt(b) - lastAt(a)).slice(0, 10);
+    const groupBy = (keyOf) => {
+      const map = new Map();
+      for (const m of all) for (const k of keyOf(m)) { const key = genreKey(k); if (!map.has(key)) map.set(key, [k, []]); map.get(key)[1].push(m); }
+      return [...map.values()].filter(([, l]) => l.length >= 2).sort((x, y) => y[1].length - x[1].length);
+    };
+    const series = all.filter((m) => m.show), movies = all.filter((m) => !m.show);
+    const subbed = all.filter((m) => m.hasSub && unlockOf(m).sub);
     app.innerHTML = `
-      <div class="az-page">
-        ${adultSearch ? `<label class="az-search">${icon("search")}<input data-az-q type="search" placeholder="Tìm trong Góc 18+…" value="${esc(adultQ)}" autocomplete="off" /></label>` : ""}
-        <nav class="az-chips">
-          ${kinds.map(([k, l, f]) => `<button class="az-chip${adultKind === k ? " on" : ""}" data-az-kind="${k}">${l}<small>${all.filter(f).length}</small></button>`).join("")}
-        </nav>
-        ${cont.length ? `<section class="az-sec"><h2>Xem tiếp</h2><div class="az-row">${cont.slice(0, 12).map(adultCard).join("")}</div></section>` : ""}
-        <section class="az-sec"><h2>${q ? `Kết quả cho “${esc(adultQ.trim())}”` : adultKind === "movie" ? "Phim lẻ" : adultKind === "series" ? "Phim bộ" : "Mới cập nhật"} <small>${list.length}</small>
-            <select class="az-sort" data-az-sort aria-label="Sắp xếp">${[["new", "Mới nhất"], ["year", "Năm phát hành"], ["az", "Tên A → Z"]].map(([v, l]) => `<option value="${v}"${adultSort === v ? " selected" : ""}>${l}</option>`).join("")}</select></h2>
-          ${list.length ? `<div class="az-grid">${list.map(adultCard).join("")}</div>`
-            : `<p class="az-empty">${all.length ? "Không có phim nào khớp." : "Chưa có phim nào."}</p>`}
-        </section>
+      ${search ? `<div class="az-page az-top">${search}</div>` : ""}
+      ${hero ? `
+        <section class="billboard az-billboard"${hero.poster ? ` style="background-image:url('${esc(hero.poster)}')"` : ""}>
+          <div class="billboard-info">
+            <span class="az-kicker"><b>18+</b> ${hero.show ? `Phim bộ · ${hero.episodes.length} tập` : "Phim lẻ"}</span>
+            <h1 class="billboard-title">${esc(hero.title)}</h1>
+            <div class="meta billboard-meta">${metaInline(hero)}</div>
+            ${hero.description ? `<p class="billboard-desc">${esc(hero.description)}</p>` : ""}
+            <div class="btns">
+              <a class="btn btn-white" href="${playHref(hero)}">${icon("play")} Phát</a>
+              <button class="btn btn-gray" data-info="${hero.id}">${icon("info")} Thông tin khác</button>
+            </div>
+          </div>
+          <button class="circle-btn billboard-mute" data-preview-mute hidden aria-label="Bật tiếng xem trước">${icon("volOff")}</button>
+        </section>` : ""}
+      <div class="rows az-rows">
+        ${row("Xem tiếp", cont, { wide: true })}
+        ${row("Mới cập nhật", fresh.slice(0, 20))}
+        ${top.length >= 4 ? row("Top 10 Góc 18+", top, { top10: true }) : ""}
+        ${series.length && movies.length ? row("Phim bộ", series.slice(0, 20)) + row("Phim lẻ", movies.slice(0, 20)) : ""}
+        ${row("Đã có phụ đề Việt", subbed.slice(0, 20))}
+        ${groupBy((m) => m.countries || []).slice(0, 3).map(([c, list]) => row(`Phim ${c}`, list.slice(0, 20))).join("")}
+        ${groupBy((m) => m.genres.filter((g) => !NEUTRAL.includes(g))).slice(0, 5).map(([g, list]) => row(g, list.slice(0, 20))).join("")}
       </div>`;
-    if (adultSearch) { const i = app.querySelector("[data-az-q]"); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }
-    // Số dư / giá mới nhất từ máy chủ (không chặn vẽ trang)
+    updateSliders();
+    if (hero) startPreview(hero);
+    refocus();
+    // Số dư mới nhất từ máy chủ (không chặn vẽ trang)
     if (!adultInfo || Date.now() - adultInfo.at > 30_000) {
       Cloud.call("/api/account/adult").then((r) => { adultInfo = { ...r, at: Date.now() }; if (document.body.classList.contains("adult-zone")) paintAdultHead(true); }).catch(() => {});
     }
@@ -3480,6 +3507,7 @@
         </div>
         ${sec("Phim", `
           ${tile("#/mine", "upload", "Phim của tôi", "Tải phim lên, sửa thông tin, gộp bộ, nén, dò quảng cáo, kiểm tra định dạng")}
+          ${tile("#/adult-mine", "lock", "Phim 18+", "Đăng & quản lý riêng phim 18+ — tải lên ở đây tự vào Góc 18+")}
           ${tile("#/premiere", "clock", "Đăng phim & hẹn giờ công chiếu", "Lên lịch tập mới, chọn ai được xem trước")}
           ${tile("#/subs", "cc", "Kho phụ đề", "Phụ đề AI, phụ đề studio, xuất / tải phụ đề")}
           ${tile("#/check", "search", "Dò tập lỗi", "Tìm tập hỏng, thiếu ảnh, thiếu phụ đề")}
@@ -4818,10 +4846,10 @@
     let arg = rest.join("/");
     try { arg = decodeURIComponent(arg); } catch {} // địa chỉ gõ tay sai mã hoá (vd "50%") vẫn mở được
     currentPage = page || "home";
-    const azOn = page === "adult" || ((page === "title" || page === "watch") && !!byId(arg.split("?t=")[0])?.adult);
+    const azOn = page === "adult" || page === "adult-mine" || ((page === "title" || page === "watch") && !!byId(arg.split("?t=")[0])?.adult);
     document.body.classList.toggle("adult-zone", azOn);
     paintAdultHead(azOn);
-    const ADMIN_PAGES = ["admin", "mine", "premiere", "subs", "check", "users", "settings", "reports", "shares", "chillx-admin", "giftcode-admin"];
+    const ADMIN_PAGES = ["admin", "mine", "adult-mine", "premiere", "subs", "check", "users", "settings", "reports", "shares", "chillx-admin", "giftcode-admin"];
     document.querySelectorAll("[data-nav]").forEach((a) => a.classList.toggle("active", a.dataset.nav === currentPage || (a.dataset.nav === "admin" && ADMIN_PAGES.includes(currentPage))));
     topbar.classList.toggle("solid", scrollY > 10);
 
@@ -4833,7 +4861,7 @@
     paintBottomNav(page || "home");
     paintBell();
     if (P.needsChoice() && page !== "profiles") { currentPage = "who"; renderWho(); return; }
-    if (P.isKids() && ["mine", "settings", "new", "users", "premiere", "subs", "explore", "t", "check", "chillx-admin", "giftcode-admin", "admin", "reports", "shares", "adult"].includes(page)) { location.replace("#/"); return; }
+    if (P.isKids() && ["mine", "settings", "new", "users", "premiere", "subs", "explore", "t", "check", "chillx-admin", "giftcode-admin", "admin", "reports", "shares", "adult", "adult-mine"].includes(page)) { location.replace("#/"); return; }
     if (page === "login") Cloud.renderLoginPage(app, arg);
     else if (page === "playback") renderPlayback();
     else if (page === "account") renderAccount();
@@ -4875,6 +4903,7 @@
       if (!searchInput.value) { searchInput.value = arg; searchBox.classList.add("open"); }
       renderSearch(arg);
     } else if (page === "mine") Cloud.renderMine(app);
+    else if (page === "adult-mine") Cloud.renderMine(app, { adult: true });
     else if (page === "check") Cloud.renderCheck(app);
     else if (page === "new") Cloud.renderNew(app);
     else if (page === "settings" && arg === "crashes") location.replace("#/reports");
@@ -5189,8 +5218,6 @@
     if (bf) { browse[bf.dataset.bfilter] = bf.dataset.v; renderBrowse(); return; }
     const azu = t.closest("[data-az-unlock]");
     if (azu) { adultUnlock(azu); return; }
-    const azk = t.closest("[data-az-kind]");
-    if (azk) { adultKind = azk.dataset.azKind; renderAdult(); return; }
     if (t.closest("[data-az-search]")) { adultSearch = !adultSearch; if (!adultSearch) adultQ = ""; paintAdultHead(true); renderAdult(); return; }
     if (t.closest("[data-bclear]")) { Object.assign(browse, { genre: "Tất cả", country: "Tất cả", decade: "all" }); renderBrowse(); return; }
     const gf = t.closest("[data-goto-filter]");
@@ -5388,7 +5415,6 @@
   window.addEventListener("resize", updateSliders);
 
   document.addEventListener("change", (e) => {
-    if (e.target.matches("[data-az-sort]")) { adultSort = e.target.value; renderAdult(); return; }
     if (e.target.matches("[data-browse]")) { browse[e.target.dataset.browse] = e.target.value; renderBrowse(); return; }
     if (!e.target.matches("[data-csort]")) return;
     commentSort = e.target.value;

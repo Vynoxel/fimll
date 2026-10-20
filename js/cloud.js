@@ -418,11 +418,11 @@ window.Cloud = (() => {
   // series: tải thẳng vào bộ phim này (tập nối tiếp, theo thứ tự tên file); bỏ trống thì tự nhận theo tên file.
   // single: luôn là phim lẻ, không tự gộp.
   // squeeze: { mode: "keep" (nén + giữ bản gốc cho ChillX) | "only" (chỉ giữ bản nén), preset: 1080 | 720 | 480 }
-  function enqueue(files, series = "", { single = false, squeeze = null, publishAt = null, vip = null } = {}) {
+  function enqueue(files, series = "", { single = false, squeeze = null, publishAt = null, vip = null, adult = false } = {}) {
     files = files.filter((f) => f.size);
     if (series) files.sort((a, b) => natural(a.name, b.name));
     for (const file of files) {
-      const job = { key: Math.random().toString(36).slice(2), file, pct: 0, state: squeeze ? "Chờ nén…" : "Đang chờ…", single, squeeze, publishAt, vip };
+      const job = { key: Math.random().toString(36).slice(2), file, pct: 0, state: squeeze ? "Chờ nén…" : "Đang chờ…", single, squeeze, publishAt, vip, adult };
       if (series) {
         const p = parseName(file.name);
         job.series = matchSeries(series) || series;
@@ -1596,7 +1596,7 @@ window.Cloud = (() => {
         if (numericName(file) && series && episode) title = `Tập ${episode}`;
         job.start = await post("/api/upload/start", {
           title: job.nxOf ? `${title} (bản Switch)` : job.parent ? `${title} (${job.cutInfo ? "đã cắt quảng cáo" : "bản nén"})` : title, series, episode, ext, type: file.type || "video/" + ext, size: file.size, duration,
-          filename: file.name, res: job.res || height || null, hqOf: job.nxOf ? null : attach, nxOf: job.nxOf || null, replace: !!job.cutInfo, publishAt: attach ? null : job.publishAt || null,
+          filename: file.name, res: job.res || height || null, hqOf: job.nxOf ? null : attach, nxOf: job.nxOf || null, replace: !!job.cutInfo, publishAt: attach ? null : job.publishAt || null, adult: !!job.adult,
         }).finally(() => { job.onStarted?.(); job.onStarted = null; });
       }
       job.onStarted?.(); job.onStarted = null;
@@ -2408,7 +2408,7 @@ window.Cloud = (() => {
       files = files.filter((f) => !again.some(([g]) => g === f));
       if (!files.length) return;
     }
-    const shows = library().filter((m) => m.show).sort((a, b) => b.created - a.created);
+    const shows = library().filter((m) => m.show && !!m.adult === onAdultMine()).sort((a, b) => b.created - a.created);
     const parsed = files.map((f) => parseName(f.name));
     const known = parsed.filter((p) => p.series).length;
     if (!shows.some((m) => "s:" + m.title === uploadChoice) && uploadChoice.startsWith("s:")) uploadChoice = "auto";
@@ -2420,7 +2420,7 @@ window.Cloud = (() => {
         <span><b>${title}</b>${sub ? `<small class="muted">${sub}</small>` : ""}${extra}</span></label>`;
     F().openModal(`
       <form class="form-pad" id="upload-to-form">
-        <h2>Tải ${files.length} phim lên — gộp vào đâu?</h2>
+        <h2>${onAdultMine() ? `<b class="tag-18">18+</b> ` : ""}Tải ${files.length} phim lên — gộp vào đâu?</h2>
         <div class="pick-list">
           ${shows.map((m) => row("s:" + m.title, esc(m.title),
             `Bộ phim · ${m.episodes.length} tập — thêm thành tập ${nextEpisode(m.title)}${files.length > 1 ? `–${nextEpisode(m.title) + files.length - 1}` : ""}`)).join("")}
@@ -2523,7 +2523,7 @@ window.Cloud = (() => {
   // Trang "Mới cập nhật": phim và tập mới tải lên, nhóm theo thời gian.
   async function renderNew(app) {
     if (await gate(app)) return;
-    const lib = library();
+    const lib = library().filter((m) => !m.adult);
     const day = 86_400_000, now = Date.now();
     const startToday = new Date(); startToday.setHours(0, 0, 0, 0);
     const groups = [
@@ -2546,7 +2546,9 @@ window.Cloud = (() => {
       </div>`;
   }
 
-  async function renderMine(app) {
+  // Đang ở trang quản lý phim 18+ (#/adult-mine): phim tải lên ở đây tự là 18+, danh sách tách riêng khỏi Phim của tôi
+  const onAdultMine = () => /^#\/adult-mine/.test(location.hash);
+  async function renderMine(app, { adult = false } = {}) {
     if (await gate(app)) return;
     if (!storages) {
       app.innerHTML = `<div class="page"><p class="empty">Đang tải…</p></div>`;
@@ -2554,7 +2556,7 @@ window.Cloud = (() => {
       return F().rerender();
     }
     if (!renderMine.pendingAt || Date.now() - renderMine.pendingAt > 15_000) { renderMine.pendingAt = Date.now(); loadPending(); }
-    const all = library();
+    const all = library().filter((m) => !!m.adult === adult), vids = videos.filter((v) => !!v.adult === adult);
     // Lọc "Đang chạy / Đang chờ": phim (bộ) có việc tương ứng trong hàng đợi
     const jobIds = ["running", "waiting"].includes(mineFilter) ? new Set(queue.filter(jobShown).flatMap(jobVideos)) : null;
     const movies = all
@@ -2570,14 +2572,15 @@ window.Cloud = (() => {
     app.innerHTML = `
       <div class="page${selecting ? " selecting" : ""}" data-page="mine">
         <div class="mine-head">
-          <div class="mine-title"><h1>Phim của tôi</h1>
-            <p class="muted">${all.filter((m) => !m.show).length} phim lẻ · ${all.filter((m) => m.show).length} bộ (${videos.filter((v) => v.series).length} tập) · ${fmtSize(videos.reduce((n, v) => n + (v.size || 0), 0)) || "0 MB"}</p></div>
+          <div class="mine-title"><h1>${adult ? "Phim 18+ của tôi" : "Phim của tôi"}</h1>
+            <p class="muted">${all.filter((m) => !m.show).length} phim lẻ · ${all.filter((m) => m.show).length} bộ (${vids.filter((v) => v.series).length} tập) · ${fmtSize(vids.reduce((n, v) => n + (v.size || 0), 0)) || "0 MB"}${adult ? " · tải lên ở đây tự thành phim 18+" : ""}</p></div>
           <div class="mine-actions">
             ${storages.length ? `
               <label class="btn btn-red" id="upload-btn">${F().icon("upload")} Tải phim lên
                 <input type="file" id="file-input" accept="${VIDEO_ACCEPT}" multiple hidden />
               </label>` : ""}
             <button class="btn btn-gray" data-cloud="add-link">${F().icon("link")} Liên kết</button>
+            <a class="btn btn-gray" href="${adult ? "#/mine" : "#/adult-mine"}">${adult ? `${F().icon("film")} Phim thường` : `<b class="tag-18">18+</b> Phim 18+`}</a>
             ${all.length ? `<button class="btn btn-gray${selecting ? " on" : ""}" data-cloud="select-mode">${F().icon("check")} ${selecting ? "Xong" : "Chọn nhiều"}</button>` : ""}
             ${bgSupported() && storages.length ? `<label class="switch-row bg-toggle" title="Trình duyệt tự tải tiếp kể cả khi tắt màn hình hoặc đóng trang">Tải dưới nền
               <input type="checkbox" data-bg-upload ${bgOn() ? "checked" : ""} /><span class="switch"></span></label>` : ""}
@@ -3762,7 +3765,7 @@ window.Cloud = (() => {
       chosenFiles = [];
       F().closeModal();
       const sq = canSqueeze() && form.elements.sq?.value;
-      enqueue(files, series, { single: to === "single", squeeze: sq && sq !== "off" ? { mode: sq, preset: Number(form.elements.sqPreset.value) || 720 } : null });
+      enqueue(files, series, { single: to === "single", squeeze: sq && sq !== "off" ? { mode: sq, preset: Number(form.elements.sqPreset.value) || 720 } : null, adult: onAdultMine() });
       return;
     }
     if (form.id === "subx-form") { e.preventDefault(); runSubExport(form); return; }
@@ -4047,7 +4050,7 @@ window.Cloud = (() => {
       try {
         await post("/api/videos/link", {
           url: form.url.value.trim(), title: form.elements.title.value.trim(),
-          series: form.elements.series.value.trim(), episode: form.elements.episode.value,
+          series: form.elements.series.value.trim(), episode: form.elements.episode.value, adult: onAdultMine(),
         });
         F().closeModal();
         await afterChange("Đã thêm phim");
