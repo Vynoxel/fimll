@@ -824,7 +824,7 @@ window.Cloud = (() => {
         const ranges = speechGaps(st.src, vad);
         let found = 0;
         if (ranges.length) {
-          const extra = await A.transcribeRanges({ url: job.src, ranges, lang: st.lang || undefined, signal: job.abort.signal,
+          const extra = await A.transcribeRanges({ url: job.src, ranges, lang: st.lang || undefined, signal: job.abort.signal, order: hearOrder(), hint: hearHint(v, st.src.map((c) => c.t)),
             send: (chunk) => post("/api/ai/transcribe", { id: job.aiFor, ...chunk, translate: false }),
             onProgress: (p) => step(`Phụ đề studio · nghe lại ${ranges.length} chỗ bị sót ${Math.round(p)}%`, W.listen) });
           // Chỉ nhận câu mới không trùng câu đã có
@@ -954,6 +954,19 @@ window.Cloud = (() => {
   }
   // Câu bị thiếu: lời AI nghe được (heard) / nghe lại riêng các chỗ có tiếng người mà phụ đề trống → dịch sang tiếng Việt → chèn vào
   // cues: phụ đề hiện tại; trả { cues (đã chèn), added: [{ s, t }] }
+  // Thứ tự "đôi tai": khoá trả phí OpenAI (nghe tốt nhất trong tiếng ồn) → Gemini → Workers AI (giọng đã làm rõ) → Workers AI (âm thanh gốc, khung rộng)
+  const hearOrder = () => [...(aiEng?.openai ? ["openai"] : []), ...(aiEng?.gemini ? ["gemini"] : []), "whisper", "raw"];
+  // Từ vựng gợi ý cho AI nghe: tên riêng trong lời gốc / phụ đề + tên dạng biến hình (phim Ben 10)
+  function hearHint(v, texts = []) {
+    const names = new Map();
+    for (const t of texts) for (const w of String(t).replace(/<[^>]+>/g, "").match(/\b[A-Z][a-zA-Z'-]{2,}\b/g) || []) names.set(w, (names.get(w) || 0) + 1);
+    const top = [...names].filter(([w, n]) => n >= 2 && !/^(The|And|But|What|That|This|You|Your|Yeah|Okay|Well|Now|Just|Hey|Come|Let|Don't|I'm|It's)$/.test(w))
+      .sort((a, b) => b[1] - a[1]).slice(0, 30).map(([w]) => w);
+    const series = String(v?.series || v?.title || "");
+    const extra = /ben\s*10/i.test(series) ? ["Ben", "Gwen", "Kevin", "Omnitrix", "Ultimatrix", "Plumbers", "Humungousaur", "Spidermonkey", "Swampfire", "Echo Echo", "Big Chill",
+      "Jetray", "Goop", "Brainstorm", "Chromastone", "Way Big", "Rath", "Armodrillo", "Water Hazard", "Nanomech", "Lodestar", "Terraspin", "NRG", "Ultimate"] : [];
+    return [...new Set([...extra, ...top])].join(", ").slice(0, 500);
+  }
   async function fillMissing({ v, cues, vad, heard = [], lang, onProgress }) {
     const A = await import(new URL("js/aisub.js", document.baseURI).href);
     const free = (q, list) => !list.some((c) => q.s < c.e - 0.2 && q.e > c.s + 0.2);
@@ -963,9 +976,14 @@ window.Cloud = (() => {
       const known = [...cues, ...found];
       const ranges = speechGaps(known, vad);
       if (ranges.length) {
-        const extra = await A.transcribeRanges({ url: new URL(v.video, location.href).href, ranges, lang,
-          send: (chunk) => post("/api/ai/transcribe", { id: v.id, ...chunk, translate: false }), onProgress: (p) => onProgress?.(`Nghe lại ${ranges.length} chỗ thiếu… ${Math.round(p)}%`) });
+        const extra = await A.transcribeRanges({ url: new URL(v.video, location.href).href, ranges, lang, order: hearOrder(), hint: hearHint(v, cues.map((c) => c.src || c.t)),
+          send: (chunk) => post("/api/ai/transcribe", { id: v.id, ...chunk, translate: false }), onProgress: (p) => onProgress?.(`Nghe lại ${ranges.length} chỗ thiếu (nhiều lớp)… ${Math.round(p)}%`) });
         for (const q of extra) { const t = String(q.src || q.t || "").trim(); if (t && free(q, [...cues, ...found])) found.push({ s: q.s, e: Math.max(q.e, q.s + 0.8), src: t }); }
+        // Chắc chắn có người nói (≥ 0,8 giây) mà mọi cách đều không nghe ra → vẫn đặt câu "[không nghe rõ]" để điền tay, không bỏ trống
+        for (const r of extra.unheard || []) {
+          const s = r.s + 0.5, e = r.e - 0.5;
+          if (e - s >= 0.8 && free({ s, e }, [...cues, ...found])) found.push({ s, e, src: "", blank: true });
+        }
       }
     }
     if (!found.length) return { cues, added: [] };
@@ -975,15 +993,19 @@ window.Cloud = (() => {
     for (let i = 0; i < found.length; i += 25) {
       onProgress?.(`Dịch ${Math.min(i + 25, found.length)} / ${found.length} câu bị thiếu…`);
       const part = found.slice(i, i + 25);
-      if (vi) { part.forEach((q) => { q.t = q.src; }); continue; }
-      const before = cues.filter((c) => c.s < part[0].s).slice(-5).map((c) => String(c.t).replace(/<[^>]+>/g, ""));
-      const r = await postRetry("/api/ai/translate", { id: v.id, lines: part.map((q) => q.src), context: before, lang: lang || "" }).catch(() => null);
-      part.forEach((q, k) => { q.t = r?.lines?.[k] || q.src; });
+      part.filter((q) => q.blank).forEach((q) => { q.t = BLANK; });
+      const todo = part.filter((q) => !q.blank);
+      if (!todo.length) continue;
+      if (vi) { todo.forEach((q) => { q.t = q.src; }); continue; }
+      const before = cues.filter((c) => c.s < todo[0].s).slice(-5).map((c) => String(c.t).replace(/<[^>]+>/g, ""));
+      const r = await postRetry("/api/ai/translate", { id: v.id, lines: todo.map((q) => q.src), context: before, lang: lang || "" }).catch(() => null);
+      todo.forEach((q, k) => { q.t = r?.lines?.[k] || q.src; });
     }
     const all = [...cues, ...found.map((q) => ({ s: +q.s.toFixed(3), e: +q.e.toFixed(3), t: q.t }))].sort((a, b) => a.s - b.s);
     return { cues: all, added: found.map((q) => ({ s: q.s, t: q.t })) };
   }
   const addedKey = (sid) => "fimll:subAdded:" + sid;
+  const BLANK = "[không nghe rõ]";
 
   // Hoàn tác thao tác tự động (chia câu, căn giờ, dời cả bộ): giữ bản ngay trước đó trên máy này
   const undoKey = (sid) => "fimll:subUndo:" + sid;
@@ -1005,6 +1027,7 @@ window.Cloud = (() => {
     cues.forEach((c, i) => {
       const t = plain(c.t), dur = c.e - c.s, next = cues[i + 1];
       if (!t) return;
+      if (t === BLANK) { issues.push({ i, kind: "blank", text: "Có người nói nhưng AI không nghe ra — điền tay" }); return; }
       if (t.length / Math.max(0.1, dur) > 21 && t.length > 12) issues.push({ i, kind: "cps", text: `Đọc không kịp (${Math.round(t.length / dur)} ký tự/giây)` });
       if (t.length > 84) issues.push({ i, kind: "long", text: `Quá dài (${t.length} ký tự, hơn 2 dòng)` });
       if (dur < 0.7) issues.push({ i, kind: "short", text: `Hiện quá ngắn (${dur.toFixed(1)} giây)` });
@@ -4814,7 +4837,7 @@ window.Cloud = (() => {
       for (const x of issues) lineEls()[x.i]?.classList.add("qa-bad");
       const by = {};
       for (const x of issues) (by[x.kind] ||= []).push(x);
-      const LABEL = { cps: "Đọc không kịp", long: "Quá dài", short: "Quá ngắn", overlap: "Chồng giờ", dup: "Lặp câu", en: "Chưa dịch?" };
+      const LABEL = { blank: "Cần điền tay", cps: "Đọc không kịp", long: "Quá dài", short: "Quá ngắn", overlap: "Chồng giờ", dup: "Lặp câu", en: "Chưa dịch?" };
       qaBox.innerHTML = !issues.length && !names.length ? `<span class="qa-ok">✓ Không thấy lỗi nào (tốc độ đọc, độ dài, giờ, câu chưa dịch, tên riêng)</span>`
         : `<b>Kiểm tra chất lượng:</b> ${Object.entries(by).map(([k, list]) => `<button type="button" class="chip qa-chip" data-qa-go="${list[0].i}" data-qa-kind="${k}" title="Bấm để tới lỗi tiếp theo">${LABEL[k]} ${list.length}</button>`).join("")}
           ${by.overlap || by.short ? `<button type="button" class="btn btn-gray btn-sm" data-qa-fixtime>Sửa giờ chồng / quá ngắn</button>` : ""}

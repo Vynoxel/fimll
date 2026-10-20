@@ -223,9 +223,10 @@ Dịch ${lines.length} dòng sau:\n${lines.map((l, i) => `${i + 1}. ${l}`).join(
 
 // Chép lời một đoạn tiếng (base64 WAV), dịch nếu không phải tiếng Việt. start: giây bắt đầu của đoạn trong phim.
 // Gemini nghe thay Whisper (khi Workers AI hết lượt miễn phí / chưa bật): chép nguyên văn lời thoại kèm mốc giờ trong đoạn
-async function geminiHear(env, eng, { audio, lang, context, deep = false }) {
+async function geminiHear(env, eng, { audio, lang, context, deep = false, hint = "" }) {
   const sys = `Bạn là người chép lời phụ đề. Nghe đoạn âm thanh phim và chép NGUYÊN VĂN lời thoại bằng đúng ngôn ngữ đang nói (không dịch).${deep ? `
-Nghe thật kỹ: chép cả câu rất ngắn, tiếng hét, tiếng hô (vd tên nhân vật / tên dạng biến hình khi hô lên), câu nói nhỏ hoặc bị nhạc nền, tiếng nổ, tiếng ồn lấn át; nhiều người nói chồng thì tách từng người.` : ""}
+Nghe thật kỹ: chép cả câu rất ngắn, tiếng hét, tiếng hô (vd tên nhân vật / tên dạng biến hình khi hô lên), câu nói nhỏ hoặc bị nhạc nền, tiếng nổ, tiếng ồn lấn át; nhiều người nói chồng thì tách từng người.` : ""}${hint ? `
+Tên riêng có thể xuất hiện (viết đúng chính tả này): ${hint}.` : ""}
 Chia theo từng câu / lượt nói, mỗi câu kèm thời điểm bắt đầu và kết thúc (giây, tính từ đầu đoạn âm thanh, chính xác tới 0,1 giây).
 Bỏ qua nhạc nền, tiếng động, đoạn im lặng; không bịa lời khi không nghe rõ.${lang ? ` Ngôn ngữ dự kiến: ${lang}.` : ""}
 Chỉ trả về JSON: {"lang":"<mã ISO 639-1, vd en, ko, zh, ja>","segments":[{"start":0.0,"end":2.4,"text":"…"}]} — không có lời thoại thì segments rỗng.`;
@@ -251,15 +252,38 @@ Chỉ trả về JSON: {"lang":"<mã ISO 639-1, vd en, ko, zh, ja>","segments":[
   };
 }
 
-// deep: nghe chuyên sâu — Whisper không lọc VAD (giữ câu hét lẫn trong nhạc / tiếng nổ); hear "gemini": Gemini nghe trước (tốt hơn trong tiếng ồn)
-export async function transcribeChunk(env, { audio, start = 0, lang, title, context, glossary, translate: doTranslate = true, hearWith = null, deep = false, hear = null }) {
+// OpenAI Whisper (khoá trả phí): nghe rất tốt trong tiếng ồn, có mốc giờ từng câu; prompt = từ vựng gợi ý (tên riêng…)
+async function openaiHear(key, { audio, lang, prompt }) {
+  const bin = Uint8Array.from(atob(audio), (c) => c.charCodeAt(0));
+  const fd = new FormData();
+  fd.append("file", new Blob([bin], { type: "audio/wav" }), "clip.wav");
+  fd.append("model", "whisper-1");
+  fd.append("response_format", "verbose_json");
+  fd.append("temperature", "0");
+  if (lang) fd.append("language", lang);
+  if (prompt) fd.append("prompt", prompt.slice(0, 800));
+  const res = await fetch("https://api.openai.com/v1/audio/transcriptions", { method: "POST", headers: { authorization: `Bearer ${key}` }, body: fd })
+    .catch(() => { throw httpErr(503, "Không kết nối được OpenAI"); });
+  const j = await res.json().catch(() => ({}));
+  if (res.status === 401) throw httpErr(400, "Khoá API OpenAI không đúng — sửa trong Cài đặt → Phụ đề studio");
+  if (j.error?.code === "insufficient_quota") throw Object.assign(httpErr(402, "Tài khoản OpenAI hết tiền — nạp thêm ở platform.openai.com"), { quota: true });
+  if (!res.ok) throw httpErr(503, `OpenAI không nghe được đoạn này (${res.status})`);
+  return { transcription_info: { language: String(j.language || lang || "").slice(0, 12).toLowerCase() },
+    segments: (j.segments || []).map((x) => ({ start: x.start, end: x.end, text: x.text, no_speech_prob: x.no_speech_prob, avg_logprob: x.avg_logprob })) };
+}
+const LANG_CODE = { english: "en", vietnamese: "vi", korean: "ko", japanese: "ja", chinese: "zh", thai: "th", french: "fr", spanish: "es", german: "de" };
+
+// deep: nghe chuyên sâu — Whisper không lọc VAD (giữ câu hét lẫn trong nhạc / tiếng nổ)
+// hear: "openai" | "gemini" | null (Workers AI); hint: từ vựng gợi ý (tên nhân vật, tên dạng biến hình…) để AI nghe đúng tên riêng
+export async function transcribeChunk(env, { audio, start = 0, lang, title, context, glossary, translate: doTranslate = true, hearWith = null, deep = false, hear = null, hint = "", openaiKey = "" }) {
   if (typeof audio !== "string" || audio.length < 1000) throw httpErr(400, "Thiếu dữ liệu âm thanh");
   if (audio.length > 4_000_000) throw httpErr(413, "Đoạn âm thanh quá dài");
   // Lời thoại ngay trước làm "gợi ý" cho Whisper → tên riêng, cách viết giữ nhất quán giữa các đoạn
-  const prompt = !doTranslate && context?.length ? context.join(" ").slice(-220) : "";
+  const prompt = [hint ? `Names: ${hint}.` : "", !doTranslate && context?.length ? context.join(" ").slice(-220) : ""].filter(Boolean).join(" ").slice(-400);
   // Whisper (Workers AI) trước — mốc giờ chuẩn nhất; hết lượt / chưa bật Workers AI mà có khoá Gemini thì Gemini nghe thay
   let r;
-  if (hear === "gemini" && hearWith?.gemini) r = await geminiHear(env, hearWith, { audio, lang, context, deep: true }).catch((e) => { if (e.status === 400) throw e; return null; });
+  if (hear === "openai" && openaiKey) r = await openaiHear(openaiKey, { audio, lang, prompt }).catch((e) => { if (e.status === 400 || e.quota) throw e; return null; });
+  if (hear === "gemini" && hearWith?.gemini) r = await geminiHear(env, hearWith, { audio, lang, context, deep: true, hint }).catch((e) => { if (e.status === 400) throw e; return null; });
   if (!r) try {
     needAi(env);
     r = await env.AI.run(WHISPER, { audio, task: "transcribe", vad_filter: !deep, ...(lang ? { language: lang } : {}), ...(prompt ? { initial_prompt: prompt } : {}) })
@@ -268,7 +292,7 @@ export async function transcribeChunk(env, { audio, start = 0, lang, title, cont
     if (!hearWith?.gemini || !(e.quota || e.status === 503)) throw e;
     r = await geminiHear(env, hearWith, { audio, lang, context });
   }
-  const detected = r?.transcription_info?.language || lang || "";
+  const detected0 = r?.transcription_info?.language || lang || "", detected = LANG_CODE[detected0] || detected0;
   const segs = (r?.segments || [])
     .filter((x) => x.text?.trim() && !JUNK.test(x.text) && !(x.no_speech_prob > 0.6 && x.avg_logprob < -0.8) && !(x.compression_ratio > 2.6))
     .map((x) => ({ s: start + Number(x.start || 0), e: start + Number(x.end || x.start || 0), t: x.text.trim().replace(/\s+/g, " ") }));

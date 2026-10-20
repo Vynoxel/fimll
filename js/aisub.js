@@ -166,33 +166,48 @@ export async function generate({ url, send, onProgress, signal, lang, startAt = 
 }
 
 // Nghe lại riêng từng khoảng (chỗ có tiếng người mà chưa có phụ đề): ranges [{ s, e }] → cues (mốc giờ trong phim)
-export async function transcribeRanges({ url, ranges, send, lang, signal, onProgress }) {
+// "Bằng mọi giá": mỗi khoảng thử lần lượt các cách nghe (order) tới khi nghe ra: OpenAI → Gemini → Workers AI (giọng đã làm rõ)
+// → Workers AI (âm thanh gốc, khung rộng thêm 1,5 giây mỗi bên). Khoảng nào vẫn không ra → trả trong `unheard`.
+export async function transcribeRanges({ url, ranges, send, lang, signal, onProgress, order = ["gemini", "whisper", "raw"], hint = "" }) {
   const MB = await import(LIB);
   const input = new MB.Input({ source: new MB.UrlSource(url, { requestInit: { credentials: "same-origin", headers: { "x-fimll-tool": "1" } }, parallelism: 4 }), formats: MB.ALL_FORMATS });
   try {
     const track = await input.getPrimaryAudioTrack();
     if (!track) return [];
-    const sink = new MB.AudioBufferSink(track), out = [];
-    for (let k = 0; k < ranges.length; k++) {
-      if (signal?.aborted) throw Object.assign(new Error("Đã huỷ"), { cancelled: true });
-      const { s, e } = ranges[k];
+    const sink = new MB.AudioBufferSink(track), out = [], unheard = [];
+    const clip = async (s, e, deep) => {
       const parts = [];
       let first = null;
-      for await (const { buffer, timestamp } of sink.buffers(s, e)) {
+      for await (const { buffer, timestamp } of sink.buffers(Math.max(0, s), e)) {
         if (first == null) first = timestamp;
-        parts.push(resample(toMono(buffer, true), buffer.sampleRate));
+        parts.push(resample(toMono(buffer, deep), buffer.sampleRate));
       }
-      if (!parts.length) continue;
+      if (!parts.length) return null;
       const len = parts.reduce((n, x) => n + x.length, 0), pcm = new Float32Array(len);
       let at = 0; for (const x of parts) { pcm.set(x, at); at += x.length; }
-      const from = Math.max(0, Math.round((s - first) * RATE)), to = Math.min(len, Math.round((e - first) * RATE));
-      if (to - from < RATE / 2) continue;
-      try {
-        const r = await send({ audio: b64(wav(enhance(pcm.slice(from, to)))), start: s, lang, deep: true, hear: "gemini" });
-        out.push(...(r.cues || []));
-      } catch (err) { if (err.quota) throw err; }
+      const from = Math.max(0, Math.round((Math.max(0, s) - first) * RATE)), to = Math.min(len, Math.round((e - first) * RATE));
+      return to - from < RATE / 2 ? null : pcm.slice(from, to);
+    };
+    const inside = (c, r) => c.e > r.s - 0.3 && c.s < r.e + 0.3; // chỉ nhận câu nằm trong khoảng đang nghe
+    for (let k = 0; k < ranges.length; k++) {
+      if (signal?.aborted) throw Object.assign(new Error("Đã huỷ"), { cancelled: true });
+      const r0 = ranges[k];
+      let got = [];
+      for (const how of order) {
+        const wide = how === "raw" ? 1.5 : 0, s = Math.max(0, r0.s - wide), e = r0.e + wide;
+        const pcm = await clip(s, e, how !== "raw");
+        if (!pcm) break;
+        try {
+          const r = await send({ audio: b64(wav(how === "raw" ? pcm : enhance(pcm))), start: s, lang, deep: true, hint,
+            hear: how === "openai" || how === "gemini" ? how : null });
+          got = (r.cues || []).filter((c) => String(c.src || c.t || "").trim() && inside(c, r0));
+        } catch (err) { if (err.quota && how !== "openai" && how !== "gemini") throw err; }
+        if (got.length) break;
+      }
+      if (got.length) out.push(...got); else unheard.push(r0);
       onProgress?.(((k + 1) / ranges.length) * 100);
     }
+    out.unheard = unheard;
     return out;
   } finally {
     input.dispose?.();

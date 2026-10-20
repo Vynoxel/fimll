@@ -99,7 +99,35 @@ export function align(cues, { map, fps }) {
 // có lời gốc (srcOf) thì ưu tiên đoạn AI có chữ giống nhất. Trả { cues, moved, matched }
 const words = (t) => new Set(String(t || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9' ]+/g, " ").split(" ").filter((w) => w.length > 1));
 const similar = (a, b) => { const A = words(a), B = words(b); if (!A.size || !B.size) return 0; let k = 0; for (const w of A) if (B.has(w)) k++; return k / Math.min(A.size, B.size); };
+// Căn theo từng chữ: dòng lời AI nghe được → danh sách chữ có mốc giờ (chia thời gian đoạn theo độ dài chữ);
+// chữ của câu (lời gốc) được dò đúng vào dòng đó (±8 giây quanh giờ cũ) → đầu câu = chữ khớp đầu tiên, cuối câu = chữ khớp cuối cùng
+function wordStream(segs) {
+  const out = [];
+  for (const x of segs) {
+    const ws = String(x.t || "").split(/\s+/).filter(Boolean), total = ws.reduce((n, w) => n + w.length + 1, 0) || 1;
+    let at = x.s;
+    for (const w of ws) { const d = ((x.e - x.s) * (w.length + 1)) / total; out.push({ w: norm(w), s: at, e: at + d }); at += d; }
+  }
+  return out.filter((x) => x.w);
+}
+const norm = (w) => String(w).toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9']/g, "");
+function matchWords(src, stream, near) {
+  const ws = String(src || "").split(/\s+/).map(norm).filter((w) => w.length > 1);
+  if (ws.length < 1) return null;
+  const pool = stream.filter((x) => Math.abs(x.s - near) < 8);
+  let best = null;
+  for (let i = 0; i < pool.length; i++) {
+    if (pool[i].w !== ws[0] && pool[i].w !== ws[1]) continue;
+    // từ vị trí i, dò tuần tự các chữ của câu (bỏ qua tối đa 2 chữ thừa giữa chừng)
+    let j = i, hit = 0, last = i;
+    for (const w of ws) { for (let k = j; k < Math.min(pool.length, j + 3); k++) if (pool[k].w === w) { hit++; last = k; j = k + 1; break; } }
+    const score = hit / ws.length - Math.abs(pool[i].s - near) * 0.02;
+    if (hit >= Math.max(1, Math.ceil(ws.length * 0.5)) && (!best || score > best.score)) best = { score, s: pool[i].s, e: pool[last].e };
+  }
+  return best;
+}
 export function alignToSegments(cues, segs, { srcOf = () => "" } = {}) {
+  const stream = wordStream(segs);
   const S = segs.filter((x) => x.e > x.s).sort((a, b) => a.s - b.s);
   // Độ lệch chung: trung vị khoảng cách từ đầu mỗi câu tới đầu đoạn AI gần nhất (trong 4 giây)
   const near = (t, w) => { let best = null; for (const x of S) { if (x.s < t - w) continue; if (x.s > t + w) break; if (!best || Math.abs(x.s - t) < Math.abs(best.s - t)) best = x; } return best; };
@@ -110,6 +138,17 @@ export function alignToSegments(cues, segs, { srcOf = () => "" } = {}) {
   out.forEach((c, i) => {
     const prevEnd = i ? out[i - 1].e : 0, nextS = cues[i + 1] ? cues[i + 1].s + shift : Infinity;
     const src = srcOf(cues[i], i);
+    // Ưu tiên khớp từng chữ (chính xác cả với câu đã chia nhỏ); không khớp được thì khớp theo đoạn như cũ
+    const wm = src ? matchWords(src, stream, c.s) : null;
+    if (wm && wm.e - wm.s >= 0.2) {
+      matched++;
+      const s = Math.max(prevEnd, wm.s - 0.08), len = String(c.t || "").replace(/<[^>]+>/g, "").length;
+      let e = Math.max(wm.e + 0.25, s + Math.min(6, 0.7 + len * 0.05));
+      e = Math.min(e, nextS - 0.05, s + 8);
+      if (Math.abs(s - c.s) > 0.08 || Math.abs(e - c.e) > 0.08) moved++;
+      c.s = +s.toFixed(3); c.e = +Math.max(e, s + 0.5).toFixed(3);
+      return;
+    }
     // Ứng viên: đoạn AI chồng lên câu (±1,5 giây); điểm = trùng giờ + giống chữ
     let best = null, bestScore = 0;
     for (const x of S) {
