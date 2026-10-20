@@ -223,7 +223,7 @@ export async function generate({ url, send, onProgress, signal, lang, startAt = 
 // "Bằng mọi giá": mỗi khoảng thử lần lượt các cách nghe (order) tới khi nghe ra: OpenAI → Gemini → Workers AI (giọng đã làm rõ)
 // → Workers AI (âm thanh gốc, khung rộng thêm 1,5 giây mỗi bên). Khoảng nào vẫn không ra → trả trong `unheard`.
 // shouldStop(): dừng "mềm" — nghe xong khoảng đang nghe (đã trả tiền) rồi mới dừng, không huỷ ngang yêu cầu
-export async function transcribeRanges({ url, ranges, send, lang, signal, onProgress, order = ["gemini", "whisper", "raw"], hint = "", shouldStop = null, strict = false }) {
+export async function transcribeRanges({ url, ranges, send, lang, signal, onProgress, order = ["gemini", "whisper", "raw"], hint = "", shouldStop = null, strict = false, pad = 0.4 }) {
   const MB = await import(LIB);
   const input = new MB.Input({ source: new MB.UrlSource(url, { requestInit: { credentials: "same-origin", headers: { "x-fimll-tool": "1" } }, parallelism: 4 }), formats: MB.ALL_FORMATS });
   try {
@@ -264,7 +264,7 @@ export async function transcribeRanges({ url, ranges, send, lang, signal, onProg
         // Model đám mây (GPT, OpenAI, Gemini): gửi tiếng gốc, nới 0,4 giây mỗi bên (mốc giờ cũ do Whisper đặt có thể lệch);
         // bộ lọc "làm rõ giọng" chỉ dành cho Whisper Workers AI (với model mới nó làm méo tiếng, kéo tiếng ồn lên)
         const cloud = ["gpt", "openai", "gemini"].includes(how);
-        const wide = how === "raw" ? 1.5 : cloud ? 0.4 : 0, s = Math.max(0, r0.s - wide), e = r0.e + wide;
+        const wide = how === "raw" ? 1.5 : cloud ? pad : 0, s = Math.max(0, r0.s - wide), e = r0.e + wide;
         const pcm = await clip(s, e, how !== "raw" && !cloud);
         if (!pcm) { tried++; break; }
         try {

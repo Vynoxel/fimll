@@ -5527,6 +5527,7 @@ window.Cloud = (() => {
               <button type="button" class="btn btn-gray btn-sm" data-qa-go data-qa-kind="${k}" data-dir="1" title="Lỗi sau">›</button>
               ${fix && (v || !fix.includes("short")) ? `<button type="button" class="btn btn-white btn-sm" data-qa-fixall="${fix}">${fixLabel}</button>` : ""}
               ${k === "lang" && readLog().length ? `<button type="button" class="btn btn-gray btn-sm" data-qa-log>📋 AI nghe được gì</button>` : ""}
+              ${k === "lang" && relState()?.skip?.length && v ? `<button type="button" class="btn btn-white btn-sm" data-qa-check title="Dò tiếng người (miễn phí) rồi AI nghe kỹ: lời thoại hay chỉ là rên / nhạc / tiếng động">🔍 Kiểm tra ${relState().skip.length} câu không nghe ra lời</button>` : ""}
               ${k === "lang" && relState()?.skip?.length ? `<button type="button" class="btn btn-white btn-sm" data-qa-del-unheard>🗑 Xoá ${relState().skip.length} câu không nghe ra lời</button>` : ""}
               ${k === "lang" && v ? (relState() && !relState().done ? `<button type="button" class="btn btn-red btn-sm" data-qa-relisten>▶ Làm tiếp nghe lại</button>
                 <button type="button" class="btn btn-gray btn-sm" data-qa-relisten-reset title="Bỏ chỗ tạm dừng, lần sau nghe lại mọi câu còn lệch">Nghe lại từ đầu</button>`
@@ -5555,6 +5556,7 @@ window.Cloud = (() => {
       if (rl) return relistenOff(rl);
       if (e.target.closest("[data-qa-relisten-reset]")) { relSave(null); paintQa(); return; }
       if (e.target.closest("[data-qa-log]")) return showLog();
+      if (e.target.closest("[data-qa-check]")) return checkUnheard();
       const du = e.target.closest("[data-qa-del-unheard]");
       if (du) {
         // Câu lời gốc lệch mà AI nghe lại không ra lời → thường là nhạc / tiếng ồn bị nghe thành chữ → xoá hàng loạt (hoàn tác được)
@@ -5860,6 +5862,109 @@ window.Cloud = (() => {
       }
     };
     const relistenOff = relisten;
+    // 🔍 Kiểm tra câu "không nghe ra lời": bước 1 dò tiếng người ngay trên máy (miễn phí) → câu không có tiếng người chắc chắn là nhạc / tiếng động;
+    // bước 2 AI nghe kỹ từng câu còn lại: lời thoại (chép lời) / tiếng người không thành lời (rên, thở, cười) / nhạc / tiếng động
+    const KIND = { speech: ["Có lời thoại", "green"], vocal: ["Rên / thở / cười — không thành lời", "gold"], music: ["Nhạc", ""], noise: ["Tiếng động", ""],
+      silence: ["Im lặng", ""], novoice: ["Không có tiếng người (dò trên máy)", ""], err: ["AI lỗi — chưa kiểm tra", "red"] };
+    const checkUnheard = async () => {
+      if (page._qaAbort || !v) return;
+      const sk = (relState()?.skip || []).map((k) => (typeof k === "string" ? { s: Number(k), t: null } : k));
+      const els = lineEls().filter((el) => sk.some((k) => Math.abs(Number(el.dataset.s) - k.s) < (k.t == null ? 0.05 : 1) && (k.t == null || srcText(el) === k.t)));
+      if (!els.length) return F().toast("Không còn câu nào trong danh sách không nghe ra lời");
+      const lang0 = filmLang || relState()?.lang || page.dataset.lang || "ja";
+      const pick = await aiPickDialog({ title: `🔍 Kiểm tra ${els.length} câu không nghe ra lời`, hear: true, lang: lang0, engineLabel: "Model dịch lời thoại tìm được",
+        desc: "Bước 1 (miễn phí): dò tiếng người ngay trên máy — câu không có tiếng người là nhạc / tiếng động. Bước 2: AI nghe kỹ từng câu còn lại để biết là lời thoại hay chỉ là rên, thở, nhạc. Nên chọn <b>Gemini</b> (miễn phí, phân biệt được loại âm thanh); GPT / Whisper thì nghe lại với đoạn rộng hơn, không ép ngôn ngữ.",
+        note: `Tối đa ${els.length} lượt nghe (chỉ câu có tiếng người). Nếu nghe bằng GPT / OpenAI ≈ ${Math.max(0.01, (els.reduce((n, el) => n + Number(el.dataset.e) - Number(el.dataset.s) + 2.4, 0) / 60) * 0.006).toFixed(2).replace(".", ",")} USD; Gemini miễn phí.` });
+      if (!pick) return;
+      const lang = pick.lang || lang0, wantScript = LANG_SCRIPT[lang.slice(0, 2)] || "latin";
+      let stopReq = false;
+      page._qaAbort = { abort: () => { stopReq = true; } };
+      lockEdit(page, true);
+      const res = new Map(); // el → { kind, text }
+      try {
+        // Bước 1: bản đồ tiếng người của cả phim (giải mã trên máy, không tốn lượt AI)
+        const S = await import(new URL("js/subsync.js", document.baseURI).href);
+        const vad = page._vad || (page._vad = await S.speechMap(new URL(v.video, location.href).href, { onProgress: (p) => jobUi("🔍 Bước 1/2: dò tiếng người trên máy (miễn phí)", p, `${Math.round(p)}%`) }));
+        const voicedEls = [];
+        for (const el of els) { if (voiced(vad, Number(el.dataset.s) - 0.2, Number(el.dataset.e) + 0.2)) voicedEls.push(el); else res.set(el, { kind: "novoice" }); }
+        // Bước 2: AI nghe từng câu có tiếng người
+        const A = await import(new URL("js/aisub.js", document.baseURI).href), t0 = Date.now(), cls = pick.hear === "gemini";
+        for (let i = 0; i < voicedEls.length && !stopReq; i++) {
+          const el = voicedEls[i], f = i / voicedEls.length;
+          jobUi(`🔍 Bước 2/2: AI nghe kỹ · ${HEAR_WAYS.find((w) => w[0] === pick.hear)?.[1] || "Tự động"}`, f * 100, `${i}/${voicedEls.length} câu có tiếng người${eta(t0, f)}`);
+          let got = null;
+          const r0 = { s: Number(el.dataset.s), e: Number(el.dataset.e) };
+          try {
+            const heard = await A.transcribeRanges({ url: new URL(v.video, location.href).href, ranges: [r0], lang: cls ? lang : undefined, strict: true, pad: 1.2, order: hearOrderOf(pick.hear),
+              send: async (chunk, o) => {
+                const r = await post("/api/ai/transcribe", { id: v.id, ...chunk, translate: false, ...(cls ? { classify: true, lang } : {}) }, "POST", o);
+                if (cls) { got = r; return { cues: [] }; }
+                return r;
+              } });
+            if (!cls) {
+              const text = heard.map((c) => String(c.src || c.t || "").trim()).filter(Boolean).join(" ");
+              got = text && scriptOf(text) === wantScript ? { kind: "speech", text } : { kind: text ? "noise" : "silence", text: "" };
+              if (text && scriptOf(text) !== wantScript) got.note = text;
+            }
+            if (heard.failed?.size && !got) got = { kind: "err" };
+          } catch (err) { if (err.quota) { F().toast(err.message, { error: true }); break; } got = { kind: "err" }; }
+          res.set(el, got || { kind: "err" });
+        }
+      } catch (err) { if (!err.cancelled) F().toast("Không kiểm tra được: " + err.message, { error: true }); }
+      finally { lockEdit(page, false); jobDone(); }
+      if (res.size) showCheck(res, { lang, engine: pick.engine });
+    };
+    // Bảng kết quả kiểm tra: nghe thử từng câu, chọn rồi Dùng lời thoại tìm được (dịch → thay vào) / Xoá câu không có lời
+    const showCheck = (res, { lang, engine }) => {
+      const rows = [...res].sort((a, b) => Number(a[0].dataset.s) - Number(b[0].dataset.s));
+      const speech = rows.filter(([, r]) => r.kind === "speech"), none = rows.filter(([, r]) => !["speech", "err"].includes(r.kind));
+      F().openModal(`<div class="form-pad rel-log chk-log"><h2>🔍 Kết quả kiểm tra</h2>
+        <p class="muted small">${speech.length} câu có lời thoại · ${none.length} câu không có lời${rows.length - speech.length - none.length ? ` · ${rows.length - speech.length - none.length} câu AI lỗi (chưa kiểm tra)` : ""}. Bấm giờ để tự nghe thử; bỏ chọn câu nào không muốn xử lý.</p>
+        <div class="rel-log-list">${rows.map(([el, r], i) => `<div class="rel-log-row"><button type="button" class="sub-time" data-log-seek="${el.dataset.s}">${clock(Number(el.dataset.s))}</button>
+          <span><small class="muted">Cũ: ${esc(srcText(el))}</small><br>${r.kind === "speech" ? `Lời thoại: <b>${esc(r.text)}</b>` : `<i class="muted">${r.note ? `AI nghe: ${esc(r.note)} (sai ngôn ngữ)` : "Không có lời"}</i>`}</span>
+          <label class="chk-pick"><span class="up-tag ${KIND[r.kind]?.[1] || ""}">${KIND[r.kind]?.[0] || r.kind}</span>${r.kind !== "err" ? `<input type="checkbox" data-chk="${i}" checked />` : ""}</label></div>`).join("")}</div>
+        <div class="btns">${speech.length ? `<button type="button" class="btn btn-red btn-sm" data-chk-use>✓ Dùng lời thoại tìm được (${speech.length})</button>` : ""}
+          ${none.length ? `<button type="button" class="btn btn-white btn-sm" data-chk-del>🗑 Xoá câu không có lời (${none.length})</button>` : ""}
+          <button type="button" class="btn btn-gray btn-sm" data-close>Đóng</button></div></div>`);
+      const box = document.querySelector(".chk-log");
+      const chosen = (list) => list.filter(([el]) => box.querySelector(`[data-chk="${rows.findIndex((x) => x[0] === el)}"]`)?.checked).map(([el, r]) => [el, r]);
+      // bỏ câu đã xử lý khỏi danh sách "không nghe ra lời"
+      const unskip = (els) => { const st = relState(); if (!st) return; st.skip = (st.skip || []).filter((k) => !els.some((el) => Math.abs(Number(el.dataset.s) - k.s) < 1 && (k.t == null || k.t === srcText(el)))); relSave(st.skip.length || !st.done ? st : null); };
+      box.addEventListener("click", async (e) => {
+        const seek = e.target.closest("[data-log-seek]");
+        if (seek && vid) { vid.currentTime = Math.max(0, Number(seek.dataset.logSeek) - 0.5); vid.play().catch(() => {}); return; } // nghe thử (bảng vẫn mở)
+        const use = e.target.closest("[data-chk-use]"), del = e.target.closest("[data-chk-del]");
+        if (!use && !del) return;
+        e.target.closest("button").disabled = true;
+        keepUndo(sid, editedCues());
+        try {
+          if (use) {
+            const list = chosen(speech);
+            for (let i = 0; i < list.length; i += 25) {
+              const part = list.slice(i, i + 25), texts = part.map(([, r]) => r.text);
+              const before = lineEls().filter((el) => Number(el.dataset.s) < Number(part[0][0].dataset.s)).slice(-5).map((el) => el.querySelector("textarea")?.value || "");
+              let r = /^vi/.test(lang) ? { lines: texts } : await postRetry("/api/ai/studio", { id: v.id, lang, engine, lines: texts, before }, "POST", { timeout: 180_000 }).catch((err) => { if (err.quota) throw err; return null; });
+              if (!r || r.fallback) r = await postRetry("/api/ai/translate", { id: v.id, lines: texts, context: before, lang }).catch(() => null);
+              part.forEach(([el, x], k) => {
+                const t = String(r?.lines?.[k] || "").trim(), ta = el.querySelector("textarea");
+                if (!t || !ta) return;
+                ta.value = t; el.dataset.src = x.text; el.querySelector(".sub-src").textContent = x.text; el.classList.add("relistened");
+              });
+            }
+            unskip(list.map(([el]) => el));
+            await post(`/api/subs/${sid}/lines`, { cues: editedCues(), lang }, "PUT");
+            F().toast(`Đã thay ${list.length} câu bằng lời thoại tìm được — đã lưu`);
+          } else {
+            const list = chosen(none).map(([el]) => el);
+            unskip(list);
+            list.forEach((el) => el.remove());
+            await post(`/api/subs/${sid}/lines`, { cues: editedCues() }, "PUT");
+            F().toast(`Đã xoá ${list.length} câu không có lời — đã lưu, bấm ↶ Hoàn tác nếu cần`);
+          }
+          F().closeModal(); attach(); paintQa();
+        } catch (err) { F().toast(err.message, { error: true }); e.target.closest("button").disabled = false; }
+      });
+    };
     // ---- AI tự chấm: điểm /10 + câu nghi lỗi → đánh dấu dòng, tới câu, dùng câu sửa đề xuất, chấm lại ----
     let aiQa = null;
     try { aiQa = x.qa ? JSON.parse(x.qa) : null; } catch {}

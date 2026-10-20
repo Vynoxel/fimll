@@ -257,6 +257,35 @@ Chỉ trả về JSON: {"lang":"<mã ISO 639-1, vd en, ko, zh, ja>","segments":[
   };
 }
 
+// Kiểm tra một đoạn "không nghe ra lời": có lời thoại thật không, hay chỉ là rên / thở / cười, nhạc, tiếng động, im lặng (Gemini nghe được cả loại âm thanh)
+export async function classifyClip(env, eng, { audio, lang }) {
+  const sys = `Bạn nghe một đoạn âm thanh ngắn trích từ phim${lang ? ` (phim nói ngôn ngữ "${lang}")` : ""}. Xác định trong đoạn có LỜI THOẠI hay không.
+Lời thoại = có người nói thành chữ, kể cả rất ngắn (vd "はい", "うん", "ok", "no").
+Chỉ trả về JSON: {"kind":"speech|vocal|music|noise|silence","text":"<nếu speech: chép NGUYÊN VĂN lời nói bằng đúng ngôn ngữ đang nói; còn lại để rỗng>","lang":"<mã ISO 639-1 của lời nói hoặc rỗng>"}
+- speech: có lời nói thành chữ
+- vocal: tiếng người nhưng không thành chữ (rên, thở, cười, khóc, hét)
+- music: nhạc, tiếng hát nền
+- noise: tiếng động khác
+- silence: gần như im lặng
+Không chắc có chữ thì KHÔNG chọn speech, không bịa lời.`;
+  const res = await geminiFetch(env, `https://generativelanguage.googleapis.com/v1beta/models/${eng.gemini}:generateContent`, {
+    method: "POST", headers: { "content-type": "application/json", "x-goog-api-key": eng.key },
+    body: JSON.stringify({
+      systemInstruction: { parts: [{ text: sys }] },
+      contents: [{ role: "user", parts: [{ inlineData: { mimeType: "audio/wav", data: audio } }] }],
+      safetySettings: ["HARM_CATEGORY_HARASSMENT", "HARM_CATEGORY_HATE_SPEECH", "HARM_CATEGORY_SEXUALLY_EXPLICIT", "HARM_CATEGORY_DANGEROUS_CONTENT"].map((category) => ({ category, threshold: "BLOCK_ONLY_HIGH" })),
+      generationConfig: { temperature: 0, responseMimeType: "application/json", maxOutputTokens: 1000 },
+    }),
+  }).catch(() => { throw httpErr(503, "Không kết nối được Gemini, thử lại sau"); });
+  const j = await res.json().catch(() => ({}));
+  if (res.status === 429) throw Object.assign(httpErr(429, "Gemini đã hết lượt miễn phí lúc này — đợi một lúc rồi bấm Làm tiếp"), { quota: true });
+  if (!res.ok) throw geminiErr(res.status, String(j.error?.message || "")) || httpErr(503, "Gemini không nghe được đoạn này: " + String(j.error?.message || res.status).slice(0, 120));
+  const out = looseJson((j.candidates?.[0]?.content?.parts || []).map((x) => x.text || "").join("")) || {};
+  const kind = ["speech", "vocal", "music", "noise", "silence"].includes(out.kind) ? out.kind : "noise";
+  const text = kind === "speech" ? String(out.text || "").trim().slice(0, 300) : "";
+  return { kind: kind === "speech" && !text ? "vocal" : kind, text, lang: String(out.lang || "").slice(0, 5).toLowerCase() };
+}
+
 // OpenAI Whisper (khoá trả phí): nghe rất tốt trong tiếng ồn, có mốc giờ từng câu; prompt = từ vựng gợi ý (tên riêng…)
 async function openaiHear(key, { audio, lang, prompt }) {
   const bin = Uint8Array.from(atob(audio), (c) => c.charCodeAt(0));

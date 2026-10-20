@@ -1405,6 +1405,12 @@ async function handleApi(request, env, url) {
     // Có khoá Gemini → dùng làm dự phòng nghe lời thoại khi Workers AI hết lượt (dù dịch bằng model nào)
     const gk = await geminiKey(env, d);
     const hearWith = gk ? { ...ai.ENGINES["gemini-flash"], key: gk } : null;
+    // Kiểm tra đoạn "không nghe ra lời": lời thoại / rên, thở / nhạc / tiếng động / im lặng (cần khoá Gemini)
+    if (b.classify) {
+      if (!hearWith) throw new HttpError(400, "Cần khoá Gemini (miễn phí, aistudio.google.com) — thêm trong Cài đặt → Phụ đề studio");
+      if (typeof b.audio !== "string" || b.audio.length < 1000 || b.audio.length > 4_000_000) throw new HttpError(400, "Đoạn âm thanh không hợp lệ");
+      return json(await ai.classifyClip(env, hearWith, { audio: b.audio, lang }).catch(asHttp));
+    }
     return json(await ai.transcribeChunk(env, { audio: b.audio, start: Number(b.start) || 0, lang, glossary: String(b.glossary || "").slice(0, 600), translate: b.translate !== false,
       deep: !!b.deep, hear: ["gemini", "openai", "gpt"].includes(b.hear) ? b.hear : null, hint: String(b.hint || "").slice(0, 600),
       openaiKey: b.hear === "openai" || b.hear === "gpt" ? await openaiKey(env, d) : "",
