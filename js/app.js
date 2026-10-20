@@ -159,6 +159,10 @@
     video.textTracks.addEventListener?.("addtrack", (e) => { hook(e.track); render(); });
     video.textTracks.addEventListener?.("change", render);
     video.addEventListener("seeked", render);
+    // Khung xem thử (thanh điều khiển của trình duyệt): đang dừng thì phụ đề nhích lên khỏi thanh
+    const raise = () => layer.classList.toggle("raise", video.paused);
+    ["play", "pause", "playing", "ended"].forEach((ev) => video.addEventListener(ev, raise));
+    raise();
     // Cỡ chữ theo chiều cao khung hình (vd 5% chiều cao × cỡ đã chọn)
     // Phần hình phim thật trong khung (dọc màn hình: hình chỉ là dải giữa, trên dưới là viền đen) → cỡ chữ & vị trí theo phần hình đó
     const fit = () => {

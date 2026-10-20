@@ -2759,8 +2759,11 @@ video.cue-custom::cue { color: transparent; background: transparent; text-shadow
 /* Khung xem thử ở Kho sub: chừa chỗ cho thanh điều khiển của trình duyệt */
 .sub-vid { position: relative; }
 .sub-vid video { display: block; }
-.sub-vid .cue-layer { bottom: max(calc(var(--vpad, 0px) + var(--vh, 240px) * .06), calc(var(--vh, 240px) * .04 + 46px)); }
-.sub-look { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+/* Khung xem thử: phụ đề sát đáy hình như khi xem phim; đang dừng (thanh điều khiển của trình duyệt hiện) mới nhích lên */
+.sub-vid .cue-layer { bottom: calc(var(--vpad, 0px) + var(--vh, 240px) * .05); }
+.sub-vid .cue-layer.raise { bottom: max(calc(var(--vpad, 0px) + var(--vh, 240px) * .05), 48px); }
+.sub-look { display: grid; grid-template-columns: auto repeat(3, minmax(0, 1fr)); align-items: center; gap: 6px; width: 100%; }
+.sub-look .select { width: 100%; text-overflow: ellipsis; }
 .sub-look b { font-family: Georgia, serif; font-size: 1.1rem; padding: 0 4px; color: #f5b301; }
 .sub-look .select { padding: 6px 28px 6px 10px; font-size: .85rem; min-width: 0; }
 .vp-sheet-look { padding: 10px 12px 4px; border-top: 1px solid rgba(255,255,255,.1); margin-top: 6px; }
