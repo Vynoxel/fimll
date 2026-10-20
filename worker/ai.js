@@ -279,6 +279,39 @@ async function openaiHear(key, { audio, lang, prompt }) {
     segments: (j.segments || []).map((x) => ({ start: x.start, end: x.end, text: x.text, no_speech_prob: x.no_speech_prob, avg_logprob: x.avg_logprob })),
     words: (j.words || []).map((x) => ({ w: String(x.word || ""), s: Number(x.start) || 0, e: Number(x.end) || Number(x.start) || 0 })) };
 }
+// GPT nghe (gpt-4o-transcribe-diarize, khoá OpenAI): chính xác hơn Whisper, trả từng đoạn kèm giờ bắt đầu / kết thúc.
+// Tài khoản chưa dùng được bản diarize → gpt-4o-transcribe (chỉ có chữ, không có giờ) → chia câu theo độ dài chữ trong đoạn
+async function gptHear(key, { audio, lang }) {
+  const bin = Uint8Array.from(atob(audio), (c) => c.charCodeAt(0));
+  const dur = Math.max(0.5, (bin.length - 44) / 32000); // WAV 16 kHz, 16-bit, mono
+  const call = async (model, format) => {
+    const fd = new FormData();
+    fd.append("file", new Blob([bin], { type: "audio/wav" }), "clip.wav");
+    fd.append("model", model);
+    fd.append("response_format", format);
+    if (format === "diarized_json") fd.append("chunking_strategy", "auto");
+    if (lang) fd.append("language", lang);
+    const res = await fetch("https://api.openai.com/v1/audio/transcriptions", { method: "POST", headers: { authorization: `Bearer ${key}` }, body: fd })
+      .catch(() => { throw httpErr(503, "Không kết nối được OpenAI"); });
+    const j = await res.json().catch(() => ({}));
+    if (res.status === 401) throw httpErr(400, "Khoá API OpenAI không đúng — sửa trong Cài đặt → Phụ đề studio");
+    if (j.error?.code === "insufficient_quota") throw Object.assign(httpErr(402, "Tài khoản OpenAI hết tiền — nạp thêm ở platform.openai.com"), { quota: true });
+    if (res.status === 429) throw Object.assign(httpErr(429, "OpenAI đang giới hạn lượt — đợi một lúc rồi thử lại"), { quota: true });
+    if (!res.ok) throw Object.assign(httpErr(503, `GPT không nghe được đoạn này (${res.status})`), { soft: res.status === 400 || res.status === 404 });
+    return j;
+  };
+  try {
+    const j = await call("gpt-4o-transcribe-diarize", "diarized_json");
+    const segs = (j.segments || []).map((x) => ({ start: Number(x.start) || 0, end: Number(x.end) || Number(x.start) || 0, text: String(x.text || "") }));
+    return { transcription_info: { language: lang || "" }, segments: segs };
+  } catch (e) { if (!e.soft) throw e; }
+  // Chỉ có chữ: tách câu, chia thời gian của đoạn theo số ký tự mỗi câu
+  const j = await call("gpt-4o-transcribe", "json");
+  const parts = String(j.text || "").split(/(?<=[.!?。！？…])\s*/).map((x) => x.trim()).filter(Boolean);
+  const total = parts.reduce((n, x) => n + x.length, 0) || 1;
+  let at = 0;
+  return { transcription_info: { language: lang || "" }, segments: parts.map((text) => { const d = (dur * text.length) / total, seg = { start: at, end: at + d, text }; at += d; return seg; }) };
+}
 const LANG_CODE = { english: "en", vietnamese: "vi", korean: "ko", japanese: "ja", chinese: "zh", thai: "th", french: "fr", spanish: "es", german: "de",
   indonesian: "id", malay: "ms", russian: "ru", italian: "it", portuguese: "pt", hindi: "hi", tagalog: "tl", filipino: "tl", cantonese: "zh", arabic: "ar",
   turkish: "tr", dutch: "nl", polish: "pl", ukrainian: "uk", swedish: "sv", khmer: "km", lao: "lo", burmese: "my" };
@@ -293,6 +326,7 @@ export async function transcribeChunk(env, { audio, start = 0, lang, title, cont
   // Whisper (Workers AI) trước — mốc giờ chuẩn nhất; hết lượt / chưa bật Workers AI mà có khoá Gemini thì Gemini nghe thay
   let r;
   if (hear === "openai" && openaiKey) r = await openaiHear(openaiKey, { audio, lang, prompt }).catch((e) => { if (e.status === 400 || e.quota) throw e; return null; });
+  if (hear === "gpt" && openaiKey) r = await gptHear(openaiKey, { audio, lang }).catch((e) => { if (e.status === 400 || e.quota) throw e; return null; });
   if (hear === "gemini" && hearWith?.gemini) r = await geminiHear(env, hearWith, { audio, lang, context, deep: true, hint }).catch((e) => { if (e.status === 400) throw e; return null; });
   if (!r) try {
     needAi(env);

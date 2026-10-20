@@ -255,10 +255,10 @@ export async function transcribeRanges({ url, ranges, send, lang, signal, onProg
           let tm; // tối đa 60 giây mỗi lần nghe — không trả lời thì huỷ yêu cầu, thử cách nghe kế tiếp
           const ac = new AbortController();
           const r = await Promise.race([send({ audio: b64(wav(how === "raw" ? pcm : enhance(pcm))), start: s, lang, deep: true, hint,
-            hear: how === "openai" || how === "gemini" ? how : null }, { signal: ac.signal }),
+            hear: ["openai", "gemini", "gpt"].includes(how) ? how : null }, { signal: ac.signal }),
             new Promise((_, rej) => { tm = setTimeout(() => { ac.abort(); rej(new Error("AI không trả lời")); }, 60_000); })]).finally(() => clearTimeout(tm));
           got = (r.cues || []).filter((c) => String(c.src || c.t || "").trim() && inside(c, r0));
-        } catch (err) { if (err.quota && how !== "openai" && how !== "gemini") throw err; }
+        } catch (err) { if (err.cancelled || signal?.aborted) throw err; if (err.quota && !["openai", "gemini", "gpt"].includes(how)) throw err; }
         if (got.length) break;
       }
       if (got.length) out.push(...got); else unheard.push(r0);

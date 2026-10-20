@@ -751,10 +751,12 @@ window.Cloud = (() => {
     ["fr", "Tiếng Pháp"], ["es", "Tiếng Tây Ban Nha"], ["de", "Tiếng Đức"], ["ru", "Tiếng Nga"], ["id", "Tiếng Indonesia"], ["hi", "Tiếng Hindi"],
     ["pt", "Tiếng Bồ Đào Nha"], ["it", "Tiếng Ý"], ["tl", "Tiếng Philippines"], ["vi", "Tiếng Việt"]];
   // Chọn model cho việc AI ở trang duyệt (chấm điểm, nghe lại): model dịch / chấm, cách nghe, ngôn ngữ gốc — nhớ lựa chọn lần trước
-  const HEAR_WAYS = [["auto", "Tự động", "Thử lần lượt OpenAI → Gemini → Workers AI tới khi nghe ra"], ["openai", "OpenAI Whisper", "Nghe tốt nhất trong tiếng ồn · trả phí", "openai"],
+  const HEAR_WAYS = [["auto", "Tự động", "Thử lần lượt GPT → OpenAI Whisper → Gemini → Workers AI tới khi nghe ra"],
+    ["gpt", "GPT-4o Transcribe", "Mô hình nghe mới của OpenAI: chính xác hơn Whisper, ít bịa lời, tách từng người nói · trả phí (~0,006 USD / phút)", "openai"],
+    ["openai", "OpenAI Whisper", "Nghe tốt trong tiếng ồn · trả phí", "openai"],
     ["gemini", "Gemini", "Nghe tốt, miễn phí có giới hạn", "gemini"], ["whisper", "Workers AI Whisper", "Miễn phí (Cloudflare)"]];
   const pickPref = () => { try { return JSON.parse(localStorage.getItem("fimll:aiPick") || "{}"); } catch { return {}; } };
-  const hearOrderOf = (way) => (way === "openai" ? ["openai"] : way === "gemini" ? ["gemini"] : way === "whisper" ? ["whisper", "raw"] : hearOrder());
+  const hearOrderOf = (way) => (way === "gpt" ? ["gpt"] : way === "openai" ? ["openai"] : way === "gemini" ? ["gemini"] : way === "whisper" ? ["whisper", "raw"] : hearOrder());
   function aiPickDialog({ title, desc = "", engine = true, engineLabel = "Model", hear = false, lang = null, n = 0 }) {
     return new Promise(async (resolve) => {
       if (!aiEng) await loadSettings().catch(() => {});
@@ -1112,7 +1114,7 @@ window.Cloud = (() => {
   // Câu bị thiếu: lời AI nghe được (heard) / nghe lại riêng các chỗ có tiếng người mà phụ đề trống → dịch sang tiếng Việt → chèn vào
   // cues: phụ đề hiện tại; trả { cues (đã chèn), added: [{ s, t }] }
   // Thứ tự "đôi tai": khoá trả phí OpenAI (nghe tốt nhất trong tiếng ồn) → Gemini → Workers AI (giọng đã làm rõ) → Workers AI (âm thanh gốc, khung rộng)
-  const hearOrder = () => [...(aiEng?.openai ? ["openai"] : []), ...(aiEng?.gemini ? ["gemini"] : []), "whisper", "raw"];
+  const hearOrder = () => [...(aiEng?.openai ? ["gpt", "openai"] : []), ...(aiEng?.gemini ? ["gemini"] : []), "whisper", "raw"];
   // Từ vựng gợi ý cho AI nghe: tên riêng trong lời gốc / phụ đề + tên dạng biến hình (phim Ben 10)
   function hearHint(v, texts = []) {
     const names = new Map();
