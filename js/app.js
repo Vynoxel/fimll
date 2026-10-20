@@ -85,6 +85,82 @@
   const onCellular = () => { const c = navigator.connection; return !!c && (!!c.saveData || c.type === "cellular" || /(^|-)(2g|3g)$/.test(c.effectiveType || "")); };
   const dataSaver = () => { const v = ({ ...PREF_DEFAULTS, ...store.get("fimll:prefs", {}) }).dataSaver; return v === "on" || (v !== "off" && onCellular()); };
   const getPrefs = () => ({ ...PREF_DEFAULTS, ...store.get("fimll:prefs", {}) });
+
+  // ---------- Phụ đề tự vẽ (thay cho phụ đề mặc định của trình duyệt): chọn cỡ chữ, phông, kiểu như phụ đề phim ----------
+  const SUB_SIZES = { s: ["Nhỏ", 0.8], m: ["Vừa", 1], l: ["Lớn", 1.25], xl: ["Rất lớn", 1.55] };
+  const SUB_FONTS = {
+    film: ["Kiểu phim (Arial đậm)", 'Arial, "Helvetica Neue", Helvetica, sans-serif'],
+    system: ["Mặc định của máy", 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif'],
+    vietnam: ["Be Vietnam Pro", '"Be Vietnam Pro", system-ui, sans-serif'],
+    serif: ["Có chân (cổ điển)", 'Georgia, "Noto Serif", "Times New Roman", serif'],
+  };
+  const SUB_STYLES = { outline: "Chữ trắng viền đen", box: "Nền đen mờ", yellow: "Chữ vàng viền đen" };
+  const subLook = () => {
+    const p = getPrefs();
+    return { size: SUB_SIZES[p.subSize] ? p.subSize : "m", font: SUB_FONTS[p.subFont] ? p.subFont : "film", style: SUB_STYLES[p.subStyle] ? p.subStyle : "outline" };
+  };
+  // Be Vietnam Pro chỉ tải khi được chọn
+  const loadSubFont = (font) => {
+    if (font !== "vietnam" || document.getElementById("font-bvp")) return;
+    const l = document.createElement("link");
+    l.id = "font-bvp"; l.rel = "stylesheet";
+    l.href = "https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@500;600;700&display=swap";
+    document.head.appendChild(l);
+  };
+  // Áp kiểu đang chọn cho mọi lớp phụ đề trên trang (cả dòng xem mẫu trong Cài đặt phát)
+  function paintSubLook() {
+    const k = subLook();
+    loadSubFont(k.font);
+    document.querySelectorAll(".cue-layer").forEach((el) => {
+      el.classList.remove("cue-outline", "cue-box", "cue-yellow");
+      el.classList.add("cue-" + k.style);
+      el.style.setProperty("--sub-scale", SUB_SIZES[k.size][1]);
+      el.style.fontFamily = SUB_FONTS[k.font][1];
+    });
+  }
+  function setSubLook(patch) { store.set("fimll:prefs", { ...getPrefs(), ...patch }); paintSubLook(); }
+  // Gắn lớp phụ đề lên một thẻ video: đọc câu đang hiện của track "showing" rồi tự vẽ; chữ mặc định của trình duyệt bị ẩn
+  function attachCueLayer(video) {
+    if (!video?.parentElement) return null;
+    if (video._cueLayer) return video._cueLayer;
+    const layer = document.createElement("div");
+    layer.className = "cue-layer";
+    layer.hidden = true;
+    video.insertAdjacentElement("afterend", layer); // nằm ngay trên hình, dưới các nút điều khiển (khung chứa cần position: relative)
+    video.classList.add("cue-custom");
+    video._cueLayer = layer;
+    const render = () => {
+      const t = [...video.textTracks].find((x) => x.mode === "showing");
+      const cues = t?.activeCues ? [...t.activeCues] : [];
+      const html = cues.map((c) => esc(String(c.text || "").replace(/<[^>]+>/g, "")).replace(/\n/g, "<br>"))
+        .filter(Boolean).map((x) => `<span>${x}</span>`).join("<br>");
+      if (layer.innerHTML !== html) layer.innerHTML = html;
+      layer.hidden = !html;
+    };
+    const hook = (t) => { if (!t._cueHooked) { t._cueHooked = true; t.addEventListener("cuechange", render); } };
+    [...video.textTracks].forEach(hook);
+    video.textTracks.addEventListener?.("addtrack", (e) => { hook(e.track); render(); });
+    video.textTracks.addEventListener?.("change", render);
+    video.addEventListener("seeked", render);
+    // Cỡ chữ theo chiều cao khung hình (vd 5% chiều cao × cỡ đã chọn)
+    const fit = () => layer.style.setProperty("--vh", (video.clientHeight || 360) + "px");
+    if (typeof ResizeObserver === "function") new ResizeObserver(fit).observe(video);
+    fit(); paintSubLook(); render();
+    return layer;
+  }
+  // Bảng chọn nhanh: cỡ chữ · phông · kiểu (đổi ở đâu cũng áp ngay mọi nơi)
+  const subLookHtml = () => {
+    const k = subLook();
+    const sel = (key, opts, cur, title) => `<select class="select" data-sub-look="${key}" title="${title}" aria-label="${title}">${Object.entries(opts).map(([v, o]) =>
+      `<option value="${v}"${v === cur ? " selected" : ""}>${esc(Array.isArray(o) ? o[0] : o)}</option>`).join("")}</select>`;
+    return `<div class="sub-look"><b title="Phụ đề">Aa</b>${sel("subSize", SUB_SIZES, k.size, "Cỡ chữ")}${sel("subFont", SUB_FONTS, k.font, "Phông chữ")}${sel("subStyle", SUB_STYLES, k.style, "Kiểu chữ")}</div>`;
+  };
+  document.addEventListener("change", (e) => {
+    const sel = e.target.closest?.("[data-sub-look]");
+    if (!sel) return;
+    setSubLook({ [sel.dataset.subLook]: sel.value });
+    document.querySelectorAll(`[data-sub-look="${sel.dataset.subLook}"]`).forEach((x) => { if (x !== sel) x.value = sel.value; });
+  });
   const isTouch = matchMedia("(pointer: coarse)").matches;
   const fmtTime = (t) => {
     t = Math.max(0, Math.floor(t));
@@ -1547,7 +1623,7 @@
     const barBtn = (attr, ic, label, extra = "") => `<button class="vp-bar-btn" ${attr} ${extra}>${icon(ic)}<span>${label}</span></button>`;
 
     app.innerHTML = `
-      <div class="player-page vp sub-${esc(getPrefs().subSize || "m")}" id="player">
+      <div class="player-page vp" id="player">
         <video controlslist="nodownload" playsinline autoplay preload="auto" src="${esc(startSrc)}" ${m.poster ? `poster="${esc(m.poster)}"` : ""}>
           ${m.subtitle ? `<track kind="subtitles" srclang="vi" label="Tiếng Việt" src="${esc(m.subtitle)}" ${subStart === "sub" ? "default" : ""} />` : ""}
           ${aiOk ? `<track kind="subtitles" srclang="vi" label="Phụ đề AI" src="${esc(m.aiSub.url)}" ${subStart === "ai" ? "default" : ""} />` : ""}
@@ -1646,6 +1722,7 @@
     const video = page.querySelector("video");
     const $p = (sel) => page.querySelector(sel);
     const prefs = getPrefs();
+    attachCueLayer(video); // phụ đề tự vẽ: cỡ chữ / phông / kiểu theo lựa chọn
 
     // ---------- Thông báo nhỏ giữa màn hình ----------
     const osd = $p(".osd");
@@ -1848,6 +1925,9 @@
         setSub(v);
         flash(v === "off" ? "Đã tắt phụ đề" : `Phụ đề: ${SUB_NAMES[v]}`);
       });
+      // Cỡ chữ · phông · kiểu ngay trong bảng phụ đề
+      sheet.insertAdjacentHTML("beforeend", `<div class="vp-sheet-look">${subLookHtml()}</div>`);
+      sheet.querySelector(".vp-sheet-look").addEventListener("click", (ev) => ev.stopPropagation());
     });
 
     // ---------- Học ngoại ngữ qua phim (ChillX) ----------
@@ -4365,15 +4445,16 @@
             không tự phát xem trước. “Tự động” bật khi đang dùng 4G (Chrome Android); iPhone không báo được loại mạng → chọn “Luôn bật” khi ra ngoài.${dataSaver() ? " <b>Đang bật.</b>" : ""}</small></span>
             <select data-pref-select="dataSaver" class="select">${[["auto", "Tự động (4G)"], ["on", "Luôn bật"], ["off", "Tắt"]].map(([v, l]) =>
               `<option value="${v}"${(p.dataSaver || "auto") === v ? " selected" : ""}>${l}</option>`).join("")}</select></label>
-          <label class="toggle-row"><span><b>Cỡ chữ phụ đề</b><br /><small class="muted">Áp dụng cho phụ đề tải kèm phim (.srt / .vtt).</small></span>
-            <select data-pref-select="subSize" class="select">${[["s", "Nhỏ"], ["m", "Vừa"], ["l", "Lớn"], ["xl", "Rất lớn"]].map(([v, l]) =>
-              `<option value="${v}"${(p.subSize || "m") === v ? " selected" : ""}>${l}</option>`).join("")}</select></label>
+          <div class="toggle-row sub-look-row"><span><b>Phụ đề: cỡ chữ · phông · kiểu</b><br /><small class="muted">Áp dụng cho mọi phụ đề khi xem phim
+            (đổi được cả trong trình phát và khung xem thử ở Kho sub).</small></span>${subLookHtml()}
+            <div class="sub-sample"><div class="cue-layer" style="--vh:200px"><span>Câu lộ tẩy rồi nhé.</span></div></div></div>
         </div>
         <p class="muted" style="margin-top:24px">Phím tắt khi xem: Space phát/dừng · ← → tua 10 giây · ↑ ↓ âm lượng · F toàn màn hình ·
           M tắt tiếng · N tập tiếp · B tập trước · E danh sách tập · P hình trong hình · &lt; &gt; tốc độ.
           Z lấp đầy màn hình.<br />Điện thoại: chạm 2 lần vào nửa trái / phải để lùi / tới 10 giây · giữ ngón tay để xem nhanh 2x ·
           vuốt dọc bên phải chỉnh âm lượng, bên trái chỉnh độ sáng · nút 🔒 khoá cảm ứng.</p>
       </div>`;
+    paintSubLook();
   }
   // Ảnh đại diện: cắt vuông 320px ngay trên máy (bỏ luôn thông tin vị trí trong ảnh), rồi gửi lên để kiểm duyệt
   async function squareAvatar(file) {
@@ -5148,7 +5229,7 @@
     if (currentPage !== "watch" && modal.hidden) rerender();
   });
 
-  window.Fimll = { encSetup, esc, icon, toast, card, openModal, closeModal, openInfo, rerender, byId, forget, scoreColor, scoreWord, scoreCard, updateSliders, paintBell, paintBadges };
+  window.Fimll = { encSetup, esc, icon, toast, card, openModal, closeModal, openInfo, rerender, byId, forget, scoreColor, scoreWord, scoreCard, updateSliders, paintBell, paintBadges, attachCueLayer, subLookHtml };
   route();
 
   // Bản tĩnh (GitHub Pages) không có máy chủ → mời mở bản đầy đủ trên Cloudflare nếu đã cấu hình địa chỉ.

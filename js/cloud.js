@@ -4341,7 +4341,8 @@ window.Cloud = (() => {
           ${x.has_sub && editable ? " · duyệt sẽ <b>thay</b> phụ đề hiện tại của phim" : ""}</span></p>
         ${x.state && !x.vtt ? `<p class="muted">Bản này chưa xong (${Math.round(x.pct || 0)}%). ${esc(x.note || "")}</p>` : `
         <div class="sub-review-grid">
-          <div class="sub-preview">${v ? `<video controlslist="nodownload" controls playsinline preload="metadata" src="${esc(v.video)}"></video>` : `<p class="muted">Phim đã bị xoá.</p>`}
+          <div class="sub-preview">${v ? `<div class="sub-vid"><video controlslist="nodownload" controls playsinline preload="metadata" src="${esc(v.video)}"></video></div>
+            ${F().subLookHtml?.() || ""}` : `<p class="muted">Phim đã bị xoá.</p>`}
             ${editable ? `<div class="btns"><button class="btn btn-red btn-sm" data-cloud="sub-approve" data-sid="${sid}">${F().icon("check")} Duyệt & đăng</button>
               <button class="btn btn-gray btn-sm" data-cloud="sub-save" data-sid="${sid}">Lưu chỉnh sửa</button>
               <button class="btn btn-gray btn-sm" data-cloud="sub-reject" data-sid="${sid}">Từ chối</button></div>
@@ -4377,6 +4378,7 @@ window.Cloud = (() => {
       tr.track.mode = "showing";
     };
     attach();
+    F().attachCueLayer?.(vid); // phụ đề tự vẽ theo cỡ chữ / phông / kiểu đã chọn (giống trình phát chính)
     page.addEventListener("click", (e) => {
       const b = e.target.closest("[data-sub-seek]");
       if (b && vid) { attach(); vid.currentTime = Math.max(0, Number(b.dataset.subSeek) - 0.3); vid.play().catch(() => {}); vid.scrollIntoView({ block: "nearest", behavior: "smooth" }); }
