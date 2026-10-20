@@ -81,7 +81,7 @@ async function alter(env, sql) {
 let schemaReady = false, schemaRun = null;
 // Phiên bản cấu trúc cơ sở dữ liệu — TĂNG mỗi khi thêm bảng / cột bên dưới.
 // Máy chủ mới khởi động chỉ cần 1 câu lệnh đọc phiên bản (thay vì ~30 câu kiểm tra) nếu đã đúng phiên bản.
-const SCHEMA_V = "2026-11-02a";
+const SCHEMA_V = "2026-11-03a";
 async function db(env) {
   if (!env.DB) throw new HttpError(503, "Chưa gắn cơ sở dữ liệu D1 (binding DB). Xem README.");
   if (!schemaReady) {
@@ -160,6 +160,8 @@ async function migrate(env) {
       // Phim 18+ trả phí: k = "s:<tên bộ>" (cả bộ) | "v:<id>" (phim lẻ); kind = watch (xem) | sub (phụ đề)
       env.DB.prepare(`CREATE TABLE IF NOT EXISTS adult_unlocks (user_id TEXT NOT NULL, k TEXT NOT NULL, kind TEXT NOT NULL, at INTEGER NOT NULL, price INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (user_id, k, kind))`),
+      // Ảnh diễn viên Góc 18+ (quản trị viên đặt; theo tên, dùng chung cho mọi phim có diễn viên đó)
+      env.DB.prepare(`CREATE TABLE IF NOT EXISTS adult_people (name TEXT PRIMARY KEY, photo BLOB, updated INTEGER NOT NULL)`),
       env.DB.prepare(`CREATE TABLE IF NOT EXISTS upload_parts (upload TEXT NOT NULL, n INTEGER NOT NULL, info TEXT, PRIMARY KEY (upload, n))`),
       env.DB.prepare(`CREATE TABLE IF NOT EXISTS series (
         name TEXT PRIMARY KEY, description TEXT, poster BLOB, updated INTEGER NOT NULL)`),
@@ -1953,6 +1955,36 @@ async function handleApi(request, env, url) {
   if (path === "/api/account/password" && method === "POST") {
     await auth.changeOwnPassword(d, user, await readJson(request)).catch(asHttp);
     return json({ ok: true });
+  }
+  // ----- Ảnh diễn viên Góc 18+ -----
+  // GET danh sách tên đã có ảnh; GET ?name= ảnh (tài khoản được vào 18+); PUT / DELETE ?name= đổi / xoá ảnh (quản trị viên)
+  if (path === "/api/adult/people" && method === "GET") {
+    if (!user.adult && user.role !== "admin") throw new HttpError(403, "Tài khoản chưa được cấp quyền xem phim 18+");
+    const rows = (await d.prepare("SELECT name, updated FROM adult_people WHERE photo IS NOT NULL").all()).results;
+    return json({ people: rows.map((r) => ({ name: r.name, v: r.updated })) });
+  }
+  if (path === "/api/adult/people/photo") {
+    const name = String(url.searchParams.get("name") || "").trim().slice(0, 80);
+    if (!name) throw new HttpError(400, "Thiếu tên diễn viên");
+    if (method === "GET") {
+      if (!user.adult && user.role !== "admin") throw new HttpError(403, "Tài khoản chưa được cấp quyền xem phim 18+");
+      const row = await d.prepare("SELECT photo FROM adult_people WHERE name = ?").bind(name).first();
+      if (!row?.photo) throw new HttpError(404, "Chưa có ảnh");
+      return new Response(new Uint8Array(row.photo), { headers: { "content-type": imageType(row.photo), "cache-control": "private, max-age=604800" } });
+    }
+    if (user.role !== "admin") throw new HttpError(403, "Chỉ quản trị viên đổi được ảnh diễn viên");
+    if (method === "DELETE") {
+      await d.prepare("DELETE FROM adult_people WHERE name = ?").bind(name).run();
+      return json({ ok: true });
+    }
+    if (method === "PUT") {
+      const buf = await request.arrayBuffer();
+      checkImage(buf);
+      const now = Date.now();
+      await d.prepare(`INSERT INTO adult_people (name, photo, updated) VALUES (?, ?, ?)
+          ON CONFLICT(name) DO UPDATE SET photo = excluded.photo, updated = excluded.updated`).bind(name, buf, now).run();
+      return json({ ok: true, v: now });
+    }
   }
   // ----- Phim 18+ trả phí -----
   if (path === "/api/account/adult" && method === "GET") {

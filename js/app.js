@@ -463,6 +463,53 @@
   const general = () => Cloud.movies().filter((m) => !m.adult);
   const adultOk = () => !P.isKids() && !!Cloud.user()?.adult;
   const adultList = () => (adultOk() ? Cloud.movies().filter((m) => m.adult) : []);
+  // Ảnh diễn viên Góc 18+ (quản trị viên đặt, dùng chung theo tên): { tên: phiên bản ảnh }
+  let adultPeople = null, adultPeopleAt = 0;
+  const loadAdultPeople = (force = false) => {
+    if (!adultOk() || (!force && adultPeople && Date.now() - adultPeopleAt < 300_000)) return;
+    adultPeopleAt = Date.now();
+    Cloud.call("/api/adult/people").then((r) => {
+      const next = Object.fromEntries((r.people || []).map((x) => [x.name, x.v]));
+      const changed = JSON.stringify(next) !== JSON.stringify(adultPeople || {});
+      adultPeople = next;
+      if (changed) rerender();
+    }).catch(() => {});
+  };
+  const personPhoto = (name) => (adultPeople?.[name] ? `/api/adult/people/photo?name=${encodeURIComponent(name)}&v=${adultPeople[name]}` : null);
+  const isAdminUser = () => Cloud.user()?.role === "admin";
+  // Chọn ảnh → cắt vuông giữa ảnh, thu về 480×480 JPEG → gửi lên (quản trị viên)
+  function pickPersonPhoto(name) {
+    const inp = document.createElement("input");
+    inp.type = "file"; inp.accept = "image/*";
+    inp.onchange = async () => {
+      const f = inp.files[0];
+      if (!f) return;
+      try {
+        const img = await createImageBitmap(f);
+        const side = Math.min(img.width, img.height), S = Math.min(480, side);
+        // ảnh chân dung (cao hơn rộng): lấy phần trên (mặt thường nằm ở 1/3 trên)
+        const sx = (img.width - side) / 2, sy = img.height > img.width ? Math.min((img.height - side) * 0.2, img.height - side) : (img.height - side) / 2;
+        const cv = Object.assign(document.createElement("canvas"), { width: S, height: S });
+        cv.getContext("2d").drawImage(img, sx, sy, side, side, 0, 0, S, S);
+        const blob = await new Promise((res) => cv.toBlob(res, "image/jpeg", 0.88));
+        const r = await fetch(`/api/adult/people/photo?name=${encodeURIComponent(name)}`, { method: "PUT", credentials: "same-origin", headers: { "content-type": "image/jpeg" }, body: blob });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(j.error || "Lỗi " + r.status);
+        adultPeople = { ...(adultPeople || {}), [name]: j.v || Date.now() };
+        toast(`Đã đổi ảnh của ${name}`);
+        rerender();
+      } catch (err) { toast("Không đổi được ảnh: " + err.message, { error: true }); }
+    };
+    inp.click();
+  }
+  async function delPersonPhoto(name) {
+    if (!confirm(`Xoá ảnh của ${name}?`)) return;
+    const r = await fetch(`/api/adult/people/photo?name=${encodeURIComponent(name)}`, { method: "DELETE", credentials: "same-origin" });
+    if (!r.ok) { toast("Không xoá được ảnh", { error: true }); return; }
+    if (adultPeople) delete adultPeople[name];
+    toast(`Đã xoá ảnh của ${name}`);
+    rerender();
+  }
   const catalog = () => (P.isKids() ? general().filter(kidsOk) : general());
   const byId = (id) => catalog().find((m) => m.id === id) || adultList().find((m) => m.id === id) ||
     Cloud.episodes().find((m) => m.id === id && (!P.isKids() || catalog().some((s) => s.id === m.showId)));
@@ -1087,15 +1134,19 @@
             <button class="gal-item${i === 0 && m.vposter ? " tall" : ""}" data-zoom="${esc(src)}" aria-label="Xem ảnh lớn">
               <span style="background-image:url('${esc(src)}')"></span></button>`).join("")}</div>`
         : `<p class="empty">Chưa có hình ảnh.</p>`,
-      cast: () => m.cast?.length
-        ? `<div class="cast-list">${(m.meta?.castInfo?.length ? m.meta.castInfo : m.cast.map((name) => ({ name }))).map((c) => `
-            <button class="cast" data-cast-search="${esc(c.name)}">
+      cast: () => (m.adult && loadAdultPeople(), m.cast?.length)
+        ? `<div class="cast-list">${(m.meta?.castInfo?.length ? m.meta.castInfo : m.cast.map((name) => ({ name }))).map((c0) => {
+            // Phim 18+: ảnh diễn viên do quản trị viên đặt (dùng chung mọi phim) được ưu tiên
+            const c = m.adult ? { ...c0, photo: personPhoto(c0.name) || c0.photo } : c0, admin = m.adult && isAdminUser();
+            return `<div class="cast-cell"><button class="cast" data-cast-search="${esc(c.name)}"${m.adult ? " data-cast-adult" : ""}>
               <span class="cast-avatar${c.photo ? " photo" : ""}" style="--hue:${hueOf(c.name)}${c.photo ? `;background-image:url('${esc(c.photo)}')` : ""}">${c.photo ? "" : esc(c.name.trim()[0] || "?")}</span>
               <span class="cast-name">${esc(c.name)}</span>
               ${c.original ? `<small class="muted">${esc(c.original)}</small>` : ""}
               ${c.character ? `<small class="cast-role">vai ${esc(c.character)}</small>` : ""}
-            </button>`).join("")}</div>
-           <p class="muted small">Bấm vào tên để tìm các phim khác có diễn viên này.</p>`
+            </button>${admin ? `<span class="cast-edit"><button type="button" data-cast-photo="${esc(c.name)}" title="Đổi ảnh diễn viên (dùng cho mọi phim có diễn viên này)">${icon("image")} Đổi ảnh</button>
+              ${personPhoto(c.name) ? `<button type="button" data-cast-photo-del="${esc(c.name)}" title="Xoá ảnh">✕</button>` : ""}</span>` : ""}</div>`;
+          }).join("")}</div>
+           <p class="muted small">Bấm vào tên để tìm các phim khác có diễn viên này.${m.adult && isAdminUser() ? " Quản trị viên: bấm “Đổi ảnh” để đặt ảnh diễn viên — dùng chung cho mọi phim 18+ có diễn viên đó." : ""}</p>`
         : `<p class="empty">Chưa có thông tin diễn viên.${m.mine && Cloud.canEdit() ? " Thêm trong Sửa → Thông tin phim → Diễn viên." : ""}</p>`,
     }[titleTab];
     return `
@@ -1707,7 +1758,8 @@
     const search = adultSearch ? `<label class="az-search">${icon("search")}<input data-az-q type="search" placeholder="Tìm trong Góc 18+…" value="${esc(adultQ)}" autocomplete="off" /></label>` : "";
     const refocus = () => { if (adultSearch) { const i = app.querySelector("[data-az-q]"); i?.focus(); i?.setSelectionRange(i.value.length, i.value.length); } };
     if (q) {
-      const found = all.filter((m) => fold(m.title).includes(q) || fold(m.originalTitle).includes(q) || (m.show && m.episodes.some((e) => fold(e.title).includes(q))));
+      const found = all.filter((m) => fold(m.title).includes(q) || fold(m.originalTitle).includes(q) || (m.cast || []).some((c) => fold(c).includes(q))
+        || (m.show && m.episodes.some((e) => fold(e.title).includes(q))));
       app.innerHTML = `<div class="az-page">${search}
         <section class="az-sec"><h2>Kết quả cho “${esc(adultQ.trim())}” <small>${found.length}</small></h2>
           ${found.length ? `<div class="grid">${found.map((m) => card(m)).join("")}</div>` : `<p class="az-empty">Không có phim nào khớp.</p>`}</section></div>`;
@@ -1734,6 +1786,18 @@
     };
     const series = all.filter((m) => m.show), movies = all.filter((m) => !m.show);
     const subbed = all.filter((m) => m.hasSub && unlockOf(m).sub);
+    // Diễn viên: xếp theo số phim, ai có ảnh lên trước
+    loadAdultPeople();
+    const castCount = new Map();
+    for (const m of all) for (const c of new Set(m.cast || [])) castCount.set(c, (castCount.get(c) || 0) + 1);
+    const people = [...castCount].sort((a, b) => !!personPhoto(b[0]) - !!personPhoto(a[0]) || b[1] - a[1]).slice(0, 24);
+    const peopleRow = people.length ? `<section class="row az-people"><h2 class="row-title">Diễn viên</h2><div class="az-people-list">${people.map(([name, n]) => {
+      const ph = personPhoto(name);
+      return `<div class="az-person"><button class="az-person-btn" data-cast-search="${esc(name)}" data-cast-adult>
+        <span class="cast-avatar${ph ? " photo" : ""}" style="--hue:${hueOf(name)}${ph ? `;background-image:url('${esc(ph)}')` : ""}">${ph ? "" : esc(name.trim()[0] || "?")}</span>
+        <span class="cast-name">${esc(name)}</span><small class="muted">${n} phim</small></button>
+        ${isAdminUser() ? `<button type="button" class="az-person-edit" data-cast-photo="${esc(name)}" title="Đổi ảnh">${icon("image")}</button>` : ""}</div>`;
+    }).join("")}</div></section>` : "";
     app.innerHTML = `
       ${search ? `<div class="az-page az-top">${search}</div>` : ""}
       ${hero ? `
@@ -1754,6 +1818,7 @@
         ${row("Xem tiếp", cont, { wide: true })}
         ${row("Độc quyền Góc 18+", all.filter((m) => exclOf(m)).sort((a, b) => (b.created || 0) - (a.created || 0)).slice(0, 20))}
         ${row("Mới cập nhật", fresh.slice(0, 20))}
+        ${peopleRow}
         ${row("Danh sách của tôi", getFavs().map(byId).filter((m) => m?.adult))}
         ${row("Bạn đã thích", all.filter((m) => ratingOf(m.id) >= 2))}
         ${top.length >= 4 ? row("Top 10 Góc 18+", top, { top10: true }) : ""}
@@ -5372,7 +5437,12 @@
     if (pg) { epPage = Number(pg.dataset.epPage); rerender(); return; }
     const zoom = t.closest("[data-zoom]");
     if (zoom) { zoomImage(zoom.dataset.zoom); return; }
+    const cph = t.closest("[data-cast-photo]"), cdel = t.closest("[data-cast-photo-del]");
+    if (cph) { pickPersonPhoto(cph.dataset.castPhoto); return; }
+    if (cdel) { delPersonPhoto(cdel.dataset.castPhotoDel); return; }
     const cast = t.closest("[data-cast-search]");
+    // Diễn viên phim 18+: tìm trong Góc 18+ (tìm kiếm chung không có phim 18+)
+    if (cast && cast.hasAttribute("data-cast-adult")) { adultQ = cast.dataset.castSearch; adultSearch = true; location.hash = "#/adult"; renderAdult(); return; }
     if (cast) { location.hash = "#/search/" + encodeURIComponent(cast.dataset.castSearch); return; }
     if (t.closest("[data-sub-toggle]")) {
       store.set("fimll:prefs", { ...getPrefs(), subtitles: getPrefs().subtitles === false });
