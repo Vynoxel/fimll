@@ -6190,8 +6190,13 @@ window.Cloud = (() => {
       }
     });
     // Câu đang phát: tô sáng + tự cuộn theo (không cuộn khi đang gõ sửa)
+    // Màn hình hẹp (video nằm trên danh sách câu): không tự cuộn — cuộn theo câu sẽ kéo trang xuống, video trôi khỏi màn hình.
+    // Đang tự vuốt / cuộn trang: tạm dừng tự cuộn 4 giây
     if (vid) {
-      let cur0 = -1;
+      let cur0 = -1, userAt = 0;
+      const touched = () => { userAt = Date.now(); };
+      ["wheel", "touchstart", "touchmove"].forEach((ev) => page.addEventListener(ev, touched, { passive: true }));
+      const besideVideo = () => getComputedStyle(vid.closest(".sub-preview") || vid).position === "sticky";
       vid.addEventListener("timeupdate", () => {
         const t = vid.currentTime, els = lineEls();
         const k = els.findIndex((el) => t >= Number(el.dataset.s) && t < Number(el.dataset.e));
@@ -6199,7 +6204,7 @@ window.Cloud = (() => {
         els[cur0]?.classList.remove("now"); cur0 = k;
         if (k < 0) return;
         els[k].classList.add("now");
-        if (!vid.paused && !page.contains(document.activeElement?.matches?.("textarea, input") ? document.activeElement : null)) els[k].scrollIntoView({ block: "nearest", behavior: "smooth" });
+        if (!vid.paused && besideVideo() && Date.now() - userAt > 4000 && !page.contains(document.activeElement?.matches?.("textarea, input") ? document.activeElement : null)) els[k].scrollIntoView({ block: "nearest", behavior: "smooth" });
       });
     }
     page._src = src; // lời gốc (mốc giờ cũ) — căn chuyên sâu đối chiếu chữ
