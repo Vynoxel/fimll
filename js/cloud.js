@@ -4472,6 +4472,8 @@ window.Cloud = (() => {
               <p class="muted small">Bấm giờ của câu để xem thử đúng đoạn đó với phụ đề mới. Sửa chữ trực tiếp trong ô; <b>Duyệt & đăng</b> sẽ lưu luôn chỉnh sửa.</p>
               <div class="sub-sync">
                 <button class="btn btn-white btn-sm" data-cloud="sub-sync" data-sid="${sid}">${F().icon("spark")} Tự căn khớp tiếng</button>
+                <span class="sub-add"><button type="button" class="btn btn-gray btn-sm" data-add-line>${F().icon("plus")} Thêm câu tại chỗ đang xem</button>
+                  <button type="button" class="btn btn-gray btn-sm" data-add-fx>✨ Thêm câu biến hình</button></span>
                 ${cur.some((c) => !c.fx && isTransform(c.t)) || src.some((c) => isTransform(c.t)) ? `<button class="btn btn-gray btn-sm" data-cloud="sub-fx-auto">✨ Tự thêm hiệu ứng biến hình</button>` : ""}
                 <span class="sub-shift"><span class="muted small">Lệch cả bộ:</span>${[-0.5, -0.1, 0.1, 0.5].map((d) =>
                   `<button class="chip" data-cloud="sub-shift" data-sid="${sid}" data-d="${d}">${d > 0 ? "+" : "−"}${Math.abs(d).toString().replace(".", ",")}s</button>`).join("")}</span>
@@ -4498,9 +4500,10 @@ window.Cloud = (() => {
         </div>`}
       </div>`;
     const page = app.querySelector(".sub-review"), vid = page.querySelector("video");
-    const editedCues = () => [...page.querySelectorAll(".sub-line")].map((el) => {
-      const fx = el.querySelector("[data-sub-fx]")?.value ?? cur[el.dataset.i].fx ?? "", pos = el.querySelector("[data-sub-fxpos]")?.value || cur[el.dataset.i].fxPos || "bot";
-      const t = el.querySelector("textarea")?.value.trim() || cur[el.dataset.i].t;
+    const editedCues = () => [...page.querySelectorAll(".sub-line")].filter((el) => el.querySelector("textarea")?.value.trim() || cur[el.dataset.i]).map((el) => {
+      const base = cur[el.dataset.i] || { t: "" };
+      const fx = el.querySelector("[data-sub-fx]")?.value ?? base.fx ?? "", pos = el.querySelector("[data-sub-fxpos]")?.value || base.fxPos || "bot";
+      const t = el.querySelector("textarea")?.value.trim() || base.t;
       return { s: Number(el.dataset.s), e: Number(el.dataset.e), t: withFx({ t, fx, fxPos: pos }) };
     });
     let trackUrl = null;
@@ -4533,6 +4536,37 @@ window.Cloud = (() => {
         attach(); if (vid) { vid.currentTime = Math.max(0, Number(line.dataset.s) - 0.5); vid.play().catch(() => {}); } // xem thử ngay
       }
     });
+    // Thêm câu mới đúng chỗ video đang dừng (AI nghe sót, vd Ben hô tên khi biến hình): mặc định 1,8 giây, có ô hiệu ứng
+    const newLine = (t, text = "", fx = "") => `<div class="sub-line added" data-i="new" data-s="${t.toFixed(3)}" data-e="${(t + 1.8).toFixed(3)}">
+      <div class="sub-tcol"><button type="button" class="sub-time moved" data-sub-seek="${t.toFixed(3)}">${clock(t)}</button>
+        <span class="sub-nudge"><button type="button" data-nudge="-0.3">−</button><button type="button" data-nudge="0.3">+</button><button type="button" data-set-now>⏱</button>
+        <button type="button" data-del-line title="Xoá câu này">✕</button></span></div>
+      <div><small class="sub-src">Câu thêm tay</small><textarea rows="1" data-sub-text placeholder="Gõ câu phụ đề…">${esc(text)}</textarea>
+        <span class="sub-fx${fx ? " on" : ""}"><select class="select" data-sub-fx>${Object.entries(FX_NAMES).map(([k, l]) => `<option value="${k}"${k === fx ? " selected" : ""}>${l}</option>`).join("")}</select>
+        <select class="select" data-sub-fxpos${fx ? "" : " hidden"}>${Object.entries(FX_POS).map(([k, l]) => `<option value="${k}">${l}</option>`).join("")}</select></span></div></div>`;
+    page.addEventListener("click", (e) => {
+      const add = e.target.closest("[data-add-line], [data-add-fx]"), del = e.target.closest("[data-del-line]");
+      if (del) { del.closest(".sub-line").remove(); attach(); return; }
+      if (!add || !vid) return;
+      vid.pause();
+      let text = "", fx = "";
+      if (add.matches("[data-add-fx]")) {
+        text = prompt("Tên dạng biến hình (vd: Spidermonkey!, Ultimate Humungousaur!)", "Spidermonkey!");
+        if (!text) return;
+        fx = /ultimate|tối thượng/i.test(text) ? "ultimate" : "omni";
+      }
+      const t = vid.currentTime, lines = [...page.querySelectorAll(".sub-line")];
+      const after = lines.filter((el) => Number(el.dataset.s) <= t).pop();
+      const box = page.querySelector(".sub-lines");
+      if (after) after.insertAdjacentHTML("afterend", newLine(t, text, fx)); else box.insertAdjacentHTML("afterbegin", newLine(t, text, fx));
+      const el = after ? after.nextElementSibling : box.firstElementChild;
+      const next = el.nextElementSibling;
+      if (next && Number(el.dataset.e) > Number(next.dataset.s) - 0.05) el.dataset.e = Math.max(t + 0.6, Number(next.dataset.s) - 0.05).toFixed(3);
+      el.scrollIntoView({ block: "center", behavior: "smooth" });
+      if (!text) el.querySelector("textarea").focus();
+      attach();
+      F().toast(`Đã thêm câu ở ${clock(t)} — ${fx ? "xem thử hiệu ứng, " : "gõ chữ, "}rồi bấm Lưu chỉnh sửa`);
+    });
     // Chỉnh giờ từng câu: −/+ 0,3 giây, hoặc ⏱ đặt đầu câu đúng chỗ video đang dừng (giữ độ dài câu, không đè câu sau)
     const clockMs = (t) => { t = Math.max(0, t); const m = Math.floor(t / 60), x = (t % 60).toFixed(1).padStart(4, "0"); return `${m}:${x}`; };
     const moveLine = (el, s) => {
@@ -4559,7 +4593,9 @@ window.Cloud = (() => {
       e.stopPropagation();
       let n = 0;
       page.querySelectorAll(".sub-line").forEach((el) => {
-        const c = cur[el.dataset.i], s0 = src.length ? near(src, c, Number(el.dataset.i)) : "";
+        const c = cur[el.dataset.i];
+        if (!c) return; // câu thêm tay: đã chọn hiệu ứng lúc thêm
+        const s0 = src.length ? near(src, c, Number(el.dataset.i)) : "";
         const sel = el.querySelector("[data-sub-fx]");
         if (!sel || sel.value || !(isTransform(el.querySelector("textarea")?.value || c.t) || isTransform(s0))) return;
         // "Ultimate …" / "… tối thượng" → hiệu ứng Ultimatrix, còn lại Omnitrix
