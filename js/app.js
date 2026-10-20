@@ -199,7 +199,7 @@
     // Omnitrix: vòng xám 2 tông (sáng trên-trái, tối dưới-phải), nền đen, đồng hồ cát xanh chanh có cạnh cong
     omni: `<svg viewBox="0 0 554 554" aria-hidden="true"><circle cx="277" cy="277" r="272" fill="#5b6878" stroke="#000" stroke-width="6"/>
       <path d="M5 277A272 272 0 0 1 469.3 84.7L277 277Z" fill="#c5d1da"/><circle cx="277" cy="277" r="232" fill="#000"/>
-      <path d="M145 135A194 194 0 0 1 410 135L320 277L410 419A194 194 0 0 1 145 419L235 277Z" fill="#9ff23a"/></svg>`,
+      <path class="core" d="M145 135A194 194 0 0 1 410 135L320 277L410 419A194 194 0 0 1 145 419L235 277Z" fill="#9ff23a"/></svg>`,
     // Ultimatrix (biến hình Ultimate): 4 càng chữ X trượt ra sau vòng tròn, đồng hồ cát xanh đậm, tia sáng ở giữa
     ultimate: `<svg viewBox="0 0 400 400" aria-hidden="true"><g transform="translate(200 200) rotate(45)"><rect class="spk" x="-25" y="-198" width="50" height="118" rx="5" fill="#3f434c" stroke="#5f6570" stroke-width="5"/></g><g transform="translate(200 200) rotate(135)"><rect class="spk" x="-25" y="-198" width="50" height="118" rx="5" fill="#3f434c" stroke="#5f6570" stroke-width="5"/></g><g transform="translate(200 200) rotate(225)"><rect class="spk" x="-25" y="-198" width="50" height="118" rx="5" fill="#3f434c" stroke="#5f6570" stroke-width="5"/></g><g transform="translate(200 200) rotate(315)"><rect class="spk" x="-25" y="-198" width="50" height="118" rx="5" fill="#3f434c" stroke="#5f6570" stroke-width="5"/></g>
       <circle cx="200" cy="200" r="128" fill="#7a7f89" stroke="#2a2c31" stroke-width="7"/><circle cx="200" cy="200" r="116" fill="#4a4e57"/>
@@ -226,7 +226,10 @@
         : `<b style="--i:${i};--dy:${Math.round(Math.sin(i * 1.3) * 130)}%;--dx:${Math.round((i - mid) * 14)}%;--r:${Math.round(Math.cos(i * 1.7) * 25)}deg">${esc(ch)}</b>`)).join("");
       el.style.setProperty("--n", chars.length);
       const burst = f.name === "ultimate" ? `<span class="fx-burst"><svg viewBox="-100 -100 200 200" aria-hidden="true"><polygon points="100.0,0.0 57.6,6.5 97.5,22.3 66.1,23.1 90.1,43.4 49.1,30.9 78.2,62.3 49.5,49.5 62.3,78.2 30.9,49.1 43.4,90.1 23.1,66.1 22.3,97.5 6.5,57.6 0.0,100.0 -7.8,69.6 -22.3,97.5 -19.2,54.7 -43.4,90.1 -37.2,59.3 -62.3,78.2 -41.0,41.0 -78.2,62.3 -59.3,37.2 -90.1,43.4 -54.7,19.2 -97.5,22.3 -69.6,7.8 -100.0,0.0 -57.6,-6.5 -97.5,-22.3 -66.1,-23.1 -90.1,-43.4 -49.1,-30.9 -78.2,-62.3 -49.5,-49.5 -62.3,-78.2 -30.9,-49.1 -43.4,-90.1 -23.1,-66.1 -22.3,-97.5 -6.5,-57.6 -0.0,-100.0 7.8,-69.6 22.3,-97.5 19.2,-54.7 43.4,-90.1 37.2,-59.3 62.3,-78.2 41.0,-41.0 78.2,-62.3 59.3,-37.2 90.1,-43.4 54.7,-19.2 97.5,-22.3 69.6,-7.8"/></svg></span>` : "";
-      el.innerHTML = `${FX_BADGE[f.name] ? `<span class="fx-badge">${FX_BADGE[f.name]}</span>` : ""}${burst}<span class="fx-text">${letters}</span><span class="fx-flash"></span>`;
+      // Tia sáng bắn ra dọc theo chữ + vòng sóng năng lượng lúc chữ xếp xong
+      const sparks = Array.from({ length: 16 }, (_, k) => `<i style="--x:${((k / 15 - 0.5) * chars.length * 0.55).toFixed(2)}em;--a:${Math.round(-90 + Math.sin(k * 2.1) * 75 + (k % 2 ? 180 : 0))}deg;--d:${(1.1 + ((k * 7) % 5) * 0.28).toFixed(2)}em;--k:${k}"></i>`).join("");
+      el.innerHTML = `${FX_BADGE[f.name] ? `<span class="fx-badge">${FX_BADGE[f.name]}</span>` : ""}${burst}<span class="fx-ring"></span><span class="fx-text">${letters}</span>`
+        + `<span class="fx-flash"></span><span class="fx-sparks">${sparks}</span>`;
       box.appendChild(el);
     }
   }
