@@ -10,6 +10,7 @@ import { omdb } from "./omdb.js";
 import { explore } from "./explore.js";
 import { moderateImage } from "./moderate.js";
 import * as chillx from "./chillx.js";
+import { fanza, IMG_RE as FANZA_IMG } from "./fanza.js";
 import * as auth from "./auth.js";
 import * as ai from "./ai.js";
 import * as probe from "./probe.js";
@@ -367,6 +368,11 @@ function cleanMeta(m) {
     tmdbVotes: int(m.tmdbVotes, 0, 1e9),
     tmdbId: int(m.tmdbId, 1, 1e9),
     tmdbType: m.tmdbType === "tv" || m.tmdbType === "movie" ? m.tmdbType : null,
+    // Phim 18+ (FANZA): mã sản phẩm, hãng, ngày phát hành, thời lượng
+    code: /^[A-Z0-9]{2,10}-\d{2,6}$/.test(String(m.code || "")) ? String(m.code) : null,
+    studio: str(m.studio, 60) || null,
+    release: /^\d{4}-\d{2}-\d{2}$/.test(String(m.release || "")) ? String(m.release) : null,
+    minutes: int(m.minutes, 1, 2000),
   };
   if (!out.genres.length) out.genres = null;
   if (!out.cast.length) out.cast = null;
@@ -378,7 +384,7 @@ const parseMeta = (t) => { try { return t ? JSON.parse(t) : null; } catch { retu
 function mergeMeta(oldRaw, body) {
   const old = parseMeta(oldRaw) || {};
   const m = { ...body };
-  for (const k of ["countries", "castInfo", "trailer", "tmdbId", "tmdbType", "imdbId", "imdbVotes", "tmdbVotes"]) if (!(k in m)) m[k] = old[k];
+  for (const k of ["countries", "castInfo", "trailer", "tmdbId", "tmdbType", "imdbId", "imdbVotes", "tmdbVotes", "code", "studio", "release", "minutes"]) if (!(k in m)) m[k] = old[k];
   if (!("imdbRating" in m)) m.imdbRating = old.imdbRating;
   const rating = Math.round(Number(m.rating) * 10) / 10;
   if (old.ratingSource === "tmdb" && rating === old.rating) m.ratingSource = "tmdb";
@@ -479,6 +485,20 @@ async function applyLookup(d, t, body, o2 = null) {
 
 // Khoá TMDB: Secret TMDB_KEY của Worker (an toàn nhất) hoặc khoá dán trong Cài đặt (lưu ở D1).
 const tmdbKey = async (env, d) => env.TMDB_KEY || (await getSetting(d, "tmdb_key")) || "";
+// Khoá FANZA (DMM Affiliate API): { apiId, affiliateId } hoặc null
+const fanzaKey = async (env, d) => {
+  if (env.FANZA_API_ID && env.FANZA_AFFILIATE_ID) return { apiId: env.FANZA_API_ID, affiliateId: env.FANZA_AFFILIATE_ID, secret: true };
+  const k = JSON.parse((await getSetting(d, "fanza_key")) || "null");
+  return k?.apiId && k?.affiliateId ? k : null;
+};
+// Tải ảnh từ máy chủ ảnh của FANZA (chỉ host của DMM, tối đa 3 MB)
+async function fanzaImage(u) {
+  if (!FANZA_IMG.test(String(u || ""))) return null;
+  const res = await fetch(u, { cf: { cacheTtl: 86400, cacheEverything: true } }).catch(() => null);
+  if (!res?.ok || !/^image\//.test(res.headers.get("content-type") || "")) return null;
+  const buf = new Uint8Array(await res.arrayBuffer());
+  return buf.length > 1000 && buf.length < 3_000_000 ? buf : null; // ảnh "now printing" của DMM rất nhỏ → bỏ
+}
 const omdbKey = async (env, d) => env.OMDB_KEY || (await getSetting(d, "omdb_key")) || "";
 // Khoá API Claude (Anthropic) cho phụ đề studio: Secret ANTHROPIC_API_KEY trên Cloudflare, hoặc nhập trong Cài đặt
 const claudeKey = async (env, d) => env.ANTHROPIC_API_KEY || (await getSetting(d, "anthropic_key")) || "";
@@ -1656,7 +1676,7 @@ async function handleApi(request, env, url) {
         count = CASE WHEN login_fail.first < ? THEN 1 ELSE login_fail.count + 1 END,
         first = CASE WHEN login_fail.first < ? THEN excluded.first ELSE login_fail.first END RETURNING count`).bind(lk, now, now - win, now - win).first();
     if ((n?.count || 0) > (user.chillx ? 60 : 15)) throw new HttpError(429, user.chillx ? "Bạn hỏi nhiều quá — thử lại sau vài giờ nhé" : "Hết lượt gợi ý — thử lại sau vài giờ, hoặc nâng cấp ChillX để hỏi nhiều hơn");
-    const rows = (await videoRows(d)).filter((v) => !v.hq_of && !unreleased(v));
+    const rows = (await videoRows(d)).filter((v) => !v.hq_of && !unreleased(v) && !v.adult && !adminOnly(v)); // không gợi ý phim 18+ / chỉ quản trị
     const meta = (v) => parseMeta(v.meta) || {};
     const kidsOk = (m) => !b.kids || (Number(m.age) || 0) <= 13 || (m.genres || []).some((g) => /hoạt hình|gia đình|animation|family/i.test(g));
     // Gom tập thành bộ: mỗi bộ một dòng
@@ -2548,7 +2568,7 @@ async function handleApi(request, env, url) {
   if (path === "/api/series" && method === "GET") return json(await seriesList(d));
   if (path === "/api/settings" && method === "GET") {
     return json({ publicCatalog: await publicCatalogOn(env), tmdb: !!(await tmdbKey(env, d)), tmdbSecret: !!env.TMDB_KEY,
-      omdb: !!(await omdbKey(env, d)), omdbSecret: !!env.OMDB_KEY, adultPrices: await adultPrices(d), ...(await enginesInfo(env, d)) });
+      omdb: !!(await omdbKey(env, d)), omdbSecret: !!env.OMDB_KEY, adultPrices: await adultPrices(d), fanza: !!(await fanzaKey(env, d)), fanzaSecret: !!env.FANZA_API_ID, ...(await enginesInfo(env, d)) });
   }
   if (path === "/api/settings" && method === "PUT") {
     const body = await readJson(request);
@@ -2559,6 +2579,14 @@ async function handleApi(request, env, url) {
       await setSetting(d, key, String(n));
     }
     let message;
+    if ("fanzaApiId" in body) {
+      const apiId = String(body.fanzaApiId || "").trim(), affiliateId = String(body.fanzaAffiliateId || "").trim();
+      if (apiId || affiliateId) {
+        if (!apiId || !affiliateId) throw new HttpError(400, "Cần cả API ID và Affiliate ID");
+        message = await fanza(apiId, affiliateId).test().catch((e) => { throw new HttpError(400, e.message); });
+        await setSetting(d, "fanza_key", JSON.stringify({ apiId, affiliateId }));
+      } else await setSetting(d, "fanza_key", "");
+    }
     if ("tmdbKey" in body) {
       const key = String(body.tmdbKey || "").trim();
       if (key) {
@@ -2611,10 +2639,47 @@ async function handleApi(request, env, url) {
       await setSetting(d, "studio_engine", body.studioEngine);
     }
     return json({ publicCatalog: await publicCatalogOn(env), tmdb: !!(await tmdbKey(env, d)), tmdbSecret: !!env.TMDB_KEY,
-      omdb: !!(await omdbKey(env, d)), omdbSecret: !!env.OMDB_KEY, adultPrices: await adultPrices(d), ...(await enginesInfo(env, d)), message });
+      omdb: !!(await omdbKey(env, d)), omdbSecret: !!env.OMDB_KEY, adultPrices: await adultPrices(d), fanza: !!(await fanzaKey(env, d)), fanzaSecret: !!env.FANZA_API_ID, ...(await enginesInfo(env, d)), message });
   }
 
   // ----- Tự tìm thông tin phim (TMDB) -----
+  // ----- Phim 18+: tìm thông tin theo mã (FANZA) -----
+  if (path === "/api/adult/lookup" && method === "GET") {
+    const k = await fanzaKey(env, d);
+    if (!k) throw new HttpError(400, "Chưa có khoá FANZA. Thêm trong Quản trị → Cài đặt → Tự tìm thông tin phim 18+ theo mã.");
+    const q = String(url.searchParams.get("q") || "").trim().slice(0, 100);
+    if (!q) throw new HttpError(400, "Nhập mã phim, ví dụ JUFD-832");
+    return json(await fanza(k.apiId, k.affiliateId).search(q).catch((e) => { throw new HttpError(502, e.message); }));
+  }
+  // Xem ảnh FANZA qua máy chủ (để trình duyệt cắt poster dọc từ ảnh bìa)
+  if (path === "/api/adult/img" && method === "GET") {
+    const img = await fanzaImage(String(url.searchParams.get("u") || ""));
+    if (!img) throw new HttpError(404, "Không tải được ảnh");
+    return new Response(img, { headers: { "content-type": imageType(img), "cache-control": "private, max-age=86400" } });
+  }
+  // Ghi thông tin tìm được vào phim: { id, item (kết quả tìm), vi: { title, genres } (bản dịch, không bắt buộc), rename, cover }
+  if (path === "/api/adult/apply" && method === "POST") {
+    const b = await readJson(request), it = b.item || {}, vi = b.vi || {};
+    const v = ID_RE.test(String(b.id || "")) && await d.prepare("SELECT id, title, meta, description, adult FROM videos WHERE id = ?").bind(b.id).first();
+    if (!v) throw new HttpError(404, "Không tìm thấy phim");
+    const str = (x, n) => String(x ?? "").trim().slice(0, n);
+    const arr = (x, n, m = 40) => (Array.isArray(x) ? x : []).map((y) => str(y, m)).filter(Boolean).slice(0, n);
+    const code = /^[A-Z0-9]{2,10}-\d{2,6}$/.test(String(it.code || "")) ? it.code : null;
+    const jpTitle = str(it.title, 200), viTitle = str(vi.title, 200);
+    const meta = mergeMeta(v.meta, {
+      originalTitle: jpTitle || null, year: it.year, age: "T18", cast: arr(it.cast, 20),
+      genres: arr(vi.genres?.length ? vi.genres : it.genres, 8, 30), countries: ["Nhật Bản"],
+      code, studio: str(it.maker, 60), release: it.date, minutes: it.minutes,
+    });
+    const sets = ["meta = ?", "adult = 1"], vals = [JSON.stringify(meta)], done = ["thông tin, diễn viên, thể loại"];
+    if (b.rename) { sets.push("title = ?"); vals.push(str([code, viTitle || jpTitle].filter(Boolean).join(" "), MAX_TITLE) || v.title); done.push("tên phim"); }
+    const desc = [viTitle || jpTitle, [it.maker && `Hãng: ${str(it.maker, 60)}`, it.date && `Phát hành: ${str(it.date, 10)}`, it.minutes && `${Number(it.minutes) | 0} phút`].filter(Boolean).join(" · ")].filter(Boolean).join("\n");
+    if (desc && !v.description) { sets.push("description = ?"); vals.push(desc.slice(0, 2000)); }
+    if (b.cover !== false) { const img = await fanzaImage(it.image); if (img) { sets.push("thumb = ?"); vals.push(img); done.push("ảnh bìa"); } }
+    await d.prepare(`UPDATE videos SET ${sets.join(", ")}, updated = ? WHERE id = ?`).bind(...vals, Date.now(), v.id).run();
+    adultKeysMemo.at = 0; mediaVideo.clear();
+    return json({ ok: true, done });
+  }
   if (path.startsWith("/api/lookup/")) {
     const key = await tmdbKey(env, d);
     if (!key) throw new HttpError(400, "Chưa có khoá TMDB. Thêm trong Cài đặt → Tự tìm thông tin phim.");

@@ -1750,7 +1750,7 @@ window.Cloud = (() => {
         delete check.results[job.replaceId]; delete check.play[job.replaceId];
         F().forget?.(["u-" + job.replaceId]);
       }
-      await autoLookupFor(job.start.id).catch(() => {});
+      await (job.adult ? fanzaAuto(job.start.id) : autoLookupFor(job.start.id)).catch(() => {});
       if (job.vip) await post(`/api/videos/${job.start.id}/publish`, { at: job.publishAt || null, vip: job.vip }, "PUT").catch(() => {});
       // Nén + giữ bản gốc: tải tiếp bản gốc (xếp cuối hàng, để các tập nén xong được lên web trước) rồi gắn làm bản chất lượng cao
       if (job.orig && job.squeeze?.mode === "keep") {
@@ -2607,7 +2607,9 @@ window.Cloud = (() => {
           const backups = videos.filter((v) => v.backup).length, noSub = noSubIds().length;
           const used = storages.reduce((n, st) => n + (st.usage?.used || 0), 0), cap = storages.reduce((n, st) => n + (st.usage?.limit || 0), 0);
           // Thẻ công cụ: [thuộc tính bấm, biểu tượng, màu, tên, mô tả, số đếm]
+          const fzTodo = adult ? fanzaTodo() : [];
           const tools = [
+            ...(adult ? [['data-cloud="fz-bulk"', "search", "gold", "Dò mã phim 18+", "Tự điền tên, diễn viên, thể loại, ảnh bìa theo mã trong tên file (FANZA)", fzTodo.length]] : []),
             ['href="#/premiere"', "clock", "red", "Công chiếu hẹn giờ", "Đăng phim, hẹn giờ — tới giờ tự lên sóng & báo người xem", videos.filter((v) => v.publishAt > Date.now()).length],
             ['data-cloud="adscan-pick"', "search", "red", "Dò quảng cáo", "AI tìm đoạn quảng cáo cờ bạc chèn trong phim & cắt bỏ"],
             ['href="#/subs"', "cc", "gold", "Kho sub", "Duyệt, sửa & đăng phụ đề AI; làm tiếp khi hết lượt", subsBadge],
@@ -2957,6 +2959,15 @@ window.Cloud = (() => {
           <button class="btn btn-red btn-sm" type="submit">Lưu giá</button>
           <small class="muted">0 = miễn phí. Quản trị viên luôn xem miễn phí. Cấp quyền vào Góc 18+ cho từng tài khoản ở Quản trị → Tài khoản.</small>
         </form>
+        <h3 class="section-sub"><b class="tag-18">18+</b> Tự tìm thông tin phim 18+ theo mã (FANZA)</h3>
+        <p class="muted" style="max-width:760px;margin:0 0 10px">Dùng API chính thức của FANZA (DMM Affiliate API — đăng ký miễn phí tại affiliate.dmm.com, lấy <b>API ID</b> và <b>Affiliate ID</b>).
+          Có khoá: phim tải lên ở “Phim 18+ của tôi” tự nhận mã trong tên file (vd <b>JUFD-832</b>) rồi điền tên, diễn viên, thể loại, hãng, ngày phát hành, ảnh bìa & poster.</p>
+        ${aiEng?.fanzaSecret ? `<p class="muted">${F().icon("check")} Đang dùng khoá FANZA trong Cloudflare Secrets.</p>` : `
+        <form class="adult-price-form" id="fanza-form">
+          <label class="field"><span>API ID ${aiEng?.fanza ? `<small class="gold">✓ đã lưu</small>` : ""}</span><input name="apiId" autocomplete="off" placeholder="${aiEng?.fanza ? "Để trống + Lưu để xoá khoá" : "API ID"}" /></label>
+          <label class="field"><span>Affiliate ID</span><input name="affiliateId" autocomplete="off" placeholder="vd tenban-990" /></label>
+          <button class="btn btn-red btn-sm" type="submit">Lưu & kiểm tra</button>
+        </form>`}
         <h2 class="section" style="margin-top:32px">Chặn tải phim</h2>
         <p class="muted" style="max-width:760px;margin:-8px 0 12px">Phim chỉ phát trong trình phát của Net & Chill. Mở link phim trực tiếp, nút
           Tải của Cốc Cốc, IDM, ADM, trang khác nhúng phim… đều bị chặn. Danh sách dưới là các lần thử tải bị chặn trong 30 ngày.</p>
@@ -3354,6 +3365,107 @@ window.Cloud = (() => {
   }
 
   // Thu nhỏ ảnh (file hoặc khung hình video) về tối đa 1280px, JPEG ≤ ~1,4 MB.
+  // ---------- Phim 18+: thông tin theo mã (FANZA) ----------
+  const fanzaCode = (s) => { const m = String(s || "").toUpperCase().match(/(?:^|[^A-Z0-9])(\d{0,3}[A-Z]{2,6})[-_]?(\d{2,5})(?![0-9])/); return m ? `${m[1]}-${m[2]}` : null; };
+  const codeOfVideo = (v) => v.meta?.code || fanzaCode(v.source) || fanzaCode(v.title);
+  // Phim 18+ chưa có thông tin FANZA mà tên file / tên phim có mã
+  const fanzaTodo = () => videos.filter((v) => v.adult && !v.hqOf && !v.meta?.code && (fanzaCode(v.source) || fanzaCode(v.title)));
+  // Ảnh bìa FANZA (pl.jpg) là bìa đĩa trải ngang: nửa phải là mặt trước → cắt làm poster dọc
+  async function frontCover(blob) {
+    const img = await createImageBitmap(blob);
+    const wide = img.width / img.height > 1.2, sx = wide ? Math.round(img.width * 0.527) : 0, sw = wide ? img.width - sx : img.width;
+    const c = document.createElement("canvas");
+    c.width = sw; c.height = img.height;
+    c.getContext("2d").drawImage(img, sx, 0, sw, img.height, 0, 0, sw, img.height);
+    const out = await new Promise((r) => c.toBlob(r, "image/jpeg", 0.92));
+    return out && new File([out], "poster.jpg", { type: "image/jpeg" });
+  }
+  async function fanzaApply(id, it, { rename = true, translate = true, cover = true } = {}) {
+    let vi = null;
+    if (translate) {
+      const t = await post("/api/ai/translate", { id, lines: [it.title, ...(it.genres || [])], lang: "ja" }).catch(() => null);
+      if (t?.lines?.length) vi = { title: t.lines[0], genres: t.lines.slice(1) };
+    }
+    const r = await post("/api/adult/apply", { id, item: it, vi, rename, cover });
+    if (cover && it.image) {
+      try {
+        const res = await fetch("/api/adult/img?u=" + encodeURIComponent(it.image), { credentials: "same-origin" });
+        const vp = res.ok && await frontCover(await res.blob());
+        if (vp) { await uploadVPoster(`/api/videos/${id}/vposter`, vp); r.done.push("poster dọc"); }
+      } catch {}
+    }
+    return r;
+  }
+  function fanzaDialog(id) {
+    const v = videos.find((x) => x.id === id);
+    if (!v) return;
+    const q = codeOfVideo(v) || "";
+    F().openModal(`
+      <form class="form-pad fz" id="fz-form" data-id="${id}">
+        <h2><b class="tag-18">18+</b> Tìm thông tin theo mã</h2>
+        <p class="muted small">${esc(v.source || v.title)}</p>
+        <div class="fz-search"><input name="q" value="${esc(q)}" placeholder="Mã phim, ví dụ JUFD-832" required autocomplete="off" />
+          <button class="btn btn-red btn-sm" type="submit">${F().icon("search")} Tìm</button></div>
+        <div class="fz-opts">
+          <label class="check"><input type="checkbox" name="rename" checked /> Đổi tên phim thành “Mã + tên”</label>
+          <label class="check"><input type="checkbox" name="translate" checked /> Dịch tên & thể loại sang tiếng Việt (AI)</label>
+          <label class="check"><input type="checkbox" name="cover" checked /> Lấy ảnh bìa & poster dọc</label>
+        </div>
+        <p class="form-error" id="fz-err"></p>
+        <div class="fz-results" id="fz-results"></div>
+      </form>`, { narrow: true });
+    const form = document.getElementById("fz-form");
+    if (q) fanzaSearch(form);
+  }
+  async function fanzaSearch(form) {
+    const box = form.querySelector("#fz-results"), err = form.querySelector("#fz-err");
+    err.textContent = ""; box.innerHTML = `<p class="muted">Đang tìm…</p>`;
+    try {
+      const r = await api("/api/adult/lookup?q=" + encodeURIComponent(form.elements.q.value.trim()));
+      form._items = r.items;
+      if (!r.items.length) { box.innerHTML = `<p class="muted">Không tìm thấy phim nào${r.code ? ` có mã ${esc(r.code)}` : ""} trên FANZA.</p>`; return; }
+      box.innerHTML = r.items.map((it, i) => `
+        <div class="fz-item${it.code ? " exact" : ""}">
+          ${it.image ? `<img src="/api/adult/img?u=${encodeURIComponent(it.image)}" alt="" loading="lazy" />` : `<span class="fz-noimg"></span>`}
+          <div class="fz-info">
+            <b>${it.code ? `<span class="tag-18">${esc(it.code)}</span> ` : ""}${esc(it.title)}</b>
+            <small>${[it.date, it.maker, it.minutes && `${it.minutes} phút`].filter(Boolean).map(esc).join(" · ")}</small>
+            ${it.cast.length ? `<small>${F().icon("user")} ${esc(it.cast.slice(0, 6).join(", "))}</small>` : ""}
+            ${it.genres.length ? `<small class="muted">${esc(it.genres.slice(0, 6).join(", "))}</small>` : ""}
+            <button type="button" class="btn btn-white btn-sm" data-cloud="fz-apply" data-i="${i}">Dùng thông tin này</button>
+          </div>
+        </div>`).join("");
+    } catch (e) { box.innerHTML = ""; err.textContent = e.message; }
+  }
+  // Tự dò: mã trong tên file → kết quả đúng mã đầu tiên → điền (sau khi tải lên ở Phim 18+ của tôi / công cụ Dò mã)
+  async function fanzaAuto(id) {
+    if (aiEng == null) await loadSettings();
+    if (!aiEng?.fanza) return false;
+    await loadVideos();
+    const v = videos.find((x) => x.id === id), code = v && !v.meta?.code && codeOfVideo(v);
+    if (!code) return false;
+    const r = await api("/api/adult/lookup?q=" + encodeURIComponent(code));
+    const it = r.items.find((x) => x.code);
+    if (!it) return false;
+    await fanzaApply(id, it, { rename: true, translate: true, cover: true });
+    return true;
+  }
+  async function fanzaBulk(btn) {
+    if (aiEng == null) await loadSettings();
+    if (!aiEng?.fanza) { F().toast("Chưa có khoá FANZA — thêm trong Cài đặt → Tự tìm thông tin phim 18+", { error: true }); location.hash = "#/settings"; return; }
+    const list = fanzaTodo();
+    if (!list.length) { F().toast("Không còn phim 18+ nào có mã trong tên mà chưa có thông tin"); return; }
+    if (!confirm(`Dò thông tin cho ${list.length} phim 18+ theo mã trong tên file?`)) return;
+    btn.disabled = true;
+    let ok = 0, miss = [];
+    for (const [i, v] of list.entries()) {
+      F().toast(`Đang dò ${i + 1} / ${list.length}: ${codeOfVideo(v)}…`);
+      if (await fanzaAuto(v.id).catch(() => false)) ok++; else miss.push(codeOfVideo(v));
+    }
+    btn.disabled = false;
+    await afterChange(`Đã điền thông tin cho ${ok} / ${list.length} phim${miss.length ? ` — không tìm thấy: ${miss.slice(0, 5).join(", ")}${miss.length > 5 ? "…" : ""}` : ""}`);
+  }
+
   async function toCover(source, maxW = 1280) {
     let img = source;
     if (source instanceof Blob) {
@@ -3651,6 +3763,7 @@ window.Cloud = (() => {
         ${coverField(v.thumb, "Ảnh ngang 16:9 đẹp nhất. Có thể chụp khung hình khi đang xem: nút “Chụp làm ảnh bìa”.")}
         ${vipField(v.vip)}
         ${adultField(v.adult, { x: v.excl || null, xprice: v.xprice ?? null })}
+        ${v.adult ? `<button type="button" class="btn btn-white btn-sm" data-cloud="fz-lookup" data-id="${v.id}">${F().icon("search")} Tìm thông tin theo mã (FANZA)</button>` : ""}
         <label class="field"><span>Công chiếu lúc <small class="muted">(để trống = chiếu ngay)</small></span>
           <input name="publishAt" type="datetime-local" value="${v.publishAt ? new Date(v.publishAt - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 16) : ""}" />
           <small>Tới giờ phim / tập tự hiện với mọi người, người theo dõi nhận thông báo về máy. Trước giờ đó chỉ hiện ở trang Lịch chiếu.</small></label>
@@ -3986,6 +4099,17 @@ window.Cloud = (() => {
       } catch (err) { document.getElementById("hq-error").textContent = err.message; }
       return;
     }
+    if (form.id === "fanza-form") {
+      e.preventDefault();
+      try {
+        const r = await post("/api/settings", { fanzaApiId: form.elements.apiId.value.trim(), fanzaAffiliateId: form.elements.affiliateId.value.trim() }, "PUT");
+        aiEng = { ...(aiEng || {}), ...r };
+        F().toast(r.fanza ? r.message || "Đã lưu khoá FANZA" : "Đã xoá khoá FANZA");
+        renderSettings(document.getElementById("app"));
+      } catch (err) { F().toast(err.message, { error: true }); }
+      return;
+    }
+    if (form.id === "fz-form") { e.preventDefault(); fanzaSearch(form); return; }
     if (form.id === "adult-price-form") {
       e.preventDefault();
       try {
@@ -4175,6 +4299,19 @@ window.Cloud = (() => {
         const role = btn.dataset.role;
         F().toast(role === "admin" ? "Đã chuyển thành Quản Trị Viên" : "Đã chuyển thành Thành Viên");
         await userOptimistic(id, { role }, () => post(`/api/users/${id}`, { role }, "PATCH"));
+      } else if (action === "fz-lookup") {
+        fanzaDialog(id);
+      } else if (action === "fz-apply") {
+        const form = btn.closest("#fz-form"), it = form?._items?.[Number(btn.dataset.i)];
+        if (!it) return;
+        btn.disabled = true; btn.textContent = "Đang điền…";
+        try {
+          const r = await fanzaApply(form.dataset.id, it, { rename: form.elements.rename.checked, translate: form.elements.translate.checked, cover: form.elements.cover.checked });
+          F().closeModal();
+          await afterChange(`Đã điền ${r.done.join(", ")}`);
+        } catch (err) { F().toast(err.message, { error: true }); btn.disabled = false; btn.textContent = "Dùng thông tin này"; }
+      } else if (action === "fz-bulk") {
+        fanzaBulk(btn);
       } else if (action === "user-vip18") {
         const n = Number(btn.dataset.v), u0 = usersCache?.find((u) => u.id === id);
         F().toast(n ? "Đã tặng VIP 18+ thêm 1 tháng" : "Đã tắt VIP 18+");

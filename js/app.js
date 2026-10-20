@@ -1388,6 +1388,8 @@
                 ${match ? `<span class="badge-match">${match}% phù hợp</span>` : ""}
                 ${m.age ? `<span class="badge-age">${esc(m.age)}</span>` : ""}
                 ${m.year ? `<span class="badge-outline">${m.year}</span>` : ""}
+                ${m.meta?.code ? `<span class="badge-outline az-code">${esc(m.meta.code)}</span>` : ""}
+                ${m.meta?.studio ? `<span class="badge-outline">${esc(m.meta.studio)}</span>` : ""}
                 ${m.season ? `<span class="badge-outline">Phần ${m.season}</span>` : ""}
                 ${epInfo ? `<span class="badge-outline">${epInfo}</span>` : m.duration ? `<span class="badge-outline">${esc(m.duration)}</span>` : ""}
               </div>
