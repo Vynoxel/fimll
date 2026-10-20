@@ -2877,7 +2877,7 @@ window.Cloud = (() => {
                 <input type="file" id="file-input" accept="${VIDEO_ACCEPT}" multiple hidden />
               </label>` : ""}
             <button class="btn btn-gray" data-cloud="add-link">${F().icon("link")} Liên kết</button>
-            <a class="btn btn-gray" href="${adult ? "#/mine" : "#/adult-mine"}">${adult ? `${F().icon("film")} Phim thường` : `<b class="tag-18">18+</b> Phim 18+`}</a>
+            ${F().ADULT_ZONE ? `<a class="btn btn-gray" href="${adult ? "#/mine" : "#/adult-mine"}">${adult ? `${F().icon("film")} Phim thường` : `<b class="tag-18">18+</b> Phim 18+`}</a>` : ""}
             ${all.length ? `<button class="btn btn-gray${selecting ? " on" : ""}" data-cloud="select-mode">${F().icon("check")} ${selecting ? "Xong" : "Chọn nhiều"}</button>` : ""}
             ${bgSupported() && storages.length ? `<label class="switch-row bg-toggle" title="Trình duyệt tự tải tiếp kể cả khi tắt màn hình hoặc đóng trang">Tải dưới nền
               <input type="checkbox" data-bg-upload ${bgOn() ? "checked" : ""} /><span class="switch"></span></label>` : ""}
@@ -3234,6 +3234,7 @@ window.Cloud = (() => {
             <small class="muted">Khách thấy tên, ảnh bìa, mô tả và danh sách tập. Muốn xem phim vẫn phải đăng nhập —
               file phim và phụ đề không bao giờ phát cho người chưa đăng nhập.</small></span>
         </label>
+        ${F().ADULT_ZONE ? `
         <h2 class="section" style="margin-top:32px"><b class="tag-18">18+</b> Giá Góc 18+</h2>
         <form class="adult-price-form" id="adult-price-form">
           <label class="field"><span>Phim độc quyền (mua lẻ) — giá mặc định, Coin</span>
@@ -3258,6 +3259,7 @@ window.Cloud = (() => {
           <label class="field"><span>Affiliate ID</span><input name="affiliateId" autocomplete="off" placeholder="vd tenban-990" /></label>
           <button class="btn btn-red btn-sm" type="submit">Lưu & kiểm tra</button>
         </form>`}
+        ` : ""}
         <h2 class="section" style="margin-top:32px">Chặn tải phim</h2>
         <p class="muted" style="max-width:760px;margin:-8px 0 12px">Phim chỉ phát trong trình phát của Net & Chill. Mở link phim trực tiếp, nút
           Tải của Cốc Cốc, IDM, ADM, trang khác nhúng phim… đều bị chặn. Danh sách dưới là các lần thử tải bị chặn trong 30 ngày.</p>

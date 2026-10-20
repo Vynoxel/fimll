@@ -38,6 +38,8 @@ export function geminiFetch(env, url, init) {
   if (!ns) return fetch(url, init);
   return ns.get(ns.idFromName("gemini-us-west"), { locationHint: "wnam" }).fetch(new Request(url, init));
 }
+// Claude cũng chặn trạm Hồng Kông (403 "Request not allowed") → cho SDK Anthropic đi qua cùng proxy ở Mỹ
+export const anthropicClient = (Anthropic, env, opts) => new Anthropic({ ...opts, fetch: (url, init) => geminiFetch(env, url, init) });
 const geminiErr = (status, msg) => /location is not supported/i.test(msg)
   ? httpErr(400, "Google chặn Gemini ở vùng máy chủ đang chạy — kiểm tra lại cấu hình Durable Object GEMINI_PROXY (wrangler.jsonc) rồi deploy lại")
   : null;
@@ -70,9 +72,9 @@ async function geminiText(env, eng, messages, max) {
 }
 
 // Gọi Claude qua SDK chính thức (stream để câu trả lời dài không bị ngắt giữa chừng)
-async function claudeText(eng, messages, max) {
+async function claudeText(env, eng, messages, max) {
   const { default: Anthropic } = await import("@anthropic-ai/sdk");
-  const client = new Anthropic({ apiKey: eng.key, maxRetries: 3 });
+  const client = anthropicClient(Anthropic, env, { apiKey: eng.key, maxRetries: 3 });
   const system = messages.filter((m) => m.role === "system").map((m) => m.content).join("\n\n");
   const req = {
     model: eng.claude,
@@ -173,7 +175,7 @@ export function parseCues(text, { keepTags = false } = {}) {
 const textOf = (r) => r?.response ?? r?.result?.response ?? r?.choices?.[0]?.message?.content
   ?? (Array.isArray(r?.output) ? r.output.filter((o) => o?.type === "message").flatMap((o) => o.content || []).map((c) => c?.text || "").join("") || undefined : undefined) ?? r;
 async function llm(env, messages, { max = 1200, json = false, models = LLMS, engine = null } = {}) {
-  if (engine?.claude) return claudeText(engine, messages, max);
+  if (engine?.claude) return claudeText(env, engine, messages, max);
   if (engine?.openai) return openaiText(engine, messages, max);
   if (engine?.gemini) return geminiText(env, engine, messages, max);
   if (engine?.models) models = engine.models;
