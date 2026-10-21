@@ -2,7 +2,7 @@
 // Khung giao diện (SHELL) lấy ngay từ bản lưu trên máy — mỗi lần triển khai đổi CACHE nên trình duyệt cài bản mới,
 // trang tự tải lại để dùng bản mới. File khác: lấy từ mạng trước, mất mạng thì dùng bản lưu.
 // Không bao giờ lưu /api/* và /media/* (dữ liệu riêng tư, phim, đăng nhập).
-const CACHE = "netchill-v175";
+const CACHE = "netchill-v176";
 const SHELL = ["./", "index.html", "css/style.css", "js/config.js", "js/storage-logos.js", "js/cloud.js", "js/profiles.js", "js/explore.js", "js/app.js",
   "manifest.webmanifest", "icons/icon-192.png", "icons/logo-header.png"];
 
@@ -44,19 +44,42 @@ self.addEventListener("message", (e) => {
   const m = e.data;
   if (m?.type === "pos" && /^[a-z0-9]{12}$/.test(m.id)) watchPos.set(m.id, { t: +m.t || 0, d: +m.d || 0, saver: !!m.saver, at: Date.now() });
 });
-async function holdAhead(id, start) {
-  for (let waited = 0; waited < 180; waited++) {
-    const p = watchPos.get(id), total = totals.get(id);
-    if (!p?.saver || !total || !p.d || p.t <= 0 || Date.now() - p.at > 20_000 || start >= total - TAIL) return;
-    if (start <= total * Math.min(1, (p.t + AHEAD) / p.d)) return;
-    await new Promise((r) => setTimeout(r, 1000));
-  }
+// Đoạn đang xa chỗ xem (chế độ tiết kiệm dữ liệu) → chưa tải
+function heldBack(id, start) {
+  const p = watchPos.get(id), total = totals.get(id);
+  if (!p?.saver || !total || !p.d || p.t <= 0 || Date.now() - p.at > 20_000 || start >= total - TAIL) return false;
+  return start > total * Math.min(1, (p.t + AHEAD) / p.d);
 }
-async function encMedia(request, id, search) {
-  const m = /bytes=(\d+)-(\d*)/.exec(request.headers.get("range") || "bytes=0-");
-  const start = Number(m[1]);
-  await holdAhead(id, start);
-  const end = Math.min(m[2] ? Number(m[2]) : Infinity, start + ENC_PIECE - 1);
+async function holdAhead(id, start) {
+  for (let waited = 0; waited < 180 && heldBack(id, start); waited++) await new Promise((r) => setTimeout(r, 1000));
+}
+// Giải mã AES-CTR theo luồng (khối ~64 KB, bội số 16 byte): video nhận byte đầu ngay, không chờ đủ cả đoạn; bỏ skip byte đầu (căn 16 byte)
+function ctrDecrypt(key, nonce, offset, skip) {
+  let buf = new Uint8Array(0), pos = offset;
+  const run = async (data, ctl) => {
+    const counter = new Uint8Array(16);
+    counter.set(nonce, 0);
+    new DataView(counter.buffer).setBigUint64(8, BigInt(Math.floor(pos / 16)));
+    let out = new Uint8Array(await crypto.subtle.decrypt({ name: "AES-CTR", counter, length: 64 }, key, data));
+    pos += data.length;
+    if (skip) { const k = Math.min(skip, out.length); out = out.subarray(k); skip -= k; }
+    if (out.length) ctl.enqueue(out);
+  };
+  return new TransformStream({
+    async transform(chunk, ctl) {
+      const next = new Uint8Array(buf.length + chunk.length);
+      next.set(buf); next.set(chunk, buf.length); buf = next;
+      if (buf.length < 65536) return;
+      const n = buf.length - (buf.length % 16);
+      await run(buf.subarray(0, n), ctl);
+      buf = buf.slice(n);
+    },
+    async flush(ctl) { if (buf.length) await run(buf, ctl); },
+  });
+}
+// Mở một đoạn (tối đa 2 MB) từ start: trả { start, end, total, type, body: luồng đã giải mã } hoặc Response lỗi
+async function openPiece(id, search, start, endReq) {
+  const end = Math.min(endReq ?? Infinity, start + ENC_PIECE - 1);
   const from = start - (start % 16);
   const get = () => fetch(`/media/${id}/enc${search}`, { credentials: "same-origin", cache: "no-store", headers: { range: `bytes=${from}-${end}`, "x-fimll-sw": "1" } });
   let res = await get();
@@ -68,17 +91,40 @@ async function encMedia(request, id, search) {
     if (res.headers.get("x-key-tag") !== k.tag) { res = await get(); if (!res.ok) return new Response(null, { status: 502 }); }
   }
   const cr = /bytes (\d+)-(\d+)\/(\d+|\*)/.exec(res.headers.get("content-range") || "");
-  const got = cr ? Number(cr[1]) : from;
-  const counter = new Uint8Array(16);
-  counter.set(k.nonce, 0);
-  new DataView(counter.buffer).setBigUint64(8, BigInt(Math.floor(got / 16)));
-  const plain = new Uint8Array(await crypto.subtle.decrypt({ name: "AES-CTR", counter, length: 64 }, k.key, await res.arrayBuffer()));
-  const body = plain.subarray(start - got);
-  const total = cr ? cr[3] : "*";
-  if (cr && cr[3] !== "*") totals.set(id, Number(cr[3]));
-  return new Response(body, { status: 206, headers: {
-    "content-type": res.headers.get("x-media-type") || "video/mp4", "accept-ranges": "bytes",
-    "content-range": `bytes ${start}-${start + body.length - 1}/${total}`, "content-length": String(body.length), "cache-control": "no-store",
+  if (!cr) { // nguồn lưu không trả theo đoạn → giải mã cả file một lần như trước
+    const plain = new Uint8Array(await crypto.subtle.decrypt({ name: "AES-CTR", counter: (() => { const c = new Uint8Array(16); c.set(k.nonce, 0); return c; })(), length: 64 }, k.key, await res.arrayBuffer()));
+    return { start: 0, end: plain.length - 1, total: String(plain.length), type: res.headers.get("x-media-type"), body: plain };
+  }
+  const got = Number(cr[1]);
+  if (cr[3] !== "*") totals.set(id, Number(cr[3]));
+  return { start, end: Number(cr[2]), total: cr[3], type: res.headers.get("x-media-type"), body: res.body.pipeThrough(ctrDecrypt(k.key, k.nonce, got, start - got)) };
+}
+// Tải trước 2 đoạn kế tiếp trong lúc video đang xem đoạn hiện tại → không phải chờ một lượt đi về máy chủ ở mỗi đoạn
+const ahead = new Map(); // `${id}${search}|${start}` → { at, p: Promise<piece với body là Uint8Array> }
+function prefetch(id, search, start) {
+  const total = totals.get(id);
+  if (!total || start >= total || heldBack(id, start)) return;
+  const key = `${id}${search}|${start}`;
+  if (ahead.has(key)) return;
+  for (const [k, v] of ahead) if (Date.now() - v.at > 60_000) ahead.delete(k);
+  while (ahead.size >= 4) ahead.delete(ahead.keys().next().value);
+  const p = openPiece(id, search, start).then(async (x) => (x instanceof Response ? null : { ...x, body: x.body instanceof Uint8Array ? x.body : new Uint8Array(await new Response(x.body).arrayBuffer()) }))
+    .catch(() => null);
+  ahead.set(key, { at: Date.now(), p });
+}
+async function encMedia(request, id, search) {
+  const m = /bytes=(\d+)-(\d*)/.exec(request.headers.get("range") || "bytes=0-");
+  const start = Number(m[1]), endReq = m[2] ? Number(m[2]) : null;
+  await holdAhead(id, start);
+  let piece = null;
+  const key = `${id}${search}|${start}`;
+  if (endReq == null && ahead.has(key)) { piece = await ahead.get(key).p; ahead.delete(key); }
+  if (!piece) piece = await openPiece(id, search, start, endReq);
+  if (piece instanceof Response) return piece;
+  if (endReq == null) { prefetch(id, search, piece.end + 1); prefetch(id, search, piece.end + 1 + ENC_PIECE); }
+  return new Response(piece.body, { status: 206, headers: {
+    "content-type": piece.type || "video/mp4", "accept-ranges": "bytes",
+    "content-range": `bytes ${piece.start}-${piece.end}/${piece.total}`, "content-length": String(piece.end - piece.start + 1), "cache-control": "no-store",
   } });
 }
 
