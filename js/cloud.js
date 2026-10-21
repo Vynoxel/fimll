@@ -654,7 +654,7 @@ window.Cloud = (() => {
   // thì sau bấm "Làm tiếp" là chạy tiếp từ chỗ đã dừng. Xong → vào Kho sub chờ quản trị viên duyệt; duyệt mới thành phụ đề cho mọi người.
   // kind: studio (nghe + dịch từ đầu) | retr (dịch lại từ lời gốc đã có) | upgrade (biên tập lại phụ đề tiếng Việt có sẵn)
   let aiBusy = false;
-  function startAiSub(ids, { best = true, kind = "studio", engine = null, deep = null, grade = null, lang = null } = {}) {
+  function startAiSub(ids, { best = true, kind = "studio", engine = null, deep = null, grade = null, lang = null, hear = null } = {}) {
     let n = 0;
     for (const id of ids) {
       const v = videos.find((x) => x.id === id);
@@ -662,7 +662,7 @@ window.Cloud = (() => {
       for (let i = queue.length - 1; i >= 0; i--) if (queue[i].ai && queue[i].aiFor === id && queue[i].error) queue.splice(i, 1);
       if (!v || (kind === "studio" && v.storage === "link") || queue.some((j) => j.ai && j.aiFor === id)) continue;
       queue.push({ key: Math.random().toString(36).slice(2), ai: true, kind, aiFor: id, title: v.title, file: { name: v.title, size: v.size || 0 },
-        src: new URL(v.video, location.href).href, pct: 0, state: "Chờ làm phụ đề…", best, engine, deep, grade, lang });
+        src: new URL(v.video, location.href).href, pct: 0, state: "Chờ làm phụ đề…", best, engine, deep, grade, lang, hear });
       n++;
     }
     paintUploads();
@@ -686,7 +686,10 @@ window.Cloud = (() => {
       const what = { studio: "Phụ đề studio", retr: "Dịch lại bằng phụ đề studio", upgrade: "Nâng cấp phụ đề" }[kind];
       // Model chọn sẵn: model bản này đang dùng (Làm tiếp, nếu còn dùng được) hoặc model mặc định trong Cài đặt
       const usable = (id) => { const e = aiEng?.engines?.find((x) => x.id === id); return !!e && !(e.needs && !aiEng[e.needs]); };
-      const pickEng = resume && usable(current) ? current : aiEng?.studioEngine;
+      // Claude dịch hay nhất → chọn sẵn số 1 khi đã có khoá Claude; bạn vẫn đổi được model khác ngay trong hộp
+      const pickEng = resume && usable(current) ? current : usable("claude-opus") ? "claude-opus" : aiEng?.studioEngine;
+      // Model nghe (Claude không nhận âm thanh): Tự động = tốt nhất đang có — OpenAI → Gemini → Workers AI
+      const hearOk = (w) => !w[3] || aiEng?.[w[3]];
       F().openModal(`
         <form class="form-pad" id="aisub-form">
           <h2>${F().icon(resume ? "play" : "spark")} ${resume ? `Làm tiếp · ${esc(list[0]?.title || "")}` : `${what}${pick ? "" : ` · ${list.length} phim`}`}</h2>
@@ -711,7 +714,13 @@ window.Cloud = (() => {
           ${resume ? "" : kind === "studio" ? `<label class="switch-row ai-deep"><span><b>🎧 Nghe chuyên sâu</b><small class="muted">Bắt được cả câu nói nhỏ, tiếng hét / tên biến hình lẫn trong nhạc,
             tiếng nổ, tiếng ồn: làm rõ giọng trước khi nghe, nghe từng đoạn ngắn, rồi <b>nghe lại những chỗ có tiếng người mà chưa có phụ đề</b>${aiEng?.gemini ? " (bằng Gemini)" : ""}.
             Chậm hơn ~1,5 lần, tốn thêm lượt AI.</small></span><input type="checkbox" name="deep" ${squeezePref().deepSub === false ? "" : "checked"} /><span class="switch"></span></label>` : ""}
-          ${resume || kind !== "studio" ? "" : `<label class="ai-lang"><span><b>🗣 Ngôn ngữ gốc của phim</b><small class="muted">Chọn đúng ngôn ngữ để AI không nghe nhầm
+          ${resume || kind !== "studio" ? "" : `<fieldset class="sq-box ai-eng"><legend>Model nghe lời thoại</legend>
+            <p class="muted small">Claude chỉ đọc chữ, không nghe được âm thanh — bước nghe dùng model nghe tốt nhất bạn có, rồi Claude dịch.</p>
+            <label class="ai-eng-row"><input type="radio" name="hear" value="auto" checked /><span><b>Tự động <em class="ai-eng-best">Khuyên dùng</em></b>
+              <small class="muted">${aiEng?.openai ? "OpenAI Whisper" : aiEng?.gemini ? "Gemini" : "Workers AI Whisper"} — lỗi / hết lượt thì tự chuyển model nghe khác</small></span></label>
+            ${HEAR_WAYS.filter((w) => w[0] !== "gpt").map((w) => `<label class="ai-eng-row${hearOk(w) ? "" : " off"}"><input type="radio" name="hear" value="${w[0]}" ${hearOk(w) ? "" : "disabled"} />
+              <span><b>${w[1]}</b><small class="muted">${w[2]}${hearOk(w) ? "" : ` · cần khoá ${KEY_NAMES[w[3]]}`}</small></span></label>`).join("")}</fieldset>
+            <label class="ai-lang"><span><b>🗣 Ngôn ngữ gốc của phim</b><small class="muted">Chọn đúng ngôn ngữ để AI không nghe nhầm
             đoạn ồn / có nhạc thành tiếng khác. Để Tự nhận: AI nghe vài đoạn đầu rồi chốt một ngôn ngữ cho cả phim.</small></span>
             <select class="select" name="lang">${SRC_LANGS.map(([k, l]) => `<option value="${k}">${l}</option>`).join("")}</select></label>`}
           ${resume || kind === "upgrade" ? "" : `<fieldset class="sq-box"><legend>Chất lượng</legend><div class="seg">
@@ -759,7 +768,8 @@ window.Cloud = (() => {
         const chosen = pick ? (form.dataset.ids || "").split(",").filter(Boolean) : ids;
         if (!chosen.length) return;
         const o = { best: form.q ? form.q.value === "best" : true, kind, ids: chosen, engine: form.querySelector('input[name="engine"]:checked')?.value || null,
-          deep: form.elements.deep ? form.elements.deep.checked : null, grade: form.elements.grade ? form.elements.grade.checked : null, lang: form.elements.lang?.value || null };
+          deep: form.elements.deep ? form.elements.deep.checked : null, grade: form.elements.grade ? form.elements.grade.checked : null, lang: form.elements.lang?.value || null,
+          hear: form.querySelector('input[name="hear"]:checked')?.value || null };
         try {
           localStorage.setItem("fimll:squeeze", JSON.stringify({ ...squeezePref(), ...(form.elements.deep ? { deepSub: form.elements.deep.checked } : {}),
             ...(form.elements.grade ? { gradeSub: form.elements.grade.checked } : {}) }));
@@ -782,12 +792,14 @@ window.Cloud = (() => {
     ["gemini", "Gemini", "Nghe tốt, miễn phí có giới hạn", "gemini"], ["whisper", "Workers AI Whisper", "Miễn phí (Cloudflare)"]];
   const pickPref = () => { try { return JSON.parse(localStorage.getItem("fimll:aiPick") || "{}"); } catch { return {}; } };
   const hearOrderOf = (way) => (way === "gpt" ? ["gpt"] : way === "openai" ? ["openai"] : way === "gemini" ? ["gemini"] : way === "whisper" ? ["whisper", "raw"] : hearOrder());
-  function aiPickDialog({ title, desc = "", engine = true, engineLabel = "Model", hear = false, lang = null, n = 0, note = "", trial = null }) {
+  function aiPickDialog({ title, desc = "", engine = true, engineLabel = "Model", hear = false, lang = null, n = 0, note = "", trial = null, avoid = null }) {
     return new Promise(async (resolve) => {
       if (!aiEng) await loadSettings().catch(() => {});
       const pref = pickPref(), engines = aiEng?.engines || [];
       const usable = (e) => !(e.needs && !aiEng[e.needs]);
-      const engPick = engines.find((e) => e.id === pref.engine && usable(e))?.id || aiEng?.studioEngine;
+      // avoid: model vừa lỗi → chọn sẵn model khác dùng được (ưu tiên model đã chọn lần trước, rồi theo thứ tự hay nhất)
+      const engPick = engines.find((e) => e.id === pref.engine && usable(e) && e.id !== avoid)?.id
+        || (avoid ? engines.find((e) => usable(e) && e.id !== avoid)?.id : aiEng?.studioEngine);
       const wayOk = (w) => !w[3] || aiEng?.[w[3]];
       const wayPick = HEAR_WAYS.find((w) => w[0] === pref.hear && wayOk(w))?.[0] || "auto";
       F().openModal(`
@@ -901,6 +913,7 @@ window.Cloud = (() => {
       job.pct = open.state ? open.pct || 0 : 0;
       // Model dịch được lưu cùng tiến độ; bấm "Làm tiếp" và chọn model khác (vd hết lượt Gemini) → dùng model mới chọn
       if (job.engine) st.engine = job.engine;
+      if (job.hear) st.hear = job.hear; // model nghe đã chọn (auto | openai | gemini | whisper), nhớ cùng tiến độ
       if (job.deep != null) st.deep = job.deep; // nghe chuyên sâu: nhớ cùng tiến độ (Làm tiếp vẫn nghe kỹ)
       if (job.grade != null) st.grade = job.grade; // AI tự chấm bản dịch khi xong
       if (job.lang && !open.state) st.lang = job.lang; // ngôn ngữ gốc chọn tay: nghe cả phim đúng ngôn ngữ này
@@ -912,15 +925,20 @@ window.Cloud = (() => {
         const tick = setInterval(() => { const s = Math.round((Date.now() - t0) / 1000); if (s >= 10) { job.state = `${base} · AI đang trả lời ${s}s`; paintUploads(); } }, 5000);
         try { return await aiPostOnce(path, body); } finally { clearInterval(tick); job.state = base; }
       };
+      // Model đã chọn (vd Claude) không chạy được (khoá sai, hết tiền, hết lượt, lỗi, từ chối) → dừng lại hỏi chọn model khác để dịch tiếp;
+      // bấm Huỷ thì tạm dừng, phần đã làm nằm trong Kho sub
       const aiPostOnce = async (path, body) => {
-        try { return await postRetry(path, { ...body, engine: st.engine }, "POST", { timeout: AI_WAIT, signal: job.abort.signal }); } catch (e) {
-          const fb = "cf-deepseek";
-          if (!e.quota || !st.engine || st.engine === fb) throw e;
-          const from = aiEng?.engines?.find((x) => x.id === st.engine)?.label?.split(" · ")[0] || "Model đang dùng";
-          st.engine = fb;
-          F().toast(`${from} hết lượt — tự chuyển sang DeepSeek V4 Pro (Workers AI) để dịch tiếp`);
-          await save(true).catch(() => {});
-          return postRetry(path, { ...body, engine: st.engine }, "POST", { timeout: AI_WAIT, signal: job.abort.signal });
+        for (;;) {
+          try { return await postRetry(path, { ...body, engine: st.engine }, "POST", { timeout: AI_WAIT, signal: job.abort.signal }); } catch (e) {
+            if (e.cancelled || job.cancelled || job.abort.signal.aborted || !st.engine || job.noAsk) throw e;
+            const from = engName(st.engine) || "Model đang dùng";
+            const pick = await aiPickDialog({ title: `⚠️ ${esc(from)} không chạy được`, desc: `${esc(job.title)}: ${esc(e.message || "lỗi")}. Chọn model khác để dịch tiếp — phần đã làm giữ nguyên.`,
+              engineLabel: "Dịch tiếp bằng", avoid: st.engine });
+            if (!pick?.engine || job.cancelled) { job.noAsk = true; throw e; }
+            st.engine = pick.engine;
+            F().toast(`Dịch tiếp bằng ${engName(st.engine)}`);
+            await save(true).catch(() => {});
+          }
         }
       };
       // phần thanh tiến độ: nghe 0–40%, hồ sơ 40–43%, dịch 43–100% (có chấm điểm: dịch tới 95%, chấm 95–100%)
@@ -931,8 +949,9 @@ window.Cloud = (() => {
         const done = new Map(); let nextN = 0;
         // Claude / ChatGPT không nghe được tiếng → đã chọn model trả phí mà có khoá OpenAI thì nghe bằng OpenAI Whisper
         // (không phụ thuộc lượt miễn phí của Workers AI / Gemini); máy chủ vẫn tự dùng OpenAI khi các model miễn phí hết lượt
-        const paid = aiEng?.engines?.find((x) => x.id === st.engine)?.paid;
-        const hear = paid && aiEng?.openai ? "openai" : null;
+        // Tự động: OpenAI → Gemini → Workers AI (máy chủ tự chuyển model nghe khác khi lỗi / hết lượt)
+        const way = st.hear && st.hear !== "auto" ? st.hear : aiEng?.openai ? "openai" : aiEng?.gemini ? "gemini" : "whisper";
+        const hear = way === "whisper" ? null : way;
         step(st.until ? `Phụ đề studio · nghe tiếp từ ${clock(st.until)}…` : "Phụ đề studio · đọc tiếng phim…");
         const res = await A.generate({
           url: job.src, signal: job.abort.signal, startAt: st.until || 0, lang: st.lang || undefined, deep: !!st.deep, hear,

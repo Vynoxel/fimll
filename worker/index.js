@@ -536,7 +536,8 @@ async function studioEngine(env, d, pick) {
   return { id, ...e, key };
 }
 const enginesInfo = async (env, d) => ({
-  studioEngine: ai.ENGINES[await getSetting(d, "studio_engine")] ? await getSetting(d, "studio_engine") : ai.DEFAULT_ENGINE,
+  // Chưa chọn model mặc định trong Cài đặt mà có khoá Claude → Claude Opus (dịch hay nhất) là mặc định
+  studioEngine: ai.ENGINES[await getSetting(d, "studio_engine")] ? await getSetting(d, "studio_engine") : (await claudeKey(env, d)) ? "claude-opus" : ai.DEFAULT_ENGINE,
   engines: Object.entries(ai.ENGINES).map(([id, e]) => ({ id, label: e.label, paid: !!e.paid, needs: e.needs || null, cost: ai.ENGINE_COST[id] ?? 0 })),
   claude: !!(await claudeKey(env, d)), claudeSecret: !!env.ANTHROPIC_API_KEY,
   gemini: !!(await geminiKey(env, d)), geminiSecret: !!env.GEMINI_API_KEY,
