@@ -81,7 +81,7 @@ async function alter(env, sql) {
 let schemaReady = false, schemaRun = null;
 // Phiên bản cấu trúc cơ sở dữ liệu — TĂNG mỗi khi thêm bảng / cột bên dưới.
 // Máy chủ mới khởi động chỉ cần 1 câu lệnh đọc phiên bản (thay vì ~30 câu kiểm tra) nếu đã đúng phiên bản.
-const SCHEMA_V = "2026-11-03a";
+const SCHEMA_V = "2026-11-04a";
 async function db(env) {
   if (!env.DB) throw new HttpError(503, "Chưa gắn cơ sở dữ liệu D1 (binding DB). Xem README.");
   if (!schemaReady) {
@@ -246,6 +246,7 @@ async function migrate(env) {
     if (!scols.includes("intro_end")) await alter(env, "ALTER TABLE series ADD COLUMN intro_end REAL");
     if (!scols.includes("meta")) await alter(env, "ALTER TABLE series ADD COLUMN meta TEXT");
     if (!scols.includes("poster_v")) await alter(env, "ALTER TABLE series ADD COLUMN poster_v BLOB");
+    if (!scols.includes("done")) await alter(env, "ALTER TABLE series ADD COLUMN done INTEGER NOT NULL DEFAULT 0"); // bộ đã hoàn thành: không gộp thêm tập
     if (!cols.includes("meta")) await alter(env, "ALTER TABLE videos ADD COLUMN meta TEXT");
     if (!cols.includes("poster_v")) await alter(env, "ALTER TABLE videos ADD COLUMN poster_v BLOB");
     if (!cols.includes("source")) await alter(env, "ALTER TABLE videos ADD COLUMN source TEXT"); // tên file gốc
@@ -928,10 +929,10 @@ async function profileList(d, user) {
 }
 
 async function seriesList(d) {
-  const rows = (await d.prepare(`SELECT name, description, updated, intro_end, meta,
+  const rows = (await d.prepare(`SELECT name, description, updated, intro_end, meta, done,
       poster IS NOT NULL AS has_poster, poster_v IS NOT NULL AS has_vposter FROM series`).all()).results;
   return rows.map((r) => ({
-    name: r.name, description: r.description || "", introEnd: r.intro_end || null, meta: parseMeta(r.meta),
+    name: r.name, description: r.description || "", introEnd: r.intro_end || null, meta: parseMeta(r.meta), done: !!r.done,
     vposter: r.has_vposter ? `/media/series-vposter?name=${encodeURIComponent(r.name)}&v=${r.updated}` : null,
     poster: r.has_poster ? `/media/series-poster?name=${encodeURIComponent(r.name)}&v=${r.updated}` : null,
   }));
@@ -2898,10 +2899,12 @@ async function handleApi(request, env, url) {
     const description = String(body.description ?? "").trim().slice(0, 2000) || null;
     const old = await d.prepare("SELECT meta FROM series WHERE name = ?").bind(name).first();
     const meta = body.meta ? mergeMeta(old?.meta, body.meta) : null;
-    await d.prepare(`INSERT INTO series (name, description, meta, updated) VALUES (?, ?, ?, ?)
+    // done: bộ đã hoàn thành (trọn bộ) → hộp "gộp vào đâu" khi tải phim lên không hiện bộ này nữa; không gửi thì giữ nguyên
+    await d.prepare(`INSERT INTO series (name, description, meta, updated, done) VALUES (?, ?, ?, ?, ?)
         ON CONFLICT(name) DO UPDATE SET description = excluded.description,
-          meta = CASE WHEN ? THEN excluded.meta ELSE series.meta END, updated = excluded.updated`)
-      .bind(name, description, meta ? JSON.stringify(meta) : null, Date.now(), "meta" in body ? 1 : 0).run();
+          meta = CASE WHEN ? THEN excluded.meta ELSE series.meta END, updated = excluded.updated,
+          done = CASE WHEN ? THEN excluded.done ELSE series.done END`)
+      .bind(name, description, meta ? JSON.stringify(meta) : null, Date.now(), body.done ? 1 : 0, "meta" in body ? 1 : 0, "done" in body ? 1 : 0).run();
     return json({ ok: true });
   }
   // Mốc kết thúc phần mở đầu của cả bộ (giây); null để bỏ.

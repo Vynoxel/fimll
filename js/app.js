@@ -1488,7 +1488,7 @@
               ${m.show && !P.isKids() && Cloud.canEdit() ? `
                 <div class="manage">
                   <button class="btn btn-gray btn-sm" data-cloud="edit-item" data-item="${m.id}">${icon("edit")} Sửa bộ phim</button>
-                  ${Cloud.addEpisodesBtn(m.title)}
+                  ${m.done ? "" : Cloud.addEpisodesBtn(m.title)}
                   <button class="btn btn-gray btn-sm" data-cloud="delete-show" data-item="${m.id}">${icon("trash")} Xoá cả bộ</button>
                 </div>` : ""}
               ${m.mine && !P.isKids() && Cloud.canEdit() ? `
