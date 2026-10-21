@@ -3,11 +3,14 @@
 // - Trình duyệt gốc của Nintendo Switch (nx.html): chỉ MP4 + H.264 8-bit (≤ 1080p) + AAC
 // - Android / LineageOS cho Switch (ExoPlayer, giải mã phần cứng Tegra X1): H.264 8-bit, HEVC, VP9; không AV1, không H.264 10-bit
 const ascii = (b, i, n) => String.fromCharCode(...b.subarray(i, i + n));
+// Tìm chuỗi trong mảng byte: nhảy tới byte đầu bằng Uint8Array.indexOf (mã máy, rất nhanh) rồi mới so phần còn lại —
+// vòng lặp từng byte bằng JS tốn ~100 ms CPU cho 4 MB, vượt giới hạn CPU của Worker → Cloudflare trả 503
 function indexOf(b, s, from = 0) {
-  const c = [...s].map((x) => x.charCodeAt(0));
-  outer: for (let i = from; i <= b.length - c.length; i++) {
-    for (let k = 0; k < c.length; k++) if (b[i + k] !== c[k]) continue outer;
-    return i;
+  const c = [...s].map((x) => x.charCodeAt(0)), last = b.length - c.length;
+  for (let i = b.indexOf(c[0], from); i >= 0 && i <= last; i = b.indexOf(c[0], i + 1)) {
+    let k = 1;
+    while (k < c.length && b[i + k] === c[k]) k++;
+    if (k === c.length) return i;
   }
   return -1;
 }
@@ -138,6 +141,35 @@ export function verdict(i) {
 // ---------- "Faststart ảo": phát MP4 có mục lục (moov) ở cuối cho máy chỉ đọc được moov ở đầu (trình duyệt Switch) ----------
 // Không sửa file gốc: máy chủ ghép luồng [đầu file … trước mdat] + [moov đã sửa vị trí] + [mdat …] khi phát.
 // Hộp cấp đầu từ đoạn đầu file → vị trí mdat, moov
+// Mục lục MP4 (moov) rút gọn: đi theo cây hộp, bỏ các bảng chỉ mục khung hình rất lớn (stts, stsz, stco…) — phần đọc định dạng chỉ cần
+// stsd / tkhd / mdhd…; moov phim dài có thể vài MB, dò chữ trên cả khối đó vượt giới hạn CPU của Worker
+const HEAVY = new Set(["stts", "ctts", "stss", "stsc", "stsz", "stz2", "stco", "co64", "sdtp", "sbgp", "sgpd", "stps", "cslg", "free", "skip", "udta", "meta"]);
+const CONTAINERS = new Set(["moov", "trak", "mdia", "minf", "stbl", "edts", "dinf"]);
+export function compactMoov(b) {
+  let start = b.length >= 8 && ascii(b, 4, 4) === "moov" ? 0 : indexOf(b, "moov") - 4;
+  if (start < 0) return b;
+  const parts = [];
+  const walk = (from, to) => {
+    for (let p = from; p + 8 <= to;) {
+      let size = u32(b, p), hdr = 8;
+      const type = ascii(b, p + 4, 4);
+      if (size === 1) { if (p + 16 > to) break; size = u32(b, p + 8) * 4294967296 + u32(b, p + 12); hdr = 16; }
+      else if (size === 0) size = to - p;
+      if (size < 8) break;
+      const end = Math.min(to, p + size);
+      if (CONTAINERS.has(type)) { parts.push(b.subarray(p, p + hdr)); walk(p + hdr, end); }
+      else if (type === "stts") parts.push(b.subarray(p, Math.min(end, p + 32))); // chỉ cần mục đầu (tính số khung hình / giây)
+      else if (!HEAVY.has(type)) parts.push(b.subarray(p, end));
+      p += size;
+    }
+  };
+  walk(start, b.length);
+  const out = new Uint8Array(parts.reduce((n, x) => n + x.length, 0));
+  let o = 0;
+  for (const x of parts) { out.set(x, o); o += x.length; }
+  return out;
+}
+
 export function topBoxes(b, total) {
   const out = [];
   for (let p = 0; p + 8 <= b.length;) {
