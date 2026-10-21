@@ -9,6 +9,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import org.json.JSONObject
 
+/** Góc 18+ đang tắt: ẩn khỏi menu với mọi người (kể cả quản trị viên). Đổi thành true để bật lại */
+const val ADULT_ZONE = false
+
 object Net {
     @Volatile private var inst: Api? = null
     // Thư viện + tài khoản + tiến độ hiện tại, để màn hình phát phim dùng chung
@@ -79,8 +82,9 @@ class AppState(val api: Api) {
     val titles get() = library?.forProfile(profile) ?: emptyList()
     /** Quản trị: toàn bộ kho (cả phim 18+) */
     val allTitles get() = library?.titles ?: emptyList()
-    /** Góc 18+: chỉ tài khoản được cấp quyền, không mở trong hồ sơ trẻ em; đã nhập PIN trong lần mở ứng dụng này */
-    val adultAllowed get() = user?.adult == true && profile?.kids != true
+    /** Góc 18+: chỉ tài khoản được cấp quyền, không mở trong hồ sơ trẻ em; đã nhập PIN trong lần mở ứng dụng này.
+     *  Đang tắt (ADULT_ZONE = false): ẩn khỏi menu với mọi người, kể cả quản trị viên — giống bản web */
+    val adultAllowed get() = ADULT_ZONE && user?.adult == true && profile?.kids != true
     var adultOpen by mutableStateOf(false)
     /** Lọc Góc 18+ theo diễn viên (bấm tên diễn viên ở trang phim) */
     var adultCast by mutableStateOf<String?>(null)

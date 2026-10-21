@@ -1429,7 +1429,7 @@ async function handleApi(request, env, url) {
     }
     return json(await ai.transcribeChunk(env, { audio: b.audio, start: Number(b.start) || 0, lang, glossary: String(b.glossary || "").slice(0, 600), translate: b.translate !== false,
       deep: !!b.deep, hear: ["gemini", "openai", "gpt"].includes(b.hear) ? b.hear : null, hint: String(b.hint || "").slice(0, 600),
-      openaiKey: b.hear === "openai" || b.hear === "gpt" ? await openaiKey(env, d) : "",
+      openaiKey: await openaiKey(env, d), // cả khi không chọn OpenAI: dự phòng khi Workers AI / Gemini hết lượt
       strict: b.strict === true && ["gemini", "openai", "gpt"].includes(b.hear),
       title: v.series ? `${v.series} (tập ${v.episode ?? "?"}: ${v.title})` : v.title, context, hearWith }).catch(asHttp));
   }
@@ -3342,6 +3342,25 @@ const counterAt = (nonce, offset) => {
   new DataView(c.buffer).setBigUint64(8, BigInt(Math.floor(offset / 16)));
   return c;
 };
+// Mã hoá AES-CTR theo luồng: gom tới ~64 KB (bội số của 16 byte) rồi mã hoá với bộ đếm đúng vị trí byte trong file
+function ctrStream(key, nonce, offset) {
+  let buf = new Uint8Array(0), pos = offset;
+  const run = async (data, ctl) => {
+    ctl.enqueue(new Uint8Array(await crypto.subtle.encrypt({ name: "AES-CTR", counter: counterAt(nonce, pos), length: 64 }, key, data)));
+    pos += data.length;
+  };
+  return new TransformStream({
+    async transform(chunk, ctl) {
+      const next = new Uint8Array(buf.length + chunk.length);
+      next.set(buf); next.set(chunk, buf.length); buf = next;
+      if (buf.length < 65536) return;
+      const n = buf.length - (buf.length % 16);
+      await run(buf.subarray(0, n), ctl);
+      buf = buf.slice(n);
+    },
+    async flush(ctl) { if (buf.length) await run(buf, ctl); },
+  });
+}
 const b64 = (u8) => btoa(String.fromCharCode(...u8));
 const hasCookie = (request, name, value) => (request.headers.get("cookie") || "").split(/;\s*/).includes(`${name}=${value}`);
 
@@ -3590,8 +3609,8 @@ async function streamVideo(request, env, d, id, { enc = false } = {}) {
     const start = Number(/bytes (\d+)-/.exec(range)?.[1] ?? 0);
     const key = await encKeyOf(env, d, request, id);
     const ck = await crypto.subtle.importKey("raw", key.raw, "AES-CTR", false, ["encrypt"]);
-    const data = await crypto.subtle.encrypt({ name: "AES-CTR", counter: counterAt(key.nonce, start), length: 64 }, ck, await upstream.arrayBuffer());
-    return new Response(data, { status: upstream.status, headers: {
+    // Mã hoá theo luồng (từng khối 64 KB): dữ liệu từ nguồn lưu về tới đâu gửi đi tới đó, không chờ đủ cả đoạn 2 MB
+    return new Response(upstream.body.pipeThrough(ctrStream(ck, key.nonce, start)), { status: upstream.status, headers: {
       "content-type": "application/octet-stream", "content-range": range, "cache-control": "private, no-store",
       "x-key-tag": key.tag, "x-media-type": /^(video|audio)\//.test(v.type || "") ? v.type : "video/mp4", "x-content-type-options": "nosniff",
     } });

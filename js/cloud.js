@@ -928,9 +928,13 @@ window.Cloud = (() => {
       if (st.phase === "listen") {
         const A = await import(new URL("js/aisub.js", document.baseURI).href);
         const done = new Map(); let nextN = 0;
+        // Claude / ChatGPT không nghe được tiếng → đã chọn model trả phí mà có khoá OpenAI thì nghe bằng OpenAI Whisper
+        // (không phụ thuộc lượt miễn phí của Workers AI / Gemini); máy chủ vẫn tự dùng OpenAI khi các model miễn phí hết lượt
+        const paid = aiEng?.engines?.find((x) => x.id === st.engine)?.paid;
+        const hear = paid && aiEng?.openai ? "openai" : null;
         step(st.until ? `Phụ đề studio · nghe tiếp từ ${clock(st.until)}…` : "Phụ đề studio · đọc tiếng phim…");
         const res = await A.generate({
-          url: job.src, signal: job.abort.signal, startAt: st.until || 0, lang: st.lang || undefined, deep: !!st.deep,
+          url: job.src, signal: job.abort.signal, startAt: st.until || 0, lang: st.lang || undefined, deep: !!st.deep, hear,
           send: (chunk, o) => post("/api/ai/transcribe", { id: job.aiFor, ...chunk, translate: false }, "POST", o),
           onChunk: (c) => {
             if (job.dead) return;
@@ -6186,8 +6190,13 @@ window.Cloud = (() => {
       }
     });
     // Câu đang phát: tô sáng + tự cuộn theo (không cuộn khi đang gõ sửa)
+    // Màn hình hẹp (video nằm trên danh sách câu): không tự cuộn — cuộn theo câu sẽ kéo trang xuống, video trôi khỏi màn hình.
+    // Đang tự vuốt / cuộn trang: tạm dừng tự cuộn 4 giây
     if (vid) {
-      let cur0 = -1;
+      let cur0 = -1, userAt = 0;
+      const touched = () => { userAt = Date.now(); };
+      ["wheel", "touchstart", "touchmove"].forEach((ev) => page.addEventListener(ev, touched, { passive: true }));
+      const besideVideo = () => getComputedStyle(vid.closest(".sub-preview") || vid).position === "sticky";
       vid.addEventListener("timeupdate", () => {
         const t = vid.currentTime, els = lineEls();
         const k = els.findIndex((el) => t >= Number(el.dataset.s) && t < Number(el.dataset.e));
@@ -6195,7 +6204,7 @@ window.Cloud = (() => {
         els[cur0]?.classList.remove("now"); cur0 = k;
         if (k < 0) return;
         els[k].classList.add("now");
-        if (!vid.paused && !page.contains(document.activeElement?.matches?.("textarea, input") ? document.activeElement : null)) els[k].scrollIntoView({ block: "nearest", behavior: "smooth" });
+        if (!vid.paused && besideVideo() && Date.now() - userAt > 4000 && !page.contains(document.activeElement?.matches?.("textarea, input") ? document.activeElement : null)) els[k].scrollIntoView({ block: "nearest", behavior: "smooth" });
       });
     }
     page._src = src; // lời gốc (mốc giờ cũ) — căn chuyên sâu đối chiếu chữ
