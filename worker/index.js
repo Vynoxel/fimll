@@ -516,6 +516,8 @@ const claudeKey = async (env, d) => env.ANTHROPIC_API_KEY || (await getSetting(d
 const geminiKey = async (env, d) => env.GEMINI_API_KEY || (await getSetting(d, "gemini_key")) || "";
 // Khoá OpenAI (ChatGPT, trả phí): Secret OPENAI_API_KEY hoặc nhập trong Cài đặt
 const openaiKey = async (env, d) => env.OPENAI_API_KEY || (await getSetting(d, "openai_key")) || "";
+// Model dò quảng cáo: Claude / ChatGPT / Gemini (cần khoá, xem ảnh khung hình) — còn lại (Workers AI) dùng các model nhìn ảnh miễn phí
+const adEngine = async (env, d, pick) => (ai.ENGINES[pick]?.needs ? studioEngine(env, d, pick) : null);
 // Model phụ đề studio cho một lần gọi: lựa chọn của lượt làm phụ đề → mặc định trong Cài đặt → GPT-OSS (Workers AI)
 async function studioEngine(env, d, pick) {
   const id = ai.ENGINES[pick] ? pick : ai.ENGINES[await getSetting(d, "studio_engine")] ? await getSetting(d, "studio_engine") : ai.DEFAULT_ENGINE;
@@ -1438,7 +1440,7 @@ async function handleApi(request, env, url) {
   // Dò quảng cáo: AI xem một ảnh lưới khung hình (chỉ quản trị viên)
   if (path === "/api/ai/adscan" && method === "POST") {
     const b = await readJson(request);
-    return json(await ai.adScan(env, { image: b.image, count: b.count }).catch(asHttp));
+    return json(await ai.adScan(env, { image: b.image, count: b.count, engine: await adEngine(env, d, b.engine) }).catch(asHttp));
   }
   // ----- Kho sub (quản trị viên) -----
   if (path === "/api/subs" && method === "GET") {
@@ -1800,7 +1802,7 @@ async function handleApi(request, env, url) {
   }
   if (path === "/api/ai/adverify" && method === "POST") {
     const b = await readJson(request);
-    return json(await ai.adVerify(env, { image: b.image }).catch(asHttp));
+    return json(await ai.adVerify(env, { image: b.image, engine: await adEngine(env, d, b.engine) }).catch(asHttp));
   }
   // "Tối nay xem gì?" — AI chọn 3 phim trong kho theo yêu cầu. { q, kids }
   if (path === "/api/account/ai/pick" && method === "POST") {
