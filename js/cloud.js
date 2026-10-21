@@ -2033,7 +2033,11 @@ window.Cloud = (() => {
         // Nén phim đã có: đổi file → phim giữ nguyên mọi thứ nhưng phát bản nén; file gốc thành bản chất lượng cao (hoặc xoá)
         if (job.parent) {
           try {
-            if (job.cutInfo) await post(`/api/videos/${job.parent}/replace`, { with: job.start.id, ...job.cutInfo, mode: job.cutMode, notes: job.cutNotes });
+            if (job.cutInfo) {
+              const r = await post(`/api/videos/${job.parent}/replace`, { with: job.start.id, ...job.cutInfo, mode: job.cutMode, notes: job.cutNotes });
+              // Bản Switch cũ còn quảng cáo đã bị bỏ → nhắc tạo lại (ô "Tạo lại bản Switch" ở Công cụ)
+              if (r?.nxRemoved) F().toast(`“${job.title}”: đã bỏ bản Switch cũ (còn quảng cáo) — tạo lại ở Công cụ → Tạo lại bản Switch`, { type: "info" });
+            }
             else await post(`/api/videos/${job.parent}/swap`, { with: job.start.id, dropOriginal: job.squeeze.mode === "only" });
           } catch (e) { // không đổi được → bỏ bản nén vừa tải, phim giữ nguyên
             await api(`/api/videos/${job.start.id}`, { method: "DELETE" }).catch(() => {});
@@ -2932,6 +2936,7 @@ window.Cloud = (() => {
             ...(noSub ? [['data-cloud="ai-sub-missing"', "spark", "violet", "Phụ đề cho phim chưa có sub", "Chọn phim / tập để làm phụ đề studio"]] : []),
             ...(canSqueeze() ? [['data-cloud="squeeze-pick"', "film", "blue", "Nén phim", "Giảm dung lượng, giữ bản gốc cho ChillX"]] : []),
             ...(storages.length > 1 ? [['data-cloud="move-pick"', "upload", "blue", "Chuyển kho", "Dời tập / cả bộ sang nguồn lưu khác, giữ nguyên mọi thứ"]] : []),
+            ...(videos.some((v) => v.nxNeed) && canSqueeze() ? [['data-cloud="nx-redo"', "film", "red", "Tạo lại bản Switch", `${videos.filter((v) => v.nxNeed).length} tập đã cắt quảng cáo nên bản Switch cũ bị bỏ — bấm để tạo lại bản 720p`]] : []),
             ['data-cloud="adclean"', "check", "green", "Đã xoá quảng cáo", videos.some((v) => v.adClean) ? `${videos.filter((v) => v.adClean).length} tập sạch quảng cáo — không hiện trong Dò quảng cáo` : "Đánh dấu tập đã sạch quảng cáo để không phải dò lại"],
             ['data-cloud="cut-log"', "clock", "teal", "Lịch sử cắt", backups ? `${backups} phim còn bản gốc để khôi phục` : "Mọi lần cắt quảng cáo, khôi phục khi cắt nhầm"],
             ...(backups ? [['data-cloud="cuts-review"', "check", "green", "Xem lại đoạn đã cắt", "Phát lại đúng đoạn đã cắt từ bản gốc", backups]] : []),
@@ -5059,6 +5064,9 @@ window.Cloud = (() => {
         probeDialog([...document.querySelectorAll('[data-cloud="probe-retry"]')].map((b) => b.dataset.id));
       } else if (action === "probe-selected") {
         probeDialog(selectedVideos().map((v) => v.cloudId));
+      } else if (action === "nx-redo") {
+        const ids = videos.filter((v) => v.nxNeed).map((v) => v.id);
+        if (ids.length && confirm(`Tạo lại bản Switch 720p cho ${ids.length} tập (đã cắt quảng cáo)? Nén ngay trên máy này — giữ trang mở.`)) startNx(ids);
       } else if (action === "nx-make") {
         F().closeModal();
         startNx(btn.dataset.ids.split(",").filter(Boolean));
