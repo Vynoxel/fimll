@@ -3546,8 +3546,11 @@ async function probeVideo(env, d, v) {
   const head = await get("bytes=0-524287");
   let info = probe.parseMedia(head.b);
   if (info.container === "mp4" && !info.moov && head.total > head.b.length) {
-    const tail = await get(`bytes=${Math.max(head.b.length, head.total - 4_194_304)}-${head.total - 1}`);
-    info = { ...info, ...probe.parseMedia(tail.b), container: "mp4", faststart: false };
+    // Mục lục ở cuối file: lấy đúng chỗ ngay sau hộp mdat (biết từ đầu file), không đoán 4 MB cuối; dò trên bản rút gọn (bỏ bảng chỉ mục lớn)
+    const after = probe.topBoxes(head.b, head.total).find((x) => x.type === "?");
+    const from = after && after.pos < head.total ? after.pos : Math.max(head.b.length, head.total - 4_194_304);
+    const tail = await get(`bytes=${from}-${Math.min(head.total - 1, from + 4_194_303)}`);
+    info = { ...info, ...probe.parseMedia(probe.compactMoov(tail.b)), container: "mp4", faststart: false };
   }
   const out = { ...probe.verdict(info), pv: PROBE_V };
   await d.prepare("INSERT INTO media_probe (id, updated, info) VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET updated = excluded.updated, info = excluded.info")
