@@ -376,11 +376,12 @@ export async function transcribeChunk(env, { audio, bin = null, start = 0, lang,
   // Whisper (Workers AI) trước — mốc giờ chuẩn nhất; hết lượt / chưa bật Workers AI mà có khoá Gemini thì Gemini nghe thay
   let r;
   if ((hear === "openai" || hear === "gpt") && strict && !openaiKey) throw httpErr(400, "Chưa có khoá API OpenAI — thêm trong Cài đặt → Phụ đề studio");
-  if (hear === "openai" && openaiKey) r = await openaiHear(openaiKey, { audio, bin, lang, prompt }).catch((e) => { if (e.status === 400 || e.quota || strict) throw e; return null; });
-  if (hear === "gpt" && openaiKey) r = await gptHear(openaiKey, { audio, bin, lang, prompt }).catch((e) => { if (e.status === 400 || e.quota || strict) throw e; return null; });
+  // Không chọn đích danh (strict): model nghe lỗi / hết lượt → tự nghe bằng model khác (Workers AI → Gemini → OpenAI), không dừng cả phim
+  if (hear === "openai" && openaiKey) r = await openaiHear(openaiKey, { audio, bin, lang, prompt }).catch((e) => { if (strict) throw e; return null; });
+  if (hear === "gpt" && openaiKey) r = await gptHear(openaiKey, { audio, bin, lang, prompt }).catch((e) => { if (strict) throw e; return null; });
   // Chọn đích danh Gemini mà hết lượt → báo hết lượt (không lặng lẽ nghe bằng model khác)
   if (hear === "gemini" && strict && !hearWith?.gemini) throw httpErr(400, "Chưa có khoá Gemini — thêm trong Cài đặt → Phụ đề studio");
-  if (hear === "gemini" && hearWith?.gemini) r = await geminiHear(env, hearWith, { audio, lang, context, deep: true, hint }).catch((e) => { if (e.status === 400 || e.quota || strict) throw e; return null; });
+  if (hear === "gemini" && hearWith?.gemini) r = await geminiHear(env, hearWith, { audio, lang, context, deep: true, hint }).catch((e) => { if (strict) throw e; return null; });
   if (!r) try {
     needAi(env);
     r = await env.AI.run(WHISPER, { audio, task: "transcribe", vad_filter: !deep, ...(lang ? { language: lang } : {}), ...(prompt ? { initial_prompt: prompt } : {}) })
