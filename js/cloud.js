@@ -2715,10 +2715,10 @@ window.Cloud = (() => {
         <h2>${onAdultMine() ? `<b class="tag-18">18+</b> ` : ""}Tải ${files.length} phim lên — gộp vào đâu?</h2>
         <div class="pick-list">
           ${shows.map((m) => row("s:" + m.title, esc(m.title),
-            `Bộ phim · ${m.episodes.length} tập — thêm thành tập ${nextEpisode(m.title)}${files.length > 1 ? `–${nextEpisode(m.title) + files.length - 1}` : ""}`)).join("")}
+            `${m.episodes.length} tập → tập ${nextEpisode(m.title)}${files.length > 1 ? `–${nextEpisode(m.title) + files.length - 1}` : ""}`)).join("")}
           ${row("new", "Bộ phim mới", "", `<input name="newName" maxlength="200" placeholder="Tên bộ phim, ví dụ: Thanh Tra Mẫu Mực"
             value="${esc(parsed.find((p) => p.series)?.series || "")}" />`)}
-          ${row("single", "Phim lẻ", "Không gộp, mỗi file là một phim riêng")}
+          ${row("single", "Phim lẻ", "mỗi file một phim")}
           ${row("auto", "Tự nhận theo tên file", known
             ? `Nhận ra tên bộ ở ${known}/${files.length} file (ví dụ “${esc(parsed.find((p) => p.series).series)}” tập ${parsed.find((p) => p.series).episode})`
             : "Không file nào có tên bộ / số tập — sẽ thành phim lẻ")}

@@ -1355,6 +1355,24 @@ button.c-heart:hover { color: #fff; background: rgba(255,255,255,.08); }
 .pick-row input[name="newName"] { margin-top: 6px; width: 100%; padding: 8px 10px; border-radius: 6px; font: inherit;
   background: #1a1a1a; color: #fff; border: 1px solid rgba(255,255,255,.2); }
 .pick-files { margin: 0 0 10px; padding-left: 18px; overflow-wrap: anywhere; }
+/* Gọn: tiêu đề nhỏ, mỗi lựa chọn một dòng, ô tên bộ mới chỉ hiện khi chọn, 3 cách nén chung một hàng */
+#upload-to-form h2 { font-size: 1.15rem; margin: 0 0 8px; }
+#upload-to-form .pick-list { gap: 4px; max-height: min(36vh, 250px); margin: 4px 0 8px; }
+#upload-to-form .pick-row { padding: 8px 12px; gap: 10px; align-items: center; }
+#upload-to-form .pick-row input[type="radio"] { margin-top: 0; }
+#upload-to-form .pick-row > span { flex-direction: row; flex-wrap: wrap; align-items: baseline; column-gap: 8px; row-gap: 2px; }
+#upload-to-form .pick-row b { font-size: .95rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+#upload-to-form .pick-row small { font-size: .78rem; }
+#upload-to-form .pick-row input[name="newName"] { margin-top: 4px; padding: 6px 10px; font-size: .88rem; }
+#upload-to-form .pick-row:not(:has(input:checked)) input[name="newName"] { display: none; }
+#upload-to-form .sq-box { margin: 8px 0 4px; padding: 8px 10px 2px; }
+#upload-to-form .sq-box .seg { flex-wrap: nowrap; gap: 4px; }
+#upload-to-form .sq-box .seg label { flex: 1 1 0; min-width: 0; display: flex; }
+#upload-to-form .sq-box .seg label b { flex: 1; }
+#upload-to-form .sq-box .select { padding: 8px 10px; font-size: .85rem; }
+#upload-to-form .sq-box .field > span { font-size: .82rem; }
+#upload-to-form .sq-box .seg b { padding: 7px 4px; font-size: .78rem; line-height: 1.2; border-radius: 10px; }
+#upload-to-form .sq-box .sq-sub { margin: 6px 2px 2px; }
 
 /* ---------- Trình phát: danh sách tập, cỡ phụ đề ---------- */
 .ep-drawer {
