@@ -811,7 +811,7 @@ async function purgeNx(d, env, ids) {
 }
 async function restoreBackup(d, env, id) {
   const [a, bu] = await Promise.all([
-    d.prepare("SELECT id, storage, ref FROM videos WHERE id = ? AND status = 'ready'").bind(id).first(),
+    d.prepare("SELECT id, storage, ref, nx_need FROM videos WHERE id = ? AND status = 'ready'").bind(id).first(),
     d.prepare("SELECT * FROM videos WHERE status = 'backup' AND backup_of = ?").bind(id).first(),
   ]);
   if (!a || !bu) return false;
@@ -820,8 +820,10 @@ async function restoreBackup(d, env, id) {
       .bind(bu.storage, bu.ref, bu.url, bu.type, bu.size, bu.duration, bu.res, bu.subtitle, bu.ai_sub, bu.ai_src, bu.intro, bu.credits, Date.now(), id),
     d.prepare("DELETE FROM videos WHERE id = ?").bind(bu.id),
     d.prepare("UPDATE cut_log SET restored_at = ? WHERE video = ? AND restored_at IS NULL").bind(Date.now(), id),
-    d.prepare("UPDATE videos SET ad_clean = NULL WHERE id = ?").bind(id), // khôi phục bản gốc → quảng cáo quay lại
+    d.prepare("UPDATE videos SET ad_clean = NULL, nx_need = NULL WHERE id = ?").bind(id), // khôi phục bản gốc → quảng cáo quay lại
   ]);
+  // Bản Switch đã cắt theo phim gốc (không còn đánh dấu "còn quảng cáo") → giờ lệch với bản gốc vừa khôi phục → bỏ (tạo lại ở Kiểm tra định dạng nếu cần)
+  if (!a.nx_need) await purgeNx(d, env, [id]).catch(() => {});
   if (a.storage !== "link" && a.ref && a.ref !== bu.ref) {
     const st = await loadStorage(d, a.storage).catch(() => null);
     if (st) await providerFor(st.kind, env).remove(st.config, a.ref).catch(() => {});
@@ -2690,17 +2692,10 @@ async function handleApi(request, env, url) {
       }
       const ref = await provider.complete(storage.config, state).catch((e) => { throw new HttpError(502, e.message); });
       // Bản Switch mới thay bản Switch cũ của cùng phim
-      const nx = await d.prepare("SELECT nx_of, created FROM videos WHERE id = ?").bind(up.video).first();
+      const nx = await d.prepare("SELECT nx_of FROM videos WHERE id = ?").bind(up.video).first();
       if (nx?.nx_of) {
-        // Phim gốc bị cắt quảng cáo sau lúc bắt đầu tạo bản Switch này → bản này nén từ file cũ (còn quảng cáo, lệch giờ) → bỏ, giữ đánh dấu cần tạo lại
-        const cut = await d.prepare("SELECT MAX(at) AS at FROM cut_log WHERE video = ? AND restored_at IS NULL").bind(nx.nx_of).first();
-        if (cut?.at > nx.created) {
-          await provider.remove(storage.config, ref).catch(() => {});
-          await d.batch([d.prepare("DELETE FROM videos WHERE id = ?").bind(up.video), d.prepare("DELETE FROM uploads WHERE id = ?").bind(uploadId),
-            d.prepare("DELETE FROM upload_parts WHERE upload = ?").bind(uploadId), d.prepare("UPDATE videos SET nx_need = 1 WHERE id = ?").bind(nx.nx_of)]);
-          throw new HttpError(409, "Phim vừa được cắt quảng cáo trong lúc tạo bản Switch — bản này làm từ file cũ nên đã bỏ; bấm Tạo lại bản Switch");
-        }
         await purgeNx(d, env, [nx.nx_of]).catch(() => {});
+        // Bản Switch mới (tạo từ file đã cắt, hoặc bản Switch vừa cắt quảng cáo) → hết đánh dấu "bản Switch còn quảng cáo"
         await d.prepare("UPDATE videos SET nx_need = NULL WHERE id = ?").bind(nx.nx_of).run();
       }
       await d.batch([
@@ -2962,7 +2957,7 @@ async function handleApi(request, env, url) {
     return json({ ok: true });
   }
 
-  const vm = path.match(/^\/api\/videos\/([a-z0-9]{12})(?:\/(thumb|subtitle|vposter|hq|swap|aisub|replace|restore|backup|marks|publish|move|share|probe|nx))?$/);
+  const vm = path.match(/^\/api\/videos\/([a-z0-9]{12})(?:\/(thumb|subtitle|vposter|hq|swap|aisub|replace|restore|backup|marks|publish|move|share|probe|nx|nxcuts))?$/);
   if (vm && ID_RE.test(vm[1])) {
     const [, id, sub] = vm;
     const v = await d.prepare("SELECT id, storage, ref FROM videos WHERE id = ?").bind(id).first();
@@ -2980,6 +2975,13 @@ async function handleApi(request, env, url) {
     // Gỡ bản Switch 720p của phim này
     if (sub === "nx" && method === "DELETE") {
       return json({ removed: await purgeNx(d, env, [id]) });
+    }
+    // Các đoạn cần cắt khỏi bản Switch cho khớp phim gốc: mọi lần cắt quảng cáo phim gốc sau lúc tạo bản Switch, gộp về giờ của bản Switch
+    if (sub === "nxcuts" && method === "GET") {
+      const nx = await d.prepare("SELECT id, created FROM videos WHERE nx_of = ? AND status = 'nx' ORDER BY updated DESC LIMIT 1").bind(id).first();
+      if (!nx) return json({ cuts: [] });
+      const rows = (await d.prepare("SELECT cuts FROM cut_log WHERE video = ? AND at > ? AND restored_at IS NULL ORDER BY at").bind(id, nx.created).all()).results;
+      return json({ cuts: rows.reduce((acc, r) => composeCuts(acc, parseCutsJson(r.cuts)), []) });
     }
 
     // Gắn phim này làm bản chất lượng cao (4K) của phim khác: { of: id phim gốc } — { of: null } để gỡ
@@ -3188,10 +3190,10 @@ async function handleApi(request, env, url) {
         const st = await loadStorage(d, a.storage).catch(() => null);
         if (st) await providerFor(st.kind, env).remove(st.config, a.ref).catch(() => {});
       }
-      // Bản Switch còn quảng cáo (giờ phim lệch với phụ đề đã dời) → bỏ, đánh dấu để tạo lại (ô "Tạo lại bản Switch" ở Công cụ)
-      const nxRemoved = !a.hq_of && cuts.length ? await purgeNx(d, env, [id]).catch(() => 0) : 0;
-      if (nxRemoved) await d.prepare("UPDATE videos SET nx_need = 1 WHERE id = ?").bind(id).run();
-      return json({ ok: true, nxRemoved });
+      // Bản Switch giữ nguyên nhưng còn quảng cáo → đánh dấu; trang cắt tiếp bản Switch cùng các đoạn (ghép không nén, /nxcuts) để khớp giờ phụ đề
+      const nxPending = !a.hq_of && cuts.length > 0 && !!(await d.prepare("SELECT 1 FROM videos WHERE nx_of = ? AND status = 'nx' LIMIT 1").bind(id).first());
+      if (nxPending) await d.prepare("UPDATE videos SET nx_need = 1 WHERE id = ?").bind(id).run();
+      return json({ ok: true, nxPending });
     }
     // Mốc tự nhận từ vân tay các tập: { intro: [a, b] | null, credits: giây | null }
     if (sub === "marks" && method === "POST") {

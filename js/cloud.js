@@ -1805,6 +1805,22 @@ window.Cloud = (() => {
     vid.scrollIntoView({ block: "nearest", behavior: "smooth" });
   });
 
+  // Cắt quảng cáo bản Switch 720p cho khớp phim gốc: máy chủ gộp mọi lần cắt phim gốc sau lúc tạo bản Switch (/nxcuts) → ghép lại không nén
+  async function cutNx(id) {
+    const v = videos.find((x) => x.id === id);
+    if (!v?.lite || queue.some((j) => j.nxOf === id)) return false;
+    const { cuts = [] } = await api(`/api/videos/${id}/nxcuts`);
+    if (!cuts.length) return false;
+    const name = v.series ? `${v.series} · Tập ${v.episode ?? "?"}` : v.title;
+    queue.push({ key: Math.random().toString(36).slice(2), file: { name: v.title + ".mp4", size: v.lite.size || 0 }, pct: 0, state: "Chờ cắt quảng cáo bản Switch…",
+      single: true, squeeze: { cut: cuts }, cutMode: "switch", nxOf: id, title: v.title, res: v.lite.res || 720,
+      src: { url: new URL(v.video + (v.video.includes("?") ? "&" : "?") + "lite=1", location.href).href, size: v.lite.size || 0 },
+      probe: { thumb: null, duration: v.duration || null, height: v.lite.res || 720 } });
+    F().toast(`Đang cắt quảng cáo bản Switch của “${name}”`);
+    paintUploads(); pump();
+    return true;
+  }
+
   // mode: auto (dò sâu tự cắt) | smart (dò thông minh) | review (duyệt đoạn AI tìm) | manual; notes: chữ quảng cáo đọc được từng đoạn → lịch sử cắt
   function startCut(id, ranges, { hq = false, mode = "manual", notes = [] } = {}) {
     const v = videos.find((x) => x.id === id);
@@ -2035,8 +2051,8 @@ window.Cloud = (() => {
           try {
             if (job.cutInfo) {
               const r = await post(`/api/videos/${job.parent}/replace`, { with: job.start.id, ...job.cutInfo, mode: job.cutMode, notes: job.cutNotes });
-              // Bản Switch cũ còn quảng cáo đã bị bỏ → nhắc tạo lại (ô "Tạo lại bản Switch" ở Công cụ)
-              if (r?.nxRemoved) F().toast(`“${job.title}”: đã bỏ bản Switch cũ (còn quảng cáo) — tạo lại ở Công cụ → Tạo lại bản Switch`, { type: "info" });
+              // Phim có bản Switch: cắt tiếp bản Switch cùng các đoạn (ghép không nén) để hai bản khớp giờ phụ đề
+              if (r?.nxPending) { await loadVideos().catch(() => {}); cutNx(job.parent).catch(() => {}); }
             }
             else await post(`/api/videos/${job.parent}/swap`, { with: job.start.id, dropOriginal: job.squeeze.mode === "only" });
           } catch (e) { // không đổi được → bỏ bản nén vừa tải, phim giữ nguyên
@@ -2049,7 +2065,9 @@ window.Cloud = (() => {
         pending = pending.filter((p) => p.uploadId !== uploadId);
         await Promise.all([loadVideos(), loadStorages()]);
         emit();
-        F().toast(job.nxOf
+        F().toast(job.nxOf && job.cutInfo
+          ? `Đã cắt ${job.cutInfo.cuts.length} đoạn quảng cáo khỏi bản Switch của “${title}”`
+          : job.nxOf
           ? `Đã tạo bản Switch ${resLabel(job.res)} cho “${title}” (${fmtSize(file.size)}) — trình duyệt Switch tự phát bản này, máy khác vẫn xem bản gốc`
           : job.cutInfo
           ? `Đã cắt ${job.cutInfo.cuts.length} đoạn quảng cáo khỏi “${title}” (bớt ${fmtDur(job.cutInfo.cuts.reduce((n, [a, b]) => n + b - a, 0)) || "vài giây"})`
@@ -2936,7 +2954,7 @@ window.Cloud = (() => {
             ...(noSub ? [['data-cloud="ai-sub-missing"', "spark", "violet", "Phụ đề cho phim chưa có sub", "Chọn phim / tập để làm phụ đề studio"]] : []),
             ...(canSqueeze() ? [['data-cloud="squeeze-pick"', "film", "blue", "Nén phim", "Giảm dung lượng, giữ bản gốc cho ChillX"]] : []),
             ...(storages.length > 1 ? [['data-cloud="move-pick"', "upload", "blue", "Chuyển kho", "Dời tập / cả bộ sang nguồn lưu khác, giữ nguyên mọi thứ"]] : []),
-            ...(videos.some((v) => v.nxNeed) && canSqueeze() ? [['data-cloud="nx-redo"', "film", "red", "Tạo lại bản Switch", `${videos.filter((v) => v.nxNeed).length} tập đã cắt quảng cáo nên bản Switch cũ bị bỏ — bấm để tạo lại bản 720p`]] : []),
+            ...(videos.some((v) => v.nxNeed && v.lite) ? [['data-cloud="nx-cut"', "film", "red", "Cắt quảng cáo bản Switch", `${videos.filter((v) => v.nxNeed && v.lite).length} tập: bản trình duyệt đã cắt, bản Switch còn quảng cáo — cắt cùng các đoạn cho khớp`]] : []),
             ['data-cloud="adclean"', "check", "green", "Đã xoá quảng cáo", videos.some((v) => v.adClean) ? `${videos.filter((v) => v.adClean).length} tập sạch quảng cáo — không hiện trong Dò quảng cáo` : "Đánh dấu tập đã sạch quảng cáo để không phải dò lại"],
             ['data-cloud="cut-log"', "clock", "teal", "Lịch sử cắt", backups ? `${backups} phim còn bản gốc để khôi phục` : "Mọi lần cắt quảng cáo, khôi phục khi cắt nhầm"],
             ...(backups ? [['data-cloud="cuts-review"', "check", "green", "Xem lại đoạn đã cắt", "Phát lại đúng đoạn đã cắt từ bản gốc", backups]] : []),
@@ -5072,9 +5090,15 @@ window.Cloud = (() => {
         probePickDialog();
       } else if (action === "probe-selected") {
         probeDialog(selectedVideos().map((v) => v.cloudId));
-      } else if (action === "nx-redo") {
-        const ids = videos.filter((v) => v.nxNeed).map((v) => v.id);
-        if (ids.length && confirm(`Tạo lại bản Switch 720p cho ${ids.length} tập (đã cắt quảng cáo)? Nén ngay trên máy này — giữ trang mở.`)) startNx(ids);
+      } else if (action === "nx-cut") {
+        const ids = videos.filter((v) => v.nxNeed && v.lite).map((v) => v.id);
+        if (!ids.length || !confirm(`Cắt quảng cáo bản Switch của ${ids.length} tập cho khớp bản trình duyệt (ghép lại, không nén — nhanh)? Giữ trang mở.`)) return;
+        let n = 0;
+        for (const x of ids) if (await cutNx(x).catch(() => false)) n++;
+        if (n && !location.hash.startsWith("#/mine")) location.hash = "#/mine";
+        if (!n) F().toast("Không có bản Switch nào cần cắt (hoặc đang cắt)");
+      } else if (action === "nx-pick") {
+        probePickDialog();
       } else if (action === "nx-make") {
         F().closeModal();
         startNx(btn.dataset.ids.split(",").filter(Boolean));
@@ -7075,8 +7099,8 @@ window.Cloud = (() => {
     whenReady: () => readyPromise,
     renderMine, renderSettings, renderReports, crashUnseen, renderNew, manageHtml, addEpisodesBtn, logout, renderCheck,
     // Số liệu cho trang Quản trị → Quảng cáo & bản Switch
-    adTools: () => ({ adClean: videos.filter((v) => v.adClean).length, nxNeed: videos.filter((v) => v.nxNeed).length,
-      backups: videos.filter((v) => v.backup).length, canSqueeze: canSqueeze() }),
+    adTools: () => ({ adClean: videos.filter((v) => v.adClean).length, nxNeed: videos.filter((v) => v.nxNeed && v.lite).length,
+      nx: videos.filter((v) => v.lite).length, backups: videos.filter((v) => v.backup).length, canSqueeze: canSqueeze() }),
     busy: () => queue.some((j) => !j.error && !j.bg),
     // Việc cần làm của quản trị viên (cho chuông thông báo): phim tải dở, tập thiếu / lỗi đã biết
     alerts: () => (canEdit() ? {
