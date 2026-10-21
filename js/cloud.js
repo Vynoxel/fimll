@@ -2932,6 +2932,7 @@ window.Cloud = (() => {
             ...(noSub ? [['data-cloud="ai-sub-missing"', "spark", "violet", "Phụ đề cho phim chưa có sub", "Chọn phim / tập để làm phụ đề studio"]] : []),
             ...(canSqueeze() ? [['data-cloud="squeeze-pick"', "film", "blue", "Nén phim", "Giảm dung lượng, giữ bản gốc cho ChillX"]] : []),
             ...(storages.length > 1 ? [['data-cloud="move-pick"', "upload", "blue", "Chuyển kho", "Dời tập / cả bộ sang nguồn lưu khác, giữ nguyên mọi thứ"]] : []),
+            ['data-cloud="adclean"', "check", "green", "Đã xoá quảng cáo", videos.some((v) => v.adClean) ? `${videos.filter((v) => v.adClean).length} tập sạch quảng cáo — không hiện trong Dò quảng cáo` : "Đánh dấu tập đã sạch quảng cáo để không phải dò lại"],
             ['data-cloud="cut-log"', "clock", "teal", "Lịch sử cắt", backups ? `${backups} phim còn bản gốc để khôi phục` : "Mọi lần cắt quảng cáo, khôi phục khi cắt nhầm"],
             ...(backups ? [['data-cloud="cuts-review"', "check", "green", "Xem lại đoạn đã cắt", "Phát lại đúng đoạn đã cắt từ bản gốc", backups]] : []),
             ['href="#/check"', "search", "orange", "Dò tập lỗi", "Tìm tập thiếu, trùng, file hỏng", gapCount],
@@ -4386,6 +4387,23 @@ window.Cloud = (() => {
       } catch (err) { document.getElementById("coin-error").textContent = err.message; }
       return;
     }
+    if (form.id === "adclean-form") {
+      e.preventDefault();
+      const on = new Set((form.dataset.ids || "").split(",").filter(Boolean));
+      const boxes = [...form.querySelectorAll('input[name="v"]')].map((b) => b.value);
+      const add = boxes.filter((id) => on.has(id) && !videos.find((v) => v.id === id)?.adClean);
+      const drop = boxes.filter((id) => !on.has(id) && videos.find((v) => v.id === id)?.adClean);
+      try {
+        if (add.length) await bulk("adclean", add, { on: true });
+        if (drop.length) await bulk("adclean", drop, { on: false });
+        const now = Date.now();
+        for (const v of videos) { if (add.includes(v.id)) v.adClean = now; if (drop.includes(v.id)) v.adClean = null; }
+        F().closeModal();
+        F().toast(add.length || drop.length ? `Đã lưu: ${on.size} tập đã xoá quảng cáo${drop.length ? ` · ${drop.length} tập sẽ hiện lại trong Dò quảng cáo` : ""}` : "Không có thay đổi");
+        F().rerender();
+      } catch (err) { F().toast(err.message, { error: true }); }
+      return;
+    }
     if (form.id === "adscan-form") {
       e.preventDefault();
       const ids = (form.dataset.ids || "").split(",").filter(Boolean);
@@ -5011,6 +5029,8 @@ window.Cloud = (() => {
         await Promise.all([loadVideos(), loadStorages()]); emit();
         F().toast("Đã xoá bản gốc");
         reopenCuts();
+      } else if (action === "adclean") {
+        adCleanDialog();
       } else if (action === "cut-log") {
         cutLogDialog();
       } else if (action === "cut-log-filter") {
@@ -6714,7 +6734,7 @@ window.Cloud = (() => {
   // ids bỏ trống → mở từ nút "Nén phim" ở Phim của tôi: hiện danh sách phim (gom theo bộ) để tick chọn
   const squeezable = (v) => v.storage !== "link" && !v.hq && !queue.some((j) => j.parent === v.id);
   const mbps = (v) => (v.size && v.duration ? (v.size * 8) / v.duration / 1e6 : null);
-  function squeezePickHtml(list, { all = false } = {}) {
+  function squeezePickHtml(list, { all = false, checked = null } = {}) {
     const groups = new Map();
     for (const v of list) {
       const k = v.series || "";
@@ -6723,7 +6743,8 @@ window.Cloud = (() => {
     }
     const row = (v) => {
       const r = mbps(v);
-      return `<label class="sq-pick-row"><input type="checkbox" name="v" value="${v.id}" ${!all && r != null && r < 1 ? "" : "checked"} />
+      const on = checked ? checked(v) : all || r == null || r >= 1;
+      return `<label class="sq-pick-row"><input type="checkbox" name="v" value="${v.id}" ${on ? "checked" : ""} />
         <span class="sq-pick-name">${esc(v.series ? `Tập ${v.episode ?? "?"}${v.title && v.title !== `Tập ${v.episode}` ? ` · ${v.title}` : ""}` : v.title)}</span>
         <small class="muted">${fmtSize(v.size || 0)}${v.res ? ` · ${resLabel(v.res)}` : ""}${r != null ? ` · ${r.toFixed(1)} Mbps` : ""}</small></label>`;
     };
@@ -6737,7 +6758,7 @@ window.Cloud = (() => {
             <small class="muted">${vs.length} ${k ? "tập" : "phim"} · ${fmtSize(vs.reduce((a, v) => a + (v.size || 0), 0))}</small></label>
           ${vs.map(row).join("")}</div>`;
       }).join("")}
-      ${all ? "" : `<p class="muted small">Dưới 1 Mbps là phim đã rất nhẹ nên không tick sẵn.</p>`}</div>`;
+      ${all || checked ? "" : `<p class="muted small">Dưới 1 Mbps là phim đã rất nhẹ nên không tick sẵn.</p>`}</div>`;
   }
   function syncSqueezePick(form) {
     for (const g of form.querySelectorAll(".sq-pick-group")) {
@@ -6751,7 +6772,7 @@ window.Cloud = (() => {
     form.dataset.ids = on.map((b) => b.value).join(",");
     form._sqItems = on.map((b) => videos.find((v) => v.id === b.value)).filter(Boolean).map((v) => ({ size: v.size || 0, seconds: v.duration || null }));
     const btn = form.querySelector("button.btn-red");
-    if (btn) { btn.disabled = !on.length; btn.innerHTML = form.id === "subx-form" ? `${F().icon("download")} Tải phụ đề ${on.length} phim` : form.id === "move-form" ? `${F().icon("upload")} Chuyển ${on.length} phim` : form.id === "sched-form" ? `${F().icon("clock")} Hẹn giờ ${on.length} phim` : form.id === "adscan-form" ? `${F().icon("search")} Dò ${on.length} phim` : form.id === "aisub-form" ? `${F().icon("spark")} Làm phụ đề ${on.length} phim` : `${F().icon("film")} Nén ${on.length} phim`; }
+    if (btn) { btn.disabled = !on.length && form.id !== "adclean-form"; btn.innerHTML = form.id === "adclean-form" ? `${F().icon("check")} Lưu · ${on.length} tập đã xoá quảng cáo` : form.id === "subx-form" ? `${F().icon("download")} Tải phụ đề ${on.length} phim` : form.id === "move-form" ? `${F().icon("upload")} Chuyển ${on.length} phim` : form.id === "sched-form" ? `${F().icon("clock")} Hẹn giờ ${on.length} phim` : form.id === "adscan-form" ? `${F().icon("search")} Dò ${on.length} phim` : form.id === "aisub-form" ? `${F().icon("spark")} Làm phụ đề ${on.length} phim` : `${F().icon("film")} Nén ${on.length} phim`; }
     if (form.id === "aisub-form") { const m = form.querySelector("[data-sub-mins]"); if (m) m.textContent = Math.round(on.reduce((n, b) => n + (videos.find((v) => v.id === b.value)?.duration || 0), 0) / 60) || "?"; }
     if (form.id === "move-form") {
       const sum = form.querySelector("[data-move-sum]"), to = storages?.find((x) => x.id === form.elements.to.value);
@@ -6761,7 +6782,7 @@ window.Cloud = (() => {
         (total > room ? ` — <b style="color:#ff8a80">không đủ chỗ, bỏ bớt phim hoặc chọn kho khác</b>` : "") : "";
       return;
     }
-    if (form.id === "adscan-form" || form.id === "sched-form" || form.id === "subx-form") return;
+    if (form.id === "adscan-form" || form.id === "sched-form" || form.id === "subx-form" || form.id === "adclean-form") return;
     if (form.elements.sq) paintSqueezeEstimate(form, form._sqItems).catch(() => {});
   }
   // Kiểm tra định dạng từng phim (máy chủ đọc đầu / cuối file): trình duyệt Switch, Android / LineageOS có phát được không
@@ -6832,7 +6853,10 @@ window.Cloud = (() => {
   const adEng = () => { const id = squeezePref().adEngine, e = aiEng?.engines?.find((x) => x.id === id); return e && e.needs && aiEng[e.needs] ? id : null; };
   async function adScanDialog(ids) {
     if (!aiEng) await loadSettings().catch(() => {});
-    const vids = (ids ? ids.map((id) => videos.find((v) => v.id === id)) : videos.slice()).filter((v) => v && v.storage !== "link");
+    const all = (ids ? ids.map((id) => videos.find((v) => v.id === id)) : videos.slice()).filter((v) => v && v.storage !== "link");
+    // Tập đã xoá quảng cáo không hiện ở đây (bỏ đánh dấu trong Công cụ → Đã xoá quảng cáo nếu muốn dò lại)
+    const vids = all.filter((v) => !v.adClean);
+    if (ids && all.length && !vids.length) { F().toast(`${all.length > 1 ? "Các tập này" : "Tập này"} đã xoá quảng cáo — muốn dò lại thì bỏ đánh dấu ở Công cụ → Đã xoá quảng cáo`); return; }
     const cur = adEng() || "";
     const vis = (aiEng?.engines || []).filter((e) => e.needs); // Workers AI chỉ có model nhìn ảnh riêng → gộp chung một lựa chọn
     F().openModal(`
@@ -6864,6 +6888,21 @@ window.Cloud = (() => {
           <button type="button" class="btn btn-gray btn-sm" data-close>Huỷ</button></div>
       </form>`, { narrow: true });
     const form = document.getElementById("adscan-form");
+    if (form && vids.length) syncSqueezePick(form);
+  }
+  // Mục "Đã xoá quảng cáo": tick = tập đã sạch quảng cáo (tự tick khi cắt quảng cáo, bỏ khi khôi phục bản gốc) → không hiện trong Dò quảng cáo
+  function adCleanDialog() {
+    const vids = videos.filter((v) => v.storage !== "link" && !v.hqOf && !v.adult);
+    F().openModal(`
+      <form class="form-pad" id="adclean-form">
+        <h2>${F().icon("check")} Đã xoá quảng cáo</h2>
+        <p class="muted small">Tập được tick là đã sạch quảng cáo — <b>không hiện trong Dò quảng cáo</b> nữa. Cắt quảng cáo xong tập tự được tick;
+          khôi phục bản gốc thì tự bỏ tick. Tick thêm tập không có quảng cáo để khỏi dò lại, bỏ tick để dò lại.</p>
+        ${vids.length ? squeezePickHtml(vids, { checked: (v) => !!v.adClean }) : `<p class="empty">Chưa có phim nào.</p>`}
+        <div class="btns">${vids.length ? `<button class="btn btn-red btn-sm">${F().icon("check")} Lưu</button>` : ""}
+          <button type="button" class="btn btn-gray btn-sm" data-close>Huỷ</button></div>
+      </form>`, { narrow: true });
+    const form = document.getElementById("adclean-form");
     if (form && vids.length) syncSqueezePick(form);
   }
   function afterAdStart(n) {

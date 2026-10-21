@@ -81,7 +81,7 @@ async function alter(env, sql) {
 let schemaReady = false, schemaRun = null;
 // Phiên bản cấu trúc cơ sở dữ liệu — TĂNG mỗi khi thêm bảng / cột bên dưới.
 // Máy chủ mới khởi động chỉ cần 1 câu lệnh đọc phiên bản (thay vì ~30 câu kiểm tra) nếu đã đúng phiên bản.
-const SCHEMA_V = "2026-11-04a";
+const SCHEMA_V = "2026-11-05a";
 async function db(env) {
   if (!env.DB) throw new HttpError(503, "Chưa gắn cơ sở dữ liệu D1 (binding DB). Xem README.");
   if (!schemaReady) {
@@ -223,6 +223,7 @@ async function migrate(env) {
     if (!cols.includes("ai_src")) await alter(env, "ALTER TABLE videos ADD COLUMN ai_src TEXT"); // lời gốc (VTT) — học ngoại ngữ, ChillX
     if (!cols.includes("backup_of")) await alter(env, "ALTER TABLE videos ADD COLUMN backup_of TEXT"); // bản gốc trước khi cắt quảng cáo (status 'backup')
     if (!cols.includes("cuts")) await alter(env, "ALTER TABLE videos ADD COLUMN cuts TEXT"); // các đoạn đã cắt (giây, theo bản gốc) — JSON
+    if (!cols.includes("ad_clean")) await alter(env, "ALTER TABLE videos ADD COLUMN ad_clean INTEGER"); // lúc đánh dấu "đã xoá quảng cáo" — không hiện trong Dò quảng cáo nữa
     if (!cols.includes("intro")) await alter(env, "ALTER TABLE videos ADD COLUMN intro TEXT"); // đoạn mở đầu [a, b] (giây) — tự nhận
     if (!cols.includes("credits")) await alter(env, "ALTER TABLE videos ADD COLUMN credits REAL"); // giây bắt đầu đoạn kết — tự nhận
     if (!cols.includes("publish_at")) await alter(env, "ALTER TABLE videos ADD COLUMN publish_at INTEGER"); // công chiếu lúc (null = đã chiếu)
@@ -818,6 +819,7 @@ async function restoreBackup(d, env, id) {
       .bind(bu.storage, bu.ref, bu.url, bu.type, bu.size, bu.duration, bu.res, bu.subtitle, bu.ai_sub, bu.ai_src, bu.intro, bu.credits, Date.now(), id),
     d.prepare("DELETE FROM videos WHERE id = ?").bind(bu.id),
     d.prepare("UPDATE cut_log SET restored_at = ? WHERE video = ? AND restored_at IS NULL").bind(Date.now(), id),
+    d.prepare("UPDATE videos SET ad_clean = NULL WHERE id = ?").bind(id), // khôi phục bản gốc → quảng cáo quay lại
   ]);
   if (a.storage !== "link" && a.ref && a.ref !== bu.ref) {
     const st = await loadStorage(d, a.storage).catch(() => null);
@@ -837,7 +839,7 @@ function composeCuts(prev, next) {
 
 const videoRows = async (d) => (await d.prepare(`SELECT id, title, duration, size, type, storage, created, updated,
     series, episode, description, meta, source, hq_of, res, vip, vip_until, adult, adult_x, adult_xprice, publish_at, intro, credits, poster_v IS NOT NULL AS has_vposter,
-    thumb IS NOT NULL AS has_thumb, subtitle IS NOT NULL AS has_sub, ai_sub IS NOT NULL AS has_ai, ai_src IS NOT NULL AS has_src, ai_lang
+    thumb IS NOT NULL AS has_thumb, subtitle IS NOT NULL AS has_sub, ai_sub IS NOT NULL AS has_ai, ai_src IS NOT NULL AS has_src, ai_lang, ad_clean
     FROM videos WHERE status = 'ready' ORDER BY created DESC`).all()).results;
 
 // Danh sách phim cho người đã đăng nhập (đọc phim và tên nguồn lưu song song)
@@ -967,6 +969,7 @@ function publicVideo(v, storageNames) {
     // Phụ đề AI: chỉ ChillX tải được (máy chủ kiểm tra); lang = ngôn ngữ gốc của phim
     aiSub: v.has_ai ? { url: `/media/${v.id}/ai.vtt?v=${v.updated}`, lang: v.ai_lang || null, src: v.has_src ? `/media/${v.id}/src.vtt?v=${v.updated}` : null } : null,
     intro: parseCutsJson(v.intro)[0] != null ? parseCutsJson(v.intro) : null, credits: v.credits || null,
+    adClean: v.ad_clean || null, // đã xoá quảng cáo (mốc giờ) — không hiện trong Dò quảng cáo
   };
 }
 
@@ -2730,6 +2733,11 @@ async function handleApi(request, env, url) {
       mediaVideo.clear();
       return json({ ok: true });
     }
+    // Đánh dấu / bỏ đánh dấu "đã xoá quảng cáo" (không đổi updated → không làm mới link phim / bộ nhớ đệm)
+    if (body.action === "adclean") {
+      await d.batch(ids.map((id) => d.prepare("UPDATE videos SET ad_clean = ? WHERE id = ?").bind(body.on ? now : null, id)));
+      return json({ ok: true });
+    }
     if (body.action === "vip") {
       const [vip, until] = vipFields(body);
       await d.batch(ids.map((id) => d.prepare("UPDATE videos SET vip = ?, vip_until = ?, updated = ? WHERE id = ?").bind(vip, until, now, id)));
@@ -3150,6 +3158,8 @@ async function handleApi(request, env, url) {
           .bind(c.storage, c.ref, c.url, c.type, c.size, Number.isFinite(dur) && dur > 0 ? dur : null,
             cuts.length ? ai.cutVtt(a.subtitle, cuts) : a.subtitle, cuts.length ? ai.cutVtt(a.ai_sub, cuts) : a.ai_sub, Date.now(), id),
         d.prepare("UPDATE videos SET intro = ?, credits = ?, ai_src = ? WHERE id = ?").bind(newIntro, newCredits, cuts.length ? ai.cutVtt(a.ai_src, cuts) : a.ai_src, id),
+        // Đã cắt quảng cáo → tự vào mục "Đã xoá quảng cáo"
+        ...(cuts.length ? [d.prepare("UPDATE videos SET ad_clean = ? WHERE id = ?").bind(now0, id)] : []),
         d.prepare("DELETE FROM videos WHERE id = ?").bind(c.id), // chỉ xoá dòng tạm — file của nó giờ thuộc phim này
         // Lịch sử cắt quảng cáo (chỉ ghi cho bản chính, bản chất lượng cao đi kèm thì không)
         ...(cuts.length && !a.hq_of ? [d.prepare(`INSERT INTO cut_log (id, video, title, at, user_id, username, mode, cuts, orig, notes, dur_before, dur_after, size_before, size_after)
