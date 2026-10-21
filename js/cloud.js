@@ -361,6 +361,7 @@ window.Cloud = (() => {
       const first = show.episodes[0];
       const meta = seriesMeta[show.title.toLowerCase()];
       show.customPoster = meta?.poster || null;
+      show.done = !!meta?.done; // đã hoàn thành (trọn bộ): không gộp thêm tập
       // Độc quyền ChillX: cả bộ (mọi tập) hoặc chỉ vài tập (xem sớm tập mới)
       show.vipEps = show.episodes.filter((e) => e.vip).length;
       show.vip = show.vipEps === show.episodes.length ? show.episodes[0].vip : null;
@@ -2700,7 +2701,8 @@ window.Cloud = (() => {
       files = files.filter((f) => !again.some(([g]) => g === f));
       if (!files.length) return;
     }
-    const shows = library().filter((m) => m.show && !!m.adult === onAdultMine()).sort((a, b) => b.created - a.created);
+    // Bộ đã hoàn thành không hiện ở đây (không gộp thêm tập)
+    const shows = library().filter((m) => m.show && !m.done && !!m.adult === onAdultMine()).sort((a, b) => b.created - a.created);
     const parsed = files.map((f) => parseName(f.name));
     const known = parsed.filter((p) => p.series).length;
     if (!shows.some((m) => "s:" + m.title === uploadChoice) && uploadChoice.startsWith("s:")) uploadChoice = "auto";
@@ -2796,6 +2798,9 @@ window.Cloud = (() => {
         ${vipField(show.vip, { mixed: show.vipEps > 0 && !show.vip })}
         ${adultField(show.adult, { mixed: show.adult && show.adultEps < show.episodes.length, x: show.excl, xprice: videos.find((x) => x.id === show.episodes[0]?.cloudId)?.xprice ?? null })}
         ${metaFields(show.meta || {}, { series: true })}
+        <label class="toggle-row"><span><b>✓ Đã hoàn thành (trọn bộ)</b>
+          <small>Bộ đã chiếu hết. Khi tải phim lên, bộ này không còn trong danh sách “gộp vào đâu”.</small></span>
+          <input type="checkbox" name="done" ${show.done ? "checked" : ""} /></label>
         ${show.customPoster ? `<label class="check"><input type="checkbox" name="resetCover" /> Bỏ ảnh bìa riêng, dùng ảnh của tập đầu</label>` : ""}
         <label class="field"><span>Phần mở đầu kết thúc lúc (phút:giây)</span>
           <input name="introEnd" placeholder="Ví dụ 1:30 — để trống nếu không có" value="${show.introEnd ? fmtClock(show.introEnd) : ""}"
@@ -2806,7 +2811,7 @@ window.Cloud = (() => {
         <div class="btns">
           <button class="btn btn-red btn-sm" type="submit">Lưu</button>
           <button class="btn btn-gray btn-sm" type="button" data-cloud="unmerge-show" data-ids="${show.episodes.map((e) => e.cloudId).join(",")}">Tách thành phim lẻ</button>
-          ${addEpisodesBtn(show.title)}
+          ${show.done ? "" : addEpisodesBtn(show.title)}
           <button class="btn btn-gray btn-sm" type="button" data-cloud="delete-show" data-item="${show.id}">${F().icon("trash")} Xoá cả bộ</button>
           <button class="btn btn-gray btn-sm" type="button" data-close>Huỷ</button>
         </div>
@@ -4485,7 +4490,7 @@ window.Cloud = (() => {
         const name = form.elements.series.value.trim();
         const from = form.dataset.from;
         if (name !== from) await bulk("rename-series", form.dataset.ids.split(","), { series: name, from });
-        await post("/api/series", { name, description: form.elements.description.value, meta: readMeta(form) }, "PUT");
+        await post("/api/series", { name, description: form.elements.description.value, meta: readMeta(form), done: form.elements.done.checked }, "PUT");
         if (form.elements.vip.value !== "keep") await bulk("vip", form.dataset.ids.split(","), vipBody(form));
         await bulk("adult", form.dataset.ids.split(","), { adult: form.elements.adult.checked, adultX: form.elements.adultX.value, adultXPrice: form.elements.adultXPrice.value });
         const vp = form.elements.vposter.files[0];
