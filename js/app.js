@@ -3822,14 +3822,15 @@
           ${tile("#/subs", "cc", "Kho phụ đề", "Phụ đề AI, phụ đề studio, xuất / tải phụ đề")}
           ${tile("#/check", "search", "Dò tập lỗi", "Tìm tập hỏng, thiếu ảnh, thiếu phụ đề")}
 `)}
-        ${sec("Nén & định dạng", `
-          ${ad.canSqueeze ? act("squeeze-pick", "film", "Nén phim", "Giảm dung lượng, giữ bản gốc cho ChillX — nén ngay trên máy này") : ""}
-          ${act("probe-pick", "search", "Kiểm tra định dạng", "Xem định dạng từng tập, máy nào phát được (Switch, Android / LineageOS), tạo bản Switch 720p")}`)}
-        ${sec("Quảng cáo & bản Switch", `
+        ${sec("Bản trình duyệt", `
           ${act("adscan-pick", "search", "Dò quảng cáo", "AI tìm đoạn quảng cáo cờ bạc chèn trong phim & cắt bỏ — chọn model AI")}
           ${act("adclean", "check", "Đã xoá quảng cáo", ad.adClean ? `${ad.adClean} tập sạch quảng cáo — không hiện trong Dò quảng cáo` : "Đánh dấu tập đã sạch quảng cáo để không phải dò lại")}
-          ${ad.nxNeed && ad.canSqueeze ? act("nx-redo", "film", "Tạo lại bản Switch", `${ad.nxNeed} tập đã cắt quảng cáo nên bản Switch cũ bị bỏ — bấm để tạo lại bản 720p`) : ""}
-          ${act("cut-log", "clock", "Lịch sử cắt", ad.backups ? `${ad.backups} phim còn bản gốc để khôi phục` : "Mọi lần cắt quảng cáo, khôi phục khi cắt nhầm")}`)}
+          ${act("cut-log", "clock", "Lịch sử cắt", ad.backups ? `${ad.backups} phim còn bản gốc để khôi phục` : "Mọi lần cắt quảng cáo, khôi phục khi cắt nhầm")}
+          ${ad.canSqueeze ? act("squeeze-pick", "film", "Nén phim", "Giảm dung lượng, giữ bản gốc cho ChillX — nén ngay trên máy này") : ""}`)}
+        ${sec("Bản Nintendo Switch", `
+          ${act("probe-pick", "search", "Kiểm tra định dạng & tạo bản Switch", `Xem tập nào trình duyệt Switch phát được, tạo bản 720p cho tập chưa phát được${ad.nx ? ` · ${ad.nx} tập đã có bản Switch` : ""}`)}
+          ${ad.nxNeed ? act("nx-cut", "film", "Cắt quảng cáo bản Switch", `${ad.nxNeed} tập: bản trình duyệt đã cắt, bản Switch còn quảng cáo — cắt cùng các đoạn cho khớp phụ đề`)
+            : act("nx-cut", "check", "Cắt quảng cáo bản Switch", "Cắt quảng cáo bản trình duyệt xong, bản Switch tự được cắt theo — hiện không có tập nào chờ")}`)}
         ${sec("Thành viên & doanh thu", `
           ${tile("#/users", "users", "Quản lý tài khoản", "Tạo / khoá tài khoản, phân quyền, đặt lại mật khẩu")}
           ${tile("#/shares", "link", "Link chia sẻ", "Link xem không cần tài khoản đang còn hạn — sao chép, thu hồi")}
