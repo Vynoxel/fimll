@@ -81,7 +81,7 @@ async function alter(env, sql) {
 let schemaReady = false, schemaRun = null;
 // Phiên bản cấu trúc cơ sở dữ liệu — TĂNG mỗi khi thêm bảng / cột bên dưới.
 // Máy chủ mới khởi động chỉ cần 1 câu lệnh đọc phiên bản (thay vì ~30 câu kiểm tra) nếu đã đúng phiên bản.
-const SCHEMA_V = "2026-11-05a";
+const SCHEMA_V = "2026-11-06a";
 async function db(env) {
   if (!env.DB) throw new HttpError(503, "Chưa gắn cơ sở dữ liệu D1 (binding DB). Xem README.");
   if (!schemaReady) {
@@ -223,6 +223,7 @@ async function migrate(env) {
     if (!cols.includes("ai_src")) await alter(env, "ALTER TABLE videos ADD COLUMN ai_src TEXT"); // lời gốc (VTT) — học ngoại ngữ, ChillX
     if (!cols.includes("backup_of")) await alter(env, "ALTER TABLE videos ADD COLUMN backup_of TEXT"); // bản gốc trước khi cắt quảng cáo (status 'backup')
     if (!cols.includes("cuts")) await alter(env, "ALTER TABLE videos ADD COLUMN cuts TEXT"); // các đoạn đã cắt (giây, theo bản gốc) — JSON
+    if (!cols.includes("nx_need")) await alter(env, "ALTER TABLE videos ADD COLUMN nx_need INTEGER"); // bản Switch bị bỏ sau khi cắt quảng cáo → cần tạo lại
     if (!cols.includes("ad_clean")) await alter(env, "ALTER TABLE videos ADD COLUMN ad_clean INTEGER"); // lúc đánh dấu "đã xoá quảng cáo" — không hiện trong Dò quảng cáo nữa
     if (!cols.includes("intro")) await alter(env, "ALTER TABLE videos ADD COLUMN intro TEXT"); // đoạn mở đầu [a, b] (giây) — tự nhận
     if (!cols.includes("credits")) await alter(env, "ALTER TABLE videos ADD COLUMN credits REAL"); // giây bắt đầu đoạn kết — tự nhận
@@ -839,7 +840,7 @@ function composeCuts(prev, next) {
 
 const videoRows = async (d) => (await d.prepare(`SELECT id, title, duration, size, type, storage, created, updated,
     series, episode, description, meta, source, hq_of, res, vip, vip_until, adult, adult_x, adult_xprice, publish_at, intro, credits, poster_v IS NOT NULL AS has_vposter,
-    thumb IS NOT NULL AS has_thumb, subtitle IS NOT NULL AS has_sub, ai_sub IS NOT NULL AS has_ai, ai_src IS NOT NULL AS has_src, ai_lang, ad_clean
+    thumb IS NOT NULL AS has_thumb, subtitle IS NOT NULL AS has_sub, ai_sub IS NOT NULL AS has_ai, ai_src IS NOT NULL AS has_src, ai_lang, ad_clean, nx_need
     FROM videos WHERE status = 'ready' ORDER BY created DESC`).all()).results;
 
 // Danh sách phim cho người đã đăng nhập (đọc phim và tên nguồn lưu song song)
@@ -970,6 +971,7 @@ function publicVideo(v, storageNames) {
     aiSub: v.has_ai ? { url: `/media/${v.id}/ai.vtt?v=${v.updated}`, lang: v.ai_lang || null, src: v.has_src ? `/media/${v.id}/src.vtt?v=${v.updated}` : null } : null,
     intro: parseCutsJson(v.intro)[0] != null ? parseCutsJson(v.intro) : null, credits: v.credits || null,
     adClean: v.ad_clean || null, // đã xoá quảng cáo (mốc giờ) — không hiện trong Dò quảng cáo
+    nxNeed: v.nx_need ? true : undefined, // bản Switch đã bị bỏ khi cắt quảng cáo → cần tạo lại
   };
 }
 
@@ -2688,8 +2690,19 @@ async function handleApi(request, env, url) {
       }
       const ref = await provider.complete(storage.config, state).catch((e) => { throw new HttpError(502, e.message); });
       // Bản Switch mới thay bản Switch cũ của cùng phim
-      const nx = await d.prepare("SELECT nx_of FROM videos WHERE id = ?").bind(up.video).first();
-      if (nx?.nx_of) await purgeNx(d, env, [nx.nx_of]).catch(() => {});
+      const nx = await d.prepare("SELECT nx_of, created FROM videos WHERE id = ?").bind(up.video).first();
+      if (nx?.nx_of) {
+        // Phim gốc bị cắt quảng cáo sau lúc bắt đầu tạo bản Switch này → bản này nén từ file cũ (còn quảng cáo, lệch giờ) → bỏ, giữ đánh dấu cần tạo lại
+        const cut = await d.prepare("SELECT MAX(at) AS at FROM cut_log WHERE video = ? AND restored_at IS NULL").bind(nx.nx_of).first();
+        if (cut?.at > nx.created) {
+          await provider.remove(storage.config, ref).catch(() => {});
+          await d.batch([d.prepare("DELETE FROM videos WHERE id = ?").bind(up.video), d.prepare("DELETE FROM uploads WHERE id = ?").bind(uploadId),
+            d.prepare("DELETE FROM upload_parts WHERE upload = ?").bind(uploadId), d.prepare("UPDATE videos SET nx_need = 1 WHERE id = ?").bind(nx.nx_of)]);
+          throw new HttpError(409, "Phim vừa được cắt quảng cáo trong lúc tạo bản Switch — bản này làm từ file cũ nên đã bỏ; bấm Tạo lại bản Switch");
+        }
+        await purgeNx(d, env, [nx.nx_of]).catch(() => {});
+        await d.prepare("UPDATE videos SET nx_need = NULL WHERE id = ?").bind(nx.nx_of).run();
+      }
       await d.batch([
         d.prepare("UPDATE videos SET ref = ?, status = CASE WHEN nx_of IS NULL THEN 'ready' ELSE 'nx' END, announced = CASE WHEN hq_of IS NULL AND nx_of IS NULL THEN 0 ELSE 1 END, updated = ? WHERE id = ?").bind(ref, Date.now(), up.video),
         d.prepare("DELETE FROM uploads WHERE id = ?").bind(uploadId),
@@ -3175,8 +3188,10 @@ async function handleApi(request, env, url) {
         const st = await loadStorage(d, a.storage).catch(() => null);
         if (st) await providerFor(st.kind, env).remove(st.config, a.ref).catch(() => {});
       }
-      if (!a.hq_of) await purgeNx(d, env, [id]).catch(() => {}); // bản Switch còn quảng cáo → bỏ, tạo lại sau
-      return json({ ok: true });
+      // Bản Switch còn quảng cáo (giờ phim lệch với phụ đề đã dời) → bỏ, đánh dấu để tạo lại (ô "Tạo lại bản Switch" ở Công cụ)
+      const nxRemoved = !a.hq_of && cuts.length ? await purgeNx(d, env, [id]).catch(() => 0) : 0;
+      if (nxRemoved) await d.prepare("UPDATE videos SET nx_need = 1 WHERE id = ?").bind(id).run();
+      return json({ ok: true, nxRemoved });
     }
     // Mốc tự nhận từ vân tay các tập: { intro: [a, b] | null, credits: giây | null }
     if (sub === "marks" && method === "POST") {
