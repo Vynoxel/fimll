@@ -3822,6 +3822,9 @@
           ${tile("#/subs", "cc", "Kho phụ đề", "Phụ đề AI, phụ đề studio, xuất / tải phụ đề")}
           ${tile("#/check", "search", "Dò tập lỗi", "Tìm tập hỏng, thiếu ảnh, thiếu phụ đề")}
 `)}
+        ${sec("Nén & định dạng", `
+          ${ad.canSqueeze ? act("squeeze-pick", "film", "Nén phim", "Giảm dung lượng, giữ bản gốc cho ChillX — nén ngay trên máy này") : ""}
+          ${act("probe-pick", "search", "Kiểm tra định dạng", "Xem định dạng từng tập, máy nào phát được (Switch, Android / LineageOS), tạo bản Switch 720p")}`)}
         ${sec("Quảng cáo & bản Switch", `
           ${act("adscan-pick", "search", "Dò quảng cáo", "AI tìm đoạn quảng cáo cờ bạc chèn trong phim & cắt bỏ — chọn model AI")}
           ${act("adclean", "check", "Đã xoá quảng cáo", ad.adClean ? `${ad.adClean} tập sạch quảng cáo — không hiện trong Dò quảng cáo` : "Đánh dấu tập đã sạch quảng cáo để không phải dò lại")}
