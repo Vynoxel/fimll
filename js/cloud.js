@@ -5054,6 +5054,9 @@ window.Cloud = (() => {
         squeezeDialog([id]);
       } else if (action === "squeeze-selected") {
         squeezeDialog(selectedVideos().map((v) => v.cloudId));
+      } else if (action === "probe-retry") {
+        // Kiểm tra lại các tập bị lỗi (mất kết nối / máy chủ bận)
+        probeDialog([...document.querySelectorAll('[data-cloud="probe-retry"]')].map((b) => b.dataset.id));
       } else if (action === "probe-selected") {
         probeDialog(selectedVideos().map((v) => v.cloudId));
       } else if (action === "nx-make") {
@@ -6801,7 +6804,16 @@ window.Cloud = (() => {
       const row = document.querySelector(`[data-pb="${v.id}"]`);
       if (!row) return;                                  // đã đóng hộp
       try {
-        const r = await api(`/api/videos/${v.id}/probe`);
+        // Mạng chập chờn / máy chủ bận: thử lại tối đa 2 lần (sau 2 giây, 5 giây) rồi mới báo lỗi
+        let r, tries = 0;
+        for (;;) {
+          try { r = await api(`/api/videos/${v.id}/probe`); break; } catch (e) {
+            const net = e instanceof TypeError || [502, 503, 504].includes(e.status);
+            if (!net || ++tries > 2 || !document.body.contains(row)) throw net && e instanceof TypeError ? new Error("mất kết nối tới máy chủ (mạng yếu hoặc máy chủ bận)") : e;
+            row.querySelector("small").textContent = `Đang thử lại (${tries}/2)…`;
+            await new Promise((ok) => setTimeout(ok, tries === 1 ? 2000 : 5000));
+          }
+        }
         if (!r) { row.querySelector("small").textContent = "Liên kết ngoài — không đọc được"; continue; }
         if (!r.switchWeb.ok && !r.nx && v.storage !== "link") bad.push(v.id);
         const nxMark = r.nx ? `<span class="pb-ok">✓</span> <span class="pb-warn">phát bản Switch ${esc(resLabel(r.nx.res) || "720p")} (${fmtSize(r.nx.size)})</span>
@@ -6809,7 +6821,9 @@ window.Cloud = (() => {
         row.innerHTML = `<b>${esc(name(v))}</b><small class="muted">${esc(r.desc || "không rõ định dạng")}</small>
           <div class="pb-v"><span>Switch</span>${nxMark || mark(r.switchWeb)}</div>
           <div class="pb-v"><span>LineageOS</span>${mark(r.lineage)}${r.lineage.warn ? ` <span class="pb-warn">${esc(r.lineage.warn)}</span>` : ""}</div>`;
-      } catch (e) { row.querySelector("small").textContent = "Lỗi: " + e.message; }
+      } catch (e) {
+        row.querySelector("small").innerHTML = `Lỗi: ${esc(e.message)} <button type="button" class="btn btn-gray btn-sm" data-cloud="probe-retry" data-id="${v.id}">Thử lại</button>`;
+      }
     }
     const btns = document.getElementById("pb-btns");
     if (btns && bad.length && canSqueeze()) btns.insertAdjacentHTML("afterbegin",
