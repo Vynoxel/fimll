@@ -3798,6 +3798,9 @@
     const tile = (href, ic, title, sub, extra = "") =>
       `<a class="adm-tile" href="${href}">${icon(ic)}<span><b>${title}${extra}</b><small>${sub}</small></span>${icon("right")}</a>`;
     const sec = (name, tiles) => `<section class="adm-sec"><h2>${name}</h2><div class="adm-grid">${tiles}</div></section>`;
+    // Ô bấm mở hộp công cụ (không chuyển trang) — xử lý chung với Phim của tôi → Công cụ (data-cloud)
+    const act = (action, ic, title, sub) => `<button type="button" class="adm-tile" data-cloud="${action}">${icon(ic)}<span><b>${title}</b><small>${sub}</small></span>${icon("right")}</button>`;
+    const ad = Cloud.adTools?.() || {};
     app.innerHTML = `
       <div class="page admin-hub">
         <div class="adm-head">
@@ -3819,6 +3822,11 @@
           ${tile("#/subs", "cc", "Kho phụ đề", "Phụ đề AI, phụ đề studio, xuất / tải phụ đề")}
           ${tile("#/check", "search", "Dò tập lỗi", "Tìm tập hỏng, thiếu ảnh, thiếu phụ đề")}
 `)}
+        ${sec("Quảng cáo & bản Switch", `
+          ${act("adscan-pick", "search", "Dò quảng cáo", "AI tìm đoạn quảng cáo cờ bạc chèn trong phim & cắt bỏ — chọn model AI")}
+          ${act("adclean", "check", "Đã xoá quảng cáo", ad.adClean ? `${ad.adClean} tập sạch quảng cáo — không hiện trong Dò quảng cáo` : "Đánh dấu tập đã sạch quảng cáo để không phải dò lại")}
+          ${ad.nxNeed && ad.canSqueeze ? act("nx-redo", "film", "Tạo lại bản Switch", `${ad.nxNeed} tập đã cắt quảng cáo nên bản Switch cũ bị bỏ — bấm để tạo lại bản 720p`) : ""}
+          ${act("cut-log", "clock", "Lịch sử cắt", ad.backups ? `${ad.backups} phim còn bản gốc để khôi phục` : "Mọi lần cắt quảng cáo, khôi phục khi cắt nhầm")}`)}
         ${sec("Thành viên & doanh thu", `
           ${tile("#/users", "users", "Quản lý tài khoản", "Tạo / khoá tài khoản, phân quyền, đặt lại mật khẩu")}
           ${tile("#/shares", "link", "Link chia sẻ", "Link xem không cần tài khoản đang còn hạn — sao chép, thu hồi")}

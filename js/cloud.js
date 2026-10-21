@@ -7052,6 +7052,9 @@ window.Cloud = (() => {
     async setIntro(name, t) { await setIntro(name, t); await afterChange(t ? `Đã đặt mốc mở đầu ${fmtClock(t)}` : "Đã bỏ mốc mở đầu"); },
     whenReady: () => readyPromise,
     renderMine, renderSettings, renderReports, crashUnseen, renderNew, manageHtml, addEpisodesBtn, logout, renderCheck,
+    // Số liệu cho trang Quản trị → Quảng cáo & bản Switch
+    adTools: () => ({ adClean: videos.filter((v) => v.adClean).length, nxNeed: videos.filter((v) => v.nxNeed).length,
+      backups: videos.filter((v) => v.backup).length, canSqueeze: canSqueeze() }),
     busy: () => queue.some((j) => !j.error && !j.bg),
     // Việc cần làm của quản trị viên (cho chuông thông báo): phim tải dở, tập thiếu / lỗi đã biết
     alerts: () => (canEdit() ? {
