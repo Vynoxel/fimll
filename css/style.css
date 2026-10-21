@@ -2363,6 +2363,7 @@ body.watching, body.watching .player-page { overscroll-behavior: none; }
 .mine-actions .bg-toggle { font-size: .85rem; color: var(--muted-2, #aaa); }
 .mine-tools { margin: 6px 0 18px; }
 .mine-tools-title { font-size: 1rem; color: var(--muted-2, #aaa); margin: 0 0 10px; font-weight: 600; }
+.mine-tools .tool-grid + .mine-tools-title { margin-top: 22px; }
 .tool-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; }
 .tool-card { position: relative; display: flex; align-items: center; gap: 12px; padding: 14px; border-radius: 14px; background: var(--surface-2, #1f1f1f);
   border: 1px solid rgba(255,255,255,.06); color: inherit; text-decoration: none; font: inherit; text-align: left; cursor: pointer; transition: transform .12s, background .12s, border-color .12s; }

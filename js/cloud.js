@@ -2948,23 +2948,33 @@ window.Cloud = (() => {
           const tools = [
             ...(adult ? [['data-cloud="fz-bulk"', "search", "gold", "Dò mã phim 18+", "Tự điền / bổ sung diễn viên, thể loại, hãng, ngày phát hành, ảnh bìa theo mã", fzNew.length]] : []),
             ['href="#/premiere"', "clock", "red", "Công chiếu hẹn giờ", "Đăng phim, hẹn giờ — tới giờ tự lên sóng & báo người xem", videos.filter((v) => v.publishAt > Date.now()).length],
-            ['data-cloud="adscan-pick"', "search", "red", "Dò quảng cáo", "AI tìm đoạn quảng cáo cờ bạc chèn trong phim & cắt bỏ"],
             ['href="#/subs"', "cc", "gold", "Kho sub", "Duyệt, sửa & đăng phụ đề AI; làm tiếp khi hết lượt", subsBadge],
             ['data-cloud="sub-export"', "download", "violet", "Xuất phụ đề", "Tải phụ đề Việt / lời gốc / song ngữ của tập đã chọn (.zip)"],
             ...(noSub ? [['data-cloud="ai-sub-missing"', "spark", "violet", "Phụ đề cho phim chưa có sub", "Chọn phim / tập để làm phụ đề studio"]] : []),
-            ...(canSqueeze() ? [['data-cloud="squeeze-pick"', "film", "blue", "Nén phim", "Giảm dung lượng, giữ bản gốc cho ChillX"]] : []),
             ...(storages.length > 1 ? [['data-cloud="move-pick"', "upload", "blue", "Chuyển kho", "Dời tập / cả bộ sang nguồn lưu khác, giữ nguyên mọi thứ"]] : []),
-            ...(videos.some((v) => v.nxNeed && v.lite) ? [['data-cloud="nx-cut"', "film", "red", "Cắt quảng cáo bản Switch", `${videos.filter((v) => v.nxNeed && v.lite).length} tập: bản trình duyệt đã cắt, bản Switch còn quảng cáo — cắt cùng các đoạn cho khớp`]] : []),
-            ['data-cloud="adclean"', "check", "green", "Đã xoá quảng cáo", videos.some((v) => v.adClean) ? `${videos.filter((v) => v.adClean).length} tập sạch quảng cáo — không hiện trong Dò quảng cáo` : "Đánh dấu tập đã sạch quảng cáo để không phải dò lại"],
-            ['data-cloud="cut-log"', "clock", "teal", "Lịch sử cắt", backups ? `${backups} phim còn bản gốc để khôi phục` : "Mọi lần cắt quảng cáo, khôi phục khi cắt nhầm"],
-            ...(backups ? [['data-cloud="cuts-review"', "check", "green", "Xem lại đoạn đã cắt", "Phát lại đúng đoạn đã cắt từ bản gốc", backups]] : []),
             ['href="#/check"', "search", "orange", "Dò tập lỗi", "Tìm tập thiếu, trùng, file hỏng", gapCount],
             ['href="#/settings"', "gear", "gray", "Nguồn lưu", used && cap ? `Đã dùng ${fmtSize(used)} / ${fmtSize(cap)}` : "R2, Backblaze, Google Drive…"],
           ];
-          return `<section class="mine-tools"><h2 class="mine-tools-title">Công cụ</h2><div class="tool-grid">${tools.map(([attr, ic, color, title, desc, badge]) => {
+          // Tách riêng: bản trình duyệt (file gốc) và bản Nintendo Switch (bản 720p riêng)
+          const browserTools = [
+            ['data-cloud="adscan-pick"', "search", "red", "Dò quảng cáo", "AI tìm đoạn quảng cáo cờ bạc chèn trong phim & cắt bỏ"],
+            ['data-cloud="adclean"', "check", "green", "Đã xoá quảng cáo", videos.some((v) => v.adClean) ? `${videos.filter((v) => v.adClean).length} tập sạch quảng cáo — không hiện trong Dò quảng cáo` : "Đánh dấu tập đã sạch quảng cáo để không phải dò lại"],
+            ['data-cloud="cut-log"', "clock", "teal", "Lịch sử cắt", backups ? `${backups} phim còn bản gốc để khôi phục` : "Mọi lần cắt quảng cáo, khôi phục khi cắt nhầm"],
+            ...(backups ? [['data-cloud="cuts-review"', "check", "green", "Xem lại đoạn đã cắt", "Phát lại đúng đoạn đã cắt từ bản gốc", backups]] : []),
+            ...(canSqueeze() ? [['data-cloud="squeeze-pick"', "film", "blue", "Nén phim", "Giảm dung lượng, giữ bản gốc cho ChillX"]] : []),
+          ];
+          const nxCount = videos.filter((v) => v.lite).length, nxWait = videos.filter((v) => v.nxNeed && v.lite).length;
+          const switchTools = [
+            ['data-cloud="probe-pick"', "search", "orange", "Kiểm tra định dạng & tạo bản Switch", `Xem tập nào trình duyệt Switch phát được, tạo bản 720p cho tập chưa phát được${nxCount ? ` · ${nxCount} tập đã có bản Switch` : ""}`],
+            ['data-cloud="nx-cut"', "film", "red", "Cắt quảng cáo bản Switch", nxWait ? `${nxWait} tập: bản trình duyệt đã cắt, bản Switch còn quảng cáo — cắt cùng các đoạn cho khớp phụ đề`
+              : "Cắt quảng cáo bản trình duyệt xong, bản Switch tự được cắt theo — hiện không có tập nào chờ"],
+          ];
+          const card = ([attr, ic, color, title, desc, badge]) => {
             const tag = attr.startsWith("href") ? "a" : "button";
             return `<${tag} class="tool-card tc-${color}" ${attr}><i class="tool-ic">${F().icon(ic)}</i><span class="tool-txt"><b>${title}</b><small>${desc}</small></span>${badge ? `<em class="tool-badge">${badge}</em>` : ""}</${tag}>`;
-          }).join("")}</div></section>`;
+          };
+          const grid = (name, list) => `<h2 class="mine-tools-title">${name}</h2><div class="tool-grid">${list.map(card).join("")}</div>`;
+          return `<section class="mine-tools">${grid("Công cụ", tools)}${grid("Bản trình duyệt", browserTools)}${grid("Bản Nintendo Switch", switchTools)}</section>`;
         })() : ""}
         ${storages.length ? `<details class="mine-storage"><summary>${F().icon("gear")} Nguồn lưu & chi phí</summary><div class="usage-row">${storages.map(usageHtml).join("")}</div>${r2CostHtml()}</details>` : ""}
         ${strays.map((m) => `
@@ -5092,7 +5102,8 @@ window.Cloud = (() => {
         probeDialog(selectedVideos().map((v) => v.cloudId));
       } else if (action === "nx-cut") {
         const ids = videos.filter((v) => v.nxNeed && v.lite).map((v) => v.id);
-        if (!ids.length || !confirm(`Cắt quảng cáo bản Switch của ${ids.length} tập cho khớp bản trình duyệt (ghép lại, không nén — nhanh)? Giữ trang mở.`)) return;
+        if (!ids.length) { F().toast("Không có tập nào chờ — bản Switch đã khớp bản trình duyệt (cắt bản trình duyệt xong, bản Switch tự được cắt theo)"); return; }
+        if (!confirm(`Cắt quảng cáo bản Switch của ${ids.length} tập cho khớp bản trình duyệt (ghép lại, không nén — nhanh)? Giữ trang mở.`)) return;
         let n = 0;
         for (const x of ids) if (await cutNx(x).catch(() => false)) n++;
         if (n && !location.hash.startsWith("#/mine")) location.hash = "#/mine";
