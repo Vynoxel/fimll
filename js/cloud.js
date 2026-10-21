@@ -1566,7 +1566,7 @@ window.Cloud = (() => {
         const g = await A.segmentGrid({ url: new URL(eps[rep.ep].v.video, location.href).href, a: part.a, b: part.b }).catch(() => null);
         part.thumb = g?.thumb || null;
         if (g && !quota) {
-          try { part.ai = await post("/api/ai/adverify", { image: g.image }); aiCalls++; }
+          try { part.ai = await post("/api/ai/adverify", { image: g.image, engine: adEng() }); aiCalls++; }
           catch (e) { if (e.quota) quota = e.message; }
         }
         part.kind = part.ai ? (part.ai.ad ? "ad" : "film") : "unknown";
@@ -1634,8 +1634,8 @@ window.Cloud = (() => {
       job.abort = new AbortController();
       const r = await A.scan({
         url: job.src, signal: job.abort.signal,
-        check: (image, count) => post("/api/ai/adscan", { image, count }),
-        verify: (image) => post("/api/ai/adverify", { image }),
+        check: (image, count) => post("/api/ai/adscan", { image, count, engine: adEng() }),
+        verify: (image) => post("/api/ai/adverify", { image, engine: adEng() }),
         onProgress: ({ pct, left }) => {
           job.pct = pct = Math.max(job.pct || 0, pct);
           job.state = `Dò quảng cáo · ${pct.toFixed(0)}%` + (left != null && pct > 5 ? ` · còn ${fmtDur(left) || "vài giây"}` : "");
@@ -4391,7 +4391,7 @@ window.Cloud = (() => {
       const ids = (form.dataset.ids || "").split(",").filter(Boolean);
       if (!ids.length) { document.getElementById("adscan-error").textContent = "Chọn ít nhất một phim"; return; }
       const auto = !!form.elements.auto?.checked;
-      try { localStorage.setItem("fimll:squeeze", JSON.stringify({ ...squeezePref(), adAuto: auto })); } catch {}
+      try { localStorage.setItem("fimll:squeeze", JSON.stringify({ ...squeezePref(), adAuto: auto, adEngine: form.elements.adEngine?.value || "" })); } catch {}
       F().closeModal();
       if (form.elements.mode?.value === "smart") {
         smartStart(ids, auto);
@@ -6828,9 +6828,13 @@ window.Cloud = (() => {
     }
   }
   // Chọn phim để dò quảng cáo (ids bỏ trống → danh sách tất cả phim, gom theo bộ)
-  function adScanDialog(ids) {
+  // Model dò quảng cáo (nhớ lần trước): "" = Workers AI (miễn phí); Claude / ChatGPT / Gemini cần khoá — model không còn dùng được thì về Workers AI
+  const adEng = () => { const id = squeezePref().adEngine, e = aiEng?.engines?.find((x) => x.id === id); return e && e.needs && aiEng[e.needs] ? id : null; };
+  async function adScanDialog(ids) {
+    if (!aiEng) await loadSettings().catch(() => {});
     const vids = (ids ? ids.map((id) => videos.find((v) => v.id === id)) : videos.slice()).filter((v) => v && v.storage !== "link");
-    if (ids && vids.length) { smartStart(vids.map((v) => v.id), squeezePref().adAuto !== false); return; }
+    const cur = adEng() || "";
+    const vis = (aiEng?.engines || []).filter((e) => e.needs); // Workers AI chỉ có model nhìn ảnh riêng → gộp chung một lựa chọn
     F().openModal(`
       <form class="form-pad" id="adscan-form">
         <h2>Dò quảng cáo trong phim</h2>
@@ -6845,6 +6849,12 @@ window.Cloud = (() => {
           xác nhận mỗi đoạn lặp 1 lần, gần như không tốn lượt AI; còn tự nhận đoạn mở đầu / đoạn kết để trình phát bỏ qua. Chỉ đọc 8 phút đầu và cuối mỗi tập
           (khoảng 20–40 MB / tập — nên dùng Wi-Fi). <b>Kỹ từng khung</b>: AI xem cả phim, bắt được quảng cáo chỉ có ở một tập nhưng tốn nhiều lượt AI
           (gói miễn phí ~10.000 neuron/ngày).</p>
+        <label class="field ad-eng"><span>${F().icon("spark")} Model AI xem khung hình</span>
+          <select name="adEngine" class="select">
+            <option value=""${cur ? "" : " selected"}>Workers AI · miễn phí (Llama Vision)</option>
+            ${vis.map((e) => { const off = !aiEng[e.needs]; return `<option value="${e.id}"${e.id === cur ? " selected" : ""}${off ? " disabled" : ""}>${esc(e.label.split(" · ")[0])}${off ? " — cần khoá" : e.paid ? " · trả phí" : " · miễn phí có giới hạn"}</option>`; }).join("")}
+          </select>
+          <small class="muted">Claude / ChatGPT / Gemini đọc chữ quảng cáo trên hình chính xác hơn, ít nhận nhầm; Workers AI miễn phí nhưng giới hạn lượt / ngày.</small></label>
         <label class="switch-row ad-auto"><span><b>Tự cắt liên tục</b><small class="muted">Dò xong tập nào tự cắt luôn đoạn chắc chắn rồi sang tập sau.
           Đoạn có thể nhầm vẫn chờ bạn duyệt. Bản gốc được giữ ${7} ngày để xem lại đoạn đã cắt và khôi phục nếu cắt nhầm.</small></span>
           <input type="checkbox" name="auto" ${squeezePref().adAuto === false ? "" : "checked"} /><span class="switch"></span></label>

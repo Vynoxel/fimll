@@ -469,7 +469,32 @@ export function looseJson(text) {
   }
   return null;
 }
-async function vision(env, prompt, image, max = 400) {
+// eng: model đã chọn (Claude / ChatGPT / Gemini, có khoá) — xem ảnh bằng model đó; không chọn → các model nhìn ảnh của Workers AI
+async function vision(env, prompt, image, max = 400, eng = null) {
+  if (eng?.claude || eng?.openai || eng?.gemini) {
+    const ask = "Ảnh lưới khung hình ở trên. Chỉ trả lời đúng JSON theo yêu cầu.";
+    let out;
+    if (eng.claude) out = await claudeText(env, { ...eng, effort: "low" }, [{ role: "system", content: prompt },
+      { role: "user", content: [{ type: "image", source: { type: "base64", media_type: "image/jpeg", data: image } }, { type: "text", text: ask }] }], max);
+    else if (eng.openai) out = await openaiText(eng, [{ role: "system", content: prompt },
+      { role: "user", content: [{ type: "input_image", image_url: "data:image/jpeg;base64," + image }, { type: "input_text", text: ask }] }], max);
+    else {
+      const res = await geminiFetch(env, `https://generativelanguage.googleapis.com/v1beta/models/${eng.gemini}:generateContent`, {
+        method: "POST", headers: { "content-type": "application/json", "x-goog-api-key": eng.key },
+        body: JSON.stringify({ systemInstruction: { parts: [{ text: prompt }] }, contents: [{ role: "user", parts: [{ inlineData: { mimeType: "image/jpeg", data: image } }, { text: ask }] }],
+          generationConfig: { temperature: 0, responseMimeType: "application/json", maxOutputTokens: Math.max(2000, max * 4) } }),
+      }).catch(() => { throw httpErr(503, "Không kết nối được Gemini, thử lại sau"); });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const msg = j.error?.message || String(res.status);
+        throw geminiErr(res.status, msg) || (res.status === 429 ? Object.assign(httpErr(429, "Hết lượt Gemini miễn phí lúc này — đợi một lúc hoặc chọn model khác"), { quota: true })
+          : httpErr(503, "Gemini lỗi: " + msg.slice(0, 140)));
+      }
+      out = (j.candidates?.[0]?.content?.parts || []).map((x) => x.text || "").join("").trim();
+    }
+    return looseJson(out) || { _raw: String(out || "") };
+  }
+  needAi(env);
   const errs = [];
   for (const model of VISION) {
     const run = () => env.AI.run(model, {
@@ -499,11 +524,10 @@ async function vision(env, prompt, image, max = 400) {
 }
 const checkImage = (image) => { if (typeof image !== "string" || image.length < 1000 || image.length > 2_000_000) throw httpErr(400, "Ảnh không hợp lệ"); };
 
-export async function adScan(env, { image, count }) {
-  needAi(env);
+export async function adScan(env, { image, count, engine = null }) {
   checkImage(image);
   const n = Math.max(1, Math.min(9, Math.round(Number(count) || 9)));
-  const j = await vision(env, AD_PROMPT(n), image);
+  const j = await vision(env, AD_PROMPT(n), image, 400, engine);
   // Không phải JSON: tìm "tile": số trong câu trả lời; không có thì coi như không thấy quảng cáo
   if (j._raw) j.ads = [...j._raw.matchAll(/tile"?\s*[:=]\s*(\d+)[^}]*?text"?\s*[:=]\s*"([^"]{3,80})"/gi)].map((m) => ({ tile: m[1], kind: /gambl|cờ bạc|casino|cược/i.test(m[0]) ? "gambling" : "ad", text: m[2], confidence: 0.6 }));
   const ads = (Array.isArray(j) ? j : Array.isArray(j.ads) ? j.ads : j.tile != null ? [j] : [])
@@ -515,10 +539,9 @@ export async function adScan(env, { image, count }) {
 }
 
 // Kiểm tra lại một đoạn nghi là quảng cáo (ảnh lưới các khung trong đoạn, độ phân giải cao hơn)
-export async function adVerify(env, { image }) {
-  needAi(env);
+export async function adVerify(env, { image, engine = null }) {
   checkImage(image);
-  const j = await vision(env, VERIFY_PROMPT, image, 200);
+  const j = await vision(env, VERIFY_PROMPT, image, 200, engine);
   if (j._raw) { j.ad = /"?ad"?\s*[:=]\s*true/i.test(j._raw); j.text = j._raw.match(/text"?\s*[:=]\s*"([^"]{3,80})"/i)?.[1] || ""; j.confidence = 0.6; }
   const text = String(j.text || "").slice(0, 80);
   const confidence = Math.max(0, Math.min(1, Number(j.confidence) || 0.5));
