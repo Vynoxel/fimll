@@ -29,7 +29,8 @@
   // (cùng cơ sở dữ liệu, kho phim, AI) để xem thử đúng phim / tài khoản thật — thao tác trên bản xem thử là thao tác thật.
   // Không có lịch chạy 5 phút (bản xem thử không gửi thông báo đẩy trùng với trang thật).
   "previews": {
-    "d1_databases": [{ "binding": "DB", "database_name": "fimll" }],
+    // Bản xem thử bắt buộc ghi rõ mã cơ sở dữ liệu (trang thật tự tìm theo tên)
+    "d1_databases": [{ "binding": "DB", "database_name": "fimll", "database_id": "aa20c7cb-4d7c-4996-a4fc-713af44762ee" }],
     "r2_buckets": [{ "binding": "MEDIA", "bucket_name": "fimll-media" }],
     "ai": { "binding": "AI" },
     "durable_objects": { "bindings": [{ "name": "GEMINI_PROXY", "class_name": "GeminiProxy" }] }
