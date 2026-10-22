@@ -38,9 +38,9 @@ async function sampleTimes(packets, total, signal) {
   return keys;
 }
 // Mép đoạn: khung chuyển cảnh lớn nhất trong [from, to] (mỗi 0,5 giây)
-async function sceneEdge(sink, from, to, fallback, signal) {
-  if (to - from < 1) return fallback;
-  const ts = []; for (let t = from; t <= to; t += 0.5) ts.push(t);
+async function sceneEdge(sink, from, to, fallback, signal, step = 0.5) {
+  if (to - from < step * 2) return fallback;
+  const ts = []; for (let t = from; t <= to + 1e-6; t += step) ts.push(t);
   let prev = null, best = fallback, max = 10;
   for await (const wc of sink.canvasesAtTimestamps(ts)) {
     if (signal?.aborted) throw cancelled();
@@ -402,6 +402,52 @@ async function tplHashes(small, a, b, signal) {
   }
   return out;
 }
+// Mối nối quảng cáo: quanh đoạn có chữ [a0, b0], tìm cặp chuyển cảnh mạnh (đầu ≤ a0, cuối ≥ b0) mà khung phim ngay trước đầu
+// giống khung ngay sau cuối — vì quảng cáo bị cắt chèn vào giữa một cảnh phim đang liền mạch. → { a, b } (chính xác tới ~0,1 giây) hoặc null
+// So bằng ảnh thu nhỏ 16×9 (trung bình từng ô, độ sáng 0–255): vân tay 8×8 bị nhiễu khi cảnh phim lia chậm → mối nối thật bị lẫn
+// (đo trên phim thử: chuyển cảnh ≥ 30, hai khung liền nhau của phim ~4, mối nối ~8, hai khung bất kỳ ~80)
+const SPLICE_WIN = 60, CUT_MIN = 20, CONT_MAX = 12;
+const lumaCv = Object.assign(document.createElement("canvas"), { width: TW, height: TH });
+const lumaCtx = lumaCv.getContext("2d", { willReadFrequently: true });
+function lumaGrid(canvas) {
+  lumaCtx.drawImage(canvas, 0, 0, TW, TH);
+  const d = lumaCtx.getImageData(0, 0, TW, TH).data, out = new Float32Array(144), bw = TW / 16, bh = TH / 9;
+  for (let by = 0; by < 9; by++) for (let bx = 0; bx < 16; bx++) {
+    let sum = 0, n = 0;
+    for (let y = by * bh; y < (by + 1) * bh; y += 2) for (let x = bx * bw; x < (bx + 1) * bw; x += 2) {
+      const i = (y * TW + x) * 4; sum += d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114; n++;
+    }
+    out[by * 16 + bx] = sum / n;
+  }
+  return out;
+}
+const gridDiff = (a, b) => { let s = 0; for (let i = 0; i < a.length; i++) s += Math.abs(a[i] - b[i]); return s / a.length; };
+async function findSplice(small, a0, b0, total, signal) {
+  const lo = Math.max(0, a0 - SPLICE_WIN), hi = Math.min(total, b0 + SPLICE_WIN);
+  const ts = []; for (let t = lo; t <= hi; t += 0.5) ts.push(t);
+  const fr = [];
+  for await (const wc of small.canvasesAtTimestamps(ts)) {
+    if (signal?.aborted) throw cancelled();
+    if (wc) fr.push({ t: wc.timestamp, g: lumaGrid(wc.canvas) });
+  }
+  const cut = fr.map((f, i) => (i ? gridDiff(fr[i - 1].g, f.g) : 0));
+  const starts = [], ends = [];
+  fr.forEach((f, i) => { if (i && cut[i] >= CUT_MIN) { if (f.t <= a0 + 0.5) starts.push(i); if (f.t > b0) ends.push(i); } });
+  let best = null;
+  for (const i of starts) for (const j of ends) {
+    const len = fr[j].t - fr[i].t;
+    if (len < 5 || len > 180) continue;
+    const cont = gridDiff(fr[i - 1].g, fr[j].g);
+    if (cont > CONT_MAX || cont * 2.5 >= Math.min(cut[i], cut[j])) continue;
+    const score = cont - 0.05 * (cut[i] + cut[j]); // mối nối giống nhất, rồi tới mép chuyển cảnh rõ nhất
+    if (!best || score < best.score) best = { i, j, score };
+  }
+  if (!best) return null;
+  // Tinh chỉnh từng 0,1 giây trong khoảng nửa giây chứa mép
+  const a = await sceneEdge(small, fr[best.i - 1].t, fr[best.i].t, fr[best.i].t, signal, 0.1);
+  const b = await sceneEdge(small, fr[best.j - 1].t, fr[best.j].t, fr[best.j].t, signal, 0.1);
+  return { a, b };
+}
 // Tìm vị trí mẫu khớp nhất với các khung đã đọc quanh đoạn → { a, b } hoặc null nếu không giống
 function alignTpl(tpl, dense, a, b) {
   const H = tpl.h.map((x) => (x ? x.split("").map(Number) : null)), len = tpl.len;
@@ -536,9 +582,11 @@ export async function keywordScan({ url, keywords = [], domains = false, preset 
           if (t > b0 && t - b0 <= GAP_S) { b0 = t; grew = true; }
         }
       }
-      // Biên: chỗ chuyển cảnh mạnh nhất ngay trước chữ đầu tiên / ngay sau chữ cuối cùng
-      let a = await sceneEdge(small, Math.max(0, a0 - 3), a0, a0, signal);
-      let b = await sceneEdge(small, b0, Math.min(total, b0 + 3), Math.min(total, b0 + 1), signal);
+      // Biên: tìm "mối nối" (quảng cáo chèn giữa phim: khung phim ngay trước = khung ngay sau) — ra đủ cả phần quảng cáo không có chữ;
+      // không thấy mối nối (quảng cáo ở đầu / cuối phim…) → chỗ chuyển cảnh mạnh nhất ngay trước chữ đầu tiên / sau chữ cuối cùng
+      const sp = await findSplice(small, a0, b0, total, signal);
+      let a = sp ? sp.a : await sceneEdge(small, Math.max(0, a0 - 3), a0, a0, signal);
+      let b = sp ? sp.b : await sceneEdge(small, b0, Math.min(total, b0 + 3), Math.min(total, b0 + 1), signal);
       const span = dense.filter((x) => x.t >= a0 - 0.01 && x.t <= b0 + 0.01 && marked(x));
       const kwKeys = [...new Map(span.concat(frames.slice(gr.start, gr.end + 1).filter(marked)).flatMap((x) => x.hit).map((k) => [k.f, k])).values()];
       const kw = kwKeys.map((k) => k.raw), dom = [...new Set(span.flatMap((x) => x.dom))];
@@ -546,12 +594,12 @@ export async function keywordScan({ url, keywords = [], domains = false, preset 
       // Quảng cáo đã gặp (cùng từ khoá): khớp hình ảnh với mẫu đã lưu → đúng đầu / cuối cả khi chữ chỉ hiện một phần quảng cáo
       let tplUsed = false, note = "";
       const tk = kwKeys.find((k) => !k.weak && tpls[k.f]) || (gr.tpl ? { f: gr.tpl, raw: tpls[gr.tpl]?.raw || gr.tpl } : null);
-      if (tk) {
+      if (tk && !sp) { // có mối nối thì mép đã chính xác tới khung hình — không cần (và không nên) lấy theo mẫu
         const m = alignTpl(tpls[tk.f], dense, a, b);
         if (m) { a = await sceneEdge(small, Math.max(0, m.a - 1.5), m.a + 1.5, m.a, signal); b = await sceneEdge(small, m.b - 1.5, Math.min(total, m.b + 1.5), m.b, signal); tplUsed = true; }
       }
       // Cụm chỉ giống hình (không có chữ) mà không khớp được cả mẫu → bỏ, tránh cắt nhầm cảnh phim
-      if (gr.tpl && !tplUsed && !kwKeys.length) continue;
+      if (gr.tpl && !tplUsed && !sp && !kwKeys.length) continue;
       if (b - a > LONG) { overlay += span.length; continue; }
       const sk = kwKeys.find((k) => !k.weak);
       // Đoạn đủ chắc (nhiều khung có chữ, dài vừa phải) → lưu làm mẫu cho các tập sau
@@ -560,15 +608,15 @@ export async function keywordScan({ url, keywords = [], domains = false, preset 
         saveTpl(tpls);
       }
       const len = b - a, typical = sk && tpls[sk.f] ? tpls[sk.f].len : 0;
-      if (!tplUsed && (len < 15 || (typical && len < typical * 0.7))) note = `Đoạn ngắn ${Math.round(len)} giây${typical > len + 1 ? ` (quảng cáo này thường ${Math.round(typical)} giây)` : ""} — có thể thiếu, xem thử rồi sửa giờ`;
+      if (!tplUsed && !sp && (len < 15 || (typical && len < typical * 0.7))) note = `Đoạn ngắn ${Math.round(len)} giây${typical > len + 1 ? ` (quảng cáo này thường ${Math.round(typical)} giây)` : ""} — có thể thiếu, xem thử rồi sửa giờ`;
       const mid = span[Math.floor(span.length / 2)] || dense[Math.floor(dense.length / 2)];
       const byPic = gr.tpl && !kw.length;
       segs.push({
         a: Math.max(0, a), b: Math.min(total, b), kind: kw.length || byPic ? "keyword" : "domain",
         text: byPic ? `Khớp mẫu quảng cáo “${tk.raw}” (nhận ra bằng hình)` : (kw.length ? kw : dom).slice(0, 3).join(" · "), thumb: (mid?.sm || first.canvas).toDataURL("image/jpeg", 0.7), hits: span.length, note,
-        confidence: strong ? Math.min(1, 0.6 + strong * 0.08 + (tplUsed ? 0.2 : 0)) : byPic && tplUsed ? 0.85 : kw.length ? 0.5 : 0.4,
+        confidence: strong ? Math.min(1, 0.6 + strong * 0.08 + (tplUsed || sp ? 0.2 : 0)) : byPic && (tplUsed || sp) ? 0.85 : kw.length ? 0.5 : 0.4,
         // Chắc chắn (được tự cắt): đúng từ khoá / tên nhà cái ở ≥ 2 khung và độ dài hợp lý; còn lại để người xem duyệt
-        sure: (strong >= 2 || (byPic && tplUsed)) && !note,
+        sure: (strong >= 2 || (byPic && (tplUsed || sp))) && !note,
       });
     }
     // Hai cụm soát kỹ ra cùng một quảng cáo → gộp
