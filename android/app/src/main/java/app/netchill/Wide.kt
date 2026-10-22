@@ -60,7 +60,7 @@ fun TitleChips(t: Title) {
 private fun ResumeLine(state: AppState, t: Title, v: Video, pct: Float) {
     val left = state.progress[v.id]?.let { (v.duration * (1 - it.pct)).coerceAtLeast(0.0) } ?: 0.0
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 10.dp)) {
-        LinearProgressIndicator(progress = { pct }, Modifier.width(120.dp).height(4.dp).clip(RoundedCornerShape(2.dp)), color = Red, trackColor = Color(0x44FFFFFF))
+        ProgressBar(pct, Modifier.width(120.dp).height(4.dp).clip(RoundedCornerShape(2.dp)), Color(0x44FFFFFF))
         Spacer(Modifier.width(10.dp))
         Text((if (t.isShow) "Tập ${v.episode ?: "?"} · " else "") + "còn " + (durText(left).ifEmpty { "ít phút" }), color = Color(0xFFD7D7DE), fontSize = 13.sp)
     }

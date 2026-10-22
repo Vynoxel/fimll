@@ -323,10 +323,10 @@ fun MainTabs(state: AppState) {
     Scaffold(
         containerColor = Bg,
         bottomBar = {
-            NavigationBar(containerColor = Color(0xFF0E0E0E)) {
+            NavigationBar(containerColor = Color(0xFF0B0B0D), tonalElevation = 0.dp, modifier = Modifier.border(width = 0.5.dp, color = Color(0x22FFFFFF), shape = RoundedCornerShape(0.dp))) {
                 tabs.forEach { (s, ic, label) ->
                     NavigationBarItem(selected = state.screen == s, onClick = { state.tab(s) }, icon = { Icon(ic, null) }, label = { Text(label) },
-                        colors = NavigationBarItemDefaults.colors(selectedIconColor = Color.White, selectedTextColor = Color.White, indicatorColor = Color(0xFF333333),
+                        colors = NavigationBarItemDefaults.colors(selectedIconColor = Color.White, selectedTextColor = Color.White, indicatorColor = Red.copy(alpha = 0.85f),
                             unselectedIconColor = Color.Gray, unselectedTextColor = Color.Gray))
                 }
             }
@@ -364,37 +364,14 @@ fun HomeScreen(state: AppState) {
             val picks = (cont.take(1).map { it.first } + titles.filter { it.backdrop != null }).distinctBy { it.key }.take(5)
             WideHero(state, picks.ifEmpty { listOf(hero) })
         } else item {
-            Box(Modifier.fillMaxWidth().aspectRatio(0.78f)) {
-                AsyncImage(api.abs(hero.poster ?: hero.backdrop), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0x99000000), Color.Transparent, Color.Transparent, Bg))))
-                Box(Modifier.statusBarsPadding().padding(16.dp)) { Logo() }
-                Column(Modifier.align(Alignment.BottomCenter).padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(hero.name, fontSize = 30.sp, fontWeight = FontWeight.Black, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    hero.meta?.genres?.takeIf { it.isNotEmpty() }?.let { Text(it.take(3).joinToString(" • "), color = Color.LightGray, fontSize = 13.sp) }
-                    Spacer(Modifier.height(12.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Button(onClick = { playVideo(ctx, state.resumeOf(hero).first) }, colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
-                            shape = RoundedCornerShape(6.dp)) { Icon(Icons.Filled.PlayArrow, null); Text("Phát", fontWeight = FontWeight.Bold) }
-                        Button(onClick = { state.go(Screen.Detail(hero.key)) }, colors = ButtonDefaults.buttonColors(containerColor = Color(0x66808080)),
-                            shape = RoundedCornerShape(6.dp)) { Icon(Icons.Filled.Info, null); Spacer(Modifier.width(4.dp)); Text("Thông tin") }
-                    }
-                    if (!state.offline) TextButton(onClick = { state.go(Screen.AiPick) }) { Text("✦ Tối nay xem gì? (AI gợi ý)", color = Gold) }
-                }
-            }
+            val picks = (cont.take(1).map { it.first } + titles).distinctBy { it.key }.take(5)
+            PhoneHero(state, picks, cont.take(1).map { it.first.key }.toSet())
+            if (!state.offline) TextButton(onClick = { state.go(Screen.AiPick) }, modifier = Modifier.fillMaxWidth()) { Text("✦ Tối nay xem gì? (AI gợi ý)", color = Gold) }
         }
         if (cont.isNotEmpty()) item {
             RowTitle("Xem tiếp")
             LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(cont) { (t, v, p) ->
-                    Column(Modifier.width(if (wide) 200.dp else 220.dp).focusRing(6).clickable { playVideo(ctx, v) }) {
-                        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(6.dp)).background(Card)) {
-                            AsyncImage(api.abs(v.thumb ?: t.backdrop), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                            Icon(Icons.Filled.PlayCircleOutline, null, tint = Color.White, modifier = Modifier.align(Alignment.Center).size(44.dp))
-                            LinearProgressIndicator(progress = { p.pct }, modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(3.dp), color = Red, trackColor = Color(0x55FFFFFF))
-                        }
-                        Text(if (t.isShow) "${t.name} · Tập ${v.episode ?: "?"}" else t.name, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
-                    }
-                }
+                items(cont) { (t, v, p) -> ContinueCard(state, t, v, p.pct, if (wide) 200.dp else 210.dp) }
             }
         }
         state.favs.mapNotNull { id -> titles.firstOrNull { it.webId == id } }.takeIf { it.isNotEmpty() }?.let { l -> item { PosterRow(state, "Danh sách của tôi", l) } }
@@ -425,7 +402,7 @@ fun HomeScreen(state: AppState) {
 }
 
 @Composable
-fun RowTitle(text: String) = Text(text, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 14.dp, top = 18.dp, bottom = 8.dp))
+fun RowTitle(text: String) = Text(text, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(start = 14.dp, top = 22.dp, bottom = 10.dp))
 
 @Composable
 fun PosterRow(state: AppState, title: String, list: List<Title>) {
@@ -438,13 +415,15 @@ fun PosterRow(state: AppState, title: String, list: List<Title>) {
 
 @Composable
 fun Poster(state: AppState, t: Title, modifier: Modifier = Modifier) {
-    Box(modifier.aspectRatio(2f / 3f).focusRing(6).clip(RoundedCornerShape(6.dp)).background(Card).clickable { state.go(Screen.Detail(t.key)) }) {
+    Box(modifier.aspectRatio(2f / 3f).focusRing(8).clip(RoundedCornerShape(8.dp)).background(Card).clickable { state.go(Screen.Detail(t.key)) }) {
         AsyncImage(state.api.abs(t.poster ?: t.backdrop), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         if (t.poster == null) Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xCC000000))))) {
             Text(t.name, Modifier.align(Alignment.BottomStart).padding(8.dp), fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
         }
         if (t.adult) Text(when (t.first.excl) { null -> "18+"; else -> "Độc quyền" }, Modifier.align(Alignment.TopStart).padding(4.dp).clip(RoundedCornerShape(4.dp))
             .background(AdultGold).padding(horizontal = 5.dp, vertical = 1.dp), color = Color.Black, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+        if (t.isFresh() && !t.adult) Text(if (t.isShow) "Tập mới" else "Mới", Modifier.align(Alignment.TopStart).padding(5.dp).clip(RoundedCornerShape(4.dp)).background(Red)
+            .padding(horizontal = 5.dp, vertical = 1.dp), fontSize = 10.sp, fontWeight = FontWeight.Bold)
         if (t.vip) Text("ChillX", Modifier.align(Alignment.TopEnd).padding(4.dp).clip(RoundedCornerShape(4.dp)).background(Gold).padding(horizontal = 5.dp, vertical = 1.dp),
             color = Color.Black, fontSize = 10.sp, fontWeight = FontWeight.Bold)
         if (t.isShow) Text("${t.episodes.size} tập", Modifier.align(Alignment.BottomEnd).padding(4.dp).clip(RoundedCornerShape(4.dp)).background(Color(0xCC000000))
@@ -472,13 +451,15 @@ fun DetailScreen(state: AppState, key: String) {
             Column(Modifier.padding(horizontal = if (wide) 28.dp else 16.dp)) {
                 if (!wide) Text(t.name, fontSize = 26.sp, fontWeight = FontWeight.Black)
                 val m = t.meta
-                val line = listOfNotNull(m?.year?.toString(), m?.age, m?.rating?.let { "★ %.1f".format(it) }, if (t.isShow) "${t.episodes.size} tập" else null,
-                    m?.countries?.firstOrNull()).joinToString("  ·  ")
-                if (line.isNotEmpty() && !wide) Text(line, color = Color.LightGray, fontSize = 13.sp, modifier = Modifier.padding(vertical = 6.dp))
+                if (!wide) {
+                    Spacer(Modifier.height(8.dp)); TitleChips(t)
+                    val extra = listOfNotNull(m?.age, m?.rating?.let { "★ %.1f".format(it) }, m?.countries?.firstOrNull()).joinToString("  ·  ")
+                    if (extra.isNotEmpty()) Text(extra, color = Color.Gray, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
+                }
                 if (!wide) Spacer(Modifier.height(8.dp))
                 // Phim độc quyền 18+ chưa mở khoá → nút mở khoá nằm ở khung 18+ bên dưới
                 val locked = t.adult && !resume.unlockWatch
-                if (!wide) Button(onClick = { playVideo(ctx, resume) }, enabled = !locked, modifier = Modifier.fillMaxWidth().height(48.dp), shape = RoundedCornerShape(6.dp),
+                if (!wide) Button(onClick = { playVideo(ctx, resume) }, enabled = !locked, modifier = Modifier.fillMaxWidth().height(50.dp), shape = RoundedCornerShape(8.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black)) {
                     Icon(if (locked) Icons.Filled.Lock else Icons.Filled.PlayArrow, null)
                     Text(when {
@@ -489,7 +470,17 @@ fun DetailScreen(state: AppState, key: String) {
                         else -> "Phát"
                     }, fontWeight = FontWeight.Bold)
                 }
-                if (rp != null && !wide) LinearProgressIndicator(progress = { rp.pct }, Modifier.fillMaxWidth().padding(top = 6.dp).height(3.dp), color = Red, trackColor = Color(0x33FFFFFF))
+                if (rp != null && !wide) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
+                        LinearProgressIndicator(progress = { rp.pct }, Modifier.weight(1f).height(3.dp).clip(RoundedCornerShape(2.dp)), color = Red, trackColor = Color(0x33FFFFFF))
+                        Spacer(Modifier.width(10.dp))
+                        Text(leftText(resume, rp.pct), color = Color.LightGray, fontSize = 12.sp)
+                    }
+                    if (!locked) OutlinedButton(onClick = { ctx.startActivity(Intent(ctx, PlayerActivity::class.java).putExtra("id", resume.id).putExtra("fromStart", true)) },
+                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp).height(44.dp), shape = RoundedCornerShape(8.dp)) {
+                        Icon(Icons.Filled.Replay, null, tint = Color.White); Spacer(Modifier.width(6.dp)); Text("Xem từ đầu", color = Color.White)
+                    }
+                }
                 if (!t.isShow) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
                     DownloadButton(state, t.first, t)
                     Text(when (Offline.states[t.first.id]?.done) { true -> "Đã tải — xem được khi không có mạng"; else -> "Tải về xem offline" }, color = Color.LightGray, fontSize = 13.sp)
@@ -505,8 +496,11 @@ fun DetailScreen(state: AppState, key: String) {
         if (t.isShow && wide) items(t.episodes.chunked(4), key = { it.first().id }) { row -> WideEpisodeRow(state, t, row, 4) }
         if (t.isShow && !wide) items(t.episodes, key = { it.id }) { v ->
             val p = state.progress[v.id]
-            Row(Modifier.fillMaxWidth().clickable { playVideo(ctx, v) }.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.width(140.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(6.dp)).background(Card)) {
+            val cur = rp != null && v.id == resume.id
+            Row(Modifier.fillMaxWidth().background(if (cur) Color(0x14E50914) else Color.Transparent).clickable { playVideo(ctx, v) }.padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.width(140.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(8.dp)).background(Card)
+                    .then(if (cur) Modifier.border(2.dp, Red, RoundedCornerShape(8.dp)) else Modifier)) {
                     AsyncImage(state.api.abs(v.thumb ?: t.backdrop), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                     Icon(Icons.Filled.PlayCircleOutline, null, tint = Color.White, modifier = Modifier.align(Alignment.Center).size(32.dp))
                     if (p != null) LinearProgressIndicator(progress = { p.pct }, Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(3.dp), color = Red, trackColor = Color(0x55FFFFFF))
@@ -515,7 +509,11 @@ fun DetailScreen(state: AppState, key: String) {
                 Column(Modifier.weight(1f)) {
                     Text("Tập ${v.episode ?: "?"}", fontWeight = FontWeight.Bold)
                     Text(v.title, color = Color.Gray, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    if (v.duration > 0) Text("${(v.duration / 60).toInt().coerceAtLeast(1)} phút", color = Color.Gray, fontSize = 12.sp)
+                    when {
+                        p != null && p.pct > 0.9f -> Text("Đã xem", color = Color.Gray, fontSize = 12.sp)
+                        p != null -> Text("Đang xem · " + leftText(v, p.pct), color = if (cur) Color(0xFFFF8A90) else Color.Gray, fontSize = 12.sp)
+                        v.duration > 0 -> Text("${(v.duration / 60).toInt().coerceAtLeast(1)} phút", color = Color.Gray, fontSize = 12.sp)
+                    }
                 }
                 DownloadButton(state, v, t)
             }

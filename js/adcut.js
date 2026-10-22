@@ -303,6 +303,7 @@ function ocrShared() {
   shared ||= ocrPool(Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 4) - 1))).catch((e) => { shared = null; throw e; });
   return shared;
 }
+export const ocrText = async (c) => (await ocrShared()).read(c); // đọc chữ một ảnh (thử / chẩn đoán)
 function ocrRelease() {
   clearTimeout(idle);
   idle = setTimeout(() => { const p = shared; shared = null; p?.then((x) => x.end(), () => {}); }, 60000);
@@ -326,7 +327,57 @@ async function ocrPool(n) {
   };
 }
 
+// Ảnh trắng đen theo độ sáng (chữ sáng → đen trên nền trắng): chữ quảng cáo vàng / trắng trên nền nhiều màu đọc chuẩn hơn hẳn
+function binarize(src, w, h, cut = 150) {
+  const c = Object.assign(document.createElement("canvas"), { width: w, height: h }), g = c.getContext("2d", { willReadFrequently: true });
+  g.drawImage(src, 0, 0, w, h);
+  const d = g.getImageData(0, 0, w, h), p = d.data;
+  for (let i = 0; i < p.length; i += 4) { const y = 0.299 * p[i] + 0.587 * p[i + 1] + 0.114 * p[i + 2] > cut ? 0 : 255; p[i] = p[i + 1] = p[i + 2] = y; }
+  g.putImageData(d, 0, 0);
+  return c;
+}
+// Đọc chữ nhiều cách (ảnh gốc + trắng đen; kỹ: thêm cỡ nhỏ) rồi gộp lại
+async function readAll(pool, src, deep) {
+  const list = [src, binarize(src, OW, OH)];
+  if (deep) list.push(binarize(src, OW / 2, OH / 2), binarize(src, OW, OH, 200));
+  return (await Promise.all(list.map((c) => pool.read(c)))).join("\n");
+}
 // keywords: ["9922.com", …]; domains: bắt cả tên miền lạ. → { total, segments, overlay, frames }
+const DENSE_WIN = 45, GAP_S = 6; // soát kỹ ±45 giây quanh chỗ thấy chữ; chữ cách nhau ≤ 6 giây coi là cùng một đoạn
+// Mẫu hình ảnh quảng cáo (theo từ khoá): vân tay mỗi 0,5 giây — lưu trên máy quản trị viên, dùng cho mọi tập sau
+const TPL_KEY = "fimll:adtpl";
+function loadTpl() { try { return JSON.parse(localStorage.getItem(TPL_KEY) || "{}") || {}; } catch { return {}; } }
+function saveTpl(t) {
+  const keys = Object.keys(t);
+  if (keys.length > 30) for (const k of keys.slice(0, keys.length - 30)) delete t[k];
+  try { localStorage.setItem(TPL_KEY, JSON.stringify(t)); } catch {}
+}
+async function tplHashes(small, a, b, signal) {
+  const ts = []; for (let t = a; t < b; t += 0.5) ts.push(t);
+  const out = [];
+  for await (const wc of small.canvasesAtTimestamps(ts)) {
+    if (signal?.aborted) throw cancelled();
+    out.push(wc ? dhash(wc.canvas).join("") : null);
+  }
+  return out;
+}
+// Tìm vị trí mẫu khớp nhất với các khung đã đọc quanh đoạn → { a, b } hoặc null nếu không giống
+function alignTpl(tpl, dense, a, b) {
+  const H = tpl.h.map((x) => (x ? x.split("").map(Number) : null)), len = tpl.len;
+  let best = null;
+  for (let s = Math.max(0, b - len - 3); s <= a + 3; s += 0.5) {
+    let sum = 0, n = 0;
+    for (const x of dense) {
+      if (x.t < s || x.t >= s + len) continue;
+      const k = Math.round((x.t - s) / 0.5), h = H[k];
+      if (!h) continue;
+      sum += dist(h, x.hash); n++;
+    }
+    if (n >= Math.min(6, len / 2) && (!best || sum / n < best.d)) best = { d: sum / n, s };
+  }
+  return best && best.d <= 9 ? { a: best.s, b: best.s + len } : null;
+}
+
 // preset: thêm danh sách cờ bạc có sẵn (GAMBLING)
 export async function keywordScan({ url, keywords = [], domains = false, preset = false, onProgress, signal }) {
   const keys = [], seen = new Set();
@@ -358,13 +409,11 @@ export async function keywordScan({ url, keywords = [], domains = false, preset 
       const c = copyCanvas(wc.canvas);
       const f = { t: wc.timestamp, canvas: c, hash: dhash(c), text: null, ref: null };
       frames.push(f);
-      // Gần như y hệt khung vừa đọc (cảnh tĩnh) → dùng lại kết quả, khỏi đọc lại
-      if (last && dist(last.hash, f.hash) <= 2) { f.ref = last; done++; report(); continue; }
-      last = f;
+      // Không dùng lại kết quả của khung "giống" khung trước: chữ quảng cáo hiện lên trên cảnh tĩnh gần như không đổi vân tay → dễ sót
       while (jobs.size >= 6) await Promise.race(jobs);
       const big = Object.assign(document.createElement("canvas"), { width: OW, height: OH });
       big.getContext("2d").drawImage(wc.canvas, 0, 0);
-      const p = pool.read(big).then((text) => { f.text = text; }, (e) => { err ||= e; })
+      const p = readAll(pool, big, false).then((text) => { f.text = text; }, (e) => { err ||= e; })
         .finally(() => { jobs.delete(p); done++; report(); });
       jobs.add(p);
     }
@@ -383,28 +432,95 @@ export async function keywordScan({ url, keywords = [], domains = false, preset 
       const g = groups[groups.length - 1];
       if (g && i - g.end <= 2) g.end = i; else groups.push({ start: i, end: i });
     });
+    // Soát kỹ từng giây quanh mỗi cụm khung có chữ: mẫu thưa (8 giây, theo khung chính) dễ trượt hoặc đọc sót chữ
+    // → trước đây có đoạn quảng cáo 30 giây chỉ cắt được 2–5 giây
+    const readDense = async (ts) => {
+      const out = [];
+      let batch = [];
+      const flush = async () => { await Promise.all(batch.map(async (x) => { if (x.c) { x.text = await readAll(pool, x.c, true); x.c = null; } })); out.push(...batch); batch = []; };
+      for await (const wc of sink.canvasesAtTimestamps(ts)) {
+        if (signal?.aborted) throw cancelled();
+        if (!wc) continue;
+        const sm = copyCanvas(wc.canvas), h = dhash(sm);
+        const x = { t: wc.timestamp, hash: h, sm, text: null, c: null, ref: null };
+        x.c = Object.assign(document.createElement("canvas"), { width: OW, height: OH }); x.c.getContext("2d").drawImage(wc.canvas, 0, 0);
+        batch.push(x);
+        if (batch.length >= 6) await flush();
+      }
+      await flush();
+      for (const x of out) {
+        const text = x.ref ? x.ref.text : x.text;
+        x.hit = matchKeywords(text, keys);
+        x.dom = domains && !x.hit.length ? findDomains(text) : [];
+      }
+      return out;
+    };
+    const tpls = loadTpl();
     const segs = [];
     let overlay = 0;
     for (const [gi, gr] of groups.entries()) {
-      onProgress?.({ pct: 95 + (gi / Math.max(1, groups.length)) * 4.5 });
-      const first = frames[gr.start], lastF = frames[gr.end], before = frames[gr.start - 1], after = frames[gr.end + 1];
-      const a = before ? await sceneEdge(small, before.t, first.t, first.t, signal) : 0;
-      const b = after ? await sceneEdge(small, lastF.t, after.t, after.t, signal) : total;
-      const span = frames.slice(gr.start, gr.end + 1).filter(marked);
+      onProgress?.({ pct: 95 + (gi / Math.max(1, groups.length)) * 4.5, state: `Soát kỹ đoạn ${gi + 1}/${groups.length}…` });
+      const first = frames[gr.start], lastF = frames[gr.end];
+      if (lastF.t - first.t > LONG) { overlay += gr.end - gr.start + 1; continue; }
+      const lo = Math.max(0, first.t - DENSE_WIN), hi = Math.min(total, lastF.t + DENSE_WIN);
+      const ts = []; for (let t = lo; t <= hi; t += 1) ts.push(t);
+      const dense = await readDense(ts);
+      // Cụm khung có chữ (cách nhau ≤ GAP_S giây) chứa các khung tìm thấy lúc đầu
+      const hits = dense.filter(marked).map((x) => x.t).concat(frames.slice(gr.start, gr.end + 1).filter(marked).map((f) => f.t)).sort((x, y) => x - y);
+      let a0 = first.t, b0 = lastF.t, grew = true;
+      while (grew) {
+        grew = false;
+        for (const t of hits) {
+          if (t < a0 && a0 - t <= GAP_S) { a0 = t; grew = true; }
+          if (t > b0 && t - b0 <= GAP_S) { b0 = t; grew = true; }
+        }
+      }
+      // Biên: chỗ chuyển cảnh mạnh nhất ngay trước chữ đầu tiên / ngay sau chữ cuối cùng
+      let a = await sceneEdge(small, Math.max(0, a0 - 3), a0, a0, signal);
+      let b = await sceneEdge(small, b0, Math.min(total, b0 + 3), Math.min(total, b0 + 1), signal);
+      const span = dense.filter((x) => x.t >= a0 - 0.01 && x.t <= b0 + 0.01 && marked(x));
+      const kwKeys = [...new Map(span.concat(frames.slice(gr.start, gr.end + 1).filter(marked)).flatMap((x) => x.hit).map((k) => [k.f, k])).values()];
+      const kw = kwKeys.map((k) => k.raw), dom = [...new Set(span.flatMap((x) => x.dom))];
+      const strong = span.filter((x) => x.hit.some((k) => !k.weak)).length;
+      // Quảng cáo đã gặp (cùng từ khoá): khớp hình ảnh với mẫu đã lưu → đúng đầu / cuối cả khi chữ chỉ hiện một phần quảng cáo
+      let tplUsed = false, note = "";
+      const tk = kwKeys.find((k) => !k.weak && tpls[k.f]);
+      if (tk) {
+        const m = alignTpl(tpls[tk.f], dense, a, b);
+        if (m) { a = await sceneEdge(small, Math.max(0, m.a - 1.5), m.a + 1.5, m.a, signal); b = await sceneEdge(small, m.b - 1.5, Math.min(total, m.b + 1.5), m.b, signal); tplUsed = true; }
+      }
       if (b - a > LONG) { overlay += span.length; continue; }
-      const kw = [...new Set(span.flatMap((f) => f.hit.map((k) => k.raw)))], dom = [...new Set(span.flatMap((f) => f.dom))];
-      const strong = span.filter((f) => f.hit.some((k) => !k.weak)).length;
-      const mid = span[Math.floor(span.length / 2)];
+      const sk = kwKeys.find((k) => !k.weak);
+      // Đoạn đủ chắc (nhiều khung có chữ, dài vừa phải) → lưu làm mẫu cho các tập sau
+      if (!tplUsed && sk && strong >= 3 && b - a >= 15 && b - a <= 120 && (!tpls[sk.f] || b - a > tpls[sk.f].len + 1)) {
+        tpls[sk.f] = { len: b - a, h: await tplHashes(small, a, b, signal) };
+        saveTpl(tpls);
+      }
+      const len = b - a, typical = sk && tpls[sk.f] ? tpls[sk.f].len : 0;
+      if (!tplUsed && (len < 15 || (typical && len < typical * 0.7))) note = `Đoạn ngắn ${Math.round(len)} giây${typical > len + 1 ? ` (quảng cáo này thường ${Math.round(typical)} giây)` : ""} — có thể thiếu, xem thử rồi sửa giờ`;
+      const mid = span[Math.floor(span.length / 2)] || dense[Math.floor(dense.length / 2)];
       segs.push({
         a: Math.max(0, a), b: Math.min(total, b), kind: kw.length ? "keyword" : "domain",
-        text: (kw.length ? kw : dom).slice(0, 3).join(" · "), thumb: mid.canvas.toDataURL("image/jpeg", 0.7), hits: span.length,
-        confidence: strong ? Math.min(1, 0.6 + strong * 0.15) : kw.length ? 0.5 : 0.4,
-        // Chắc chắn: đúng từ khoá / tên nhà cái ở ≥ 2 khung; 1 khung, chỉ cụm từ chung hoặc tên miền lạ → để người xem duyệt
-        sure: strong >= 2,
+        text: (kw.length ? kw : dom).slice(0, 3).join(" · "), thumb: (mid?.sm || first.canvas).toDataURL("image/jpeg", 0.7), hits: span.length, note,
+        confidence: strong ? Math.min(1, 0.6 + strong * 0.08 + (tplUsed ? 0.2 : 0)) : kw.length ? 0.5 : 0.4,
+        // Chắc chắn (được tự cắt): đúng từ khoá / tên nhà cái ở ≥ 2 khung và độ dài hợp lý; còn lại để người xem duyệt
+        sure: strong >= 2 && !note,
       });
     }
+    // Hai cụm soát kỹ ra cùng một quảng cáo → gộp
+    segs.sort((x, y) => x.a - y.a);
+    const merged = [];
+    for (const g of segs) {
+      const l = merged[merged.length - 1];
+      if (l && g.a <= l.b + 1) {
+        l.b = Math.max(l.b, g.b); l.hits = Math.max(l.hits, g.hits); l.confidence = Math.max(l.confidence, g.confidence); l.sure = l.sure || g.sure;
+        if (g.kind === "keyword") l.kind = "keyword";
+        l.text = [...new Set((l.text + " · " + g.text).split(" · ").filter(Boolean))].slice(0, 3).join(" · ");
+        if (l.sure) l.note = "";
+      } else merged.push(g);
+    }
     onProgress?.({ pct: 100, left: 0 });
-    return { total, segments: segs.filter((s) => s.b - s.a >= 1), overlay, frames: frames.length };
+    return { total, segments: merged.filter((s) => s.b - s.a >= 1), overlay, frames: frames.length };
   } finally {
     if (pool) ocrRelease();
     input.dispose?.();

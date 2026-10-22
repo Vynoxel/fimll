@@ -1564,6 +1564,7 @@ window.Cloud = (() => {
           <b>${{ gambling: "Quảng cáo cờ bạc", manual: "Đoạn tự chọn", repeat: "Đoạn lặp lại giữa các tập", keyword: "Có từ khoá quảng cáo", domain: "Có tên miền lạ" }[sg.kind] || "Quảng cáo"}
             ${sg.sure === false ? `<em class="ad-unsure">Có thể nhầm — xem thử trước</em>` : sg.confidence ? `<em class="ad-sure">chắc ${Math.round(sg.confidence * 100)}%</em>` : ""}</b>
           ${sg.text ? `<small>“${esc(sg.text)}”</small>` : ""}
+          ${sg.note ? `<small class="ad-note">${esc(sg.note)}</small>` : ""}
           <div class="ad-times"><input name="a${i}" value="${clock(sg.a)}" aria-label="Bắt đầu" /> → <input name="b${i}" value="${clock(sg.b)}" aria-label="Kết thúc" />
             <button type="button" class="btn btn-gray btn-sm" data-ad-preview="${i}">${F().icon("play")} Xem thử</button></div>
         </div>
@@ -1652,8 +1653,11 @@ window.Cloud = (() => {
           const removed = r.cuts.reduce((n, [a, b]) => n + b - a, 0);
           const [ml, mc] = MODES[r.mode] || MODES.manual;
           const playable = r.backup && v?.backup;
+          // Tự cắt mà đoạn quá ngắn (quảng cáo thường ≥ 15 giây) → có thể chỉ cắt được một phần, nên dò lại
+          const short = !r.restoredAt && !r.gone && r.mode !== "manual" && r.cuts.some(([a, b]) => b - a < 12);
           return `<section class="cut-item cl-item${r.restoredAt ? " restored" : ""}">
             <div class="cut-head"><b>${esc(r.title || "Phim đã xoá")}</b><span class="up-tag ${mc}">${ml}</span>
+              ${short ? `<span class="up-tag gold">Có thể cắt thiếu</span>` : ""}
               ${r.restoredAt ? `<span class="up-tag">Đã khôi phục ${esc(when(r.restoredAt))}</span>` : r.gone ? `<span class="up-tag">Phim đã xoá</span>` : !r.backup ? `<span class="up-tag">Đã xoá bản gốc</span>` : ""}</div>
             <small class="muted">${esc(when(r.at))}${r.by ? ` · ${esc(r.by)}` : ""} · ${r.cuts.length} đoạn, bớt ${fmtDur(removed) || Math.round(removed) + " giây"}
               ${r.durBefore && r.durAfter ? ` · ${clock(r.durBefore)} → ${clock(r.durAfter)}` : ""}${r.sizeBefore && r.sizeAfter ? ` · ${fmtSize(r.sizeBefore)} → ${fmtSize(r.sizeAfter)}` : ""}
@@ -1665,6 +1669,7 @@ window.Cloud = (() => {
             }).join("")}</div>
             <div class="btns">${playable ? `<button type="button" class="btn btn-gray btn-sm" data-cloud="cut-restore" data-id="${r.video}">Khôi phục bản gốc</button>` : ""}
               ${!r.gone && !r.restoredAt ? `<a class="btn btn-gray btn-sm" href="#/watch/u-${r.video}?t=${Math.max(0, Math.floor((r.cuts[0]?.[0] || 0) - 5))}" data-close>${F().icon("play")} Xem chỗ nối</a>` : ""}
+              ${!r.gone && !r.restoredAt && v ? `<button type="button" class="btn ${short ? "btn-red" : "btn-gray"} btn-sm" data-cloud="cut-rescan" data-id="${r.video}">${F().icon("search")} Dò lại</button>` : ""}
               <button type="button" class="btn btn-gray btn-sm" data-cloud="cut-log-del" data-id="${r.id}" aria-label="Xoá khỏi lịch sử">${F().icon("trash")}</button></div>
           </section>`;
         }).join("")}`).join("") : `<p class="empty">${cutLog.list.length ? "Không có lần cắt nào khớp bộ lọc." : "Chưa cắt quảng cáo lần nào. Lịch sử bắt đầu ghi từ bản cập nhật này."}</p>`}
@@ -4966,6 +4971,12 @@ window.Cloud = (() => {
         cutLogDialog();
       } else if (action === "cut-log-filter") {
         cutLog.filter = btn.dataset.f; cutLogDialog(true);
+      } else if (action === "cut-rescan") {
+        // Bỏ đánh dấu "đã xoá quảng cáo" rồi mở Dò quảng cáo cho đúng tập này (phần quảng cáo còn sót sẽ được tìm lại)
+        const v = videos.find((x) => x.id === id);
+        if (v?.adClean) { await bulk("adclean", [id], { on: false }); v.adClean = null; }
+        F().closeModal();
+        adScanDialog([id]);
       } else if (action === "cut-log-del") {
         if (!confirm("Xoá dòng này khỏi lịch sử? (Không ảnh hưởng tới phim)")) return;
         await api(`/api/cutlog/${id}`, { method: "DELETE" });

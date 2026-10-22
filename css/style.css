@@ -2030,6 +2030,7 @@ body.watching, body.watching .player-page { overscroll-behavior: none; }
 .gesture-osd.side .g-bar { height: min(34vh, 200px); }
 .ad-info em { font-style: normal; font-size: .72rem; font-weight: 700; margin-left: 8px; padding: 2px 8px; border-radius: 999px; vertical-align: 2px; }
 .ad-unsure { background: rgba(245,179,1,.18); color: #f5b301; }
+.ad-note { display: block; color: #f5b301; }
 .ad-sure { background: rgba(70,211,105,.15); color: #46d369; }
 .ad-auto { align-items: flex-start; gap: 14px; margin: 14px 0 6px; }
 .ad-auto > span { display: grid; gap: 4px; }

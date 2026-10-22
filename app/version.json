@@ -1,14 +1,14 @@
 {
- "version": "2.4.0",
- "code": 28,
- "notes": "Bản Switch / máy tính bảng nằm ngang: giao diện kiểu TV (menu dọc, ảnh bìa ngang, trang phim có poster + lưới tập), nút Xem từ đầu",
+ "version": "2.4.1",
+ "code": 29,
+ "notes": "Giao diện điện thoại mới: ảnh bìa vuốt đổi phim, thẻ Xem tiếp có thời gian còn lại, nhãn Mới / Full HD, trang phim có nút Xem từ đầu và làm nổi tập đang xem",
  "size": {
   "NetChill.apk": "3,0 MB",
   "NetChill-Switch.apk": "3,0 MB",
   "NetChill.nro": "9,3 MB"
  },
  "bytes": {
-  "NetChill.apk": 3128714,
+  "NetChill.apk": 3161486,
   "NetChill-Switch.apk": 3112334,
   "NetChill.nro": 9777743
  },
@@ -19,13 +19,13 @@
   "notes": "• Giao diện mới: trang phim ngay trong ứng dụng (poster, mô tả, các tập có ảnh và tiến độ)\n• Tìm phim ngay trong ứng dụng (X), thêm / bỏ Danh sách của tôi (Y)\n• Ảnh bìa có nhãn năm, Full HD, số tập, thời gian còn lại"
  },
  "updated": {
-  "NetChill-Switch.apk": 1792656942301,
-  "NetChill.apk": 1792656942301,
+  "NetChill-Switch.apk": 1792659257574,
+  "NetChill.apk": 1792659257574,
   "NetChill.nro": 1792656942301
  },
  "sha256": {
-  "NetChill-Switch.apk": "4a44773ac867830ab921457022cf4e8dbb112eade52408874c6aa51bd4eb3e74",
-  "NetChill.apk": "70997a665e71642a4feb1a638cef0ae94eb8fa9737b7bccbf32d236312eb57ee",
+  "NetChill-Switch.apk": "f640ef3cd571d95fb48e1d1715937cc59ec383b0168b5a92f3727c6707b44d02",
+  "NetChill.apk": "540fb7ca5e643d28721b6afc7363b0439866a701031e20d254a985625fe8a7ad",
   "NetChill.nro": "ea84643a55dc495483837520f01544f27f6c9e98042993e1e8a5bd81f46f5a84"
  }
 }
