@@ -1369,22 +1369,32 @@ async function handleApi(request, env, url) {
     if (user.role !== "admin") throw new HttpError(403, "Chỉ quản trị viên");
     let cur = {};
     try { cur = JSON.parse(await getSetting(d, "ad_templates") || "{}") || {}; } catch {}
+    // _del: { khoá: lúc xoá } — máy khác còn giữ mẫu cũ thì không gửi lại được (tránh mẫu đã xoá "sống lại")
+    const del = cur._del || {};
+    const save = async () => {
+      const keys = Object.keys(cur).filter((k) => k !== "_del").sort((x, y) => (cur[y].at || 0) - (cur[x].at || 0)).slice(0, 60);
+      for (const k of Object.keys(del)) if (Date.now() - del[k] > 90 * 86_400_000) delete del[k];
+      cur = { ...Object.fromEntries(keys.map((k) => [k, cur[k]])), _del: del };
+      await setSetting(d, "ad_templates", JSON.stringify(cur));
+      return json(cur);
+    };
     if (method === "GET") return json(cur);
     if (method === "PUT") {
       const b = await readJson(request);
       for (const [k, v] of Object.entries(b.templates || {})) {
         if (!/^[a-z0-9]{3,60}$/.test(k) || !Array.isArray(v?.h) || !(v.len > 0 && v.len <= 300) || v.h.length > 700) continue;
-        if (!cur[k] || v.len > cur[k].len + 0.5) cur[k] = { len: v.len, h: v.h.map((x) => (typeof x === "string" && /^[01]{64}$/.test(x) ? x : null)), raw: String(v.raw || k).slice(0, 80), at: Number(v.at) || Date.now() };
+        const at = Number(v.at) || Date.now(), ok = !!v.ok, c = cur[k];
+        if (del[k] && at <= del[k]) continue;
+        // Mẫu đã duyệt (quản trị viên bấm cắt) thắng mẫu tự học; cùng loại thì giữ mẫu dài hơn
+        if (!c || (ok && !c.ok) || (ok === !!c.ok && v.len > c.len + 0.5))
+          cur[k] = { len: v.len, h: v.h.map((x) => (typeof x === "string" && /^[01]{64}$/.test(x) ? x : null)), raw: String(v.raw || k).slice(0, 80), at, ok };
       }
-      const keys = Object.keys(cur).sort((x, y) => (cur[y].at || 0) - (cur[x].at || 0)).slice(0, 40);
-      cur = Object.fromEntries(keys.map((k) => [k, cur[k]]));
-      await setSetting(d, "ad_templates", JSON.stringify(cur));
-      return json(cur);
+      return save();
     }
     if (method === "DELETE") {
-      delete cur[url.searchParams.get("key") || ""];
-      await setSetting(d, "ad_templates", JSON.stringify(cur));
-      return json(cur);
+      const k = url.searchParams.get("key") || "";
+      if (/^[a-z0-9]{3,60}$/.test(k)) { delete cur[k]; del[k] = Date.now(); }
+      return save();
     }
   }
   if (path === "/api/app/crashes" && method === "GET") {

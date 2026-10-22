@@ -3712,3 +3712,8 @@ body.watching .site-footer, body.choosing .site-footer { display: none; }
   .ac-rc b { font-size: .85rem; }
   .ac2 .ac-grid { grid-template-columns: minmax(0, 1fr); }
 }
+/* Dò quảng cáo: 3 cách dò nằm một hàng */
+.ad-modes { flex-wrap: nowrap; }
+.ad-modes label { flex: 1 1 0; min-width: 0; }
+.ad-modes b { white-space: nowrap; padding: 10px 6px; font-size: .9rem; }
+@media (max-width: 420px) { .ad-modes b { flex-direction: column; gap: 3px; font-size: .82rem; } }

@@ -1499,7 +1499,7 @@ window.Cloud = (() => {
     await syncAdTpl(A, false);
     const list = A.adTemplates.list();
     form.querySelector("[data-tpl-n]").textContent = list.length;
-    box.innerHTML = list.length ? list.map((t) => `<div class="ad-tpl-row"><b>${esc(t.raw)}</b><small class="muted">${Math.round(t.len)} giây${t.at ? ` · học ${new Date(t.at).toLocaleDateString("vi-VN")}` : ""}</small>
+    box.innerHTML = list.length ? list.map((t) => `<div class="ad-tpl-row"><b>${esc(t.raw)}${t.ok ? ` <em class="ad-sure">đã duyệt</em>` : ""}</b><small class="muted">${Math.round(t.len)} giây${t.at ? ` · học ${new Date(t.at).toLocaleDateString("vi-VN")}` : ""}</small>
         <button type="button" class="btn btn-gray btn-sm" data-tpl-del="${esc(t.key)}">${F().icon("trash")}</button></div>`).join("")
       : `<p class="muted small">Chưa có mẫu nào — dò một tập có quảng cáo dài ≥ 15 giây chứa từ khoá, máy sẽ tự học.</p>`;
   }
@@ -1512,6 +1512,28 @@ window.Cloud = (() => {
     await api(`/api/adtpl?key=${encodeURIComponent(b.dataset.tplDel)}`, { method: "DELETE" }).catch(() => {});
     paintAdTpls(b.closest("form"));
   });
+  // Quản trị viên đã duyệt các đoạn này là quảng cáo → học mẫu hình (giờ đã chỉnh đúng) cho các tập sau,
+  // tên miền lạ vừa xác nhận thì thêm vào từ khoá riêng
+  async function learnConfirmed(v, segs) {
+    const fresh = segs.filter((g) => !/nhận ra bằng hình/.test(g.text || ""));
+    const doms = [...new Set(fresh.filter((g) => g.kind === "domain").flatMap((g) => String(g.text || "").split(" · ")).map((x) => x.trim()).filter(Boolean))];
+    if (doms.length) {
+      const pref = squeezePref(), have = new Set((pref.adKeywords || []).map((x) => x.toLowerCase()));
+      const add = doms.filter((d) => !have.has(d.toLowerCase()));
+      if (add.length) {
+        try { localStorage.setItem("fimll:squeeze", JSON.stringify({ ...pref, adKeywords: [...(pref.adKeywords || []), ...add] })); } catch {}
+        F().toast(`Đã thêm ${add.join(", ")} vào từ khoá quảng cáo của bạn`, { type: "info" });
+      }
+    }
+    if (!fresh.length) return;
+    try {
+      const A = await import(new URL("js/adcut.js", document.baseURI).href);
+      const name = v.series ? `${v.series} · Tập ${v.episode ?? "?"}` : v.title;
+      const learned = await A.learnAds({ url: new URL(v.video, location.href).href, ranges: fresh.map((g) => ({ a: g.a, b: g.b,
+        word: g.kind === "keyword" || g.kind === "domain" ? String(g.text || "").split(" · ")[0] : "", label: `Quảng cáo trong ${name}`.slice(0, 80) })) });
+      if (learned.length) { await syncAdTpl(A, true); F().toast(`Đã học ${learned.length} mẫu quảng cáo — tập sau nhận ra bằng hình`, { type: "info" }); }
+    } catch {}
+  }
   function startAdScan(ids, { auto = false, kw = null } = {}) {
     let n = 0;
     for (const id of ids) {
@@ -1533,13 +1555,13 @@ window.Cloud = (() => {
       job.abort = new AbortController();
       const onProgress = ({ pct, left, state }) => {
         job.pct = pct = Math.max(job.pct || 0, pct);
-        job.state = state || `${job.kw ? "Đọc chữ tìm từ khoá" : "Dò quảng cáo"} · ${pct.toFixed(0)}%` + (left != null && pct > 5 ? ` · còn ${fmtDur(left) || "vài giây"}` : "");
+        job.state = state || `${job.kw?.visual ? "So hình với mẫu đã học" : job.kw ? "Đọc chữ tìm từ khoá" : "Dò quảng cáo"} · ${pct.toFixed(0)}%` + (left != null && pct > 5 ? ` · còn ${fmtDur(left) || "vài giây"}` : "");
         paintUploads();
       };
       // Từ khoá: đọc chữ trên khung hình ngay trên máy (không tốn lượt AI); không thì AI xem từng khung
       if (job.kw) await syncAdTpl(A, false); // lấy mẫu quảng cáo đã học trên máy khác
       const r = job.kw
-        ? await A.keywordScan({ url: job.src, signal: job.abort.signal, keywords: job.kw.words, domains: job.kw.domains, preset: job.kw.preset, onProgress })
+        ? await A.keywordScan({ url: job.src, signal: job.abort.signal, keywords: job.kw.words, domains: job.kw.domains, preset: job.kw.preset, visual: job.kw.visual, onProgress })
         : await A.scan({
           url: job.src, signal: job.abort.signal, onProgress,
           check: (image, count) => post("/api/ai/adscan", { image, count, engine: adEng() }),
@@ -1550,7 +1572,7 @@ window.Cloud = (() => {
       const over = r.overlay ? ` · ${r.overlay} khung có chữ quảng cáo đè lên phim (không cắt được)` : "";
       if (!r.segments.length) {
         remove();
-        F().toast(`“${job.title}”: ${job.kw ? "không thấy từ khoá nào trong phim" : "không thấy đoạn quảng cáo chèn vào phim"}${over}`, { type: "info" });
+        F().toast(`“${job.title}”: ${job.kw?.visual ? "không thấy quảng cáo nào giống mẫu đã học" : job.kw ? "không thấy từ khoá nào trong phim" : "không thấy đoạn quảng cáo chèn vào phim"}${over}`, { type: "info" });
         return;
       }
       // Tự cắt liên tục: đoạn chắc chắn cắt luôn (bản gốc vẫn giữ 7 ngày để xem lại / khôi phục); đoạn có thể nhầm để người xem duyệt
@@ -4360,24 +4382,25 @@ window.Cloud = (() => {
       e.preventDefault();
       const ids = (form.dataset.ids || "").split(",").filter(Boolean);
       if (!ids.length) { document.getElementById("adscan-error").textContent = "Chọn ít nhất một phim"; return; }
-      const auto = !!form.elements.auto?.checked, byKw = form.elements.mode?.value === "keyword";
+      const mode = form.elements.mode?.value, auto = !!form.elements.auto?.checked, byKw = mode === "keyword" || mode === "visual", visual = mode === "visual";
       const words = String(form.elements.keywords?.value || "").split(/[\n,;]+/).map((x) => x.trim()).filter(Boolean), domains = !!form.elements.domains?.checked;
       const preset = !!form.elements.preset?.checked;
-      if (byKw && !words.length && !domains && !preset) { document.getElementById("adscan-error").textContent = "Nhập ít nhất một từ khoá (vd 9922.com)"; return; }
+      if (visual && !Number(form.querySelector("[data-tpl-n]")?.textContent)) { document.getElementById("adscan-error").textContent = "Chưa có mẫu quảng cáo nào — dò “Theo từ khoá” hoặc cắt tay một quảng cáo trước để máy học"; return; }
+      if (byKw && !visual && !words.length && !domains && !preset) { document.getElementById("adscan-error").textContent = "Nhập ít nhất một từ khoá (vd 9922.com)"; return; }
       try { localStorage.setItem("fimll:squeeze", JSON.stringify({ ...squeezePref(), adAuto: auto, adEngine: form.elements.adEngine?.value || "",
-        adMode: byKw ? "keyword" : "deep", adKeywords: words, adDomains: domains, adPreset: preset })); } catch {}
+        adMode: visual ? "visual" : byKw ? "keyword" : "deep", adKeywords: words, adDomains: domains, adPreset: preset })); } catch {}
       F().closeModal();
-      afterAdStart(startAdScan(ids, { auto, kw: byKw ? { words, domains, preset } : null }));
+      afterAdStart(startAdScan(ids, { auto, kw: byKw ? { words, domains, preset, visual } : null }));
       return;
     }
     if (form.id === "ad-form") {
       e.preventDefault();
       const job = form._job, err = document.getElementById("ad-error");
-      const ranges = [];
+      const ranges = [], picked = [];
       for (const box of form.querySelectorAll('input[name="seg"]:checked')) {
         const i = box.value, a = unclock(form.elements["a" + i].value), b = unclock(form.elements["b" + i].value);
         if (!(a >= 0) || !(b > a)) { err.textContent = `Giờ của đoạn ${Number(i) + 1} không hợp lệ (dạng phút:giây, kết thúc sau bắt đầu)`; return; }
-        ranges.push([a, b]);
+        ranges.push([a, b]); picked.push({ ...job.found.segments[i], a, b });
       }
       if (!ranges.length) { err.textContent = "Chưa chọn đoạn nào"; return; }
       const total = ranges.reduce((n, [a, b]) => n + b - a, 0);
@@ -4391,12 +4414,14 @@ window.Cloud = (() => {
           const i = queue.indexOf(job); if (i >= 0) queue.splice(i, 1);
           paintUploads(); emit();
           F().toast(`Trình phát sẽ tự bỏ qua ${ranges.length} đoạn quảng cáo (${fmtDur(total) || Math.round(total) + " giây"})`);
+          learnConfirmed(v, picked);
         } catch (x) { err.textContent = x.message; }
         return;
       }
       if (!confirm(`Cắt ${ranges.length} đoạn (${fmtDur(total) || Math.round(total) + " giây"}) khỏi phim? File cũ sẽ bị thay.`)) return;
       F().closeModal();
       const i = queue.indexOf(job); if (i >= 0) queue.splice(i, 1);
+      learnConfirmed(form._video, picked);
       startCut(job.adFor, ranges, { hq: !!form.elements.hq?.checked, mode: job.review ? "review" : "manual" });
       F().toast("Đang cắt quảng cáo — xem tiến độ ở Phim của tôi");
       return;
@@ -6865,10 +6890,14 @@ window.Cloud = (() => {
           game bài… Dò xong bạn xem lại từng đoạn rồi mới cắt.</p>
         ${vids.length ? squeezePickHtml(vids, { all: true }) : `<p class="empty">Chưa có phim nào dò được.</p>`}
         <div class="seg ad-modes">
-          <label><input type="radio" name="mode" value="keyword"${pref.adMode === "deep" ? "" : " checked"} /><b>${F().icon("search")} Theo từ khoá</b></label>
-          <label><input type="radio" name="mode" value="deep"${pref.adMode === "deep" ? " checked" : ""} /><b>${F().icon("spark")} AI xem từng khung</b></label>
+          <label><input type="radio" name="mode" value="keyword"${pref.adMode === "deep" || pref.adMode === "visual" ? "" : " checked"} /><b>${F().icon("search")} Theo từ khoá</b></label>
+          <label><input type="radio" name="mode" value="visual"${pref.adMode === "visual" ? " checked" : ""} /><b>${F().icon("image")} Bằng hình</b></label>
+          <label><input type="radio" name="mode" value="deep"${pref.adMode === "deep" ? " checked" : ""} /><b>${F().icon("spark")} AI xem khung</b></label>
         </div>
+        <p class="muted small ad-vis"${pref.adMode === "visual" ? "" : " hidden"}>Chỉ so hình với các mẫu quảng cáo đã học (bên dưới) — không đọc chữ nên
+          <b>nhanh gấp nhiều lần</b>, hợp để dò cả bộ phim khi quảng cáo lặp lại giống nhau. Quảng cáo mới (chưa có mẫu) sẽ không bắt được.</p>
         <div class="ad-kw"${pref.adMode === "deep" ? " hidden" : ""}>
+          <div class="ad-kw-only"${pref.adMode === "visual" ? " hidden" : ""}>
           <label class="field"><span>Từ khoá riêng của bạn</span>
             <textarea name="keywords" rows="3" placeholder="9922.com&#10;nạp tiền">${esc(words.join("\n"))}</textarea>
             <small class="muted">Mỗi dòng một từ khoá — thường là tên miền / tên nhà cái hiện trên quảng cáo. Máy đọc chữ trên khung hình
@@ -6881,9 +6910,11 @@ window.Cloud = (() => {
           <label class="switch-row ad-auto"><span><b>Bắt cả tên miền lạ</b><small class="muted">Chữ dạng tên miền (abc88.com, xyz.vip…) không có trong danh sách
             cũng được báo — để bạn duyệt, không tự cắt.</small></span>
             <input type="checkbox" name="domains" ${pref.adDomains ? "checked" : ""} /><span class="switch"></span></label>
-          <details class="ad-tpls"><summary>${F().icon("image")} Mẫu quảng cáo đã học (<span data-tpl-n>…</span>)</summary>
-            <p class="muted small">Cắt đủ một quảng cáo (≥ 15 giây có từ khoá), máy nhớ hình ảnh của nó. Tập sau có quảng cáo giống hệt sẽ được
-              nhận ra <b>bằng hình</b> và cắt đúng độ dài — kể cả khi chữ quá nhỏ / không đọc được. Mẫu dùng chung mọi máy của quản trị viên.</p>
+          </div>
+          <details class="ad-tpls"${pref.adMode === "visual" ? " open" : ""}><summary>${F().icon("image")} Mẫu quảng cáo đã học (<span data-tpl-n>…</span>)</summary>
+            <p class="muted small">Máy nhớ hình ảnh của quảng cáo khi dò thấy (≥ 15 giây có từ khoá) và mỗi khi bạn bấm <b>Cắt</b> / <b>Bỏ qua khi phát</b>
+              một đoạn (kể cả đoạn tự chọn, quảng cáo không có chữ). Tập sau có quảng cáo giống hệt sẽ được nhận ra <b>bằng hình</b> và cắt đúng độ dài.
+              Mẫu dùng chung mọi máy của quản trị viên.</p>
             <div data-tpl-list></div></details>
         </div>
         <div class="ad-deep"${pref.adMode === "deep" ? "" : " hidden"}>
@@ -6910,8 +6941,12 @@ window.Cloud = (() => {
     form?.addEventListener("change", (e) => {
       if (e.target.name === "preset") form.querySelector(".ad-preset-list").hidden ||= !e.target.checked;
       if (e.target.name !== "mode") return;
-      form.querySelector(".ad-kw").hidden = e.target.value !== "keyword";
-      form.querySelector(".ad-deep").hidden = e.target.value === "keyword";
+      const m = e.target.value;
+      form.querySelector(".ad-kw").hidden = m === "deep";
+      form.querySelector(".ad-kw-only").hidden = m === "visual";
+      form.querySelector(".ad-vis").hidden = m !== "visual";
+      form.querySelector(".ad-deep").hidden = m !== "deep";
+      if (m === "visual") form.querySelector(".ad-tpls").open = true;
     });
   }
   // Kiểm tra định dạng (mở từ Quản trị): chọn phim / tập rồi mới đọc định dạng
