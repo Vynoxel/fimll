@@ -627,11 +627,11 @@
     </button>`;
 
   // Hàng phim dùng thẻ dọc (poster); wide: thẻ ngang (Xem tiếp — thấy khung hình tập đang xem và thanh tiến độ)
-  function row(title, items, { top10 = false, wide = false } = {}) {
+  function row(title, items, { top10 = false, wide = false, more = "" } = {}) {
     if (!items.length) return "";
     return `
       <section class="row">
-        <h2 class="row-title">${esc(title)}</h2>
+        <h2 class="row-title">${esc(title)}${more ? `<a class="row-more" href="${esc(more)}">Xem tất cả ${icon("right")}</a>` : ""}</h2>
         <div class="slider">
           <button class="slider-btn prev disabled" data-slide="-1" aria-label="Xem trước">${icon("left")}</button>
           <div class="slider-track">${items.map((m, i) => (top10 ? top10Card(m, i) : card(m, { tall: !wide }))).join("")}</div>
@@ -677,6 +677,12 @@
 
   // ---------- Trang chủ ----------
   let heroId = null;
+  // Hàng nút chọn nhanh dưới ảnh lớn trang chủ
+  const quickChips = () => P.isKids() ? "" : `<nav class="quick-chips" aria-label="Chọn nhanh">
+      <a href="#/series">${icon("film")}Phim bộ</a><a href="#/movies">${icon("play")}Phim lẻ</a><a href="#/browse">${icon("list")}Duyệt phim</a>
+      <a href="#/ranking">${icon("star")}Xếp hạng</a>${sched.list?.length ? `<a href="#/schedule">${icon("clock")}Lịch chiếu</a>` : ""}<a href="#/list">${icon("plus")}Danh sách</a>
+      ${Cloud.authed() ? `<button type="button" data-ai-pick class="gold">${icon("spark")}AI gợi ý</button>` : ""}</nav>`;
+
   function renderHome() {
     const all = catalog();
     const aff = affinity();
@@ -748,8 +754,9 @@
           <button class="circle-btn billboard-mute" data-preview-mute hidden aria-label="Bật tiếng xem trước">${icon("volOff")}</button>
         </section>` : `<div style="height:calc(var(--header-h) + 20px)"></div>`}
       <div class="rows">
-        ${row("Xem tiếp", continueList, { wide: true })}
-        ${P.isKids() ? "" : row("Mới cập nhật", catalog().slice(0, 20))}
+        ${quickChips()}
+        ${row("Xem tiếp", continueList, { wide: true, more: "#/history" })}
+        ${P.isKids() ? "" : row("Mới cập nhật", catalog().slice(0, 20), { more: "#/search" })}
         ${!P.isKids() && sched.list?.length ? `<section class="row"><h2 class="row-title"><a href="#/schedule">Sắp chiếu ${icon("right")}</a></h2>
           <div class="slider">
             <button class="slider-btn prev disabled" data-slide="-1" aria-label="Xem trước">${icon("left")}</button>
@@ -761,10 +768,10 @@
         ${row("Điểm cao — đáng xem", all.filter((x) => (scoreOf(x)?.value || 0) >= 7.5 && !x.showId)
           .sort((a, b) => scoreOf(b).value - scoreOf(a).value).slice(0, 20))}
         ${liked ? row(`Vì bạn đã thích ${liked.title}`, because) : ""}
-        ${row("Danh sách của tôi", favs)}
-        ${series.length && movies.length ? row("Phim bộ", series.slice(0, 20)) + row("Phim lẻ", movies.slice(0, 20)) : ""}
-        ${countryRows.map(([c, list]) => row(`Phim ${c}`, list.slice(0, 20))).join("")}
-        ${genreRows.map(([g, list]) => row(g, list.slice(0, 20))).join("")}
+        ${row("Danh sách của tôi", favs, { more: "#/list" })}
+        ${series.length && movies.length ? row("Phim bộ", series.slice(0, 20), { more: "#/series" }) + row("Phim lẻ", movies.slice(0, 20), { more: "#/movies" }) : ""}
+        ${countryRows.map(([c, list]) => row(`Phim ${c}`, list.slice(0, 20), { more: "#/browse/c/" + encodeURIComponent(c) })).join("")}
+        ${genreRows.map(([g, list]) => row(g, list.slice(0, 20), { more: "#/browse/g/" + encodeURIComponent(g) })).join("")}
       </div>`;
     updateSliders();
     if (hero) startPreview(hero);
@@ -944,18 +951,71 @@
       </div>`;
   }
 
+  // ---------- Tìm kiếm: lọc loại phim, sắp xếp, tìm gần đây, ô thể loại ----------
+  const search = { kind: "all", sort: "rel" };
+  const RECENT_KEY = "fimll:recent-search";
+  const recentSearches = () => { try { return JSON.parse(localStorage.getItem(RECENT_KEY) || "[]").slice(0, 8); } catch { return []; } };
+  const addRecent = (q) => {
+    q = String(q || "").trim();
+    if (q.length < 2) return;
+    try { localStorage.setItem(RECENT_KEY, JSON.stringify([q, ...recentSearches().filter((x) => x.toLowerCase() !== q.toLowerCase())].slice(0, 8))); } catch {}
+  };
+  const GENRE_COLORS = ["#e50914", "#7b2cbf", "#1e88e5", "#00897b", "#f4511e", "#6d4c41", "#d81b60", "#3949ab", "#43a047", "#fb8c00"];
+  const genreHue = (s) => GENRE_COLORS[[...s].reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 7) % GENRE_COLORS.length];
   function renderSearch(q) {
+    q = String(q || "");
     const nq = normalize(q.trim());
-    const results = catalog().filter((m) =>
-      normalize([m.title, m.originalTitle || "", m.description, ...m.genres, ...(m.countries || []), ...(m.cast || [])].join(" ")).includes(nq));
+    const all = catalog();
+    let results = all.filter((m) => (search.kind === "all" || (search.kind === "series" ? m.show : !m.show)) && (!nq ||
+      normalize([m.title, m.originalTitle || "", m.description, ...m.genres, ...(m.countries || []), ...(m.cast || [])].join(" ")).includes(nq)));
+    if (search.sort === "az") results = [...results].sort((a, b) => a.title.localeCompare(b.title, "vi"));
+    else if (search.sort === "year") results = [...results].sort((a, b) => (b.year || 0) - (a.year || 0));
+    else if (search.sort === "new" || !nq) results = [...results].sort((a, b) => (b.updated || b.created || 0) - (a.updated || a.created || 0));
+    const kinds = [["all", "Tất cả"], ["series", "Phim bộ"], ["movie", "Phim lẻ"]];
+    const sorts = [["rel", "Liên quan nhất"], ["new", "Mới cập nhật"], ["az", "Tên A–Z"], ["year", "Năm phát hành"]];
+    const bar = `<div class="sx-bar">
+        <div class="chips">${kinds.map(([k, l]) => `<button type="button" class="chip${search.kind === k ? " active" : ""}" data-sx-kind="${k}">${l}</button>`).join("")}</div>
+        <label class="sx-sort">${icon("list")}<select data-sx-sort aria-label="Sắp xếp">${sorts.filter(([k]) => nq || k !== "rel")
+          .map(([k, l]) => `<option value="${k}"${search.sort === k ? " selected" : ""}>${l}</option>`).join("")}</select></label>
+      </div>`;
+    let body;
+    if (!nq) {
+      // Chưa gõ gì: tìm gần đây + ô thể loại + gợi ý
+      const recent = recentSearches();
+      const genres = new Map();
+      for (const m of all) for (const g of m.genres.filter((x) => !NEUTRAL.includes(x))) { const k = genreKey(g); if (!genres.has(k)) genres.set(k, { g, n: 0, m }); genres.get(k).n++; }
+      const tiles = [...genres.values()].sort((a, b) => b.n - a.n).slice(0, 12);
+      body = `
+        ${recent.length ? `<section class="sx-sec"><div class="sx-head"><h2>Tìm gần đây</h2><button type="button" class="btn btn-gray btn-sm" data-sx-clear>Xoá</button></div>
+          <div class="sx-recent">${recent.map((r) => `<a href="#/search/${encodeURIComponent(r)}">${icon("clock")}<span>${esc(r)}</span></a>`).join("")}</div></section>` : ""}
+        ${tiles.length ? `<section class="sx-sec"><h2>Thể loại</h2><div class="sx-genres">${tiles.map(({ g, n, m }) => `
+          <a class="sx-genre" href="#/browse/g/${encodeURIComponent(g)}" style="--c:${genreHue(genreKey(g))}">
+            <b>${esc(g)}</b><small>${n} phim</small>${m.vposter || m.poster ? `<i style="background-image:url('${esc(m.vposter || m.poster)}')"></i>` : ""}</a>`).join("")}</div></section>` : ""}
+        <section class="sx-sec"><h2>${search.kind === "series" ? "Phim bộ" : search.kind === "movie" ? "Phim lẻ" : "Mới cập nhật"}</h2><div class="grid">${results.slice(0, search.kind === "all" ? 18 : 60).map(card).join("")}</div></section>`;
+    } else {
+      body = `<p class="sx-count">${results.length} phim${nq ? ` cho “${esc(q.trim())}”` : ""}</p>
+        ${results.length ? `<div class="grid">${results.map(card).join("")}</div>`
+          : `<p class="empty">Không tìm thấy phim nào${nq ? ` cho “${esc(q.trim())}”` : ""}.<br/>Thử tên khác, tên diễn viên, hoặc bỏ bớt bộ lọc.</p>`}`;
+    }
     app.innerHTML = `
-      <div class="page">
-        ${results.length
-          ? `<p class="muted">Kết quả cho “${esc(q)}”</p><div class="grid">${results.map(card).join("")}</div>`
-          : `<p class="empty">Không tìm thấy phim nào cho “${esc(q)}”.<br/>Thử tên phim hoặc thể loại khác.</p>`}
-        ${Explore.available() ? `<p class="x-search-link"><a class="btn btn-gray btn-sm" href="#/explore/search/${encodeURIComponent(q)}">${icon("search")} Tra cứu “${esc(q)}” trên TMDB</a></p>` : ""}
+      <div class="page sx-page">
+        <div class="page-head"><h1>Tìm kiếm</h1></div>
+        ${bar}
+        ${body}
+        ${nq && Explore.available() ? `<p class="x-search-link"><a class="btn btn-gray btn-sm" href="#/explore/search/${encodeURIComponent(q)}">${icon("search")} Tra cứu “${esc(q)}” trên TMDB</a></p>` : ""}
       </div>`;
   }
+  document.addEventListener("click", (e) => {
+    const k = e.target.closest("[data-sx-kind]");
+    if (k) { search.kind = k.dataset.sxKind; renderSearch(searchInput.value); return; }
+    if (e.target.closest("[data-sx-clear]")) { try { localStorage.removeItem(RECENT_KEY); } catch {} renderSearch(""); return; }
+  });
+  // Mở phim từ kết quả tìm → nhớ từ khoá (bắt ở pha đầu: thẻ phim tự xử lý / chặn lan sự kiện)
+  document.addEventListener("click", (e) => {
+    if (currentPage === "search" && searchInput.value.trim() && e.target.closest("[data-card], [data-info], [href^='#/watch'], [href^='#/title'], [class*='preview'], [class*='hover']"))
+      addRecent(searchInput.value);
+  }, true);
+  document.addEventListener("change", (e) => { if (e.target.matches("[data-sx-sort]")) { search.sort = e.target.value; renderSearch(searchInput.value); } });
 
   // ---------- Khung xem trước khi rê chuột ----------
   const canHover = matchMedia("(hover: hover) and (pointer: fine)").matches;
@@ -5329,6 +5389,7 @@
     const hash = location.hash.replace(/^#\/?/, "");
     const [page, ...rest] = hash.split("/");
     let arg = rest.join("/");
+    if (currentPage === "search" && (hash.startsWith("title") || hash.startsWith("watch")) && searchInput.value.trim()) addRecent(searchInput.value);
     try { arg = decodeURIComponent(arg); } catch {} // địa chỉ gõ tay sai mã hoá (vd "50%") vẫn mở được
     currentPage = page || "home";
     const azOn = page === "adult" || page === "adult-mine" || ((page === "title" || page === "watch") && !!byId(arg.split("?t=")[0])?.adult);
@@ -5378,7 +5439,13 @@
     }
     else if (page === "watch") renderWatch(arg);
     else if (page === "classics") location.replace("#/browse");
-    else if (page === "browse") renderBrowse(null);
+    else if (page === "browse") {
+      // #/browse/g/<thể loại> · #/browse/c/<quốc gia> ("Xem tất cả" ở trang chủ)
+      const [k2, ...v2] = arg.split("/"), val = v2.join("/");
+      if (k2 === "g" && val) { browse.genre = val; browse.country = "Tất cả"; }
+      if (k2 === "c" && val) { browse.country = val; browse.genre = "Tất cả"; }
+      renderBrowse(null);
+    }
     else if (page === "explore") Explore.renderExplore(app, arg);
     else if (page === "t") Explore.renderTitle(app, arg);
     else if (page === "series") renderBrowse("series");
@@ -5912,9 +5979,10 @@
         const target = "#/search/" + encodeURIComponent(q);
         if (location.hash.startsWith("#/search")) { history.replaceState(null, "", target); renderSearch(q); currentPage = "search"; }
         else location.hash = target;
-      } else if (location.hash.startsWith("#/search")) location.hash = "#/";
+      } else if (location.hash.startsWith("#/search")) { history.replaceState(null, "", "#/search"); renderSearch(""); currentPage = "search"; }
     }, 250);
   });
+  searchInput.addEventListener("keydown", (e) => { if (e.key === "Enter") addRecent(searchInput.value); });
 
   window.addEventListener("resize", updateSliders);
 
