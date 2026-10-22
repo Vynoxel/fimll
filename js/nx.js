@@ -312,11 +312,47 @@
   }
   function closePlayer() {
     saveProgress(true);
+    loadHide();
     if (video) { video.pause(); video.removeAttribute("src"); video.load(); player.removeChild(video); }
     video = null; playing = null;
     player.style.display = "none";
   }
   var MEDIA_ERR = { 1: "bị huỷ", 2: "lỗi mạng khi tải phim", 3: "không giải mã được phim", 4: "định dạng / link phim không phát được" };
+  // Lời giải thích dễ hiểu theo mã lỗi (hiện cho người xem)
+  var ERR_TITLE = { 2: ["Kết nối tới máy chủ phim bị gián đoạn", "Kiểm tra Wi-Fi rồi bấm Thử lại — phim tiếp tục đúng chỗ đang xem."],
+    3: ["Switch chưa giải mã được phim này", "Dữ liệu hình / tiếng không đọc được. Đã báo quản trị viên tạo bản Switch."],
+    4: ["Không mở được file phim", "Phim có thể đang được cập nhật hoặc máy chủ đang bận — thử lại sau ít phút."] };
+  // Thông báo khi chờ tải: open (mới mở) · seek (vừa tua) · stall (đang xem thì khựng)
+  var loadT = null, loadAt = 0, loadCause = "", seekAt = 0, shownFrame = false;
+  function loadShow(title, sub, warn) {
+    var b = document.getElementById("pload");
+    b.className = warn ? "warn" : "";
+    b.innerHTML = "<b>" + esc(title) + "</b>" + (sub ? "<small>" + esc(sub) + "</small>" : "");
+    b.style.display = "block";
+  }
+  function loadHide() { clearInterval(loadT); loadT = null; loadAt = 0; document.getElementById("pload").style.display = "none"; }
+  function loadWatch(name) {
+    if (loadT) return;
+    loadAt = Date.now();
+    loadCause = !shownFrame ? "open" : Date.now() - seekAt < 2500 ? "seek" : "stall";
+    loadT = setInterval(function () {
+      if (!video) return loadHide();
+      if (video.paused && shownFrame) return loadHide();
+      var ms = Date.now() - loadAt, sec = Math.floor(ms / 1000);
+      if (!navigator.onLine) return loadShow("Mất kết nối mạng", "Phim sẽ tự phát tiếp khi có mạng lại", true);
+      if (loadCause === "open") {
+        if (ms < 1500) return;
+        if (sec < 6) return loadShow("Đang mở phim…", name);
+        if (sec < 12) return loadShow("Đang tải phần đầu phim…", "Phim sẽ phát ngay khi tải đủ");
+        return loadShow("Máy chủ phản hồi chậm", "Vẫn đang tải — đã chờ " + sec + " giây", true);
+      }
+      if (loadCause === "seek" && sec < 8) { if (ms >= 1200) loadShow("Đang tải đoạn phim tại " + fmtT(video.currentTime) + "…", ""); return; }
+      if (sec < 4) return;
+      if (sec < 12) return loadShow("Mạng chậm, đang tải tiếp…", "Đã chờ " + sec + " giây", true);
+      loadShow("Mạng rất yếu — phim đang dừng", "Đã chờ " + sec + " giây · thử đứng gần cục phát Wi-Fi hơn", true);
+    }, 500);
+  }
+  function fmtT(t) { t = Math.max(0, Math.floor(t)); var h = Math.floor(t / 3600), m = Math.floor(t % 3600 / 60), s = t % 60; return (h ? h + ":" + (m < 10 ? "0" : "") : "") + m + ":" + (s < 10 ? "0" : "") + s; }
   function report(text) {
     api("POST", "/api/account/app/crash", { text: text.slice(0, 4000), device: "Trình duyệt Switch · " + navigator.userAgent }, function () {});
   }
@@ -358,6 +394,13 @@
       video.setAttribute("playsinline", "");
       video.setAttribute("preload", "auto");
       video.src = r.url;
+      // Thông báo tải phim theo tình huống
+      var vname = v.series ? v.series + " · Tập " + v.episode : v.title;
+      shownFrame = false; loadHide(); loadWatch(vname);
+      video.addEventListener("waiting", function () { if (!(video.paused && shownFrame)) loadWatch(vname); });
+      video.addEventListener("seeking", function () { seekAt = Date.now(); });
+      video.addEventListener("playing", function () { shownFrame = true; loadHide(); });
+      video.addEventListener("pause", function () { if (shownFrame) loadHide(); });
       if (v.subtitle) {
         var tr = document.createElement("track");
         tr.kind = "subtitles"; tr.label = "Tiếng Việt"; tr.srclang = "vi"; tr.src = v.subtitle; tr["default"] = true;
@@ -388,10 +431,11 @@
       video.addEventListener("error", function () {
         var code = video && video.error ? video.error.code : 0, pos = video ? video.currentTime : 0;
         if (!proxy) { play(id, true, pos, force); return; }
-        var msg = MEDIA_ERR[code] || "lỗi không rõ";
+        loadHide();
+        var msg = MEDIA_ERR[code] || "lỗi không rõ", et = ERR_TITLE[code] || ["Không phát được phim", "Lỗi không rõ"];
         report("[Lỗi phát phim — trình duyệt Switch] MediaError " + code + " (" + msg + ")\nPhim: " + (v.series ? v.series + " · Tập " + v.episode : v.title) + " (" + v.id + ")\nLink: " + String(r.url).split("?")[0].slice(0, 120) + (r.direct ? " (thẳng từ kho)" : " (qua máy chủ)"));
         var box = document.getElementById("perr");
-        box.innerHTML = "<b>Không phát được phim</b><p>Lỗi: " + esc(msg) + " (mã " + code + "). Đã gửi báo lỗi cho quản trị viên.</p>" +
+        box.innerHTML = "<b>" + esc(et[0]) + "</b><p>" + esc(et[1]) + " (mã lỗi " + code + ", đã gửi báo lỗi cho quản trị viên)</p>" +
           '<a class="btn" href="javascript:void 0" id="pretry">Thử lại</a>';
         box.style.display = "block";
         document.getElementById("pretry").onclick = function () { play(id, true, pos, force); };

@@ -29,6 +29,12 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 data class Cue(val s: Double, val e: Double, val t: String)
+/**
+ * Thông báo trong trình phát, theo đúng tình huống:
+ * kind "load" (đang mở phim / tải đoạn vừa tua / đổi chất lượng — chữ nhỏ dưới vòng chờ) · "warn" (mạng chậm) · "error" · "offline".
+ * retry: nút Thử lại · low: nút Xem bản thường (đang xem bản chất lượng cao) · close: nút Đóng (phim không mở được)
+ */
+data class Notice(val title: String, val sub: String = "", val kind: String = "warn", val retry: Boolean = true, val low: Boolean = false, val close: Boolean = false)
 val SUB_REPORT_KINDS = listOf("meaning" to "Sai nghĩa", "spelling" to "Chính tả", "name" to "Tên riêng", "timing" to "Lệch thời gian", "missing" to "Thiếu câu", "other" to "Khác")
 
 /** keepTags: giữ thẻ hiệu ứng (<c.fx-…>) để lưu lại không mất hiệu ứng */
@@ -54,7 +60,7 @@ class PlayerExtras(private val act: PlayerActivity) {
     private val myName get() = Net.library?.profiles?.firstOrNull { it.id == api.profileId }?.name ?: Net.user?.name ?: ""
     lateinit var vp: Vp
     /** Thông báo mạng yếu / mất mạng (tiêu đề to dòng phụ); null = ẩn */
-    var net by mutableStateOf<Pair<String, String>?>(null)
+    var net by mutableStateOf<Notice?>(null)
     var hq by mutableStateOf(false)
     var recap by mutableStateOf<String?>(null)
     var recapBusy by mutableStateOf(false)
@@ -87,9 +93,10 @@ class PlayerExtras(private val act: PlayerActivity) {
         if (video.hqId == null) return toast("Phim này chỉ có một chất lượng")
         if (!chillx) return toast("Bản ${if ((video.hqRes ?: 2160) >= 2000) "4K" else "chất lượng cao"} dành cho tài khoản ChillX")
         hq = !hq
+        val label = if (hq) (video.hqRes ?: 2160).let { if (it >= 2000) "4K" else "${it}p" } else "thường"
         act.scope().launch {
             runCatching { api.play(if (hq) video.hqId else video.id) }
-                .onSuccess { act.switchSource(it.getString("url"), it.optString("type")); toast(if (hq) "Chất lượng cao" else "Chất lượng thường") }
+                .onSuccess { act.switchSource(it.getString("url"), it.optString("type"), label) }
                 .onFailure { hq = !hq; toast(it.message) }
         }
     }

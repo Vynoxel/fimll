@@ -2093,6 +2093,7 @@
           </div>
         </div>
         <div class="vp-spin" hidden></div>
+        <div class="vp-load" hidden role="status" aria-live="polite"><b data-load-title></b><small data-load-sub></small></div>
         <div class="vp-net" hidden role="status" aria-live="polite">
           <span class="vp-net-ic">${icon("info")}</span>
           <span class="vp-net-txt"><b data-net-title></b><small data-net-sub></small></span>
@@ -2277,43 +2278,102 @@
     video.addEventListener("waiting", () => { clearTimeout(spinT); spinT = setTimeout(() => { spin.hidden = false; }, 250); });
     for (const ev of ["playing", "canplay", "pause", "seeked"]) video.addEventListener(ev, () => { clearTimeout(spinT); spin.hidden = true; });
 
-    // ---------- Báo khi phim dừng đột ngột (mạng yếu / mất mạng) ----------
-    // Khựng quá 5 giây → hiện thông báo + nút Thử lại; quá 20 giây → tự kết nối lại một lần; mất mạng → báo và tự phát tiếp khi có mạng.
-    const net = $p(".vp-net"), netTitle = $p("[data-net-title]"), netSub = $p("[data-net-sub]"), netLow = $p("[data-net-low]");
-    let stallAt = 0, stallTick = null, autoRetried = false, wasPlaying = false;
-    const netShow = (title, sub, { low = false } = {}) => {
-      netTitle.textContent = title; netSub.textContent = sub || ""; netLow.hidden = !low; net.hidden = false;
+    // ---------- Thông báo theo đúng tình huống ----------
+    // Đang chờ tải vì: open (mới mở phim) · seek (vừa tua) · quality (vừa đổi chất lượng) · reconnect (đang kết nối lại) · stall (đang xem thì khựng).
+    // Đang mở / tải đoạn vừa tua / đổi chất lượng: chữ nhỏ dưới vòng chờ. Mạng chậm / lỗi / mất mạng: thẻ phía trên có nút.
+    // Khựng lâu → tự kết nối lại một lần; mất mạng → báo và tự phát tiếp khi có mạng.
+    const net = $p(".vp-net"), netTitle = $p("[data-net-title]"), netSub = $p("[data-net-sub]"), netLow = $p("[data-net-low]"), netRetry = $p("[data-net-retry]");
+    const load = $p(".vp-load"), loadTitle = $p("[data-load-title]"), loadSub = $p("[data-load-sub]");
+    let stallAt = 0, stallTick = null, autoRetried = false, wasPlaying = false, cause = "", firstFrame = false, seekAt = 0, quality = { at: 0, label: "" };
+    const netShow = (title, sub, { low = false, kind = "warn", retry = true } = {}) => {
+      load.hidden = true;
+      netTitle.textContent = title; netSub.textContent = sub || ""; netLow.hidden = !low; netRetry.hidden = !retry;
+      net.className = "vp-net " + kind; net.hidden = false;
     };
-    const netHide = () => { net.hidden = true; stallAt = 0; clearInterval(stallTick); stallTick = null; };
+    const loadShow = (title, sub) => { net.hidden = true; loadTitle.textContent = title; loadSub.textContent = sub || ""; load.hidden = false; };
+    const noticeHide = () => { net.hidden = true; load.hidden = true; };
+    const netHide = () => { noticeHide(); stallAt = 0; clearInterval(stallTick); stallTick = null; };
+    // " · mạng ~1,2 Mbps · đã tải trước 3 giây" (trình duyệt nào báo được thì hiện)
+    const netInfo = () => {
+      const mbps = navigator.connection?.downlink;
+      let ahead = 0;
+      for (let i = 0; i < video.buffered.length; i++) if (video.buffered.start(i) <= video.currentTime + 0.5) ahead = Math.max(ahead, video.buffered.end(i) - video.currentTime);
+      return (mbps ? ` · mạng ~${String(mbps).replace(".", ",")} Mbps` : "") + (ahead >= 1 ? ` · đã tải trước ${Math.floor(ahead)} giây` : "");
+    };
     const reconnect = () => {
       // Tải lại luồng phim tại đúng chỗ đang xem (kết nối cũ có thể đã treo)
       const t = video.currentTime, src = (video.currentSrc || video.src).split("#")[0];
       if (!src) return;
-      netShow("Đang kết nối lại…", "Phim sẽ phát tiếp ngay tại chỗ đang xem");
+      cause = "reconnect";
+      loadShow("Đang kết nối lại…", "Phim sẽ phát tiếp ngay tại chỗ đang xem");
       video.src = `${src}#t=${Math.floor(t)}`;
       video.addEventListener("loadedmetadata", () => { if (Math.abs(video.currentTime - t) > 2) video.currentTime = t; }, { once: true });
       video.play().catch(() => {});
+      startWatch(true);
     };
-    video.addEventListener("waiting", () => {
-      if (stallTick || video.paused) return;
+    const tickNotice = () => {
+      if (!stallAt) return;
+      if (video.paused && firstFrame && cause !== "reconnect") return netHide();
+      if (video.paused && video.readyState >= 3) return netHide(); // đã tải xong, chờ người xem bấm phát (trình duyệt chặn tự phát)
+      const ms = Date.now() - stallAt, sec = Math.floor(ms / 1000), info = netInfo();
+      if (!navigator.onLine) return netShow("Mất kết nối mạng", "Phim sẽ tự phát tiếp khi có mạng lại", { kind: "offline", retry: false });
+      // Khựng quá lâu → tự kết nối lại một lần (đang mở phim chờ lâu hơn)
+      if (!autoRetried && cause !== "reconnect" && sec >= (cause === "open" ? 25 : 20)) { autoRetried = true; reconnect(); return; }
+      const stall = () => {
+        if (sec < 4) return noticeHide();
+        if (sec < 12) return netShow("Mạng chậm, đang tải tiếp…", `Đã chờ ${sec} giây${info}`, { low: hqOn });
+        netShow("Mạng rất yếu — phim đang dừng", `Đã chờ ${sec} giây${info} · thử chuyển Wi-Fi / 4G`, { low: hqOn });
+      };
+      if (cause === "open") {
+        if (ms < 1500) return;
+        if (sec < 6) return loadShow("Đang mở phim…", titleText);
+        if (sec < 12) return loadShow("Đang tải phần đầu phim…", `Phim sẽ phát ngay khi tải đủ${info}`);
+        return netShow("Máy chủ phản hồi chậm", `Vẫn đang tải — đã chờ ${sec} giây${info}`, { low: hqOn });
+      }
+      if (cause === "seek") {
+        if (ms < 1200) return;
+        if (sec < 8) return loadShow(`Đang tải đoạn phim tại ${fmtTime(video.currentTime)}…`, "");
+        return stall();
+      }
+      if (cause === "quality") {
+        if (ms < 1200) return;
+        if (sec < 10) return loadShow(`Đang chuyển sang bản ${quality.label}…`, "Phim tiếp tục đúng chỗ đang xem");
+        return netShow(hqOn ? `Bản ${quality.label} cần mạng mạnh` : "Mạng chậm, đang tải bản thường…", `Đã chờ ${sec} giây${info}`, { low: hqOn });
+      }
+      if (cause === "reconnect") {
+        if (sec < 15) return loadShow("Đang kết nối lại…", "Phim sẽ phát tiếp ngay tại chỗ đang xem");
+        return netShow("Vẫn chưa kết nối lại được", `Đã chờ ${sec} giây${info} · bấm Thử lại hoặc đổi mạng`, { low: hqOn });
+      }
+      stall();
+    };
+    const startWatch = (keepCause) => {
+      if (!keepCause) {
+        const now = Date.now();
+        cause = !firstFrame ? "open" : now - seekAt < 2500 ? "seek" : now - quality.at < 5000 ? "quality" : "stall";
+      }
       stallAt = Date.now();
-      stallTick = setInterval(() => {
-        if (video.paused || !stallAt) return netHide();
-        const sec = Math.round((Date.now() - stallAt) / 1000);
-        if (!navigator.onLine) return netShow("Mất kết nối mạng", "Phim sẽ tự phát tiếp khi có mạng lại");
-        if (sec >= 20 && !autoRetried) { autoRetried = true; reconnect(); stallAt = Date.now(); return; }
-        if (sec >= 5) netShow(sec >= 12 ? "Mạng rất yếu — phim đang dừng" : "Mạng yếu, đang tải phim…",
-          `Đã chờ ${sec} giây${hqOn ? " · bản chất lượng cao cần mạng mạnh" : " · thử chuyển Wi-Fi / 4G hoặc bấm Thử lại"}`, { low: hqOn });
-      }, 1000);
-    });
+      clearInterval(stallTick);
+      stallTick = setInterval(tickNotice, 500);
+    };
+    video.addEventListener("waiting", () => { if (stallTick || (video.paused && firstFrame)) return; startWatch(false); });
+    // Mới mở phim: chưa có hình thì bắt đầu đếm luôn (không chờ sự kiện waiting)
+    if (video.readyState < 3) startWatch(false);
+    video.addEventListener("seeking", () => { seekAt = Date.now(); });
     for (const ev of ["playing", "seeked", "pause"]) video.addEventListener(ev, () => {
-      if (ev === "playing" && !net.hidden && stallAt) toast("Phim đã phát tiếp");
-      if (ev === "playing") autoRetried = false;
+      if (ev === "playing") {
+        const shown = !net.hidden || !load.hidden;
+        if (stallAt && cause === "quality") toast(hqOn ? `Đã chuyển sang bản ${quality.label}` : "Đã chuyển về bản thường");
+        else if (stallAt && cause === "reconnect") toast("Đã kết nối lại — phim phát tiếp");
+        else if (shown && !net.hidden && net.classList.contains("offline")) toast("Đã có mạng lại");
+        else if (shown && !net.hidden) toast("Phim đã phát tiếp");
+        firstFrame = true; autoRetried = false; cause = "";
+      }
+      if (ev === "seeked" && stallTick) return; // vừa tua xong nhưng còn đang tải → giữ thông báo "đang tải đoạn phim"
       netHide();
     });
-    $p("[data-net-retry]").addEventListener("click", (e) => { e.stopPropagation(); reconnect(); });
+    netRetry.addEventListener("click", (e) => { e.stopPropagation(); reconnect(); });
     netLow.addEventListener("click", (e) => { e.stopPropagation(); netHide(); switchQuality(false, "Đã chuyển về bản thường cho mạng yếu"); });
-    const onOffline = () => { wasPlaying = !video.paused; netShow("Mất kết nối mạng", "Phim sẽ tự phát tiếp khi có mạng lại"); };
+    const onOffline = () => { wasPlaying = !video.paused; netShow("Mất kết nối mạng", "Phim sẽ tự phát tiếp khi có mạng lại", { kind: "offline", retry: false }); };
     const onOnline = () => {
       if (net.hidden) return;
       toast("Đã có mạng lại");
@@ -2906,10 +2966,11 @@
     const switchQuality = (hq, note) => {
       const t = video.currentTime, wasPaused = video.paused && video.currentTime > 0;
       hqOn = hq;
+      quality = { at: Date.now(), label: hq ? qHq : qStd };
       video.src = `${mediaSrc(m, hq ? m.hq.video : m.video)}#t=${Math.floor(t)}`;
-      if (!wasPaused) video.play().catch(() => {});
+      if (!wasPaused) { video.play().catch(() => {}); cause = "quality"; startWatch(true); }
       $p("[data-hq]")?.classList.toggle("on", hq);
-      flash(note || (hq ? `Chất lượng cao ${qHq}` : `Chất lượng thường ${qStd}`));
+      if (note) flash(note);
     };
     $p("[data-hq]")?.classList.toggle("on", hqOn);
     $p("[data-hq]")?.addEventListener("click", (e) => {
@@ -3253,11 +3314,20 @@
       // Bản 4K không phát được (hết hạn ChillX, trình duyệt không hỗ trợ định dạng…) → tự quay về bản thường
       if (hqOn) { switchQuality(false, `Không phát được bản ${qHq} — đã chuyển về bản thường`); return; }
       spin.hidden = true;
+      clearInterval(stallTick); stallTick = null; load.hidden = true;
+      // Nói rõ lý do theo loại lỗi: mạng → thẻ có nút Thử lại; định dạng / file lỗi → báo giữa màn hình
+      const code = video.error?.code;
+      if (!navigator.onLine) { netShow("Mất kết nối mạng", "Phim sẽ tự phát tiếp khi có mạng lại", { kind: "offline", retry: false }); return; }
+      if (code === 2) { netShow("Kết nối tới máy chủ phim bị gián đoạn", "Bấm Thử lại — phim tiếp tục đúng chỗ đang xem", { kind: "error" }); return; }
       const msg = $p(".player-msg");
       msg.hidden = false;
-      msg.innerHTML = `<h2>Không phát được phim này</h2><p class="muted">${m.mine
-        ? "Có thể trình duyệt không hỗ trợ định dạng của file (nên dùng MP4 H.264), hoặc nguồn lưu đang lỗi."
-        : "Máy chủ chứa phim có thể đang bận. Hãy thử lại sau ít phút."}</p>`;
+      msg.innerHTML = code === 3
+        ? `<h2>Trình duyệt chưa phát được phim này</h2><p class="muted">Dữ liệu hình / tiếng không giải mã được — thử trình duyệt khác (Chrome, Edge) hoặc ứng dụng Net &amp; Chill.</p>`
+        : `<h2>Không mở được file phim</h2><p class="muted">${m.mine
+          ? "Có thể trình duyệt không hỗ trợ định dạng của file (nên dùng MP4 H.264), hoặc nguồn lưu đang lỗi."
+          : "Phim có thể đang được cập nhật hoặc máy chủ chứa phim đang bận. Hãy thử lại sau ít phút."}</p>
+          <button class="btn btn-white btn-sm" data-msg-retry>Thử lại</button>`;
+      msg.querySelector("[data-msg-retry]")?.addEventListener("click", () => { msg.hidden = true; reconnect(); });
     });
 
     // ---------- Hết phim → gợi ý phim tiếp theo ----------

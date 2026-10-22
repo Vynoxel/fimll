@@ -2547,6 +2547,16 @@ a, button, summary, .acc-item, .chip, .btn { -webkit-tap-highlight-color: transp
   background: #fff; color: #111; }
 .vp-net button[data-net-low] { background: rgba(255,255,255,.14); color: #fff; }
 .vp-net button[hidden] { display: none; }
+/* Màu theo loại thông báo: vàng = mạng chậm, đỏ = lỗi, xám = mất mạng */
+.vp-net.error { border-color: rgba(255,107,107,.45); } .vp-net.error .vp-net-ic svg.i { color: #ff6b6b; }
+.vp-net.offline .vp-net-ic svg.i { color: #b0b0b0; }
+/* Đang mở phim / tải đoạn vừa tua / đổi chất lượng: chữ nhỏ ngay dưới vòng chờ */
+.vp-load { position: absolute; left: 50%; top: calc(50% + 44px); transform: translateX(-50%); z-index: 4; pointer-events: none; text-align: center;
+  display: flex; flex-direction: column; gap: 3px; max-width: min(460px, calc(100% - 32px)); text-shadow: 0 1px 6px #000;
+  padding: 8px 14px; border-radius: 12px; background: rgba(0,0,0,.45); }
+.vp-load[hidden] { display: none; }
+.vp-load b { font-size: 1rem; }
+.vp-load small { color: #ccc; font-size: .8rem; }
 @media (max-width: 520px) { .vp-net { flex-wrap: wrap; top: 12%; } .vp-net-txt { flex: 1 1 60%; } }
 .gd-quick { margin: 4px 0 8px; } .gd-quick label { cursor: pointer; }
 .gd-other { margin-top: 10px; } .gd-link { text-decoration: underline; cursor: pointer; color: var(--text-2, #ddd); }

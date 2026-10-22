@@ -519,7 +519,14 @@ fun VpScreen(vp: Vp, x: PlayerExtras, act: PlayerActivity) {
             Text("Đã tạm dừng theo hẹn giờ. Chúc ngủ ngon!", color = Color.White, fontSize = 17.sp)
         }
         // Mạng yếu / mất mạng
-        x.net?.let { (title, sub) -> NetBanner(title, sub, Modifier.align(Alignment.TopCenter)) { act.reconnect() } }
+        x.net?.let { n ->
+            // Đang mở / đang tải đoạn vừa tua: chữ nhỏ dưới vòng chờ; mạng chậm / lỗi / mất mạng: thẻ phía trên có nút
+            if (n.kind == "load") Column(Modifier.align(Alignment.Center).padding(top = 140.dp).widthIn(max = 460.dp).padding(horizontal = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(n.title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp, textAlign = TextAlign.Center,
+                    style = TextStyle(shadow = Shadow(Color.Black, blurRadius = 6f)))
+                if (n.sub.isNotEmpty()) Text(n.sub, color = Color(0xFFCCCCCC), fontSize = 13.sp, textAlign = TextAlign.Center, style = TextStyle(shadow = Shadow(Color.Black, blurRadius = 6f)))
+            } else NetBanner(n, Modifier.align(Alignment.TopCenter), retry = { act.retry() }, low = { x.toggleQuality() }, close = { act.finish() })
+        }
         // Thông báo
         vp.osd?.let { Text(it, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.align(Alignment.Center).clip(RoundedCornerShape(10.dp)).background(Color(0xA6000000)).padding(horizontal = 22.dp, vertical = 14.dp)) }
         vp.toast?.let { Box(Modifier.fillMaxSize().padding(top = with(density) { (size.height * 0.22f).toDp() })) {
@@ -1051,17 +1058,23 @@ private fun ReportDialog(vp: Vp) {
 }
 
 @Composable
-fun NetBanner(title: String, sub: String, mod: Modifier, retry: () -> Unit) {
-    Row(mod.padding(top = 64.dp, start = 16.dp, end = 16.dp).widthIn(max = 520.dp).clip(RoundedCornerShape(12.dp)).background(Color(0xE6141414))
+fun NetBanner(n: Notice, mod: Modifier, retry: () -> Unit, low: () -> Unit, close: () -> Unit) {
+    // Màu theo loại: vàng = mạng chậm, đỏ = lỗi, xám = mất mạng
+    val tint = when (n.kind) { "error" -> Color(0xFFFF6B6B); "offline" -> Color(0xFFB0B0B0); else -> Gold }
+    Row(mod.padding(top = 64.dp, start = 16.dp, end = 16.dp).widthIn(max = 560.dp).clip(RoundedCornerShape(12.dp)).background(Color(0xE6141414))
+        .border(1.dp, tint.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
         .padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(VpIcons.info, null, tint = Gold, modifier = Modifier.size(22.dp))
+        Icon(VpIcons.info, null, tint = tint, modifier = Modifier.size(22.dp))
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f, fill = false)) {
-            Text(title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-            Text(sub, color = Color(0xFFBBBBBB), fontSize = 12.sp)
+            Text(n.title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+            if (n.sub.isNotEmpty()) Text(n.sub, color = Color(0xFFBBBBBB), fontSize = 12.sp)
         }
         Spacer(Modifier.width(10.dp))
-        Button(onClick = retry, colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color(0xFF111111)),
-            contentPadding = PaddingValues(horizontal = 12.dp)) { Text("Thử lại", fontWeight = FontWeight.Bold) }
+        val pill = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color(0xFF111111))
+        val ghost = ButtonDefaults.buttonColors(containerColor = Color(0x33FFFFFF), contentColor = Color.White)
+        if (n.low) { Button(onClick = low, colors = ghost, contentPadding = PaddingValues(horizontal = 12.dp)) { Text("Xem bản thường") }; Spacer(Modifier.width(6.dp)) }
+        if (n.retry) Button(onClick = retry, colors = pill, contentPadding = PaddingValues(horizontal = 12.dp)) { Text("Thử lại", fontWeight = FontWeight.Bold) }
+        if (n.close) { Spacer(Modifier.width(6.dp)); Button(onClick = close, colors = if (n.retry) ghost else pill, contentPadding = PaddingValues(horizontal = 12.dp)) { Text("Đóng") } }
     }
 }

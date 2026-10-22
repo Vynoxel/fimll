@@ -56,6 +56,12 @@ class PlayerActivity : ComponentActivity() {
     // Khựng (đang tải) từ lúc nào; đã tự kết nối lại lần nào chưa — để báo mạng yếu / mất mạng
     private var bufSince = 0L
     private var autoReconnected = false
+    // Vì sao đang chờ tải: open (mới mở phim) · seek (vừa tua) · quality (vừa đổi chất lượng) · reconnect · stall (đang xem thì khựng)
+    private var cause = ""
+    private var firstFrame = false
+    private var seekAt = 0L
+    private var qualityAt = 0L
+    private var qualityLabel = ""
     private val ui = Handler(Looper.getMainLooper())
     private var lastSave = 0L
 
@@ -141,8 +147,9 @@ class PlayerActivity : ComponentActivity() {
         load(v.id)
     }
     /** Đổi chất lượng (bản thường ↔ bản 4K): giữ nguyên chỗ đang xem */
-    fun switchSource(url: String, type: String) {
+    fun switchSource(url: String, type: String, label: String = "") {
         val p = player ?: return
+        qualityAt = System.currentTimeMillis(); qualityLabel = label
         val item = lastItem ?: return
         val at = p.currentPosition
         val next = item.buildUpon().setUri(url).setCustomCacheKey(if (extras.hq) "hq-" + (video?.id ?: "") else video?.id).apply { if (type.isNotEmpty()) setMimeType(type) }.build()
@@ -167,14 +174,23 @@ class PlayerActivity : ComponentActivity() {
             start(v, dl.request.uri.toString(), dl.request.mimeType.orEmpty())
             return
         }
+        // Đang xin link phát: hiện vòng chờ + tên phim ngay (không để màn đen)
+        vp.markBuffering(true)
+        extras.net = Notice("Đang mở phim…", currentName(), "load", retry = false)
         lifecycleScope.launch {
             try {
                 val r = api.play(id, lite = lite())
                 if (r.optBoolean("nx")) vp.toastVp(if (BuildConfig.SWITCH) "Bản 720p cho màn cầm tay" else "Tiết kiệm dữ liệu · bản 720p")
                 start(v, r.getString("url"), r.optString("type"))
             } catch (e: Exception) {
-                Toast.makeText(this@PlayerActivity, e.message ?: "Không phát được phim", Toast.LENGTH_LONG).show()
-                finish()
+                vp.markBuffering(false)
+                val st = (e as? ApiError)?.status
+                extras.net = when {
+                    offline() -> Notice("Chưa có kết nối mạng", "Bật Wi-Fi hoặc 4G rồi bấm Thử lại", "offline", close = true)
+                    st == 402 || st == 403 || st == 404 -> Notice(e.message ?: "Không mở được phim", "", "error", retry = false, close = true)
+                    st != null && st >= 500 -> Notice("Máy chủ đang bận", "Thử lại sau giây lát", "error", close = true)
+                    else -> Notice("Không mở được phim", e.message ?: "Kiểm tra mạng rồi bấm Thử lại", "error", close = true)
+                }
             }
         }
     }
@@ -195,6 +211,7 @@ class PlayerActivity : ComponentActivity() {
         else if (api.dataSaver && api.metered()) b.setLoadControl(androidx.media3.exoplayer.DefaultLoadControl.Builder()
             .setBufferDurationsMs(15_000, 30_000, 2_000, 4_000).build())
         val p = b.build()
+        firstFrame = false; bufSince = 0; cause = ""; extras.net = null
         if (vp.upMode != "off") runCatching { vp.applyUpParams(); p.setVideoEffects(Sharpen.effects(this)) }.onFailure { vp.upscaleFailed() }
         p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
         p.setPlaybackSpeed(vp.speed)
@@ -225,8 +242,9 @@ class PlayerActivity : ComponentActivity() {
                 if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) extras.pushState()
             }
             override fun onPositionDiscontinuity(old: Player.PositionInfo, new: Player.PositionInfo, reason: Int) {
-                if (reason == Player.DISCONTINUITY_REASON_SEEK) extras.pushState()
+                if (reason == Player.DISCONTINUITY_REASON_SEEK) { seekAt = System.currentTimeMillis(); extras.pushState() }
             }
+            override fun onRenderedFirstFrame() { firstFrame = true }
             override fun onPlayerError(error: PlaybackException) {
                 // Lần 1: link có chữ ký hết hạn / máy không tải được thẳng từ kho (Switch, mạng chặn tên miền kho…)
                 // → xin link mới đi QUA máy chủ, phát tiếp từ chỗ cũ
@@ -248,9 +266,10 @@ class PlayerActivity : ComponentActivity() {
                     return
                 }
                 vp.markBuffering(false)
+                // Bản chất lượng cao không phát được → tự về bản thường thay vì báo lỗi
+                if (extras.hq) { vp.toastVp("Không phát được bản chất lượng cao — đã chuyển về bản thường"); extras.toggleQuality(); return }
                 reportPlayback(error, v, p)
-                extras.net = (if (offline()) "Mất kết nối mạng" else "Không phát được phim") to
-                    (if (offline()) "Phim sẽ tự phát tiếp khi có mạng lại" else "Lỗi ${error.errorCodeName} — đã gửi báo lỗi, bấm Thử lại")
+                extras.net = errorNotice(error)
             }
         })
         p.prepare(); p.play()
@@ -318,31 +337,111 @@ class PlayerActivity : ComponentActivity() {
         }
     }
 
+    /** Lỗi phát phim → nói rõ lý do theo loại lỗi (mạng, link hết hạn, file lỗi, máy không giải mã được…) */
+    private fun errorNotice(e: PlaybackException): Notice {
+        val http = generateSequence(e.cause) { it.cause }.filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>().firstOrNull()?.responseCode
+        val code = e.errorCode
+        return when {
+            offline() -> Notice("Mất kết nối mạng", "Phim sẽ tự phát tiếp khi có mạng lại", "offline", retry = false)
+            http == 401 || http == 403 -> Notice("Phiên xem đã hết hạn", "Bấm Thử lại để lấy link phát mới — phim tiếp tục đúng chỗ đang xem", "error")
+            http == 404 || http == 410 -> Notice("Không tìm thấy file phim", "Phim có thể đang được cập nhật — thử lại sau ít phút", "error", close = true)
+            http != null && http >= 500 -> Notice("Máy chủ phim đang bận", "Lỗi $http — thử lại sau giây lát", "error")
+            code in 2000..2999 -> Notice("Kết nối tới máy chủ phim bị gián đoạn", "Kiểm tra Wi-Fi / 4G rồi bấm Thử lại", "error")
+            code in 3000..3999 -> Notice("File phim bị lỗi", "Không đọc được dữ liệu phim — đã báo cho quản trị viên", "error", close = true)
+            code in 4000..4999 -> Notice("Máy chưa phát được định dạng phim này", "Bộ giải mã của máy không hỗ trợ — đã báo cho quản trị viên", "error", close = true)
+            else -> Notice("Không phát được phim", "Lỗi ${e.errorCodeName} — đã gửi báo lỗi", "error")
+        }
+    }
+
+    /** " · mạng ~1,2 Mbps · đã tải trước 3 giây" (ước lượng của ExoPlayer) */
+    private fun netInfo(p: ExoPlayer): String {
+        val bps = androidx.media3.exoplayer.upstream.DefaultBandwidthMeter.getSingletonInstance(this).bitrateEstimate
+        val ahead = ((p.bufferedPosition - p.currentPosition) / 1000).coerceAtLeast(0)
+        return (if (bps > 0) " · mạng ~${"%.1f".format(bps / 1_000_000.0).replace('.', ',')} Mbps" else "") + (if (ahead > 0) " · đã tải trước $ahead giây" else "")
+    }
+
     private fun offline() = getSystemService(android.net.ConnectivityManager::class.java)?.activeNetwork == null
 
     // Báo khi phim dừng đột ngột: khựng > 5 giây → thông báo + Thử lại; > 20 giây → tự kết nối lại 1 lần;
     // mất mạng → báo, có mạng lại thì tự phát tiếp
     private fun watchNetwork(p: ExoPlayer) {
         val now = System.currentTimeMillis()
-        val stuck = p.playWhenReady && (p.playbackState == Player.STATE_BUFFERING || (p.playbackState == Player.STATE_IDLE && p.playerError != null))
-        if (!stuck) {
-            // Phát tiếp → báo đã phát lại; người xem tự dừng → ẩn thông báo mạng (giống web)
-            if (p.isPlaying || (!p.playWhenReady && p.playerError == null)) {
-                if (p.isPlaying && extras.net != null && bufSince > 0) toast("Phim đã phát tiếp")
-                extras.net = null; bufSince = 0; autoReconnected = false
+        val err = p.playerError
+        val waiting = p.playWhenReady && p.playbackState == Player.STATE_BUFFERING
+        if (!waiting && err == null) {
+            // Phát tiếp → báo đúng việc vừa xong; người xem tự dừng → ẩn thông báo (giống web)
+            if (p.isPlaying || !p.playWhenReady) {
+                val n = extras.net
+                if (p.isPlaying && n != null && bufSince > 0) when {
+                    cause == "quality" -> toast(if (extras.hq) "Đã chuyển sang bản $qualityLabel" else "Đã chuyển về bản thường")
+                    cause == "reconnect" -> toast("Đã kết nối lại — phim phát tiếp")
+                    n.kind == "offline" -> toast("Đã có mạng lại")
+                    n.kind != "load" -> toast("Phim đã phát tiếp")
+                }
+                extras.net = null; bufSince = 0; autoReconnected = false; cause = ""
             }
             return
         }
-        if (bufSince == 0L) bufSince = now
-        val sec = (now - bufSince) / 1000
-        when {
-            offline() -> extras.net = "Mất kết nối mạng" to "Phim sẽ tự phát tiếp khi có mạng lại"
-            p.playerError != null && extras.net?.first == "Mất kết nối mạng" -> reconnect() // vừa có mạng lại
-            p.playerError != null -> Unit // đang hiện lỗi, chờ bấm Thử lại
-            sec >= 20 && !autoReconnected -> { autoReconnected = true; reconnect() }
-            sec >= 5 -> extras.net = (if (sec >= 12) "Mạng rất yếu — phim đang dừng" else "Mạng yếu, đang tải phim…") to
-                "Đã chờ $sec giây · bấm Thử lại hoặc chuyển Wi-Fi / 4G"
+        if (err != null) {
+            // Đang hiện lỗi: mất mạng thì chờ có mạng lại rồi tự phát tiếp; lỗi khác chờ người xem bấm Thử lại
+            if (offline()) extras.net = Notice("Mất kết nối mạng", "Phim sẽ tự phát tiếp khi có mạng lại", "offline", retry = false)
+            else if (extras.net?.kind == "offline") reconnect()
+            return
         }
+        if (bufSince == 0L) {
+            bufSince = now
+            if (cause != "reconnect") cause = when {
+                !firstFrame -> "open"
+                now - seekAt < 2500 -> "seek"
+                now - qualityAt < 5000 -> "quality"
+                else -> "stall"
+            }
+        }
+        val ms = now - bufSince
+        val sec = ms / 1000
+        if (offline()) { extras.net = Notice("Mất kết nối mạng", "Phim sẽ tự phát tiếp khi có mạng lại", "offline", retry = false); return }
+        val info = netInfo(p)
+        val hq = extras.hq
+        // Khựng quá lâu → tự kết nối lại 1 lần (link cũ có thể đã treo)
+        if (!autoReconnected && cause != "reconnect" && ((cause == "open" && sec >= 25) || (cause != "open" && sec >= 20))) { autoReconnected = true; reconnect(); return }
+        val stallNotice = {
+            when {
+                sec < 4 -> null
+                sec < 12 -> Notice("Mạng chậm, đang tải tiếp…", "Đã chờ $sec giây$info", "warn", low = hq)
+                else -> Notice("Mạng rất yếu — phim đang dừng", "Đã chờ $sec giây$info · thử chuyển Wi-Fi / 4G", "warn", low = hq)
+            }
+        }
+        extras.net = when (cause) {
+            "open" -> when {
+                ms < 1500 -> null
+                sec < 6 -> Notice("Đang mở phim…", currentName(), "load", retry = false)
+                sec < 12 -> Notice("Đang tải phần đầu phim…", "Phim sẽ phát ngay khi tải đủ$info", "load", retry = false)
+                else -> Notice("Máy chủ phản hồi chậm", "Vẫn đang tải — đã chờ $sec giây$info", "warn", low = hq)
+            }
+            "seek" -> when {
+                ms < 1200 -> null
+                sec < 8 -> Notice("Đang tải đoạn phim tại ${fmtTime(p.currentPosition / 1000.0)}…", "", "load", retry = false)
+                else -> stallNotice()
+            }
+            "quality" -> when {
+                ms < 1200 -> null
+                sec < 10 -> Notice("Đang chuyển sang bản $qualityLabel…", "Phim tiếp tục đúng chỗ đang xem", "load", retry = false)
+                else -> Notice(if (hq) "Bản $qualityLabel cần mạng mạnh" else "Mạng chậm, đang tải bản thường…", "Đã chờ $sec giây$info", "warn", low = hq)
+            }
+            "reconnect" -> if (sec < 15) Notice("Đang kết nối lại…", "Phim sẽ phát tiếp ngay tại chỗ đang xem", "load", retry = false)
+                else Notice("Vẫn chưa kết nối lại được", "Đã chờ $sec giây$info · bấm Thử lại hoặc đổi mạng", "warn", low = hq)
+            else -> stallNotice()
+        }
+    }
+    private fun currentName(): String {
+        val v = video ?: return ""
+        val t = title
+        return if (t?.isShow == true) "${t.name} · Tập ${v.episode ?: "?"}" else v.title
+    }
+    /** Nút Thử lại: chưa mở được phim → mở lại; đang xem → kết nối lại đúng chỗ */
+    fun retry() {
+        val v = video ?: return
+        if (player == null || lastItem == null) { extras.net = null; load(v.id) } else reconnect()
     }
 
     /** Kết nối lại: xin link phát mới (link cũ có thể đã treo / hết hạn) rồi phát tiếp đúng chỗ đang xem */
@@ -351,14 +450,17 @@ class PlayerActivity : ComponentActivity() {
         val v = video ?: return
         val item = lastItem ?: return
         val at = p.currentPosition
-        extras.net = "Đang kết nối lại…" to "Phim sẽ phát tiếp ngay tại chỗ đang xem"
-        bufSince = System.currentTimeMillis()
+        extras.net = Notice("Đang kết nối lại…", "Phim sẽ phát tiếp ngay tại chỗ đang xem", "load", retry = false)
+        bufSince = System.currentTimeMillis(); cause = "reconnect"
         val uri = item.localConfiguration?.uri
         if (uri?.scheme == "file" || uri?.scheme == "content") { p.prepare(); p.play(); return } // phim đã tải về máy
         lifecycleScope.launch {
             runCatching { api.play(v.id, lite = lite()) }.onSuccess { r ->
                 p.setMediaItem(item.buildUpon().setUri(r.getString("url")).build(), at); p.prepare(); p.play()
-            }.onFailure { extras.net = (if (offline()) "Mất kết nối mạng" else "Không kết nối được") to (it.message ?: "Kiểm tra mạng rồi bấm Thử lại") }
+            }.onFailure {
+                extras.net = if (offline()) Notice("Mất kết nối mạng", "Phim sẽ tự phát tiếp khi có mạng lại", "offline", retry = false)
+                    else Notice("Không kết nối được máy chủ", it.message ?: "Kiểm tra mạng rồi bấm Thử lại", "error")
+            }
         }
     }
 
