@@ -5,7 +5,7 @@
   <script>if (/NintendoBrowser|NetChillNX/.test(navigator.userAgent)) location.replace("nx.html" + location.hash);</script>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <meta name="theme-color" content="#141414" />
+  <meta name="theme-color" content="#0f1014" />
   <link rel="icon" href="icons/icon.svg" type="image/svg+xml" />
   <link rel="icon" href="icons/favicon-64.png" type="image/png" sizes="64x64" />
   <title>Net &amp; Chill — Xem phim trực tuyến</title>
@@ -25,14 +25,22 @@
       <a href="#/" data-nav="home">Trang chủ</a>
       <a href="#/series" data-nav="series">Phim bộ</a>
       <a href="#/movies" data-nav="movies">Phim lẻ</a>
-      <a href="#/explore" data-nav="explore">Tra cứu</a>
-      <a href="#/browse" data-nav="browse">Duyệt phim</a>
+      <a href="#/browse" data-nav="browse">Thể loại</a>
       <a href="#/ranking" data-nav="ranking">Xếp hạng</a>
       <a href="#/schedule" data-nav="schedule">Lịch chiếu</a>
-      <a href="#/new" data-nav="new" hidden>Mới cập nhật</a>
+      <a href="#/list" data-nav="list">Danh sách</a>
       <a href="#/admin" data-nav="admin" class="nav-admin" hidden>Quản trị</a>
-      <a href="#/mine" data-nav="mine" hidden>Phim của tôi</a>
-      <a href="#/list" data-nav="list">Danh sách của tôi</a>
+      <!-- Mục phụ: gom vào "Thêm" trên máy tính (điện thoại vẫn hiện trong Menu) -->
+      <div class="nav-more">
+        <button type="button" class="nav-more-btn" aria-haspopup="true">Thêm <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5z"/></svg></button>
+        <div class="nav-more-menu">
+          <a href="#/explore" data-nav="explore">Tra cứu phim</a>
+          <a href="#/new" data-nav="new" hidden>Mới cập nhật</a>
+          <a href="#/mine" data-nav="mine" hidden>Phim của tôi</a>
+          <a href="#/history" data-nav="history">Lịch sử xem</a>
+          <a href="#/download" data-nav="download">Tải ứng dụng</a>
+        </div>
+      </div>
     </nav>
     <div class="top-right">
       <div class="search" id="searchbox">
@@ -60,6 +68,18 @@
   </header>
 
   <main id="app"></main>
+  <footer class="site-footer" id="site-footer">
+    <div class="sf-top">
+      <div class="sf-brand">
+        <img src="icons/logo-header.png" alt="Net &amp; Chill" width="170" height="27" />
+        <p>Xem phim bộ, phim lẻ chất lượng cao với phụ đề tiếng Việt. Xem chung với bạn bè, tải về xem offline, xem trên điện thoại, TV và Nintendo Switch.</p>
+      </div>
+      <div class="sf-col"><b>Khám phá</b><a href="#/series">Phim bộ</a><a href="#/movies">Phim lẻ</a><a href="#/browse">Thể loại</a><a href="#/ranking">Bảng xếp hạng</a><a href="#/schedule">Lịch chiếu</a></div>
+      <div class="sf-col"><b>Tài khoản</b><a href="#/account">Tài khoản của tôi</a><a href="#/list">Danh sách của tôi</a><a href="#/history">Lịch sử xem</a><a href="#/chillx">ChillX</a><a href="#/giftcode">Giftcode</a></div>
+      <div class="sf-col"><b>Hỗ trợ</b><a href="#/download">Tải ứng dụng</a><a href="terms.html">Điều khoản sử dụng</a><a href="privacy.html">Chính sách riêng tư</a><a href="mailto:lienhe@netchill.id.vn">lienhe@netchill.id.vn</a></div>
+    </div>
+    <div class="sf-bottom">© <span id="sf-year">2026</span> Net &amp; Chill · Phim hay mỗi tối</div>
+  </footer>
   <nav class="bottom-nav" id="bottom-nav" aria-label="Điều hướng nhanh"></nav>
 
   <div id="modal" class="modal" hidden>

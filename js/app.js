@@ -683,12 +683,70 @@
       <a href="#/ranking">${icon("star")}Xếp hạng</a>${sched.list?.length ? `<a href="#/schedule">${icon("clock")}Lịch chiếu</a>` : ""}<a href="#/list">${icon("plus")}Danh sách</a>
       ${Cloud.authed() ? `<button type="button" data-ai-pick class="gold">${icon("spark")}AI gợi ý</button>` : ""}</nav>`;
 
+  // ---------- Ảnh lớn đầu trang chủ: nhãn, thông tin nhanh, tự đổi phim ----------
+  let heroList = [], heroTimer = null;
+  const resLabel = (r) => (r >= 2000 ? "4K" : r >= 1000 ? "Full HD" : r ? "HD" : "");
+  function billboardHtml(hero) {
+    const rank = heroList.indexOf(hero);
+    const res = resLabel(Math.max(hero.res || 0, ...(hero.episodes || []).map((e) => e.res || 0)));
+    const score = scoreOf(hero)?.value;
+    const chips = [
+      score ? `<span class="bb-chip score">★ ${score.toFixed(1)}</span>` : "",
+      hero.year ? `<span class="bb-chip">${hero.year}</span>` : "",
+      res ? `<span class="bb-chip hd">${res}</span>` : "",
+      hero.show ? `<span class="bb-chip">${hero.episodes.length} tập</span>` : hero.duration ? `<span class="bb-chip">${esc(hero.duration)}</span>` : "",
+      hero.countries?.[0] ? `<span class="bb-chip">${esc(hero.countries[0])}</span>` : "",
+    ].join("");
+    const genres = hero.genres.filter((g) => !NEUTRAL.includes(g)).slice(0, 3);
+    return `
+        <section class="billboard" data-hero="${hero.id}" style="background-image:url('${esc(hero.poster)}')">
+          <div class="billboard-info">
+            <div class="bb-kicker">${icon("spark")}${hero.show ? "Phim bộ" : "Phim lẻ"}${hero.badge ? ` · ${esc(hero.badge)}` : ""}</div>
+            <h1 class="billboard-title">${esc(hero.title)}</h1>
+            <div class="bb-chips">${chips}</div>
+            ${genres.length ? `<div class="bb-genres">${genres.map(esc).join("<i>•</i>")}</div>` : ""}
+            ${hero.description ? `<p class="billboard-desc">${esc(hero.description)}</p>` : ""}
+            <div class="btns">
+              <a class="btn btn-white" href="${playHref(hero)}">${icon("play")} ${getProgress()[hero.id] ? "Xem tiếp" : "Xem ngay"}</a>
+              <button class="btn btn-gray" data-info="${hero.id}">${icon("info")} Chi tiết</button>
+              <button class="btn btn-gray btn-icon-only" data-random title="Chọn giúp một phim bạn chưa xem" aria-label="Ngẫu nhiên">${icon("dice")}</button>
+              ${Cloud.authed() ? `<button class="btn btn-gray btn-ai-pick" data-ai-pick title="Nói tâm trạng — AI chọn phim trong kho cho bạn">${icon("spark")}<span>Tối nay xem gì?</span></button>` : ""}
+            </div>
+          </div>
+          ${heroList.length > 1 ? `<div class="bb-dots">${heroList.map((m, i) => `<button type="button" data-hero-go="${m.id}" class="${i === rank ? "on" : ""}" aria-label="${esc(m.title)}"></button>`).join("")}</div>` : ""}
+          <button class="circle-btn billboard-mute" data-preview-mute hidden aria-label="Bật tiếng xem trước">${icon("volOff")}</button>
+        </section>`;
+  }
+  function showHero(id) {
+    const bb = document.querySelector(".billboard"), m = byId(id);
+    if (!bb || !m) return;
+    heroId = id;
+    bb.querySelector(".billboard-video")?.remove();
+    const tpl = document.createElement("div");
+    tpl.innerHTML = billboardHtml(m).trim();
+    const nb = tpl.firstElementChild;
+    nb.classList.add("bb-in");
+    bb.replaceWith(nb);
+    startPreview(m);
+  }
+  // Tự đổi phim sau 10 giây (dừng khi đang phát xem trước, rê chuột lên ảnh lớn, hoặc đã cuộn xuống)
+  setInterval(() => {
+    const bb = document.querySelector(".billboard");
+    if (!bb || heroList.length < 2 || document.hidden || bb.classList.contains("previewing") || bb.matches(":hover") || scrollY > innerHeight * 0.4) return;
+    const i = heroList.findIndex((m) => m.id === bb.dataset.hero);
+    showHero(heroList[(i + 1) % heroList.length].id);
+  }, 10_000);
+  document.addEventListener("click", (e) => { const d = e.target.closest("[data-hero-go]"); if (d) showHero(d.dataset.heroGo); });
+
   function renderHome() {
     const all = catalog();
     const aff = affinity();
     const disliked = (m) => ratingOf(m.id) === 1;
     const featured = all.filter((m) => (m.featured || m.mine) && m.poster && !disliked(m));
     if (!heroId || !byId(heroId)) heroId = featured[Math.floor(Math.random() * featured.length)]?.id;
+    // Ảnh lớn tự đổi giữa vài phim nổi bật (bắt đầu từ phim đang chọn)
+    const fi = featured.findIndex((m) => m.id === heroId);
+    heroList = fi < 0 ? featured.slice(0, 6) : [...featured.slice(fi), ...featured.slice(0, fi)].slice(0, 6);
     const hero = byId(heroId);
 
     const progress = getProgress();
@@ -737,22 +795,7 @@
     }
 
     app.innerHTML = `
-      ${hero ? `
-        <section class="billboard" style="background-image:url('${esc(hero.poster)}')">
-          <div class="billboard-info">
-            <h1 class="billboard-title">${esc(hero.title)}</h1>
-            <div class="meta billboard-meta">${metaInline(hero)}</div>
-            ${hero.description ? `<p class="billboard-desc">${esc(hero.description)}</p>` : ""}
-            <div class="btns">
-              <a class="btn btn-white" href="${playHref(hero)}">${icon("play")} Phát</a>
-              <button class="btn btn-gray" data-info="${hero.id}">${icon("info")} Thông tin khác</button>
-              <button class="btn btn-gray btn-random" data-random title="Chọn giúp một phim bạn chưa xem">${icon("dice")}<span>Ngẫu nhiên</span></button>
-              ${Cloud.authed() ? `<button class="btn btn-gray btn-ai-pick" data-ai-pick title="Nói tâm trạng — AI chọn phim trong kho cho bạn">${icon("spark")}<span>Tối nay xem gì?</span></button>` : ""}
-            </div>
-          </div>
-          <div class="billboard-badge">${hero.genres[0] ? esc(hero.genres[0]) : ""}</div>
-          <button class="circle-btn billboard-mute" data-preview-mute hidden aria-label="Bật tiếng xem trước">${icon("volOff")}</button>
-        </section>` : `<div style="height:calc(var(--header-h) + 20px)"></div>`}
+      ${hero ? billboardHtml(hero) : `<div style="height:calc(var(--header-h) + 20px)"></div>`}
       <div class="rows">
         ${quickChips()}
         ${row("Xem tiếp", continueList, { wide: true, more: "#/history" })}
