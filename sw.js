@@ -2,7 +2,7 @@
 // Khung giao diện (SHELL) lấy ngay từ bản lưu trên máy — mỗi lần triển khai đổi CACHE nên trình duyệt cài bản mới,
 // trang tự tải lại để dùng bản mới. File khác: lấy từ mạng trước, mất mạng thì dùng bản lưu.
 // Không bao giờ lưu /api/* và /media/* (dữ liệu riêng tư, phim, đăng nhập).
-const CACHE = "netchill-v192";
+const CACHE = "netchill-v193";
 const SHELL = ["./", "index.html", "css/style.css", "js/config.js", "js/storage-logos.js", "js/cloud.js", "js/profiles.js", "js/explore.js", "js/app.js",
   "manifest.webmanifest", "icons/icon-192.png", "icons/logo-header.png"];
 
@@ -140,6 +140,7 @@ self.addEventListener("fetch", (e) => {
   }
   if (url.pathname.startsWith("/api/") || url.pathname.startsWith("/media/")) return;
   if (e.request.headers.has("range")) return;
+  if (url.pathname.includes("/vendor/tesseract")) return; // bộ đọc chữ (~8 MB) tự lưu riêng — khỏi chép thêm vào bộ nhớ đệm
   const shell = SHELL_PATHS.has(url.pathname) && !url.search;
   if (shell) {
     e.respondWith(caches.open(CACHE).then(async (c) => (await c.match(e.request, { ignoreSearch: true }))

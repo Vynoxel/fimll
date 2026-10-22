@@ -3894,7 +3894,7 @@
           ${tile("#/check", "search", "Dò tập lỗi", "Tìm tập hỏng, thiếu ảnh, thiếu phụ đề")}
 `)}
         ${sec("Bản trình duyệt", `
-          ${act("adscan-pick", "search", "Dò quảng cáo", "AI tìm đoạn quảng cáo cờ bạc chèn trong phim & cắt bỏ — chọn model AI")}
+          ${act("adscan-pick", "search", "Dò quảng cáo", "Tìm đoạn quảng cáo theo từ khoá (vd 9922.com) hoặc bằng AI & cắt bỏ")}
           ${act("adclean", "check", "Đã xoá quảng cáo", ad.adClean ? `${ad.adClean} tập sạch quảng cáo — không hiện trong Dò quảng cáo` : "Đánh dấu tập đã sạch quảng cáo để không phải dò lại")}
           ${act("cut-log", "clock", "Lịch sử cắt", ad.backups ? `${ad.backups} phim còn bản gốc để khôi phục` : "Mọi lần cắt quảng cáo, khôi phục khi cắt nhầm")}
           ${ad.canSqueeze ? act("squeeze-pick", "film", "Nén phim", "Giảm dung lượng, giữ bản gốc cho ChillX — nén ngay trên máy này") : ""}`)}

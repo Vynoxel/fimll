@@ -2032,6 +2032,8 @@ body.watching, body.watching .player-page { overscroll-behavior: none; }
 .ad-sure { background: rgba(70,211,105,.15); color: #46d369; }
 .ad-auto { align-items: flex-start; gap: 14px; margin: 14px 0 6px; }
 .ad-auto > span { display: grid; gap: 4px; }
+.ad-kw, .ad-deep { margin-top: 14px; }
+.ad-deep > p { margin: 0 0 10px; }
 .cut-item { padding: 12px 14px; border-radius: 14px; background: rgba(255,255,255,.04); border: 1px solid rgba(255,255,255,.08); margin: 10px 0; }
 .cut-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; margin-bottom: 8px; }
 .cut-segs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }

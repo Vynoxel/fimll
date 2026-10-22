@@ -26,6 +26,32 @@ function dhash(canvas) {
 const dist = (a, b) => a.reduce((n, v, i) => n + (v !== b[i]), 0);
 const copyCanvas = (c) => { const o = Object.assign(document.createElement("canvas"), { width: TW, height: TH }); o.getContext("2d").drawImage(c, 0, 0, TW, TH); return o; };
 
+// Mốc lấy mẫu → khung chính (keyframe) gần nhất: giải mã khung chính rất nhanh, không phải đọc cả phim
+async function sampleTimes(packets, total, signal) {
+  const keys = [];
+  for (let t = 0; t < total; t += (t < EDGE || t > total - EDGE ? DENSE : COARSE)) {
+    if (signal?.aborted) throw cancelled();
+    const k = await packets.getKeyPacket(t, { metadataOnly: true }).catch(() => null);
+    if (k && (!keys.length || k.timestamp - keys[keys.length - 1] >= DENSE * 0.75)) keys.push(k.timestamp);
+  }
+  if (!keys.length) keys.push(0);
+  return keys;
+}
+// Mép đoạn: khung chuyển cảnh lớn nhất trong [from, to] (mỗi 0,5 giây)
+async function sceneEdge(sink, from, to, fallback, signal) {
+  if (to - from < 1) return fallback;
+  const ts = []; for (let t = from; t <= to; t += 0.5) ts.push(t);
+  let prev = null, best = fallback, max = 10;
+  for await (const wc of sink.canvasesAtTimestamps(ts)) {
+    if (signal?.aborted) throw cancelled();
+    if (!wc) continue;
+    const h = dhash(wc.canvas);
+    if (prev) { const d = dist(prev, h); if (d > max) { max = d; best = wc.timestamp; } }
+    prev = h;
+  }
+  return best;
+}
+
 async function openInput(MB, url) {
   return new MB.Input({ source: new MB.UrlSource(url, { requestInit: { credentials: "same-origin", headers: { "x-fimll-tool": "1" } }, parallelism: 4 }), formats: MB.ALL_FORMATS });
 }
@@ -41,16 +67,7 @@ export async function scan({ url, check, verify, onProgress, signal }) {
     if (!(await track.canDecode())) throw new Error("Trình duyệt không đọc được hình của phim này (thử Chrome / Edge bản mới)");
     const total = await input.computeDuration();
     const packets = new MB.EncodedPacketSink(track);
-    // Mốc lấy mẫu → khung chính (keyframe) gần nhất: giải mã khung chính rất nhanh, không phải đọc cả phim
-    const want = [];
-    for (let t = 0; t < total; t += (t < EDGE || t > total - EDGE ? DENSE : COARSE)) want.push(t);
-    const keys = [];
-    for (const t of want) {
-      if (signal?.aborted) throw cancelled();
-      const k = await packets.getKeyPacket(t, { metadataOnly: true }).catch(() => null);
-      if (k && (!keys.length || k.timestamp - keys[keys.length - 1] >= DENSE * 0.75)) keys.push(k.timestamp);
-    }
-    if (!keys.length) keys.push(0);
+    const keys = await sampleTimes(packets, total, signal);
     const sink = new MB.CanvasSink(track, { width: TW, height: TH, fit: "fill", poolSize: 0 });
     const bigSink = new MB.CanvasSink(track, { width: 480, height: 270, fit: "fill", poolSize: 0 });
     const frames = []; // { t, canvas, hash, flag }
@@ -118,19 +135,7 @@ export async function scan({ url, check, verify, onProgress, signal }) {
       if (last && i - last.end <= 2) last.end = i; else groups.push({ start: i, end: i });
     });
     // Mép đoạn: tìm khung chuyển cảnh lớn nhất giữa khung phim cuối và khung quảng cáo đầu (mỗi 0,5 giây)
-    const edge = async (from, to, fallback) => {
-      if (to - from < 1) return fallback;
-      const ts = []; for (let t = from; t <= to; t += 0.5) ts.push(t);
-      let prev = null, best = fallback, max = 10;
-      for await (const wc of sink.canvasesAtTimestamps(ts)) {
-        if (signal?.aborted) throw cancelled();
-        if (!wc) continue;
-        const h = dhash(wc.canvas);
-        if (prev) { const d = dist(prev.h, h); if (d > max) { max = d; best = wc.timestamp; } }
-        prev = { h };
-      }
-      return best;
-    };
+    const edge = (from, to, fallback) => sceneEdge(sink, from, to, fallback, signal);
     const segs = [];
     for (const [gi, gr] of groups.entries()) {
       report(90 + (gi / Math.max(1, groups.length)) * 9);
@@ -251,133 +256,141 @@ export async function cut({ url, ranges, name = "phim", onProgress, signal }) {
 
 export { fmt as fmtClock };
 
-// ---------- Vân tay hình ảnh & đoạn lặp giữa các tập (miễn phí, không cần AI) ----------
-// Lấy các khung chính (keyframe — thường nằm đúng chỗ chuyển cảnh) trong `edge` giây đầu và cuối mỗi tập, băm dHash 64 bit.
-// Cùng một clip (quảng cáo chèn vào, nhạc mở đầu, đoạn kết) xuất hiện ở nhiều tập → các khung trùng nhau → tìm ra đoạn lặp.
-const popcnt = (x) => { x -= (x >>> 1) & 0x55555555; x = (x & 0x33333333) + ((x >>> 2) & 0x33333333); return (((x + (x >>> 4)) & 0x0f0f0f0f) * 0x01010101) >>> 24; };
-const hdist = (a, b) => popcnt(a[0] ^ b[0]) + popcnt(a[1] ^ b[1]);
-const fpCanvas = Object.assign(document.createElement("canvas"), { width: 16, height: 9 });
-const fpCtx = fpCanvas.getContext("2d", { willReadFrequently: true });
-function frameHash(canvas) {
-  const bits = dhash(canvas);
-  let hi = 0, lo = 0;
-  for (let i = 0; i < 32; i++) { hi = (hi << 1) | bits[i]; lo = (lo << 1) | bits[32 + i]; }
-  // Khung gần như một màu (đen, trắng, màn hình chờ) → không dùng để so (khớp với mọi thứ)
-  fpCtx.drawImage(canvas, 0, 0, 16, 9);
-  const d = fpCtx.getImageData(0, 0, 16, 9).data;
-  let sum = 0, sq = 0;
-  for (let i = 0; i < d.length; i += 4) { const g = d[i] * 0.3 + d[i + 1] * 0.59 + d[i + 2] * 0.11; sum += g; sq += g * g; }
-  const n = d.length / 4, std = Math.sqrt(Math.max(0, sq / n - (sum / n) ** 2));
-  return { h: [hi >>> 0, lo >>> 0], flat: std < 10 };
+// ---------- Dò theo từ khoá: đọc chữ trên khung hình ngay trên máy (Tesseract) — không tốn lượt AI ----------
+// Người dùng nhập từ khoá có trên quảng cáo (vd 9922.com); khung nào đọc ra chữ khớp từ khoá → đoạn quảng cáo.
+const OCR = new URL("./vendor/tesseract-6.0.1/", import.meta.url).href;
+const OW = 800, OH = 450; // khung đọc chữ (chữ quảng cáo thường to — đủ đọc mà vẫn nhanh)
+const LONG = 240; // đoạn có từ khoá dài hơn 4 phút → chữ đè lên phim (logo / băng rôn), không phải đoạn chèn → không cắt
+// Chữ hay bị đọc nhầm quy về một dạng (áp dụng cho cả từ khoá và chữ đọc được): o/0, i/l/1, s/5, z/2, b/8
+const FOLD = { o: "0", i: "1", l: "1", "|": "1", "!": "1", s: "5", z: "2", b: "8" };
+export const foldText = (x) => String(x || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/đ/g, "d")
+  .replace(/[oil|!szb]/g, (c) => FOLD[c]).replace(/[^a-z0-9]/g, "");
+// Số lỗi nhỏ nhất khi khớp p với một đoạn bất kỳ trong t (khớp gần đúng — chữ đọc từ hình hay sai 1–2 ký tự)
+function near(p, t) {
+  let prev = Array.from({ length: p.length + 1 }, (_, i) => i), best = prev[p.length];
+  for (let j = 1; j <= t.length; j++) {
+    const cur = [0];
+    for (let i = 1; i <= p.length; i++) cur[i] = Math.min(prev[i] + 1, cur[i - 1] + 1, prev[i - 1] + (p[i - 1] === t[j - 1] ? 0 : 1));
+    if (cur[p.length] < best) best = cur[p.length];
+    prev = cur;
+  }
+  return best;
+}
+const slack = (n) => (n >= 9 ? 2 : n >= 5 ? 1 : 0);
+export function matchKeywords(text, keys) {
+  const t = foldText(text);
+  return keys.filter((k) => k.f && (t.includes(k.f) || (slack(k.f.length) && near(k.f, t) <= slack(k.f.length)))).map((k) => k.raw);
+}
+// Tên miền lạ (…88.com, abc.vip, xyz.bet…) — bắt cả quảng cáo chưa có trong danh sách từ khoá (cần người xem duyệt)
+const DOMAIN = /\b([a-z0-9][a-z0-9-]{1,30})\s?[.,·]\s?(com|net|vip|bet|cc|club|xyz|win|io|me|tv|top|live|fun|app|asia|info|vn|co)\b/gi;
+export const findDomains = (text) => [...String(text || "").matchAll(DOMAIN)].map((m) => `${m[1]}.${m[2]}`.toLowerCase()).filter((d) => /[a-z]/i.test(d.split(".")[0]) || /\d{2}/.test(d));
+
+// Dùng chung bộ đọc chữ giữa các tập trong hàng chờ; rảnh 1 phút thì tắt cho nhẹ máy
+let shared = null, idle = null;
+function ocrShared() {
+  clearTimeout(idle);
+  shared ||= ocrPool(Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 4) - 1))).catch((e) => { shared = null; throw e; });
+  return shared;
+}
+function ocrRelease() {
+  clearTimeout(idle);
+  idle = setTimeout(() => { const p = shared; shared = null; p?.then((x) => x.end(), () => {}); }, 60000);
+}
+async function ocrPool(n) {
+  const T = (await import(OCR + "tesseract.esm.min.js")).default;
+  const opts = { workerPath: OCR + "worker.min.js", corePath: OCR, langPath: OCR, gzip: true };
+  const workers = await Promise.all(Array.from({ length: n }, async () => {
+    const w = await T.createWorker("eng", T.OEM.LSTM_ONLY, opts);
+    await w.setParameters({ tessedit_pageseg_mode: T.PSM.SPARSE_TEXT, user_defined_dpi: "96" }); // chữ rải rác trên hình
+    return w;
+  }));
+  const free = workers.slice(), wait = [];
+  return {
+    async read(canvas) {
+      const w = free.pop() || (await new Promise((res) => wait.push(res)));
+      try { return (await w.recognize(canvas)).data.text || ""; }
+      finally { const next = wait.shift(); if (next) next(w); else free.push(w); }
+    },
+    end: () => Promise.all(workers.map((w) => w.terminate().catch(() => {}))),
+  };
 }
 
-export async function fingerprint({ url, edge = 480, onProgress, signal }) {
+// keywords: ["9922.com", …]; domains: bắt cả tên miền lạ. → { total, segments, overlay, frames }
+export async function keywordScan({ url, keywords = [], domains = false, onProgress, signal }) {
+  const keys = [...new Set(keywords.map((k) => String(k).trim()).filter(Boolean))].map((raw) => ({ raw, f: foldText(raw) })).filter((k) => k.f.length >= 3);
+  if (!keys.length && !domains) throw new Error("Nhập ít nhất một từ khoá (vd 9922.com)");
   const MB = await import(LIB);
   const input = await openInput(MB, url);
+  let pool = null;
   try {
     const track = await input.getPrimaryVideoTrack();
     if (!track) throw new Error("File không có hình");
     if (!(await track.canDecode())) throw new Error("Trình duyệt không đọc được hình của phim này (thử Chrome / Edge bản mới)");
     const total = await input.computeDuration();
-    const packets = new MB.EncodedPacketSink(track);
-    // Danh sách khung chính trong 2 vùng đầu / cuối (đọc chỉ mục, không tải dữ liệu)
-    const keys = [];
-    const inZone = (t) => t <= edge || t >= total - edge;
-    let k = await packets.getFirstKeyPacket({ metadataOnly: true });
-    while (k) {
+    if (!shared) onProgress?.({ pct: 0, state: "Đang tải bộ đọc chữ (lần đầu ~7 MB)…" });
+    pool = await ocrShared();
+    const times = await sampleTimes(new MB.EncodedPacketSink(track), total, signal);
+    const sink = new MB.CanvasSink(track, { width: OW, height: OH, fit: "fill", poolSize: 0 });
+    const small = new MB.CanvasSink(track, { width: TW, height: TH, fit: "fill", poolSize: 0 });
+    const frames = [], jobs = new Set();
+    let done = 0, last = null, err = null;
+    const t0 = Date.now();
+    const report = () => { const pct = Math.min(95, (done / times.length) * 95); onProgress?.({ pct, left: pct > 3 ? ((Date.now() - t0) / 1000 / pct) * (100 - pct) : null }); };
+    for await (const wc of sink.canvasesAtTimestamps(times)) {
       if (signal?.aborted) throw cancelled();
-      if (inZone(k.timestamp) && (!keys.length || k.timestamp - keys[keys.length - 1] >= 0.4)) keys.push(k.timestamp);
-      // Bỏ qua phần giữa phim: nhảy thẳng tới vùng cuối
-      if (k.timestamp > edge && k.timestamp < total - edge) {
-        k = await packets.getKeyPacket(total - edge, { metadataOnly: true });
-        if (k && k.timestamp < total - edge) k = await packets.getNextKeyPacket(k, { metadataOnly: true });
-        continue;
-      }
-      k = await packets.getNextKeyPacket(k, { metadataOnly: true });
-    }
-    const sink = new MB.CanvasSink(track, { width: 64, height: 36, fit: "fill", poolSize: 0 });
-    const frames = [];
-    for await (const wc of sink.canvasesAtTimestamps(keys)) {
-      if (signal?.aborted) throw cancelled();
+      if (err) throw err;
       if (!wc) continue;
-      frames.push({ t: wc.timestamp, ...frameHash(wc.canvas) });
-      if (frames.length % 10 === 0) onProgress?.({ pct: (frames.length / keys.length) * 100 });
+      const c = copyCanvas(wc.canvas);
+      const f = { t: wc.timestamp, canvas: c, hash: dhash(c), text: null, ref: null };
+      frames.push(f);
+      // Gần như y hệt khung vừa đọc (cảnh tĩnh) → dùng lại kết quả, khỏi đọc lại
+      if (last && dist(last.hash, f.hash) <= 2) { f.ref = last; done++; report(); continue; }
+      last = f;
+      while (jobs.size >= 6) await Promise.race(jobs);
+      const big = Object.assign(document.createElement("canvas"), { width: OW, height: OH });
+      big.getContext("2d").drawImage(wc.canvas, 0, 0);
+      const p = pool.read(big).then((text) => { f.text = text; }, (e) => { err ||= e; })
+        .finally(() => { jobs.delete(p); done++; report(); });
+      jobs.add(p);
     }
-    onProgress?.({ pct: 100 });
-    return { total, frames };
-  } finally { input.dispose?.(); }
-}
+    await Promise.all(jobs);
+    if (err) throw err;
+    for (const f of frames) {
+      const text = f.ref ? f.ref.text : f.text;
+      f.hit = matchKeywords(text, keys);
+      f.dom = domains && !f.hit.length ? findDomains(text) : [];
+    }
 
-// eps: [{ id, total, frames }] → { clusters: [{ id, eps, len, occ: [{ ep, a, b }] }] }
-export const hashDist = hdist;
-export function findRepeats(eps, { maxDist = 6 } = {}) {
-  const index = new Map(); // dải 16 bit → [ [ep, i] ]
-  const bands = (h) => [h[0] >>> 16, h[0] & 0xffff, h[1] >>> 16, h[1] & 0xffff].map((v, b) => b * 65536 + v);
-  eps.forEach((e, ei) => e.frames.forEach((f, i) => { if (!f.flat) for (const key of bands(f.h)) { if (!index.has(key)) index.set(key, []); index.get(key).push([ei, i]); } }));
-  // Khung nào trùng với khung ở tập khác
-  const links = eps.map((e) => e.frames.map(() => []));
-  eps.forEach((e, ei) => e.frames.forEach((f, i) => {
-    if (f.flat) return;
-    const seen = new Set();
-    for (const key of bands(f.h)) for (const [ej, j] of index.get(key) || []) {
-      if (ej === ei || seen.has(ej * 1e6 + j)) continue;
-      seen.add(ej * 1e6 + j);
-      if (hdist(f.h, eps[ej].frames[j].h) <= maxDist) links[ei][i].push([ej, j]);
-    }
-  }));
-  // Đoạn lặp trong từng tập: các khung trùng liền nhau (khung phẳng ở giữa vẫn tính, cách nhau ≤ 15 giây)
-  const runs = [];
-  eps.forEach((e, ei) => {
-    let cur = null;
-    e.frames.forEach((f, i) => {
-      const hit = links[ei][i].length > 0;
-      if (hit) {
-        if (cur && f.t - e.frames[cur.last].t <= 15) cur.last = i;
-        else { if (cur) runs.push(cur); cur = { ep: ei, first: i, last: i }; }
-      } else if (cur && !f.flat) { runs.push(cur); cur = null; }
+    const marked = (f) => f.hit.length || f.dom.length;
+    const groups = [];
+    frames.forEach((f, i) => {
+      if (!marked(f)) return;
+      const g = groups[groups.length - 1];
+      if (g && i - g.end <= 2) g.end = i; else groups.push({ start: i, end: i });
     });
-    if (cur) runs.push(cur);
-  });
-  const runOf = new Map();
-  runs.forEach((r, ri) => { for (let i = r.first; i <= r.last; i++) runOf.set(r.ep * 1e6 + i, ri); });
-  // Gom đoạn lặp giữa các tập thành cụm (union-find)
-  const par = runs.map((_, i) => i);
-  const find = (x) => (par[x] === x ? x : (par[x] = find(par[x])));
-  runs.forEach((r, ri) => { for (let i = r.first; i <= r.last; i++) for (const [ej, j] of links[r.ep][i]) { const rj = runOf.get(ej * 1e6 + j); if (rj != null) par[find(ri)] = find(rj); } });
-  const groups = new Map();
-  runs.forEach((r, ri) => {
-    const e = eps[r.ep], fr = e.frames;
-    const a = fr[r.first].t;
-    // Kết thúc đoạn = khung chính kế tiếp (chỗ chuyển sang cảnh khác)
-    const b = fr[r.last + 1] ? fr[r.last + 1].t : Math.min(e.total, fr[r.last].t + 3);
-    if (b - a < 2) return;
-    const g = find(ri);
-    if (!groups.has(g)) groups.set(g, []);
-    groups.get(g).push({ ep: r.ep, a, b });
-  });
-  const clusters = [...groups.values()].map((occ, id) => ({
-    id, occ, eps: new Set(occ.map((o) => o.ep)).size,
-    len: occ.map((o) => o.b - o.a).sort((x, y) => x - y)[Math.floor(occ.length / 2)],
-  })).filter((c) => c.eps >= 2).sort((x, y) => y.eps - x.eps || x.occ[0].a - y.occ[0].a);
-  return { clusters };
-}
-
-// Ảnh lưới 4 khung (480×270) trong một đoạn — để AI xác nhận cụm đoạn lặp (1 lượt AI cho cả cụm)
-export async function segmentGrid({ url, a, b }) {
-  const MB = await import(LIB);
-  const input = await openInput(MB, url);
-  try {
-    const track = await input.getPrimaryVideoTrack();
-    const sink = new MB.CanvasSink(track, { width: 480, height: 270, fit: "fill", poolSize: 0 });
-    const big = Object.assign(document.createElement("canvas"), { width: 960, height: 540 }), g = big.getContext("2d");
-    let i = 0, thumb = null;
-    for await (const wc of sink.canvasesAtTimestamps([0.15, 0.4, 0.65, 0.9].map((k) => a + (b - a) * k))) {
-      if (wc) {
-        g.drawImage(wc.canvas, (i % 2) * 480, Math.floor(i / 2) * 270, 480, 270);
-        if (i === 1) thumb = copyCanvas(wc.canvas).toDataURL("image/jpeg", 0.7);
-      }
-      i++;
+    const segs = [];
+    let overlay = 0;
+    for (const [gi, gr] of groups.entries()) {
+      onProgress?.({ pct: 95 + (gi / Math.max(1, groups.length)) * 4.5 });
+      const first = frames[gr.start], lastF = frames[gr.end], before = frames[gr.start - 1], after = frames[gr.end + 1];
+      const a = before ? await sceneEdge(small, before.t, first.t, first.t, signal) : 0;
+      const b = after ? await sceneEdge(small, lastF.t, after.t, after.t, signal) : total;
+      const span = frames.slice(gr.start, gr.end + 1).filter(marked);
+      if (b - a > LONG) { overlay += span.length; continue; }
+      const kw = [...new Set(span.flatMap((f) => f.hit))], dom = [...new Set(span.flatMap((f) => f.dom))];
+      const mid = span[Math.floor(span.length / 2)];
+      segs.push({
+        a: Math.max(0, a), b: Math.min(total, b), kind: kw.length ? "keyword" : "domain",
+        text: (kw.length ? kw : dom).slice(0, 3).join(" · "), thumb: mid.canvas.toDataURL("image/jpeg", 0.7), hits: span.length,
+        confidence: kw.length ? Math.min(1, 0.6 + span.length * 0.15) : 0.4,
+        // Chắc chắn: đúng từ khoá ở ≥ 2 khung; chỉ 1 khung hoặc chỉ là tên miền lạ → để người xem duyệt
+        sure: kw.length > 0 && span.filter((f) => f.hit.length).length >= 2,
+      });
     }
-    return { image: big.toDataURL("image/jpeg", 0.82).split(",")[1], thumb };
-  } finally { input.dispose?.(); }
+    onProgress?.({ pct: 100, left: 0 });
+    return { total, segments: segs.filter((s) => s.b - s.a >= 1), overlay, frames: frames.length };
+  } finally {
+    if (pool) ocrRelease();
+    input.dispose?.();
+  }
 }

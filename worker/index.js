@@ -3184,7 +3184,7 @@ async function handleApi(request, env, url) {
         // Lịch sử cắt quảng cáo (chỉ ghi cho bản chính, bản chất lượng cao đi kèm thì không)
         ...(cuts.length && !a.hq_of ? [d.prepare(`INSERT INTO cut_log (id, video, title, at, user_id, username, mode, cuts, orig, notes, dur_before, dur_after, size_before, size_after)
           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(newId(), id, a.series ? `${a.series} · Tập ${a.episode ?? "?"}` : a.title, now0, user.id, user.username,
-          ["auto", "smart", "review", "manual"].includes(b.mode) ? b.mode : "manual", JSON.stringify(cuts), JSON.stringify(origCuts),
+          ["auto", "smart", "keyword", "review", "manual"].includes(b.mode) ? b.mode : "manual", JSON.stringify(cuts), JSON.stringify(origCuts),
           JSON.stringify((Array.isArray(b.notes) ? b.notes : []).slice(0, 200).map((x) => String(x || "").slice(0, 80))),
           a.duration || null, Number.isFinite(dur) && dur > 0 ? dur : null, a.size || null, c.size || null)] : []),
         d.prepare("DELETE FROM uploads WHERE video = ?").bind(c.id),
