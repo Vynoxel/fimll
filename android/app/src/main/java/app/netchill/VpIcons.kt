@@ -11,6 +11,7 @@ object VpIcons {
     private fun ic(name: String, vararg d: String): ImageVector = ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f).apply {
         for (p in d) addPath(addPathNodes(p), fill = SolidColor(Color.White))
     }.build()
+    val down by lazy { ic("down", "M12 15.6 L5 8.6 L6.4 7.2 L12 12.8 L17.6 7.2 L19 8.6 Z") }
     val play by lazy { ic("play", "M6 3.5 L6 20.5 L20 12 Z") }
     val pause by lazy { ic("pause", "M6 4 L10 4 L10 20 L6 20 Z M14 4 L18 4 L18 20 L14 20 Z") }
     val rew by lazy { ic("rew", "M11 6.5 L11 17.5 L3 12 Z M20 6.5 L20 17.5 L12 12 Z") }

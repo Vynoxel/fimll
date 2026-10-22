@@ -114,7 +114,7 @@ class PlayerActivity : ComponentActivity() {
     fun seekBy(sec: Int) {
         val p = player ?: return
         p.seekTo((p.currentPosition + sec * 1000L).coerceIn(0, p.duration.coerceAtLeast(0)))
-        vp.flash(if (sec < 0) "⏪ ${-sec} giây" else "$sec giây ⏩")
+        vp.flash(if (sec < 0) "Lùi ${-sec} giây" else "Tới $sec giây")
     }
     fun togglePlay() { val p = player ?: return; if (p.isPlaying || (p.playWhenReady && p.playbackState == Player.STATE_BUFFERING)) p.pause() else { if (p.playbackState == Player.STATE_ENDED) p.seekTo(0); p.play() } }
     val muted get() = (player?.volume ?: 1f) == 0f
@@ -170,7 +170,7 @@ class PlayerActivity : ComponentActivity() {
         lifecycleScope.launch {
             try {
                 val r = api.play(id, lite = lite())
-                if (r.optBoolean("nx")) vp.toastVp(if (BuildConfig.SWITCH) "🎮 Bản 720p cho màn cầm tay" else "📶 Tiết kiệm dữ liệu · bản 720p")
+                if (r.optBoolean("nx")) vp.toastVp(if (BuildConfig.SWITCH) "Bản 720p cho màn cầm tay" else "Tiết kiệm dữ liệu · bản 720p")
                 start(v, r.getString("url"), r.optString("type"))
             } catch (e: Exception) {
                 Toast.makeText(this@PlayerActivity, e.message ?: "Không phát được phim", Toast.LENGTH_LONG).show()
@@ -303,7 +303,7 @@ class PlayerActivity : ComponentActivity() {
         val before = player?.trackSelectionParameters?.maxVideoHeight
         capRes()
         val now = player?.trackSelectionParameters?.maxVideoHeight
-        if (BuildConfig.SWITCH && before != null && now != null && before != now) vp.flash(if (now >= 1080) "📺 Đã cắm dock · 1080p" else "🎮 Cầm tay · ${now}p")
+        if (BuildConfig.SWITCH && before != null && now != null && before != now) vp.flash(if (now >= 1080) "Đã cắm dock · 1080p" else "Cầm tay · ${now}p")
     }
 
     private val tick = object : Runnable {
@@ -326,8 +326,9 @@ class PlayerActivity : ComponentActivity() {
         val now = System.currentTimeMillis()
         val stuck = p.playWhenReady && (p.playbackState == Player.STATE_BUFFERING || (p.playbackState == Player.STATE_IDLE && p.playerError != null))
         if (!stuck) {
-            if (p.isPlaying) {
-                if (extras.net != null && bufSince > 0) toast("Phim đã phát tiếp")
+            // Phát tiếp → báo đã phát lại; người xem tự dừng → ẩn thông báo mạng (giống web)
+            if (p.isPlaying || (!p.playWhenReady && p.playerError == null)) {
+                if (p.isPlaying && extras.net != null && bufSince > 0) toast("Phim đã phát tiếp")
                 extras.net = null; bufSince = 0; autoReconnected = false
             }
             return
@@ -403,7 +404,7 @@ class PlayerActivity : ComponentActivity() {
         val hidden = !vp.ui
         when (event.keyCode) {
             KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_SPACE, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
-                togglePlay(); vp.flash(if (p.playWhenReady) "▶" else "⏸"); return true }
+                togglePlay(); vp.flash(if (p.playWhenReady) "Phát" else "Tạm dừng"); return true }
             KeyEvent.KEYCODE_DPAD_LEFT -> if (hidden) { seekBy(-10); return true }
             KeyEvent.KEYCODE_DPAD_RIGHT -> if (hidden) { seekBy(10); return true }
             KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> if (hidden) { vp.showUi(); return true }

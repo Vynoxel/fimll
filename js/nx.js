@@ -159,7 +159,7 @@
     var html = '<div class="detail"><div class="pic" style="background-image:url(\'' + esc(t.poster || t.thumb || "icons/icon-512.png") + '\')"></div><div>' +
       "<h1>" + esc(t.name) + '</h1><div class="muted">' + esc(info) + "</div>" +
       '<p style="max-width:760px">' + esc(t.desc || (t.eps[0].description || m.overview || "")) + "</p>" +
-      '<a class="btn" href="#/play/' + start.id + '">▶ ' + (resume ? "Xem tiếp" + (t.show ? " tập " + (resume.episode || "") : "") : t.show ? "Xem tập " + (start.episode || 1) : "Xem phim") + "</a>" +
+      '<a class="btn" href="#/play/' + start.id + '">' + (resume ? "Xem tiếp" + (t.show ? " tập " + (resume.episode || "") : "") : t.show ? "Xem tập " + (start.episode || 1) : "Xem phim") + "</a>" +
       '<a class="btn gray" href="javascript:void 0" id="fav">' + (fav ? "Đã trong danh sách" : "+ Thêm vào danh sách") + "</a>";
     if (t.show) {
       html += '<div class="eps">' + t.eps.map(function (e) {
@@ -243,7 +243,7 @@
     main.innerHTML = '<div class="acct"><h1>Thử phát video</h1>' + (lv ? '<p>Phim vừa mở: <b>' + esc(lv.series ? lv.series + " · Tập " + lv.episode : lv.title) + "</b></p>" : "") + '<p class="muted">Bấm lần lượt từng mục. Xem xong 5 giây, chọn <b>Có hình</b> / <b>Chỉ có tiếng</b> / <b>Lỗi</b>. ' +
       "Cuối cùng bấm <b>Gửi kết quả</b> để quản trị viên biết Switch phát được kiểu nào.</p>" +
       TESTS.map(function (t, i) {
-        return '<div class="trow"><a class="btn gray" href="javascript:void 0" data-t="' + i + '">▶ ' + (i + 1) + ". " + esc(t.n) + "</a>" +
+        return '<div class="trow"><a class="btn gray" href="javascript:void 0" data-t="' + i + '">' + (i + 1) + ". " + esc(t.n) + "</a>" +
           '<span class="tres">' + esc(testRes[i] || "") + "</span></div>";
       }).join("") + '<a class="btn" href="javascript:void 0" id="tsend">Gửi kết quả</a></div>';
     var a = main.querySelectorAll("[data-t]");
@@ -252,7 +252,7 @@
       var lines = TESTS.map(function (t, i) { return (i + 1) + ". " + t.n + ": " + (testRes[i] || "chưa thử"); });
       var lv2 = lastVideo();
       report("[Thử phát video trên Switch]" + (lv2 ? " — phim vừa mở: " + (lv2.series ? lv2.series + " · Tập " + lv2.episode : lv2.title) + " (" + lv2.id + ")" : "") + "\n" + lines.join("\n"));
-      this.textContent = "Đã gửi ✓";
+      this.textContent = "Đã gửi";
     };
   }
   function runTest(i) {

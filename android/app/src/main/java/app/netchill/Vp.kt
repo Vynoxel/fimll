@@ -182,7 +182,7 @@ class Vp(val act: PlayerActivity) {
         val v = act.currentVideo() ?: return
         val items = mutableListOf("off" to "Tắt")
         if (v.subtitle != null) items += "sub" to "Tiếng Việt"
-        if (v.aiSub != null) items += "ai" to "Phụ đề AI tiếng Việt" + (if (v.aiLang != null && v.aiLang != "vi") " (dịch tự động)" else "") + if (chillx) "" else " 🔒 ChillX"
+        if (v.aiSub != null) items += "ai" to "Phụ đề AI tiếng Việt" + (if (v.aiLang != null && v.aiLang != "vi") " (dịch tự động)" else "") + if (chillx) "" else " · ChillX"
         openSheet(VpSheet("Phụ đề", items, subPick, kind = "subs") { k ->
             if (k == "ai" && !chillx) { flash("Phụ đề AI tiếng Việt dành cho tài khoản ChillX — nâng cấp trong Tài khoản"); return@VpSheet }
             if (k != "off" && subs[k] == null && v.adult && !v.unlockSub) { flash("Phụ đề phim 18+ cần mở khoá bằng Coin ở trang phim"); return@VpSheet }
@@ -199,7 +199,7 @@ class Vp(val act: PlayerActivity) {
         val v = act.currentVideo() ?: return
         act.scope().launch {
             runCatching { JSONObject(Net.api(act).post("/api/account/subrate", JSONObject().put("video", v.id).put("track", subPick).put("stars", stars))) }
-                .onSuccess { rates = it; flash("Cảm ơn bạn đã chấm $stars★ cho bản dịch") }.onFailure { flash(it.message ?: "Lỗi") }
+                .onSuccess { rates = it; flash("Cảm ơn bạn đã chấm $stars sao cho bản dịch") }.onFailure { flash(it.message ?: "Lỗi") }
         }
     }
     // Báo lỗi câu đang hiện (giữa 2 câu → câu vừa qua), bấm ‹ › đổi câu
@@ -258,7 +258,7 @@ class Vp(val act: PlayerActivity) {
     var lockHint by mutableIntStateOf(0) // 0 ẩn · 1 hiện nút · 2 nút + lời nhắc
     private var lockJob: Job? = null
     fun showLockHint(msg: Boolean) {
-        lockHint = if (msg) 2 else 1
+        lockHint = if (msg) 2 else maxOf(lockHint, 1) // đang hiện lời nhắc thì giữ nguyên
         lockJob?.cancel(); lockJob = act.scope().launch { delay(3000); lockHint = 0 }
     }
     fun lock() { locked = true; menu = false; sheet = null; dialog = null; ui = false; showLockHint(true) }
@@ -336,7 +336,7 @@ class Vp(val act: PlayerActivity) {
         val qStd = resName(v.res).ifEmpty { "HD" }
         if (v.hqId == null) { openSheet(VpSheet("Chất lượng", listOf("std" to "${if (qStd == "HD") "Tự động" else qStd} · bản duy nhất của phim này"), "std") {}); return }
         val qHq = resName(v.hqRes).ifEmpty { "4K" }
-        openSheet(VpSheet("Chất lượng", listOf("std" to "$qStd · Thường", "hq" to "$qHq · Chất lượng cao" + if (chillx) "" else " 🔒 ChillX"), if (x.hq) "hq" else "std") { k ->
+        openSheet(VpSheet("Chất lượng", listOf("std" to "$qStd · Thường", "hq" to "$qHq · Chất lượng cao" + if (chillx) "" else " · ChillX"), if (x.hq) "hq" else "std") { k ->
             if (k == "hq" && !chillx) { flash("Bản $qHq dành cho tài khoản ChillX — nâng cấp trong Tài khoản"); return@VpSheet }
             if ((k == "hq") != x.hq) x.toggleQuality()
         })
@@ -482,7 +482,7 @@ fun VpScreen(vp: Vp, x: PlayerExtras, act: PlayerActivity) {
                                 if (wide) { Spacer(Modifier.width(10.dp)); Text(label, color = Color.White, fontSize = if (shortH) 15.sp else 16.sp) }
                             }
                         if (vp.touch) bar(VpIcons.lock, "Khoá") { vp.lock() }
-                        else bar(if (act.muted) VpIcons.volOff else VpIcons.volOn, "Âm thanh") { act.toggleMute(); vp.flash(if (act.muted) "🔇 Tắt tiếng" else "🔊 Bật tiếng") }
+                        else bar(if (act.muted) VpIcons.volOff else VpIcons.volOn, "Âm thanh") { act.toggleMute(); vp.flash(if (act.muted) "Tắt tiếng" else "Bật tiếng") }
                         if (vp.canRotate) bar(VpIcons.rotate, "Xoay") { act.rotate() }
                         bar(VpIcons.aspect, "Tỷ lệ") { vp.cycleFit() }
                         if (act.currentTitle()?.isShow == true) bar(VpIcons.list, "Tập") { vp.drawer = !vp.drawer } else bar(VpIcons.speed, "Tốc độ") { vp.speedSheet() }
@@ -498,7 +498,7 @@ fun VpScreen(vp: Vp, x: PlayerExtras, act: PlayerActivity) {
         val ir = act.introRange()
         val inIntro = ir != null && vp.pos >= maxOf(1.0, ir.first) && vp.pos < ir.second - 1
         if (!vp.locked && inIntro && vp.upNext == null) Row(Modifier.align(Alignment.BottomEnd).padding(end = if (wide) 32.dp else 16.dp, bottom = bottomGap)
-            .clip(RoundedCornerShape(4.dp)).background(Color.White).clickable { act.seekTo(ir!!.second); vp.flash("⏭ Đã bỏ qua") }.padding(horizontal = 18.dp, vertical = 10.dp),
+            .clip(RoundedCornerShape(4.dp)).background(Color.White).clickable { act.seekTo(ir!!.second); vp.flash("Đã bỏ qua phần mở đầu") }.padding(horizontal = 18.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically) {
             Icon(VpIcons.skip, null, tint = Color.Black, modifier = Modifier.size(20.dp)); Spacer(Modifier.width(6.dp))
             Text("Bỏ qua phần mở đầu", color = Color.Black, fontWeight = FontWeight.Bold, fontSize = if (wide) 16.sp else 14.sp)
@@ -625,7 +625,7 @@ private fun GestureSurface(vp: Vp, act: PlayerActivity) {
             val holdJob = scope.launch {
                 delay(550)
                 if (vp.gHold && mode == null && vp.playing) {
-                    holding = true; rateBefore = vp.speed; act.player?.setPlaybackSpeed(2f); vp.gesture = VpGesture("⏩ 2x")
+                    holding = true; rateBefore = vp.speed; act.player?.setPlaybackSpeed(2f); vp.gesture = VpGesture("Tốc độ 2x")
                 }
             }
             var up = false
@@ -647,7 +647,7 @@ private fun GestureSurface(vp: Vp, act: PlayerActivity) {
                     "seek" -> {
                         val delta = (dx / w) * 120.0
                         val tg = (t0 + delta).coerceIn(0.0, vp.dur); target = tg
-                        vp.gesture = VpGesture("${if (delta < 0) "⏪ −" else "⏩ +"}${fmtTime(kotlin.math.abs(tg - t0))}  (${fmtTime(tg)})")
+                        vp.gesture = VpGesture("${if (delta < 0) "Lùi " else "Tới "}${fmtTime(kotlin.math.abs(tg - t0))}  (${fmtTime(tg)})")
                         vp.seekPreview = tg
                     }
                     "vol" -> {
@@ -952,14 +952,14 @@ private fun SubsExtra(vp: Vp) {
             HorizontalDivider(color = Color(0x14FFFFFF), modifier = Modifier.padding(top = 12.dp, bottom = 10.dp))
             @OptIn(ExperimentalLayoutApi::class)
             FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("⚑ Báo lỗi câu đang hiện", color = Color(0xFFFFB4B8), fontSize = 14.sp, modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(Color(0x26E50914))
+                Text("Báo lỗi câu đang hiện", color = Color(0xFFFFB4B8), fontSize = 14.sp, modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(Color(0x26E50914))
                     .border(1.dp, Color(0x73FF5A63), RoundedCornerShape(10.dp)).clickable { vp.openReport() }.padding(horizontal = 12.dp, vertical = 8.dp))
                 val r = vp.rates?.optJSONObject(vp.subPick)
                 val mine = r?.optInt("mine") ?: 0
                 Row(Modifier.align(Alignment.CenterVertically), verticalAlignment = Alignment.CenterVertically) {
                     Text("Bản dịch:", color = Color(0xFFBBBBBB), fontSize = 13.sp)
-                    for (n in 1..5) Text(if (n <= mine) "★" else "☆", color = Gold, fontSize = 20.sp, modifier = Modifier.clickable { vp.rateSub(n) }.padding(2.dp))
-                    Text(if (r != null && r.optInt("n") > 0) "${r.optDouble("avg").toString().replace('.', ',')}★ · ${r.optInt("n")} phiếu" else "chưa ai chấm",
+                    for (n in 1..5) Icon(VpIcons.star, "$n sao", tint = if (n <= mine) Gold else Color(0xFF5D6264), modifier = Modifier.clickable { vp.rateSub(n) }.padding(2.dp).size(22.dp))
+                    Text(if (r != null && r.optInt("n") > 0) "${r.optDouble("avg").toString().replace('.', ',')} sao · ${r.optInt("n")} phiếu" else "chưa ai chấm",
                         color = Color(0xFF888888), fontSize = 12.sp, modifier = Modifier.padding(start = 6.dp))
                 }
             }
@@ -974,7 +974,7 @@ private fun LookSelect(mod: Modifier, title: String, opts: List<Pair<String, Str
         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(8.dp)).background(Color(0x14FFFFFF))
             .clickable { open = true }.padding(start = 10.dp, end = 6.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(opts.firstOrNull { it.first == cur }?.second ?: title, color = Color.White, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-            Text("▾", color = Color(0xFFAAAAAA), fontSize = 12.sp)
+            Icon(VpIcons.down, null, tint = Color(0xFFAAAAAA), modifier = Modifier.size(16.dp))
         }
         DropdownMenu(open, { open = false }) {
             for ((k, l) in opts) DropdownMenuItem(text = { Text(l, color = if (k == cur) Color(0xFF6FDC8C) else Color.Unspecified) }, onClick = { open = false; pick(k) })
@@ -1018,7 +1018,7 @@ private fun ReportDialog(vp: Vp) {
     var fix by remember(vp.reportIdx) { mutableStateOf(txt) }
     var note by remember { mutableStateOf("") }
     VpDialog({ vp.closeReport() }) {
-        Text("⚑ Báo lỗi bản dịch", color = Color.White, fontSize = 23.sp, modifier = Modifier.padding(bottom = 10.dp))
+        Text("Báo lỗi bản dịch", color = Color.White, fontSize = 23.sp, modifier = Modifier.padding(bottom = 10.dp))
         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color(0x0FFFFFFF)).padding(10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             @Composable fun step(label: String, d: Int, en: Boolean) = Box(Modifier.size(34.dp).alpha(if (en) 1f else 0.3f).clip(CircleShape).background(Color(0x1AFFFFFF))
                 .clickable(enabled = en) { vp.reportIdx += d }, contentAlignment = Alignment.Center) { Text(label, color = Color.White, fontSize = 20.sp) }

@@ -102,7 +102,7 @@ class PlayerExtras(private val act: PlayerActivity) {
         recapBusy = true; recap = ""
         act.scope().launch {
             runCatching { JSONObject(api.post("/api/account/ai/recap", JSONObject().put("id", video.id).put("at", (act.player?.currentPosition ?: 0) / 1000).put("kind", kind))) }
-                .onSuccess { recap = it.optString("text") }.onFailure { recap = "⚠ " + (it.message ?: "Lỗi") }
+                .onSuccess { recap = it.optString("text") }.onFailure { recap = it.message ?: "Lỗi" }
             recapBusy = false
         }
     }
@@ -161,7 +161,7 @@ class PlayerExtras(private val act: PlayerActivity) {
         val c = src.getOrNull(cur) ?: return
         act.scope().launch {
             runCatching { api.post("/api/account/phrases", JSONObject().put("video", v?.id).put("t", c.s).put("e", c.e).put("src", c.t).put("vi", viFor(c)).put("lang", v?.aiLang)) }
-                .onSuccess { toast("Đã lưu câu vào sổ tay ⭐") }.onFailure { toast(it.message) }
+                .onSuccess { toast("Đã lưu câu vào sổ tay") }.onFailure { toast(it.message) }
         }
     }
 
@@ -220,7 +220,7 @@ class PlayerExtras(private val act: PlayerActivity) {
         val p = act.player ?: return
         if (kotlin.math.abs(p.currentPosition / 1000.0 - pos) > 2) p.seekTo((pos * 1000).toLong())
         if (st.optBoolean("playing")) p.play() else p.pause()
-        act.flashText("${st.optString("by")} ${if (st.optBoolean("playing")) "▶" else "⏸"}")
+        act.flashText("${st.optString("by")} ${if (st.optBoolean("playing")) "phát tiếp" else "tạm dừng"}")
     }
     fun send(text: String, kind: String = "chat") {
         val code = party ?: return
@@ -258,8 +258,8 @@ fun LearnLayer(x: PlayerExtras) {
                 Text(x.viFor(c), color = Color.White, fontSize = 16.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 4.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xAA000000)).padding(horizontal = 10.dp, vertical = 3.dp))
             }
             Row(pill.padding(top = 4.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                for ((label, f) in listOf<Pair<String, () -> Unit>>("⏮ Câu trước" to { x.playCue((x.cur - 1).coerceAtLeast(0)) }, "↻ Nghe lại" to { x.playCue(x.cur) },
-                    "⏭ Câu sau" to { x.playCue(x.cur + 1) }, "★ Lưu câu" to { x.savePhrase() }, "✕" to { x.toggleLearn() }))
+                for ((label, f) in listOf<Pair<String, () -> Unit>>("Câu trước" to { x.playCue((x.cur - 1).coerceAtLeast(0)) }, "Nghe lại" to { x.playCue(x.cur) },
+                    "Câu sau" to { x.playCue(x.cur + 1) }, "Lưu câu" to { x.savePhrase() }, "Tắt" to { x.toggleLearn() }))
                     TextButton(onClick = f) { Text(label, color = Color.White, fontSize = 13.sp) }
             }
         }
@@ -275,7 +275,7 @@ fun PartyLayer(x: PlayerExtras) {
     Box(Modifier.fillMaxSize()) {
         // Xem chung: nút phòng + bảng chat
         x.party?.let { code ->
-            if (!x.partyOpen) Text("💬 Phòng $code · ${x.members.size}", color = Color.White, modifier = Modifier.align(Alignment.CenterEnd).padding(end = 8.dp).then(pill).clickable { x.partyOpen = true }.padding(horizontal = 12.dp, vertical = 8.dp))
+            if (!x.partyOpen) Text("Phòng $code · ${x.members.size} người", color = Color.White, modifier = Modifier.align(Alignment.CenterEnd).padding(end = 8.dp).then(pill).clickable { x.partyOpen = true }.padding(horizontal = 12.dp, vertical = 8.dp))
             else Column(Modifier.align(Alignment.CenterEnd).padding(8.dp).width(290.dp).fillMaxHeight(0.8f).clip(RoundedCornerShape(14.dp)).background(Color(0xEE141414)).padding(10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Phòng $code", color = Gold, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
@@ -310,11 +310,11 @@ fun RecapLayer(x: PlayerExtras, act: PlayerActivity) {
         x.recap?.let { text ->
             Box(Modifier.fillMaxSize().background(Color(0x99000000)).clickable { x.recap = null }, contentAlignment = Alignment.Center) {
                 Column(Modifier.widthIn(max = 520.dp).padding(24.dp).clip(RoundedCornerShape(18.dp)).background(Color(0xFF1E1C17)).clickable(enabled = false) {}.padding(18.dp)) {
-                    Text("✦ Nãy giờ có gì?", color = Gold, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                    Text("Nãy giờ có gì?", color = Gold, fontWeight = FontWeight.Bold, fontSize = 18.sp)
                     if (x.recapBusy) Row(Modifier.padding(vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(20.dp), color = Gold, strokeWidth = 2.dp); Text("  AI đang xem lại lời thoại…", color = Color.LightGray) }
                     else Text(text, color = Color(0xFFEEEEEE), fontSize = 15.sp, lineHeight = 22.sp, modifier = Modifier.heightIn(max = 300.dp).verticalScroll(rememberScrollState()).padding(vertical = 10.dp))
                     Text("Tóm tắt bằng AI từ lời thoại — có thể chưa chính xác hoàn toàn.", color = Color.Gray, fontSize = 11.sp)
-                    Row(Modifier.padding(top = 10.dp)) { Button(onClick = { x.recap = null; act.player?.play() }, colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black)) { Text("▶ Xem tiếp") } }
+                    Row(Modifier.padding(top = 10.dp)) { Button(onClick = { x.recap = null; act.player?.play() }, colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black)) { Text("Xem tiếp") } }
                 }
             }
         }
@@ -329,12 +329,12 @@ private fun DictCard(x: PlayerExtras, d: JSONObject) {
             Text(d.optString("word"), color = Color(0xFFFFD85A), fontSize = 22.sp, fontWeight = FontWeight.Bold)
             d.optString("level").takeIf { it.isNotEmpty() }?.let { Text("  $it", color = Gold, fontWeight = FontWeight.Bold) }
             Spacer(Modifier.weight(1f))
-            Text("✕", color = Color.White, modifier = Modifier.clickable { x.dict = null }.padding(6.dp))
+            Icon(VpIcons.close, "Đóng", tint = Color.White, modifier = Modifier.clickable { x.dict = null }.padding(6.dp).size(20.dp))
         }
         if (x.dictBusy) { CircularProgressIndicator(Modifier.size(20.dp), color = Gold, strokeWidth = 2.dp); return@Column }
         d.optString("error").takeIf { it.isNotEmpty() }?.let { Text(it, color = Color(0xFFFF8A80)); return@Column }
         val ipa = d.optJSONObject("ipa")
-        listOfNotNull(ipa?.optString("uk")?.takeIf { it.isNotEmpty() }?.let { "🇬🇧 $it" }, ipa?.optString("us")?.takeIf { it.isNotEmpty() && it != ipa.optString("uk") }?.let { "🇺🇸 $it" },
+        listOfNotNull(ipa?.optString("uk")?.takeIf { it.isNotEmpty() }?.let { "UK $it" }, ipa?.optString("us")?.takeIf { it.isNotEmpty() && it != ipa.optString("uk") }?.let { "US $it" },
             d.optString("reading").takeIf { it.isNotEmpty() }).joinToString("   ").takeIf { it.isNotEmpty() }?.let { Text(it, color = Color.LightGray, fontSize = 13.sp) }
         d.optJSONObject("context")?.optString("vi")?.takeIf { it.isNotEmpty() }?.let { Text("Trong câu này: $it", color = Color.White, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp)) }
         val senses = d.optJSONArray("senses") ?: JSONArray()
@@ -345,7 +345,7 @@ private fun DictCard(x: PlayerExtras, d: JSONObject) {
         d.optJSONArray("collocations")?.takeIf { it.length() > 0 }?.let { a -> Text("Collocations: " + (0 until a.length()).joinToString(", ") { a.optString(it) }, color = Color.LightGray, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp)) }
         d.optJSONArray("synonyms")?.takeIf { it.length() > 0 }?.let { a -> Text("Đồng nghĩa: " + (0 until a.length()).joinToString(", ") { a.optString(it) }, color = Color.LightGray, fontSize = 12.sp) }
         d.optString("ielts").takeIf { it.isNotEmpty() }?.let { Text("IELTS: $it", color = Color.LightGray, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp)) }
-        TextButton(onClick = { x.saveWord() }) { Text("★ Lưu từ vào sổ tay", color = Gold) }
+        TextButton(onClick = { x.saveWord() }) { Text("Lưu từ vào sổ tay", color = Gold) }
     }
 }
 

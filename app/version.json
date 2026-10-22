@@ -1,15 +1,15 @@
 {
- "version": "2.2.1",
- "code": 24,
- "notes": "• Tắt Góc 18+ trong ứng dụng: không còn mục 18+, phim 18+ không hiện ở bất kỳ đâu trong app",
+ "version": "2.3.0",
+ "code": 25,
+ "notes": "• Trình phát mới giống hệt bản web: nút điều khiển, thanh tua, menu tuỳ chọn và các bảng chọn cùng bố cục\n• Phụ đề tự vẽ như web: chọn cỡ chữ, phông, kiểu chữ; chỉnh lệch phụ đề; báo lỗi câu và chấm sao bản dịch ngay trong bảng Phụ đề\n• Cử chỉ như web: chạm đúp tua cộng dồn, giữ để xem 2x, vuốt ngang tua, vuốt dọc chỉnh âm lượng / độ sáng (bật tắt được)\n• Khoá màn hình, danh sách tập, thẻ tập tiếp theo, nâng cấp hình ảnh nhiều mức (Tự động / Nhẹ / Vừa / Mạnh / Phim cũ)\n• Bỏ các biểu tượng cảm xúc trong trình phát cho gọn mắt",
  "size": {
-  "NetChill.apk": "2,9 MB",
-  "NetChill-Switch.apk": "2,9 MB",
+  "NetChill.apk": "3,0 MB",
+  "NetChill-Switch.apk": "3,0 MB",
   "NetChill.nro": "9,3 MB"
  },
  "bytes": {
-  "NetChill.apk": 3046790,
-  "NetChill-Switch.apk": 3046794,
+  "NetChill.apk": 3112330,
+  "NetChill-Switch.apk": 3112334,
   "NetChill.nro": 9757263
  },
  "nro": {
@@ -19,13 +19,13 @@
   "notes": "• Chuyển sang tên miền mới netchill.id.vn (giữ nguyên đăng nhập)\n• Phim Switch chưa phát được: báo rõ định dạng và lý do"
  },
  "updated": {
-  "NetChill-Switch.apk": 1792633869180,
-  "NetChill.apk": 1792633869180,
+  "NetChill-Switch.apk": 1792636615680,
+  "NetChill.apk": 1792636615680,
   "NetChill.nro": 1792426017788
  },
  "sha256": {
-  "NetChill-Switch.apk": "521ea1d9a8fe741725fb5c4ad148a7e95644ef150702221a455ea5a8a41ad530",
-  "NetChill.apk": "d51fe1cace553a32b67389b56c467fefb4d716988369fec61ada55a86cb30e91",
+  "NetChill-Switch.apk": "21ef856883da644491e289f0245283227593740d3dd934955a2de7c26bdc46b9",
+  "NetChill.apk": "29d78379908b87e9e99481869e9d34f74eff1c8ff7f141d4a8ebf98b00409bf2",
   "NetChill.nro": "555f8a18e537458a0b4634520bd0d846bfdebb6746b8dc99fdc1647dcb68dea8"
  }
 }

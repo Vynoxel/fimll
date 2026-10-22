@@ -2830,7 +2830,12 @@ video.cue-custom::cue { color: transparent; background: transparent; text-shadow
 .sub-fb { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-top: 12px; padding-top: 10px; border-top: 1px solid rgba(255,255,255,.08); }
 .sub-fb [data-sub-report] { padding: 8px 12px; border-radius: 10px; border: 1px solid rgba(255,90,99,.45); background: rgba(229,9,20,.15); color: #ffb4b8; font: inherit; font-size: .88rem; cursor: pointer; }
 .sub-rate { display: flex; align-items: center; gap: 2px; font-size: .85rem; color: #bbb; }
-.sub-rate button { background: none; border: 0; color: #f5b301; font-size: 1.25rem; line-height: 1; padding: 2px; cursor: pointer; }
+.sub-rate button { background: none; border: 0; color: #5d6264; font-size: 1.25rem; line-height: 1; padding: 2px; cursor: pointer; }
+.sub-rate button.on { color: #f5b301; }
+/* Trong bảng chọn (.vp-sheet button rộng cả hàng): nút lệch phụ đề / báo lỗi / chấm sao giữ cỡ gọn */
+.vp-sheet .sub-off button, .vp-sheet .sub-fb button { width: auto; display: inline-flex; gap: 0; padding: 6px 10px; font-size: .88rem; }
+.vp-sheet .sub-rate button { padding: 2px; font-size: 1.25rem; }
+.vp-sheet .sub-fb [data-sub-report] { padding: 8px 12px; }
 .sub-rate small { margin-left: 6px; color: #888; }
 .vp-report { width: min(520px, calc(100vw - 32px)); max-height: calc(100vh - 40px); overflow: auto; text-align: left; }
 .vp-report h3 { margin: 0 0 10px; }
@@ -2859,7 +2864,8 @@ video.cue-custom::cue { color: transparent; background: transparent; text-shadow
 .rp-arrow { color: #f5b301; font-weight: 700; }
 .rp-text textarea { flex: 1 1 260px; min-width: 0; padding: 6px 10px; border-radius: 8px; border: 1px solid rgba(245,179,1,.4); background: #111; color: #fff; font: inherit; resize: vertical; }
 .rp-note { margin: 0; color: #bbb; font-size: .88rem; }
-.vp-sheet .sub-rate button, .vp-sheet .sub-rate button.on { color: #f5b301; background: none; width: auto; padding: 2px; }
+.vp-sheet .sub-rate button { color: #5d6264; background: none; width: auto; padding: 2px; }
+.vp-sheet .sub-rate button.on { color: #f5b301; }
 
 /* ===== Hiệu ứng phụ đề kiểu fansub (nằm đúng chỗ phụ đề): huy hiệu bật ra phía sau, chữ rơi vào theo làn sóng rồi xếp hàng,
    trắng → đổi màu + chớp sáng, rồi phát sáng nhẹ ===== */
