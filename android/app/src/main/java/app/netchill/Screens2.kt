@@ -45,12 +45,7 @@ private val dateFmt = SimpleDateFormat("HH:mm dd/MM", Locale("vi"))
 fun fmtTime(sec: Double): String { val s = sec.toInt(); return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(s / 60, s % 60) }
 
 @Composable
-fun PageHead(state: AppState, title: String) {
-    Row(Modifier.fillMaxWidth().statusBarsPadding().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClick = { state.back() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Quay lại") }
-        Text(title, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-    }
-}
+fun PageHead(state: AppState, title: String) = BackHead(title, { state.back() })
 
 // ---------- Thanh hành động ở trang phim (giống web) ----------
 @Composable
@@ -166,7 +161,7 @@ fun MyListScreen(state: AppState) {
     val list = state.favs.mapNotNull { id -> titles.firstOrNull { it.webId == id } }
     Column(Modifier.fillMaxSize()) {
         PageHead(state, "Danh sách của tôi")
-        if (list.isEmpty()) Text("Chưa có phim nào. Bấm “Danh sách” ở trang phim để thêm.", color = Color.Gray, modifier = Modifier.padding(16.dp))
+        if (list.isEmpty()) EmptyState(Icons.Filled.BookmarkBorder, "Danh sách đang trống", "Bấm “Danh sách” ở trang phim để lưu phim muốn xem")
         androidx.compose.foundation.lazy.grid.LazyVerticalGrid(androidx.compose.foundation.lazy.grid.GridCells.Adaptive(110.dp), contentPadding = PaddingValues(12.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(list.size) { i -> Poster(state, list[i]) }
@@ -180,13 +175,13 @@ fun HistoryScreen(state: AppState) {
     val rows = state.titles.flatMap { t -> t.episodes.mapNotNull { v -> state.progress[v.id]?.let { Triple(t, v, it) } } }.sortedByDescending { it.third.updated }
     Column(Modifier.fillMaxSize()) {
         PageHead(state, "Đang xem")
-        if (rows.isEmpty()) Text("Chưa xem dở phim nào.", color = Color.Gray, modifier = Modifier.padding(16.dp))
+        if (rows.isEmpty()) EmptyState(Icons.Filled.History, "Chưa xem dở phim nào", "Phim đang xem sẽ hiện ở đây để xem tiếp")
         LazyColumn(contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             items(rows, key = { it.second.id }) { (t, v, p) ->
-                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Card).clickable { playVideo(ctx, v) }.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.width(130.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(6.dp))) {
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Card).clickable { playVideo(ctx, v) }.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.width(130.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(10.dp))) {
                         AsyncImage(state.api.abs(v.thumb ?: t.backdrop), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                        LinearProgressIndicator(progress = { p.pct }, Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(3.dp), color = Red, trackColor = Color(0x55FFFFFF))
+                        ProgressBar(p.pct, Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(3.dp), Color(0x55FFFFFF))
                     }
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
@@ -207,12 +202,12 @@ fun ScheduleScreen(state: AppState) {
     val cd = { at: Long -> val s = ((at - now) / 1000).coerceAtLeast(0); if (s >= 86400) "còn ${s / 86400} ngày ${s % 86400 / 3600} giờ" else "còn %02d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) }
     Column(Modifier.fillMaxSize()) {
         PageHead(state, "Lịch chiếu")
-        if (state.schedule.isEmpty()) Text("Chưa có lịch chiếu.", color = Color.Gray, modifier = Modifier.padding(16.dp))
+        if (state.schedule.isEmpty()) EmptyState(Icons.Filled.Event, "Chưa có lịch chiếu", "Tập sắp công chiếu sẽ hiện ở đây kèm giờ đếm ngược")
         LazyColumn(contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             items(state.schedule) { it ->
                 val name = if (it.isNull("series")) it.optString("title") else "${it.optString("series")} · Tập ${it.optInt("episode")}"
-                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Card).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.width(120.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(6.dp)).background(Color.Black)) {
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Card).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.width(120.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(10.dp)).background(Color.Black)) {
                         AsyncImage(state.api.abs(it.optString("thumb").ifEmpty { null }), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                     }
                     Spacer(Modifier.width(12.dp))
