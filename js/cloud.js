@@ -589,11 +589,11 @@ window.Cloud = (() => {
         job.state = "Đang cắt quảng cáo…"; paintUploads();
         const A = await import(new URL("js/adcut.js", document.baseURI).href);
         job.abort = new AbortController();
-        const r = await A.cut({ url: job.src.url, ranges: job.squeeze.cut, name: job.title, signal: job.abort.signal,
+        const r = await A.cut({ url: job.src.url, ranges: job.squeeze.cut, name: job.title, signal: job.abort.signal, exact: !!job.exactCut,
           onProgress: ({ pct }) => { job.pct = pct = Math.max(job.pct || 0, pct); job.state = `Đang cắt quảng cáo · ${pct.toFixed(0)}%`; paintUploads(); } });
         if (job.cancelled) { r.cleanup(); return; }
         job.orig = job.file; job.squeezeDone = r; job.file = r.file; job.res = job.probe?.height || null;
-        job.cutInfo = { cuts: r.cuts, duration: r.duration };
+        job.cutInfo = { cuts: r.cuts, duration: r.duration, skips: r.skips || [] };
         job.probe = { ...(job.probe || {}), duration: r.duration };
         job.bgFailed = true; job.pct = 0;
         job.state = `Đã cắt ${fmtDur(r.cuts.reduce((n, [a, b]) => n + b - a, 0)) || "vài giây"} quảng cáo · chờ tải lên…`;
@@ -1756,7 +1756,15 @@ window.Cloud = (() => {
           box.innerHTML = `<small class="muted">Đang soát mép…</small>`;
           box.scrollIntoView({ block: "nearest", behavior: "smooth" });
           try {
-            const r = await A.refineCuts({ url: new URL(v.backup.video, location.href).href, cuts: v.backup.cuts,
+            // Đoạn cắt + phần lẻ "bỏ qua khi phát" ngay sau chỗ nối (cắt không nén chỉ cắt được tới khung chính) = đoạn quảng cáo đã xử lý
+            const sorted = v.backup.cuts.slice().sort((x, y) => x[0] - y[0]);
+            let gone = 0;
+            const eff = sorted.map(([x, y]) => {
+              const j = x - gone, sk = (v.adSkip || []).find(([p]) => Math.abs(p - j) < 0.3);
+              gone += y - x;
+              return [x, y + (sk ? sk[1] - sk[0] : 0)];
+            });
+            const r = await A.refineCuts({ url: new URL(v.backup.video, location.href).href, cuts: eff,
               onProgress: (p) => { box.innerHTML = `<small class="muted">Đang soát mép… ${Math.round(p * 100)}%</small>`; } });
             const ranges = r.map((x) => (x.na != null ? [x.na, x.nb] : [x.a, x.b]));
             const lines = r.map((x) => {
@@ -1831,6 +1839,7 @@ window.Cloud = (() => {
       probe: { thumb: null, duration: v.duration || null, height: height || null },
     });
     add(v.id, v.video, v.size, v.title, v.res);
+    queue[queue.length - 1].exactCut = true; // bản chính: không mất giây phim nào (phần lẻ sau khung chính → bỏ qua khi phát)
     if (hq && v.hq) add(v.hq.id, v.hq.video, v.hq.size, v.title + " (bản chất lượng cao)", v.hq.res);
     paintUploads(); pump();
   }

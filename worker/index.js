@@ -3236,6 +3236,10 @@ async function handleApi(request, env, url) {
       const newCredits = a.credits ? shiftT(a.credits) : null;
       // Đoạn bỏ qua: dời giờ theo chỗ cắt; đoạn đã bị cắt mất (còn < 1 giây) thì bỏ
       const skips = parseCutsJson(a.ad_skip).map(([x, y]) => [shiftT(x), shiftT(y)]).filter(([x, y]) => y - x >= 1);
+      // Phần lẻ quảng cáo sau khung chính (cắt không nén chỉ cắt được tới khung chính): trình phát bỏ qua — giờ đã theo file mới
+      for (const x of (Array.isArray(b.skips) ? b.skips : []).slice(0, 200)) if (Array.isArray(x) && Number.isFinite(x[0]) && Number.isFinite(x[1]) && x[1] - x[0] >= 0.05 && x[0] >= 0) skips.push([+x[0], +x[1]]);
+      skips.sort((x, y) => x[0] - y[0]);
+      for (let i = 1; i < skips.length; i++) if (skips[i][0] <= skips[i - 1][1] + 0.05) { skips[i - 1][1] = Math.max(skips[i - 1][1], skips[i][1]); skips.splice(i--, 1); }
       await d.batch([
         ...backupSql,
         d.prepare(`UPDATE videos SET storage = ?, ref = ?, url = ?, type = ?, size = ?, duration = COALESCE(?, duration), subtitle = ?, ai_sub = ?, updated = ? WHERE id = ?`)

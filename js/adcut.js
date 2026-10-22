@@ -179,7 +179,10 @@ export async function scan({ url, check, verify, onProgress, signal }) {
 
 // Cắt các đoạn [a, b] (giây) khỏi phim, không nén lại. Đoạn sau mỗi chỗ cắt bắt đầu ở khung chính (keyframe) gần nhất sau b.
 // → { file, cuts: [[a, b']] (b' = chỗ nối thật), duration, cleanup }
-export async function cut({ url, ranges, name = "phim", onProgress, signal }) {
+// exact: mép cuối không trùng khung chính → chỉ cắt khỏi file tới khung chính ngay TRƯỚC mép cuối (không mất giây phim nào),
+// phần quảng cáo còn lại (< 1 nhóm khung) trả về trong skips (giờ của file mới) để trình phát nhảy qua chính xác.
+// Không exact (bản Switch / bản chất lượng cao): cắt tới khung chính SAU mép cuối như cũ.
+export async function cut({ url, ranges, name = "phim", onProgress, signal, exact = false }) {
   const MB = await import(LIB);
   const input = await openInput(MB, url);
   let root = null, fileName = null, writable = null;
@@ -190,16 +193,32 @@ export async function cut({ url, ranges, name = "phim", onProgress, signal }) {
     const total = await input.computeDuration();
     const vSink = new MB.EncodedPacketSink(vt), aSink = at ? new MB.EncodedPacketSink(at) : null;
     // Chỗ nối: khung chính đầu tiên từ b trở đi (hình phải bắt đầu bằng khung chính mới giải mã được)
-    const cuts = [];
+    const cuts = [], rest = []; // rest: phần quảng cáo để trình phát bỏ qua (giờ bản gốc)
     for (const [a, b] of [...ranges].sort((x, y) => x[0] - y[0])) {
-      let k = await vSink.getKeyPacket(b, { metadataOnly: true });
+      const kb = await vSink.getKeyPacket(b, { metadataOnly: true }); // khung chính ≤ b
+      let k = kb;
       if (!k || k.timestamp < b - 0.04) k = k ? await vSink.getNextKeyPacket(k, { metadataOnly: true }) : await vSink.getFirstKeyPacket({ metadataOnly: true });
-      const resume = k ? k.timestamp : total;
+      const after = k ? k.timestamp : total;
+      let resume = after;
+      // Khung chính sau mép cuối còn xa (> 0,3 giây) → cắt tới khung chính trước mép cuối, phần còn lại bỏ qua khi phát
+      if (exact && kb && after - b > 0.3) {
+        resume = Math.max(a, kb.timestamp);
+        if (b - resume > 0.05) rest.push([resume, b]);
+      }
+      if (resume - a < 0.05) continue; // cả đoạn nằm gọn trong một nhóm khung: không cắt file, chỉ bỏ qua khi phát
       const prev = cuts[cuts.length - 1];
       if (prev && a <= prev[1]) prev[1] = Math.max(prev[1], resume); else cuts.push([Math.max(0, a), resume]);
     }
     const inCut = (t) => cuts.some(([a, b]) => t >= a - 1e-3 && t < b - 1e-3);
     const shift = (t) => cuts.reduce((n, [a, b]) => n + (t >= b - 1e-3 ? b - a : 0), 0);
+    // Phần bỏ qua → giờ của file mới (bỏ phần đã nằm trong đoạn cắt khác; gộp đoạn chạm nhau)
+    const skips = [];
+    for (let [x, y] of rest) {
+      for (const [p, q] of cuts) { if (x >= p - 1e-3 && x < q - 1e-3) x = q; if (p > x && p < y) y = p; }
+      if (y - x < 0.05) continue;
+      const nx = x - shift(x), ny = nx + (y - x), l = skips[skips.length - 1];
+      if (l && nx <= l[1] + 0.05) l[1] = Math.max(l[1], ny); else skips.push([nx, ny]);
+    }
     // Định dạng ra: MP4 nếu chứa được hình + tiếng gốc, không thì MKV
     let format = new MB.Mp4OutputFormat({ fastStart: false }), ext = "mp4";
     if (!format.getSupportedVideoCodecs().includes(vt.codec) || (at && !format.getSupportedAudioCodecs().includes(at.codec))) { format = new MB.MkvOutputFormat(); ext = "mkv"; }
@@ -242,7 +261,7 @@ export async function cut({ url, ranges, name = "phim", onProgress, signal }) {
     onProgress?.({ pct: 100 });
     return {
       file: new File([out], name.replace(/\.[a-z0-9]{1,5}$/i, "") + "." + ext, { type }),
-      cuts, duration: total - cuts.reduce((n2, [x, y]) => n2 + (y - x), 0), opfsName: fileName, cleanup: drop,
+      cuts, skips, duration: total - cuts.reduce((n2, [x, y]) => n2 + (y - x), 0), opfsName: fileName, cleanup: drop,
     };
   } catch (e) {
     try { await writable?.abort?.(); } catch {}
