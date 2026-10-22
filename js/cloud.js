@@ -1478,6 +1478,16 @@ window.Cloud = (() => {
       }, (x) => F().toast(x.message, { error: true }));
       return;
     }
+    const nd = e.target.closest("[data-ad-nudge]");
+    if (nd) { // chỉnh mép ±1 giây
+      const inp = form.elements[nd.dataset.adNudge], t = unclock(inp?.value);
+      if (!(inp && t >= 0)) return;
+      const nt = Math.max(0, t + Number(nd.dataset.d)), vid = form.querySelector(".ad-preview");
+      inp.value = clock(nt);
+      // Phát 2 giây quanh mép mới để thấy ngay đã đúng chỗ nối chưa
+      vid.hidden = false; vid.src = `${form._video.video}#t=${Math.max(0, nt - 2)},${nt + 2}`; vid.play().catch(() => {});
+      return;
+    }
     if (e.target.closest("[data-ad-add]")) {
       const segs = form._job.found.segments, vid = form.querySelector(".ad-preview");
       const at = vid && !vid.hidden ? vid.currentTime : 0;
@@ -1616,7 +1626,7 @@ window.Cloud = (() => {
             ${sg.sure === false ? `<em class="ad-unsure">Có thể nhầm — xem thử trước</em>` : sg.confidence ? `<em class="ad-sure">chắc ${Math.round(sg.confidence * 100)}%</em>` : ""}</b>
           ${sg.text ? `<small>“${esc(sg.text)}”</small>` : ""}
           ${sg.note ? `<small class="ad-note">${esc(sg.note)}</small>` : ""}
-          <div class="ad-times"><input name="a${i}" value="${clock(sg.a)}" aria-label="Bắt đầu" /> → <input name="b${i}" value="${clock(sg.b)}" aria-label="Kết thúc" />
+          <div class="ad-times"><input name="a${i}" value="${clock(sg.a)}" aria-label="Bắt đầu" /><span class="ad-nudge"><button type="button" data-ad-nudge="a${i}" data-d="-1" title="Sớm 1 giây">−1</button><button type="button" data-ad-nudge="a${i}" data-d="1" title="Muộn 1 giây">+1</button></span> → <input name="b${i}" value="${clock(sg.b)}" aria-label="Kết thúc" /><span class="ad-nudge"><button type="button" data-ad-nudge="b${i}" data-d="-1" title="Sớm 1 giây">−1</button><button type="button" data-ad-nudge="b${i}" data-d="1" title="Muộn 1 giây">+1</button></span>
             <button type="button" class="btn btn-gray btn-sm" data-ad-preview="${i}">${F().icon("play")} Xem thử</button></div>
         </div>
       </div>`;
@@ -1655,6 +1665,8 @@ window.Cloud = (() => {
         <h2>Đã cắt quảng cáo</h2>
         <p class="muted small">Bấm <b>Xem</b> để phát lại đúng đoạn đã cắt (từ bản gốc). Cắt nhầm thì bấm <b>Khôi phục</b> — phim trở lại như trước khi cắt.
           Bản gốc tự xoá sau 7 ngày; xem xong thấy đúng thì có thể <b>Xoá bản gốc</b> ngay cho nhẹ.</p>
+        ${list.length ? `<div class="cut-refine-bar"><button type="button" class="btn btn-white btn-sm" data-cut-refine>${F().icon("search")} Soát lại mép ${list.length} phim</button>
+          <small class="muted">Dò lại bản gốc tìm đúng chỗ quảng cáo nối vào phim — báo đoạn cắt thiếu (còn sót quảng cáo) hoặc lẹm vào phim, bấm một nút để cắt lại cho chuẩn.</small></div>` : ""}
         <video controlslist="nodownload" class="ad-preview" controls playsinline preload="none" hidden></video>
         ${list.length ? list.map((v) => `
           <section class="cut-item" data-id="${v.id}">
@@ -1662,6 +1674,7 @@ window.Cloud = (() => {
               · giữ bản gốc tới ${day(v.backup.until)}</small></div>
             <div class="cut-segs">${v.backup.cuts.map(([a, b]) => `<button type="button" class="chip" data-cut-play="${v.id}" data-a="${a}" data-b="${b}">
               ${F().icon("play")} ${clock(a)} – ${clock(b)}</button>`).join("")}</div>
+            <div class="cut-fix" data-fix="${v.id}" hidden></div>
             <div class="btns"><button type="button" class="btn btn-gray btn-sm" data-cloud="cut-restore" data-id="${v.id}">Khôi phục bản gốc</button>
               <button type="button" class="btn btn-gray btn-sm" data-cloud="cut-drop" data-id="${v.id}">${F().icon("trash")} Xoá bản gốc</button></div>
           </section>`).join("") : `<p class="empty">Chưa có phim nào vừa cắt quảng cáo (bản gốc chỉ giữ 7 ngày).</p>`}
@@ -1727,6 +1740,58 @@ window.Cloud = (() => {
         <div class="btns"><button type="button" class="btn btn-gray btn-sm" data-close>Đóng</button></div>
       </div>`);
   }
+  // Soát lại mép các phim đã cắt: dò mối nối trên bản gốc, đề xuất đoạn chuẩn
+  let refining = false;
+  document.addEventListener("click", async (e) => {
+    const go = e.target.closest?.("[data-cut-refine]");
+    if (go && !refining) {
+      refining = true; go.disabled = true;
+      const A = await import(new URL("js/adcut.js", document.baseURI).href);
+      let fixable = 0;
+      try {
+        for (const box of document.querySelectorAll("#cuts-review .cut-fix")) {
+          const v = videos.find((x) => x.id === box.dataset.fix);
+          if (!v?.backup) continue;
+          box.hidden = false;
+          box.innerHTML = `<small class="muted">Đang soát mép…</small>`;
+          box.scrollIntoView({ block: "nearest", behavior: "smooth" });
+          try {
+            const r = await A.refineCuts({ url: new URL(v.backup.video, location.href).href, cuts: v.backup.cuts,
+              onProgress: (p) => { box.innerHTML = `<small class="muted">Đang soát mép… ${Math.round(p * 100)}%</small>`; } });
+            const ranges = r.map((x) => (x.na != null ? [x.na, x.nb] : [x.a, x.b]));
+            const lines = r.map((x) => {
+              if (x.na == null) return `<li><span>${clock(x.a)} – ${clock(x.b)}</span><small class="muted">không thấy chỗ nối rõ — giữ nguyên</small></li>`;
+              const da = x.a - x.na, db = x.nb - x.b; // > 0: quảng cáo còn sót ở phía đó; < 0: đã cắt lẹm vào phim
+              if (Math.abs(da) < 0.5 && Math.abs(db) < 0.5) return `<li class="ok"><span>${F().icon("check")} ${clock(x.a)} – ${clock(x.b)}</span><small class="muted">mép chuẩn</small></li>`;
+              const miss = Math.max(0, da) + Math.max(0, db), over = Math.max(0, -da) + Math.max(0, -db);
+              return `<li class="fix"><span>${clock(x.a)} – ${clock(x.b)} → <b>${clock(x.na)} – ${clock(x.nb)}</b></span><small>${[miss >= 0.5 ? `còn sót ${Math.round(miss)} giây quảng cáo` : "", over >= 0.5 ? `lẹm ${Math.round(over)} giây phim` : ""].filter(Boolean).join(" · ")}</small>
+                <button type="button" class="btn btn-gray btn-sm" data-cut-play="${v.id}" data-a="${x.na}" data-b="${x.nb}">${F().icon("play")} Xem</button></li>`;
+            });
+            const need = r.some((x) => x.na != null && (Math.abs(x.a - x.na) >= 0.5 || Math.abs(x.nb - x.b) >= 0.5));
+            if (need) fixable++;
+            box.innerHTML = `<ul class="cut-fix-list">${lines.join("")}</ul>` + (need ? `<button type="button" class="btn btn-red btn-sm" data-cut-redo="${v.id}" data-ranges='${JSON.stringify(ranges)}'>${F().icon("trash")} Cắt lại theo mép chuẩn</button>` : "");
+          } catch (err) { box.innerHTML = `<small class="form-error">Không soát được: ${esc(err.message)}</small>`; }
+        }
+        F().toast(fixable ? `${fixable} phim nên cắt lại cho chuẩn — xem đề xuất trong danh sách` : "Các phim đã cắt đều đúng mép", { type: "info" });
+      } finally { refining = false; go.disabled = false; }
+      return;
+    }
+    const redo = e.target.closest?.("[data-cut-redo]");
+    if (redo) {
+      const id = redo.dataset.cutRedo, ranges = JSON.parse(redo.dataset.ranges);
+      if (!confirm(`Khôi phục bản gốc rồi cắt lại ${ranges.length} đoạn theo mép chuẩn (${ranges.map(([a, b]) => `${clock(a)}–${clock(b)}`).join(", ")})?`)) return;
+      redo.disabled = true;
+      try {
+        await post(`/api/videos/${id}/restore`);
+        await loadVideos(); emit();
+        const v = videos.find((x) => x.id === id);
+        startCut(id, ranges, { hq: !!v?.hq, mode: "review", notes: ranges.map(() => "Cắt lại theo mép chuẩn") });
+        F().closeModal();
+        F().toast("Đang cắt lại theo mép chuẩn — xem tiến độ ở Phim của tôi");
+      } catch (err) { redo.disabled = false; F().toast(err.message, { error: true }); }
+      return;
+    }
+  });
   document.addEventListener("click", (e) => {
     const b = e.target.closest?.("[data-cut-play]");
     if (!b) return;

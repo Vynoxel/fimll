@@ -3720,3 +3720,19 @@ body.watching .site-footer, body.choosing .site-footer { display: none; }
 /* Phim của tôi: chọn số phim tải lên cùng lúc */
 .up-lanes { display: inline-flex; align-items: center; gap: 8px; font-size: .88rem; color: var(--muted); white-space: nowrap; }
 .up-lanes .select { width: auto; padding: 6px 28px 6px 10px; font-size: .88rem; }
+/* Hộp duyệt quảng cáo: nút chỉnh mép ±1 giây */
+.ad-nudge { display: inline-flex; border-radius: 8px; overflow: hidden; border: 1px solid rgba(255,255,255,.16); }
+.ad-nudge button { background: #1c1d23; color: #ddd; border: 0; padding: 5px 8px; font: inherit; font-size: .78rem; cursor: pointer; }
+.ad-nudge button + button { border-left: 1px solid rgba(255,255,255,.12); }
+.ad-nudge button:hover { background: #2a2b33; color: #fff; }
+/* Soát lại mép các phim đã cắt */
+.cut-refine-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 4px 0 12px; }
+.cut-refine-bar small { flex: 1 1 240px; }
+.cut-fix { margin: 8px 0 4px; padding: 10px 12px; border-radius: 10px; background: rgba(255,255,255,.04); border: 1px solid rgba(255,255,255,.07); }
+.cut-fix-list { list-style: none; margin: 0 0 8px; padding: 0; display: grid; gap: 6px; }
+.cut-fix-list li { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: .88rem; }
+.cut-fix-list li > span { display: inline-flex; align-items: center; gap: 4px; }
+.cut-fix-list li.ok > span { color: #46d369; }
+.cut-fix-list li.ok svg.i { width: 15px; height: 15px; }
+.cut-fix-list li.fix small { color: #ffbe55; }
+.cut-fix-list li .btn { padding: 3px 10px; }

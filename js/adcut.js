@@ -422,7 +422,8 @@ function lumaGrid(canvas) {
   return out;
 }
 const gridDiff = (a, b) => { let s = 0; for (let i = 0; i < a.length; i++) s += Math.abs(a[i] - b[i]); return s / a.length; };
-async function findSplice(small, a0, b0, total, signal) {
+// startMax / endMin: đầu phải ≤ startMax, cuối phải ≥ endMin (mặc định: chứa trọn đoạn có chữ)
+async function findSplice(small, a0, b0, total, signal, { startMax = a0 + 0.5, endMin = b0 + 0.01 } = {}) {
   const lo = Math.max(0, a0 - SPLICE_WIN), hi = Math.min(total, b0 + SPLICE_WIN);
   const ts = []; for (let t = lo; t <= hi; t += 0.5) ts.push(t);
   const fr = [];
@@ -432,7 +433,7 @@ async function findSplice(small, a0, b0, total, signal) {
   }
   const cut = fr.map((f, i) => (i ? gridDiff(fr[i - 1].g, f.g) : 0));
   const starts = [], ends = [];
-  fr.forEach((f, i) => { if (i && cut[i] >= CUT_MIN) { if (f.t <= a0 + 0.5) starts.push(i); if (f.t > b0) ends.push(i); } });
+  fr.forEach((f, i) => { if (i && cut[i] >= CUT_MIN) { if (f.t <= startMax) starts.push(i); if (f.t >= endMin) ends.push(i); } });
   let best = null;
   for (const i of starts) for (const j of ends) {
     const len = fr[j].t - fr[i].t;
@@ -447,6 +448,28 @@ async function findSplice(small, a0, b0, total, signal) {
   const a = await sceneEdge(small, fr[best.i - 1].t, fr[best.i].t, fr[best.i].t, signal, 0.1);
   const b = await sceneEdge(small, fr[best.j - 1].t, fr[best.j].t, fr[best.j].t, signal, 0.1);
   return { a, b };
+}
+// Soát lại mép các đoạn đã cắt (trên bản gốc): tìm mối nối quanh mỗi đoạn — đoạn cắt thiếu (còn sót quảng cáo) hoặc lẹm vào phim
+// → đề xuất mép chuẩn. cuts: [[a, b]…] → [{ a, b, na, nb }] (na / nb null: không thấy mối nối, giữ nguyên)
+export async function refineCuts({ url, cuts, signal, onProgress }) {
+  const MB = await import(LIB);
+  const input = await openInput(MB, url);
+  try {
+    const track = await input.getPrimaryVideoTrack();
+    if (!track || !(await track.canDecode())) throw new Error("Trình duyệt không đọc được hình của phim này");
+    const total = await input.computeDuration();
+    const small = new MB.CanvasSink(track, { width: TW, height: TH, fit: "fill", poolSize: 0 });
+    const out = [];
+    for (const [k, [a, b]] of cuts.entries()) {
+      onProgress?.(k / cuts.length);
+      // Mép thật có thể sớm / muộn hơn mép đã cắt: cho đầu lệch tới +4 giây, cuối lệch tới −4 giây (đoạn cắt lẹm vào phim)
+      const room = Math.min(4, (b - a) / 3);
+      const sp = await findSplice(small, a, b, total, signal, { startMax: a + room, endMin: b - room });
+      out.push({ a, b, na: sp ? sp.a : null, nb: sp ? sp.b : null });
+    }
+    onProgress?.(1);
+    return out;
+  } finally { input.dispose?.(); }
 }
 // Tìm vị trí mẫu khớp nhất với các khung đã đọc quanh đoạn → { a, b } hoặc null nếu không giống
 function alignTpl(tpl, dense, a, b) {
