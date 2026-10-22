@@ -589,11 +589,11 @@ window.Cloud = (() => {
         job.state = "Đang cắt quảng cáo…"; paintUploads();
         const A = await import(new URL("js/adcut.js", document.baseURI).href);
         job.abort = new AbortController();
-        const r = await A.cut({ url: job.src.url, ranges: job.squeeze.cut, name: job.title, signal: job.abort.signal, exact: !!job.exactCut,
+        const r = await A.cut({ url: job.src.url, ranges: job.squeeze.cut, name: job.title, signal: job.abort.signal,
           onProgress: ({ pct }) => { job.pct = pct = Math.max(job.pct || 0, pct); job.state = `Đang cắt quảng cáo · ${pct.toFixed(0)}%`; paintUploads(); } });
         if (job.cancelled) { r.cleanup(); return; }
         job.orig = job.file; job.squeezeDone = r; job.file = r.file; job.res = job.probe?.height || null;
-        job.cutInfo = { cuts: r.cuts, duration: r.duration, skips: r.skips || [] };
+        job.cutInfo = { cuts: r.cuts, duration: r.duration };
         job.probe = { ...(job.probe || {}), duration: r.duration };
         job.bgFailed = true; job.pct = 0;
         job.state = `Đã cắt ${fmtDur(r.cuts.reduce((n, [a, b]) => n + b - a, 0)) || "vài giây"} quảng cáo · chờ tải lên…`;
@@ -1839,7 +1839,6 @@ window.Cloud = (() => {
       probe: { thumb: null, duration: v.duration || null, height: height || null },
     });
     add(v.id, v.video, v.size, v.title, v.res);
-    queue[queue.length - 1].exactCut = true; // bản chính: không mất giây phim nào (phần lẻ sau khung chính → bỏ qua khi phát)
     if (hq && v.hq) add(v.hq.id, v.hq.video, v.hq.size, v.title + " (bản chất lượng cao)", v.hq.res);
     paintUploads(); pump();
   }

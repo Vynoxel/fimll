@@ -179,10 +179,10 @@ export async function scan({ url, check, verify, onProgress, signal }) {
 
 // Cắt các đoạn [a, b] (giây) khỏi phim, không nén lại. Đoạn sau mỗi chỗ cắt bắt đầu ở khung chính (keyframe) gần nhất sau b.
 // → { file, cuts: [[a, b']] (b' = chỗ nối thật), duration, cleanup }
-// exact: mép cuối không trùng khung chính → chỉ cắt khỏi file tới khung chính ngay TRƯỚC mép cuối (không mất giây phim nào),
-// phần quảng cáo còn lại (< 1 nhóm khung) trả về trong skips (giờ của file mới) để trình phát nhảy qua chính xác.
-// Không exact (bản Switch / bản chất lượng cao): cắt tới khung chính SAU mép cuối như cũ.
-export async function cut({ url, ranges, name = "phim", onProgress, signal, exact = false }) {
+// Cắt đúng [a, b] mà không nén lại: hình chỉ nối được ở khung chính, nên các khung từ khung chính gần nhất trước b tới b
+// (cần để giải mã phim ngay sau quảng cáo) vẫn giữ trong file nhưng dồn vào vài phần nghìn giây ngay trước chỗ nối — mắt không
+// thấy kịp. Nhờ vậy không mất giây phim nào, và mọi bản (thường / chất lượng cao / Switch) bớt đúng cùng một khoảng → khớp giờ.
+export async function cut({ url, ranges, name = "phim", onProgress, signal }) {
   const MB = await import(LIB);
   const input = await openInput(MB, url);
   let root = null, fileName = null, writable = null;
@@ -192,36 +192,58 @@ export async function cut({ url, ranges, name = "phim", onProgress, signal, exac
     if (!vt) throw new Error("File không có hình");
     const total = await input.computeDuration();
     const vSink = new MB.EncodedPacketSink(vt), aSink = at ? new MB.EncodedPacketSink(at) : null;
-    // Chỗ nối: khung chính đầu tiên từ b trở đi (hình phải bắt đầu bằng khung chính mới giải mã được)
-    const cuts = [], rest = []; // rest: phần quảng cáo để trình phát bỏ qua (giờ bản gốc)
-    for (const [a, b] of [...ranges].sort((x, y) => x[0] - y[0])) {
-      const kb = await vSink.getKeyPacket(b, { metadataOnly: true }); // khung chính ≤ b
-      let k = kb;
-      if (!k || k.timestamp < b - 0.04) k = k ? await vSink.getNextKeyPacket(k, { metadataOnly: true }) : await vSink.getFirstKeyPacket({ metadataOnly: true });
-      const after = k ? k.timestamp : total;
-      let resume = after;
-      // Khung chính sau mép cuối còn xa (> 0,3 giây) → cắt tới khung chính trước mép cuối, phần còn lại bỏ qua khi phát
-      if (exact && kb && after - b > 0.3) {
-        resume = Math.max(a, kb.timestamp);
-        if (b - resume > 0.05) rest.push([resume, b]);
-      }
-      if (resume - a < 0.05) continue; // cả đoạn nằm gọn trong một nhóm khung: không cắt file, chỉ bỏ qua khi phát
-      const prev = cuts[cuts.length - 1];
-      if (prev && a <= prev[1]) prev[1] = Math.max(prev[1], resume); else cuts.push([Math.max(0, a), resume]);
-    }
-    const inCut = (t) => cuts.some(([a, b]) => t >= a - 1e-3 && t < b - 1e-3);
-    const shift = (t) => cuts.reduce((n, [a, b]) => n + (t >= b - 1e-3 ? b - a : 0), 0);
-    // Phần bỏ qua → giờ của file mới (bỏ phần đã nằm trong đoạn cắt khác; gộp đoạn chạm nhau)
-    const skips = [];
-    for (let [x, y] of rest) {
-      for (const [p, q] of cuts) { if (x >= p - 1e-3 && x < q - 1e-3) x = q; if (p > x && p < y) y = p; }
-      if (y - x < 0.05) continue;
-      const nx = x - shift(x), ny = nx + (y - x), l = skips[skips.length - 1];
-      if (l && nx <= l[1] + 0.05) l[1] = Math.max(l[1], ny); else skips.push([nx, ny]);
-    }
     // Định dạng ra: MP4 nếu chứa được hình + tiếng gốc, không thì MKV
     let format = new MB.Mp4OutputFormat({ fastStart: false }), ext = "mp4";
     if (!format.getSupportedVideoCodecs().includes(vt.codec) || (at && !format.getSupportedAudioCodecs().includes(at.codec))) { format = new MB.MkvOutputFormat(); ext = "mkv"; }
+    // Khoảng cách giữa các khung bị dồn: MP4 chia giờ theo 1/57600 giây → 4 nấc (~0,07 ms; 120 khung < 1 lần làm tươi màn hình); MKV chỉ tới 1 ms
+    const STEP = ext === "mp4" ? 4 / 57600 : 0.001;
+    // Gộp các đoạn chồng nhau
+    const want = [];
+    for (const [a, b] of [...ranges].map(([x, y]) => [Math.max(0, x), Math.min(total, y)]).filter(([x, y]) => y > x).sort((x, y) => x[0] - y[0])) {
+      const l = want[want.length - 1];
+      if (l && a <= l[1]) l[1] = Math.max(l[1], b); else want.push([a, b]);
+    }
+    // Mỗi đoạn: từ hs tới b là các khung giữ lại để giải mã (bị dồn), resume = giờ gốc phim chạy tiếp, hid = giờ các khung bị dồn
+    const plan = [];
+    for (const [a, b] of want) {
+      const kb = await vSink.getKeyPacket(b, { metadataOnly: true }); // khung chính ≤ b
+      const p = { a, b, hs: b, resume: b, hid: [] };
+      if (kb && kb.timestamp < b - 0.04) {
+        p.hs = Math.max(a, kb.timestamp);
+        for (let k = kb, n = 0; k && n < 2000; n++) { // theo thứ tự giải mã (có khung B thì giờ hiển thị không theo thứ tự)
+          if (k.timestamp >= p.hs - 1e-4 && k.timestamp < b - 1e-4) p.hid.push(k.timestamp);
+          if (k.timestamp > b + 2) break;
+          k = await vSink.getNextPacket(k, { metadataOnly: true });
+        }
+        p.hid.sort((x, y) => x - y);
+        if (p.hid.length > 400) { // nhóm khung quá dài (hiếm) → nối ở khung chính sau b như cách cũ
+          const kn = await vSink.getNextKeyPacket(kb, { metadataOnly: true });
+          Object.assign(p, { hs: b, resume: kn ? kn.timestamp : total, hid: [] });
+        }
+      } else if (!kb) { // b trước cả khung chính đầu tiên
+        const kf = await vSink.getFirstKeyPacket({ metadataOnly: true });
+        Object.assign(p, { resume: kf && kf.timestamp > b ? kf.timestamp : b });
+      }
+      p.gone = p.resume - a - p.hid.length * STEP; // thời lượng thực sự bớt đi
+      plan.push(p);
+    }
+    let acc = 0;
+    for (const p of plan) { p.before = acc; acc += p.gone; p.rank = new Map(p.hid.map((t, i) => [Math.round(t * 1e6), i])); }
+    // Giờ mới của một gói (null = bỏ). Khung bị dồn → ngay chỗ nối, cách nhau STEP; tiếng trong đoạn bỏ hết
+    const mapT = (t, video) => {
+      let gone = 0;
+      for (const p of plan) {
+        if (t >= p.resume - 1e-4) { gone = p.before + p.gone; continue; }
+        if (t >= p.a - 1e-4) {
+          if (video && t >= p.hs - 1e-4 && t < p.b - 1e-4) { const i = p.rank.get(Math.round(t * 1e6)); return i == null ? null : p.a - p.before + i * STEP; }
+          return null;
+        }
+        break;
+      }
+      return Math.max(0, t - gone);
+    };
+    // Đoạn đã bớt (giờ bản gốc) để máy chủ dời giờ phụ đề / mốc: [a + phần dồn, resume]
+    const cuts = plan.filter((p) => p.gone > 0.01).map((p) => [p.a + p.hid.length * STEP, p.resume]);
     root = await opfs();
     let target;
     if (root) {
@@ -247,8 +269,9 @@ export async function cut({ url, ranges, name = "phim", onProgress, signal, exac
       if (signal?.aborted) throw cancelled();
       const takeV = !v.done && (a.done || v.value.timestamp <= a.value.timestamp);
       const p = takeV ? v.value : a.value;
-      if (!inCut(p.timestamp)) {
-        const q = p.clone({ timestamp: Math.max(0, p.timestamp - shift(p.timestamp)) });
+      const nt = mapT(p.timestamp, takeV);
+      if (nt != null) {
+        const q = p.clone({ timestamp: nt });
         if (takeV) { await vSrc.add(q, vFirst ? { decoderConfig: vCfg } : undefined); vFirst = false; }
         else { await aSrc.add(q, aFirst ? { decoderConfig: aCfg } : undefined); aFirst = false; }
       }
@@ -261,7 +284,7 @@ export async function cut({ url, ranges, name = "phim", onProgress, signal, exac
     onProgress?.({ pct: 100 });
     return {
       file: new File([out], name.replace(/\.[a-z0-9]{1,5}$/i, "") + "." + ext, { type }),
-      cuts, skips, duration: total - cuts.reduce((n2, [x, y]) => n2 + (y - x), 0), opfsName: fileName, cleanup: drop,
+      cuts, duration: total - plan.reduce((n2, p) => n2 + p.gone, 0), opfsName: fileName, cleanup: drop,
     };
   } catch (e) {
     try { await writable?.abort?.(); } catch {}
@@ -615,8 +638,17 @@ export async function keywordScan({ url, keywords = [], domains = false, preset 
       const ts = []; for (let t = lo; t <= hi; t += 1) ts.push(t);
       const dense = await readDense(ts);
       // Cụm khung có chữ (cách nhau ≤ GAP_S giây) chứa các khung tìm thấy lúc đầu
-      const hits = dense.filter(marked).map((x) => x.t).concat(frames.slice(gr.start, gr.end + 1).filter(marked).map((f) => f.t)).sort((x, y) => x - y);
+      // Nới theo khung có chữ; đã có tên nhà cái / từ khoá chính thì chỉ nới theo chúng — tên miền lạ / cụm từ chung (vd logo web
+      // phim dạng tên miền ngay sau quảng cáo) không được kéo đoạn lố sang phim
+      const pool = dense.concat(frames.slice(gr.start, gr.end + 1));
+      const strongHit = (x) => x.hit?.some((k) => !k.weak);
+      const useStrong = pool.some(strongHit);
+      const hits = pool.filter((x) => (useStrong ? strongHit(x) : marked(x))).map((x) => x.t).sort((x, y) => x - y);
       let a0 = first.t, b0 = lastF.t, grew = true;
+      if (useStrong) { // điểm xuất phát: các khung có từ khoá chính ở ngay cụm ban đầu
+        const near = hits.filter((t) => t >= first.t - GAP_S && t <= lastF.t + GAP_S), seed = near.length ? near : hits;
+        a0 = seed[0]; b0 = seed[seed.length - 1];
+      }
       while (grew) {
         grew = false;
         for (const t of hits) {
