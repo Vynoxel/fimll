@@ -2534,7 +2534,7 @@ async function handleApi(request, env, url) {
     // Đăng phim hẹn giờ công chiếu: phim ẩn với người xem tới đúng giờ này (cron tự công bố và gửi thông báo)
     const publishAt = !hqOf && Number(body.publishAt) > now + 60_000 ? Math.min(Number(body.publishAt), now + 366 * 86_400_000) : null;
     const key = provider.keyFor(storage.config, id, ext);
-    const state = await provider.start(storage.config, { key, type, size })
+    const state = await provider.start(storage.config, { key, type, size, origin: url.origin })
       .catch((e) => { throw new HttpError(502, e.message); });
     await d.batch([
       d.prepare(`INSERT INTO videos (id, title, duration, size, type, storage, ref, status, created, updated, series, episode, source, hq_of, nx_of, res, publish_at, adult)
@@ -2545,7 +2545,7 @@ async function handleApi(request, env, url) {
       d.prepare("INSERT INTO uploads (id, video, state, created) VALUES (?, ?, ?, ?)")
         .bind(uploadId, id, JSON.stringify({ ...state, size, storage: storageId, chunk: CHUNK }), now),
     ]);
-    return json({ id, uploadId, chunkSize: CHUNK, storage: storageId, storageName: storage.name, parallel: Array.isArray(state.parts) });
+    return json({ id, uploadId, chunkSize: CHUNK, storage: storageId, storageName: storage.name, parallel: Array.isArray(state.parts), ...driveDirect(state, url, env) });
   }
 
   // Các lượt tải đang dở (để tải tiếp sau khi mất mạng / tắt màn hình / tải lại trang)
@@ -2588,6 +2588,10 @@ async function handleApi(request, env, url) {
     for (const id of ids) if (!rows.some((r) => r.id === id)) results.push({ id, problems: ["gone"] });
     return json(results);
   }
+  // Phiên Drive mở kèm origin của trang → trình duyệt tải thẳng lên Google (không qua Worker). Tắt: biến DIRECT_UPLOAD = "0"
+  function driveDirect(state, url, env) {
+    return state.session && state.origin === url.origin && env.DIRECT_UPLOAD !== "0" ? { session: state.session } : {};
+  }
   if (path === "/api/uploads" && method === "GET") {
     await purgeBackups(d, env).catch(() => {}); // dọn bản gốc quá 7 ngày (mỗi lần mở Phim của tôi)
     const rows = (await d.prepare(`SELECT u.id AS uploadId, u.state, u.created, v.id, v.title, v.series, v.episode, v.size, v.storage, v.source
@@ -2600,11 +2604,11 @@ async function handleApi(request, env, url) {
       const done = [...new Set([...(st.done || []), ...(st.parts || []).map((x) => x.n), ...(partsOf[r.uploadId] || [])])].sort((a, b) => a - b);
       return { uploadId: r.uploadId, id: r.id, title: r.title, series: r.series, episode: r.episode, size: r.size, source: r.source || null,
         created: r.created, storageName: names[r.storage] || "", chunkSize: chunkOf(st), total: Math.ceil(r.size / chunkOf(st)), done,
-        parallel: Array.isArray(st.parts) };
+        parallel: Array.isArray(st.parts), ...driveDirect(st, url, env) };
     }));
   }
 
-  const um = path.match(/^\/api\/upload\/([a-z0-9]{12})\/(part|complete|abort|copy|urls)$/);
+  const um = path.match(/^\/api\/upload\/([a-z0-9]{12})\/(part|complete|abort|copy|urls|status)$/);
   if (um) {
     const [, uploadId, action] = um;
     const up = await d.prepare("SELECT * FROM uploads WHERE id = ?").bind(uploadId).first();
@@ -2672,7 +2676,23 @@ async function handleApi(request, env, url) {
       for (const n of ns) urls[n] = await provider.presignPart(cfg, state, n, 6 * 3600);
       return json({ direct: true, urls });
     }
+    // Google Drive tải thẳng: hỏi phiên đã nhận tới byte nào (trình duyệt không đọc được trả lời này vì CORS) → ghi lại các phần đã đủ
+    if (action === "status" && method === "GET") {
+      if (!provider.status || !state.session) throw new HttpError(400, "Kho này không hỏi trạng thái được");
+      const st = await provider.status(storage.config, state).catch((e) => { throw new HttpError(502, e.message); });
+      const chunk = chunkOf(state), full = st.fileId ? Math.ceil(state.size / chunk) : Math.floor(st.received / chunk);
+      const next = { ...state, done: Array.from({ length: full }, (_, i) => i + 1), ...(st.fileId ? { fileId: st.fileId } : {}) };
+      await d.prepare("UPDATE uploads SET state = ? WHERE id = ?").bind(JSON.stringify(next), uploadId).run();
+      return json({ received: st.received, done: !!st.fileId });
+    }
     // Phần đã tải thẳng lên kho xong: ghi nhận (để "Tải tiếp" biết phần nào xong); ETag lấy lại từ kho khi hoàn tất
+    if (action === "part" && method === "POST" && url.searchParams.get("direct") === "1" && state.session) {
+      const bytes = Math.min(state.size, Math.max(0, Number(url.searchParams.get("bytes")) || 0)), chunk = chunkOf(state);
+      const full = bytes >= state.size ? Math.ceil(state.size / chunk) : Math.floor(bytes / chunk);
+      const next = { ...state, done: [...new Set([...(state.done || []), ...Array.from({ length: full }, (_, i) => i + 1)])].sort((a, b) => a - b) };
+      await d.prepare("UPDATE uploads SET state = ? WHERE id = ?").bind(JSON.stringify(next), uploadId).run();
+      return json({ ok: true });
+    }
     if (action === "part" && method === "POST" && url.searchParams.get("direct") === "1") {
       const n = Number(url.searchParams.get("n"));
       if (!(Number.isInteger(n) && n >= 1 && n <= Math.ceil(state.size / chunkOf(state)))) throw new HttpError(400, "Số thứ tự phần không hợp lệ");
@@ -2730,6 +2750,12 @@ async function handleApi(request, env, url) {
         }
         if (missing.length) throw new HttpError(409, `Còn thiếu ${missing.length} phần, hãy tải tiếp`);
         state.parts = [...byN.values()];
+      }
+      // Drive tải thẳng từ trình duyệt: máy chủ chưa thấy mã file → hỏi phiên (Google trả mã file khi đã nhận đủ)
+      if (state.session && !state.fileId && provider.status) {
+        const st = await provider.status(storage.config, state).catch((e) => { throw new HttpError(502, e.message); });
+        if (!st.fileId) throw new HttpError(409, `Google Drive mới nhận ${Math.floor((st.received / state.size) * 100)}% — hãy tải tiếp`);
+        state.fileId = st.fileId;
       }
       const ref = await provider.complete(storage.config, state).catch((e) => { throw new HttpError(502, e.message); });
       // Bản Switch mới thay bản Switch cũ của cùng phim

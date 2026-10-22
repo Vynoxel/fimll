@@ -77,7 +77,8 @@ export function gdrive(env) {
 
     keyFor(c, id, ext) { return `fimll-${id}.${ext}`; },
 
-    async start(c, { key, type, size }) {
+    // origin: trang web sẽ tải thẳng lên (Google cho trình duyệt ở đúng origin này PUT vào phiên — CORS)
+    async start(c, { key, type, size, origin }) {
       const t = await accessToken(c, env);
       const meta = { name: key, ...(c.folderId ? { parents: [c.folderId] } : {}) };
       const res = await ensureOk(await fetch(`${api}/upload/drive/v3/files?uploadType=resumable&fields=id`, {
@@ -87,12 +88,24 @@ export function gdrive(env) {
           "content-type": "application/json; charset=UTF-8",
           "x-upload-content-type": type,
           "x-upload-content-length": String(size),
+          ...(origin ? { origin } : {}),
         },
         body: JSON.stringify(meta),
       }), "Bắt đầu tải lên Google Drive");
       const session = res.headers.get("location");
       if (!session) throw new Error("Google Drive không trả về phiên tải lên");
-      return { session, size };
+      return { session, size, ...(origin ? { origin } : {}) };
+    },
+
+    // Hỏi phiên đã nhận bao nhiêu byte (trình duyệt tải thẳng): { received, fileId? }
+    async status(c, state) {
+      const res = await fetch(state.session, { method: "PUT", headers: { "content-length": "0", "content-range": `bytes */${state.size}` } });
+      if (res.status === 308) {
+        const m = (res.headers.get("range") || "").match(/bytes=0-(\d+)/);
+        return { received: m ? Number(m[1]) + 1 : 0 };
+      }
+      if (res.ok) { const data = await res.json().catch(() => ({})); return { received: state.size, fileId: data.id || null }; }
+      await ensureOk(res, "Hỏi trạng thái tải lên Google Drive");
     },
 
     async part(c, state, { offset, body, length }) {

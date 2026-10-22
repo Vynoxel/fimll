@@ -1823,17 +1823,57 @@ window.Cloud = (() => {
     return matchMedia("(pointer: coarse)").matches ? 2 : 3;
   }
 
-  function putPart(job, url, blob, onProgress) {
+  // Tải thẳng lên phiên Google Drive: gửi tuần tự từng đoạn (Content-Range), Google trả 308 = nhận xong đoạn, 200/201 = đủ file.
+  // Lỗi → hỏi máy chủ Google đã nhận tới đâu rồi gửi tiếp từ đó. Đoạn đầu tiên đã hỏng ngay (Google chặn trình duyệt) → false: qua máy chủ.
+  async function driveDirectUpload(job, file, report, inflight) {
+    const { uploadId, chunkSize, session } = job.start;
+    const status = () => api(`/api/upload/${uploadId}/status`);
+    let at = job.done.size ? (await status().catch(() => null))?.received ?? 0 : 0, okOnce = false, fails = 0;
+    if (at >= file.size) return true;
+    job.direct = true;
+    while (at < file.size) {
+      if (job.cancelled) throw Object.assign(new Error("Đã huỷ"), { cancelled: true });
+      const end = Math.min(file.size, at + chunkSize);
+      try {
+        await putPart(job, session, file.slice(at, end), (loaded) => { inflight.set("d", loaded); report(); }, { "content-range": `bytes ${at}-${end - 1}/${file.size}` }, [308]);
+        inflight.delete("d");
+        at = end; okOnce = true; fails = 0;
+        const full = at >= file.size ? Math.ceil(file.size / chunkSize) : Math.floor(at / chunkSize);
+        for (let n = 1; n <= full; n++) job.done.add(n);
+        post(`/api/upload/${uploadId}/part?direct=1&bytes=${at}`, {}).catch(() => {}); // để "Tải tiếp" biết đã tới đâu
+        report();
+      } catch (e) {
+        inflight.delete("d");
+        if (e.cancelled) throw e;
+        const st = await status().catch(() => null);
+        if (st?.done) return true;
+        const got = st?.received ?? at;
+        if (!okOnce && got <= at) { // chưa đoạn nào qua được → Google không cho trình duyệt này tải thẳng
+          job.driveDirect = false; job.direct = false;
+          job.done = new Set(Array.from({ length: Math.floor(got / chunkSize) }, (_, i) => i + 1));
+          return false;
+        }
+        if (got > at) { at = got; okOnce = true; fails = 0; continue; }
+        if (++fails >= 5) throw Object.assign(e, { resumable: true });
+        job.state = `Lỗi mạng, thử lại (${fails}/5)…`; paintUploads();
+        await new Promise((r) => setTimeout(r, 2000 * fails));
+      }
+    }
+    return true;
+  }
+
+  function putPart(job, url, blob, onProgress, headers = {}, okStatus = []) {
     return new Promise((resolve, reject) => {
       const xhr = new XMLHttpRequest();
       (job.xhrs ||= new Set()).add(xhr);
       xhr.addEventListener("loadend", () => job.xhrs.delete(xhr));
       xhr.open("PUT", url);
+      for (const [k, v] of Object.entries(headers)) xhr.setRequestHeader(k, v);
       xhr.upload.onprogress = (e) => onProgress(e.loaded);
       xhr.onload = () => {
         let data = {};
         try { data = JSON.parse(xhr.responseText); } catch {}
-        xhr.status < 300 ? resolve(data) : reject(Object.assign(new Error(data.error || "Lỗi " + xhr.status), { status: xhr.status }));
+        xhr.status && (xhr.status < 300 || okStatus.includes(xhr.status)) ? resolve(data) : reject(Object.assign(new Error(data.error || "Lỗi " + xhr.status), { status: xhr.status }));
       };
       xhr.onerror = () => reject(new Error("Mất kết nối mạng"));
       xhr.onabort = () => reject(Object.assign(new Error("Đã huỷ"), { cancelled: true }));
@@ -1859,7 +1899,7 @@ window.Cloud = (() => {
       let title = job.resume?.title || job.title || fileTitle(file.name);
       const attach = job.hqOf || job.parent || job.nxOf || null; // tải lên để gắn vào một phim có sẵn (ẩn khỏi danh sách)
       if (job.resume) { // tải tiếp lượt tải dở: dùng lại phiên cũ, bỏ qua các phần đã xong
-        job.start ||= { id: job.resume.id, uploadId: job.resume.uploadId, chunkSize: job.resume.chunkSize, storageName: job.resume.storageName };
+        job.start ||= { id: job.resume.id, uploadId: job.resume.uploadId, chunkSize: job.resume.chunkSize, storageName: job.resume.storageName, session: job.resume.session };
         job.done ||= new Set(job.resume.done);
         job.onStarted?.(); job.onStarted = null;
       }
@@ -1925,7 +1965,7 @@ window.Cloud = (() => {
         const span = (now - marks[0][0]) / 1000;
         const speed = span >= 3 ? Math.max(0, done - marks[0][1]) / span : (done - base0) / Math.max(1, (now - t0) / 1000);
         const left = (file.size - done) / Math.max(1, speed);
-        job.state = `→ ${job.target}${job.direct ? " (thẳng tới kho)" : ""} · ${job.pct.toFixed(0)}% · ${(speed / 1e6).toFixed(1)} MB/s · còn ${fmtDur(left) || "vài giây"}` +
+        job.state = `→ ${job.target}${job.direct ? (job.start.session ? " (thẳng tới Google)" : " (thẳng tới kho)") : ""} · ${job.pct.toFixed(0)}% · ${(speed / 1e6).toFixed(1)} MB/s · còn ${fmtDur(left) || "vài giây"}` +
           (inflight.size > 1 ? ` · ${inflight.size} luồng` : "") + (job.retrying ? ` · đang gửi lại ${job.retrying} phần lỗi mạng` : "");
         paintUploads();
       };
@@ -1987,6 +2027,15 @@ window.Cloud = (() => {
           }
         }
       };
+      // Google Drive: trình duyệt gửi thẳng tới Google (không vòng qua máy chủ) — Google chặn thì tải qua máy chủ như cũ
+      if (job.start.session && job.driveDirect !== false) {
+        const ok = await driveDirectUpload(job, file, report, inflight);
+        if (ok) { todo.length = 0; for (let n = 1; n <= total; n++) job.done.add(n); }
+        else { // chuyển sang tải qua máy chủ, tiếp từ phần Google đã nhận đủ
+          const left = Array.from({ length: total }, (_, i) => i + 1).filter((n) => !job.done.has(n));
+          todo.splice(0, todo.length, ...left);
+        }
+      }
       const lanes = job.start.parallel === false || job.resume?.parallel === false ? 1 : uploadLanes();
       await Promise.all(Array.from({ length: Math.min(lanes, todo.length) }, async () => {
         while (next < todo.length && !failed) {
