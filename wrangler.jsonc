@@ -24,7 +24,16 @@
   "durable_objects": { "bindings": [{ "name": "GEMINI_PROXY", "class_name": "GeminiProxy" }] },
   "migrations": [{ "tag": "v1-gemini-proxy", "new_sqlite_classes": ["GeminiProxy"] }],
   // Mỗi 5 phút: báo tập mới / phim tới giờ công chiếu cho người theo dõi (thông báo đẩy)
-  "triggers": { "crons": ["*/5 * * * *"] }
+  "triggers": { "crons": ["*/5 * * * *"] },
+  // Bản xem thử (nhánh ccr-fcc5e61d-4oyhos, Cloudflare chạy `wrangler preview`): dùng chung dữ liệu với trang thật
+  // (cùng cơ sở dữ liệu, kho phim, AI) để xem thử đúng phim / tài khoản thật — thao tác trên bản xem thử là thao tác thật.
+  // Không có lịch chạy 5 phút (bản xem thử không gửi thông báo đẩy trùng với trang thật).
+  "previews": {
+    "d1_databases": [{ "binding": "DB", "database_name": "fimll" }],
+    "r2_buckets": [{ "binding": "MEDIA", "bucket_name": "fimll-media" }],
+    "ai": { "binding": "AI" },
+    "durable_objects": { "bindings": [{ "name": "GEMINI_PROXY", "class_name": "GeminiProxy" }] }
+  }
   // Mật khẩu: secret FIMLL_PASSWORD (Dashboard → Worker → Settings → Variables and Secrets).
   // Nguồn lưu phim (R2, Backblaze B2, Google Drive…) cài đặt ngay trong trang: Cài đặt → Nguồn lưu.
 }
