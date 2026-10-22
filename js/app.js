@@ -943,37 +943,57 @@
     } catch {}
     rankData.at = Date.now();
   }
+  // ---------- Bảng xếp hạng: bục Top 3 + danh sách; lọc phim bộ / lẻ ----------
+  let rankKind = "all";
+  const rankMeta = (m) => [m.year, m.show ? `${m.episodes.length} tập` : m.duration, m.countries?.[0]].filter(Boolean).map(esc).join(" · ");
+  const rankGenres = (m) => m.genres.filter((g) => !NEUTRAL.includes(g)).slice(0, 2);
   function rankItem(m, i, right) {
     return `<a class="rank-item" href="#/title/${encodeURIComponent(m.id)}">
       <span class="rank-no${i < 3 ? " top" : ""}">${i + 1}</span>
       <span ${bgAttr({ ...m, poster: m.vposter || m.poster }, "rank-poster")}></span>
       <span class="rank-info"><b>${esc(m.title)}</b>
-        <small class="muted">${[m.year, m.show ? `${m.episodes.length} tập` : m.duration, ...m.genres.filter((g) => !NEUTRAL.includes(g)).slice(0, 2)].filter(Boolean).map(esc).join(" · ")}</small></span>
-      <span class="rank-right">${right}</span></a>`;
+        <small class="muted">${rankMeta(m)}</small>
+        ${rankGenres(m).length ? `<span class="rank-tags">${rankGenres(m).map((g) => `<i>${esc(g)}</i>`).join("")}</span>` : ""}</span>
+      <span class="rank-right">${right}</span>
+      <span class="rank-go" aria-hidden="true">${icon("play")}</span></a>`;
+  }
+  // Bục vinh danh: hạng 2 – 1 – 3 (hạng 1 ở giữa, cao nhất)
+  function rankPodium(items) {
+    const order = [items[1], items[0], items[2]].filter(Boolean);
+    return `<div class="podium">${order.map(([m, right, i]) => `
+      <a class="pod pod-${i + 1}" href="#/title/${encodeURIComponent(m.id)}">
+        <span class="pod-bg" style="background-image:url('${esc(m.poster || m.vposter || "")}')"></span>
+        <span class="pod-medal">${i + 1}</span>
+        <span ${bgAttr({ ...m, poster: m.vposter || m.poster }, "pod-poster")}></span>
+        <span class="pod-info"><b>${esc(m.title)}</b><small>${rankMeta(m)}</small>
+          <span class="pod-score">${right}</span></span>
+      </a>`).join("")}</div>`;
   }
   function renderRanking() {
     const online = Cloud.online() && (Cloud.authed() || Cloud.guest());
     if (online && !rankData.at) { app.innerHTML = skeleton(); loadRankData().then(() => currentPage === "ranking" && renderRanking()); return; }
     const sum = rankData.summary || {};
-    const all = catalog();
+    const all = catalog().filter((m) => rankKind === "all" || (rankKind === "series" ? m.show : !m.show));
     const tabs = [["score", "Điểm IMDb / TMDB"], ...(online ? [["community", "Người xem chấm cao"], ["talked", "Bàn luận nhiều"], ["recent", "Bình luận mới"]] : [])];
     if (!tabs.some(([k]) => k === rankTab)) rankTab = "score";
-    let body = "";
+    let items = [], body = "", empty = "";
+    const scoreBox = (v, label) => `<span class="rank-score" style="--c:${scoreColor(v)}">${v.toFixed(1)}</span><small>${label}</small>
+      <span class="rank-meter"><i style="width:${Math.min(100, v * 10)}%;background:${scoreColor(v)}"></i></span>`;
     if (rankTab === "score") {
-      const list = all.filter((m) => scoreOf(m)).sort((a, b) => scoreOf(b).value - scoreOf(a).value).slice(0, 50);
-      body = list.map((m, i) => { const s = scoreOf(m);
-        return rankItem(m, i, `<span class="rank-score" style="--c:${scoreColor(s.value)}">${s.value.toFixed(1)}</span><small>${s.source === "Điểm" ? "★" : s.source}</small>`); }).join("");
+      items = all.filter((m) => scoreOf(m)).sort((a, b) => scoreOf(b).value - scoreOf(a).value).slice(0, 50)
+        .map((m, i) => { const sc = scoreOf(m); return [m, scoreBox(sc.value, sc.source === "Điểm" ? "★ Net&Chill" : sc.source), i]; });
+      empty = "Chưa có phim nào có điểm.";
     } else if (rankTab === "community") {
-      const list = all.filter((m) => sum[m.id]?.reviews).sort((a, b) => sum[b.id].avg - sum[a.id].avg || sum[b.id].reviews - sum[a.id].reviews).slice(0, 50);
-      body = list.map((m, i) => rankItem(m, i, `<span class="rank-score" style="--c:${scoreColor(sum[m.id].avg)}">${sum[m.id].avg.toFixed(1)}</span><small>${sum[m.id].reviews} đánh giá</small>`)).join("")
-        || `<p class="empty">Chưa có ai chấm điểm. Vào trang phim → mục Đánh giá để chấm.</p>`;
+      items = all.filter((m) => sum[m.id]?.reviews).sort((a, b) => sum[b.id].avg - sum[a.id].avg || sum[b.id].reviews - sum[a.id].reviews).slice(0, 50)
+        .map((m, i) => [m, scoreBox(sum[m.id].avg, `${sum[m.id].reviews} đánh giá`), i]);
+      empty = "Chưa có ai chấm điểm. Vào trang phim → mục Đánh giá để chấm.";
     } else if (rankTab === "talked") {
-      const list = all.filter((m) => sum[m.id]?.n).sort((a, b) => sum[b.id].n - sum[a.id].n || sum[b.id].last - sum[a.id].last).slice(0, 50);
-      body = list.map((m, i) => rankItem(m, i, `<span class="rank-score plain">${sum[m.id].n}</span><small>bình luận</small>`)).join("")
-        || `<p class="empty">Chưa có bình luận nào.</p>`;
+      items = all.filter((m) => sum[m.id]?.n).sort((a, b) => sum[b.id].n - sum[a.id].n || sum[b.id].last - sum[a.id].last).slice(0, 50)
+        .map((m, i) => [m, `<span class="rank-score plain">${sum[m.id].n}</span><small>bình luận</small>`, i]);
+      empty = "Chưa có bình luận nào.";
     } else {
-      const items = (rankData.recent || []).map((c) => [c, byId(c.title)]).filter(([, m]) => m);
-      body = items.length ? `<ul class="c-list feed">${items.map(([c, m]) => `
+      const feed = (rankData.recent || []).map((c) => [c, byId(c.title)]).filter(([, m]) => m);
+      body = feed.length ? `<ul class="c-list feed">${feed.map(([c, m]) => `
         <li class="c-item"><span class="mini-avatar" style="background:hsl(${hueOf(c.author)} 45% 40%)">${esc(c.author[0]?.toUpperCase() || "?")}</span>
           <div class="c-body"><div class="c-head"><b>${esc(c.author)}</b><span class="muted small">· ${ago(c.created)} · về</span>
             <a class="feed-title" href="#/title/${encodeURIComponent(m.id)}">${esc(m.title)}</a></div>
@@ -981,14 +1001,26 @@
             ${c.spoiler ? `<p class="muted small">⚠ Bình luận có tiết lộ nội dung — mở trang phim để đọc.</p>` : c.text ? `<p class="c-text">${esc(c.text)}</p>` : ""}
           </div></li>`).join("")}</ul>` : `<p class="empty">Chưa có bình luận nào.</p>`;
     }
+    if (rankTab !== "recent") body = items.length
+      ? (items.length >= 3 ? rankPodium(items) : "") + `<div class="rank-list">${(items.length >= 3 ? items.slice(3) : items).map(([m, right, i]) => rankItem(m, i, right)).join("")}</div>`
+      : `<p class="empty">${empty}</p>`;
+    const kinds = [["all", "Tất cả"], ["series", "Phim bộ"], ["movie", "Phim lẻ"]];
     app.innerHTML = `
-      <div class="page">
-        <div class="page-head"><h1>Bảng xếp hạng</h1></div>
-        <div class="tabs rank-tabs" role="tablist">${tabs.map(([k, l]) =>
-          `<button role="tab" class="tab${k === rankTab ? " active" : ""}" aria-selected="${k === rankTab}" data-rank-tab="${k}">${l}</button>`).join("")}</div>
-        <div class="rank-list">${body || `<p class="empty">Chưa có phim nào có điểm.</p>`}</div>
+      <div class="page rank-page">
+        <div class="rank-hero">
+          <span class="rank-kicker">${icon("star")} Cập nhật liên tục</span>
+          <h1>Bảng xếp hạng</h1>
+          <p class="muted">Phim được chấm điểm cao nhất, được người xem yêu thích và bàn luận nhiều nhất trên Net &amp; Chill.</p>
+        </div>
+        <div class="rank-bar">
+          <div class="seg-tabs" role="tablist">${tabs.map(([k, l]) =>
+            `<button role="tab" class="seg-tab${k === rankTab ? " active" : ""}" aria-selected="${k === rankTab}" data-rank-tab="${k}">${l}</button>`).join("")}</div>
+          ${rankTab !== "recent" ? `<div class="chips rank-kinds">${kinds.map(([k, l]) => `<button type="button" class="chip${rankKind === k ? " active" : ""}" data-rank-kind="${k}">${l}</button>`).join("")}</div>` : ""}
+        </div>
+        ${body}
       </div>`;
   }
+  document.addEventListener("click", (e) => { const k = e.target.closest("[data-rank-kind]"); if (k) { rankKind = k.dataset.rankKind; renderRanking(); } });
 
   function renderList() {
     const favs = getFavs().map(byId).filter(Boolean);
