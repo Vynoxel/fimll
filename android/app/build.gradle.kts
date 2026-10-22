@@ -21,8 +21,8 @@ android {
         applicationId = "app.netchill"
         minSdk = 24
         targetSdk = 35
-        versionCode = 27
-        versionName = "2.3.2"
+        versionCode = 28
+        versionName = "2.4.0"
         // Địa chỉ web mặc định (đổi được trong ứng dụng)
         // Chạy thử với máy chủ trên máy tính: gradle -PncServer=http://10.0.2.2:8787 assemblePhoneDebug
         buildConfigField("String", "DEFAULT_SERVER", "\"${(project.findProperty("ncServer") as String?) ?: "https://netchill.id.vn"}\"")

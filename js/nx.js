@@ -31,7 +31,7 @@
     if (s.normalize) s = s.normalize("NFD").replace(/[̀-ͯ]/g, "");
     return s.replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "bo-phim";
   }
-  function fmt(t) { t = Math.floor(t || 0); var m = Math.floor(t / 60); return m >= 60 ? Math.floor(m / 60) + " giờ " + (m % 60) + " phút" : m + " phút"; }
+  function fmt(t) { t = Math.floor(t || 0); var m = t > 0 ? Math.max(1, Math.round(t / 60)) : 0; return m >= 60 ? Math.floor(m / 60) + " giờ " + (m % 60) + " phút" : m + " phút"; }
 
   // ---------- Thư viện: phim lẻ + bộ phim (gom tập) ----------
   function buildLibrary() {
@@ -95,86 +95,169 @@
   }
 
   // ---------- Giao diện ----------
+  var ICON = {
+    play: '<svg viewBox="0 0 24 24"><path d="M7 4.5v15a1 1 0 0 0 1.5.86l12.4-7.5a1 1 0 0 0 0-1.72L8.5 3.64A1 1 0 0 0 7 4.5z"/></svg>',
+    plus: '<svg viewBox="0 0 24 24"><path d="M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z"/></svg>',
+    check: '<svg viewBox="0 0 24 24"><path d="M9.5 16.6 4.9 12l-1.4 1.4 6 6L20.5 8.4 19.1 7z"/></svg>',
+    info: '<svg viewBox="0 0 24 24"><path d="M11 10h2v7h-2zm0-4h2v2h-2zm1-4a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 18a8 8 0 1 1 0-16 8 8 0 0 1 0 16z"/></svg>'
+  };
+  var DAY = 86400000, heroTimer = null;
+  function dur(t) { return t > 0 ? fmt(t) : ""; }
+  function left(p) { var m = Math.max(1, Math.round((p.duration - p.time) / 60)); return "còn " + (m >= 60 ? Math.floor(m / 60) + " giờ " + (m % 60) + " phút" : m + " phút"); }
+  function pct(p) { return Math.min(100, Math.max(2, Math.round(p.time / p.duration * 100))); }
+  function bestRes(t) { var r = 0; for (var i = 0; i < t.eps.length; i++) r = Math.max(r, t.eps[i].res || 0); return r; }
+  // Tập nên xem tiếp: tập xem dở gần nhất; xem xong tập trước thì sang tập kế
+  function resumeOf(t) {
+    var best = null, at = 0;
+    for (var i = 0; i < t.eps.length; i++) { var p = progOf(t.eps[i].id); if (p && p.updated > at) { at = p.updated; best = t.eps[i]; } }
+    return best;
+  }
+  function chips(t) {
+    var m = t.meta || {}, r = bestRes(t), out = [];
+    if (m.year) out.push(m.year);
+    if (r >= 1000) out.push('<span class="hd">' + (r >= 2000 ? "4K" : "Full HD") + "</span>");
+    out.push(t.show ? t.eps.length + " tập" : dur(t.eps[0].duration));
+    if (m.genres) for (var i = 0; i < m.genres.length && i < 3; i++) out.push(m.genres[i]);
+    return '<div class="chips">' + out.filter(Boolean).map(function (x) { return x.charAt && x.charAt(0) === "<" ? x : "<span>" + esc(x) + "</span>"; }).join("") + "</div>";
+  }
   function card(t, wide, extra) {
     var img = wide ? (t.thumb || t.poster) : (t.poster || t.thumb);
-    var sub = t.show ? t.eps.length + " tập" : fmt(t.eps[0].duration);
+    var sub = t.show ? t.eps.length + " tập" : dur(t.eps[0].duration);
+    var fresh = Date.now() - t.created < 3 * DAY;
     return '<a class="card' + (wide ? " wide" : "") + '" href="#/t/' + encodeURIComponent(t.key) + '">' +
-      '<div class="pic" style="background-image:url(\'' + esc(img || "icons/icon-512.png") + '\')">' + (extra || "") + "</div>" +
+      '<div class="pic" style="background-image:url(\'' + esc(img || "icons/icon-512.png") + '\')">' +
+      (fresh && !extra ? '<i class="tag">' + (t.show ? "Tập mới" : "Mới") + "</i>" : "") + (extra || "") + "</div>" +
       "<b>" + esc(t.name) + "</b><small>" + esc(sub) + "</small></a>";
   }
-  function continueRow() {
+  function continueList() {
     var list = [], seen = {};
     for (var k in state.progress) {
       var p = state.progress[k];
       if (!p || p.deleted || !p.duration) continue;
-      var t = titleOf(k.replace(/^u-/, ""));
-      if (t && !seen[t.key]) { seen[t.key] = 1; list.push({ t: t, p: p }); }
+      var id = k.replace(/^u-/, ""), t = titleOf(id);
+      if (t && !seen[t.key]) { seen[t.key] = 1; var e = null; for (var i = 0; i < t.eps.length; i++) if (t.eps[i].id === id) e = t.eps[i]; list.push({ t: t, p: p, e: e }); }
     }
     list.sort(function (a, b) { return b.p.updated - a.p.updated; });
-    return list.slice(0, 8).map(function (x) {
-      return card(x.t, true, '<i class="bar" style="width:' + Math.min(100, Math.round(x.p.time / x.p.duration * 100)) + '%"></i>');
+    return list.slice(0, 8);
+  }
+  function continueRow() {
+    return continueList().map(function (x) {
+      var t = x.t, name = t.show && x.e ? "Tập " + (x.e.episode == null ? "?" : x.e.episode) + " · " : "";
+      var c = card({ key: t.key, name: t.name, show: t.show, eps: t.eps, poster: t.poster, thumb: (x.e && x.e.thumb) || t.thumb, created: 0 }, true,
+        '<span class="left">' + esc(name + left(x.p)) + '</span><i class="bar" style="width:' + pct(x.p) + '%"></i>');
+      return c;
     }).join("");
   }
   function setNav(h) {
     var a = document.querySelectorAll(".nav");
     for (var i = 0; i < a.length; i++) a[i].className = "nav" + (a[i].getAttribute("href") === "#/" + h ? " on" : "");
   }
+  function section(title, more, body, count) {
+    return '<div class="sec"><h2>' + esc(title) + "</h2>" + (count ? '<span class="count">' + count + "</span>" : "") +
+      (more ? '<a class="more" href="' + more + '">Xem tất cả ›</a>' : "") + "</div><div class=row>" + body + "</div>";
+  }
+  // Ảnh bìa lớn: phim đang xem dở gần nhất + vài phim mới, tự đổi sau 9 giây
+  function heroList() {
+    var out = [], seen = {}, c = continueList();
+    if (c.length) { out.push({ t: c[0].t, kick: "Đang xem dở" }); seen[c[0].t.key] = 1; }
+    for (var i = 0; i < titles.length && out.length < 5; i++) if (!seen[titles[i].key] && titles[i].thumb) { out.push({ t: titles[i], kick: Date.now() - titles[i].created < 3 * DAY ? "Mới cập nhật" : "Nổi bật" }); seen[titles[i].key] = 1; }
+    return out;
+  }
+  function heroHtml(list, i) {
+    var h = list[i], t = h.t, r = resumeOf(t), start = r || t.eps[0];
+    var fav = state.favs.indexOf(t.key) >= 0, desc = t.desc || t.eps[0].description || (t.meta && t.meta.overview) || "";
+    var label = r ? "Xem tiếp" + (t.show ? " tập " + (r.episode == null ? "" : r.episode) : "") : t.show ? "Xem tập " + (start.episode || 1) : "Xem ngay";
+    return '<div class="hero" style="background-image:url(\'' + esc(t.thumb || t.poster || "") + '\')"><div class="shade"></div><div class="in">' +
+      '<div class="kicker">' + esc(h.kick) + "</div><h1>" + esc(t.name) + "</h1>" + chips(t) + (desc ? "<p>" + esc(desc) + "</p>" : "<p></p>") +
+      '<a class="btn white" href="#/play/' + start.id + '">' + ICON.play + esc(label) + "</a>" +
+      '<a class="btn ghost" href="#/t/' + encodeURIComponent(t.key) + '">' + ICON.info + "Chi tiết</a>" +
+      '<a class="btn ghost" href="javascript:void 0" data-fav="' + esc(t.key) + '">' + (fav ? ICON.check + "Trong danh sách" : ICON.plus + "Danh sách") + "</a></div>" +
+      (list.length > 1 ? '<div class="dots">' + list.map(function (_, k) { return '<a href="javascript:void 0" data-h="' + k + '"' + (k === i ? ' class="on"' : "") + "></a>"; }).join("") + "</div>" : "") + "</div>";
+  }
+  function bindFav(root, after) {
+    var a = root.querySelectorAll("[data-fav]");
+    for (var i = 0; i < a.length; i++) a[i].onclick = function () {
+      var k = this.getAttribute("data-fav"), j = state.favs.indexOf(k);
+      if (j >= 0) state.favs.splice(j, 1); else state.favs.unshift(k);
+      putState("favs", state.favs);
+      after();
+    };
+  }
+  function mountHero(list, i) {
+    var box = document.getElementById("herobox");
+    if (!box) return;
+    box.innerHTML = heroHtml(list, i);
+    bindFav(box, function () { mountHero(list, i); });
+    var d = box.querySelectorAll("[data-h]");
+    for (var k = 0; k < d.length; k++) d[k].onclick = function () { showHero(list, +this.getAttribute("data-h")); };
+  }
+  function showHero(list, i) {
+    clearInterval(heroTimer);
+    mountHero(list, i);
+    if (list.length > 1) heroTimer = setInterval(function () { i = (i + 1) % list.length; mountHero(list, i); }, 9000);
+  }
   function renderHome(what) {
-    var html = "";
+    var html = "", hl = !what ? heroList() : [];
+    if (hl.length) html += '<div id="herobox"></div>';
     if (what === "history" || !what) {
       var c = continueRow();
-      html += c ? "<h2>Xem tiếp</h2><div class=row>" + c + "</div>" : what === "history" ? '<div class="empty">Chưa có phim đang xem dở.</div>' : "";
+      html += c ? section("Xem tiếp", what ? "" : "#/history", c) : what === "history" ? '<div class="empty">Chưa có phim đang xem dở.</div>' : "";
     }
-    if (what === "list") {
+    if (what === "list" || !what) {
       var favs = state.favs.map(function (k) { return byKey[k]; }).filter(Boolean);
-      html += "<h2>Danh sách của tôi</h2>" + (favs.length ? "<div class=row>" + favs.map(function (t) { return card(t); }).join("") + "</div>"
-        : '<div class="empty">Chưa có phim nào — bấm “Thêm vào danh sách” ở trang phim.</div>');
+      if (what === "list") html += section("Danh sách của tôi", "", favs.map(function (t) { return card(t); }).join(""), favs.length) +
+        (favs.length ? "" : '<div class="empty">Chưa có phim nào — bấm “Danh sách” ở trang phim.</div>');
+      else if (favs.length) html += section("Danh sách của tôi", "#/list", favs.slice(0, 6).map(function (t) { return card(t); }).join(""));
     }
+    if (!what) html += section("Mới cập nhật", "", titles.slice(0, 6).map(function (t) { return card(t); }).join(""));
     if (!what || what === "series") {
       var ss = titles.filter(function (t) { return t.show; });
-      if (ss.length) html += "<h2>Phim bộ</h2><div class=row>" + ss.map(function (t) { return card(t); }).join("") + "</div>";
+      if (ss.length) html += section("Phim bộ", what ? "" : "#/series", (what ? ss : ss.slice(0, 12)).map(function (t) { return card(t); }).join(""), what ? ss.length : 0);
     }
     if (!what || what === "movies") {
       var ms = titles.filter(function (t) { return !t.show; });
-      if (ms.length) html += "<h2>Phim lẻ</h2><div class=row>" + ms.map(function (t) { return card(t); }).join("") + "</div>";
+      if (ms.length) html += section("Phim lẻ", what ? "" : "#/movies", (what ? ms : ms.slice(0, 12)).map(function (t) { return card(t); }).join(""), what ? ms.length : 0);
     }
     main.innerHTML = html || '<div class="empty">Chưa có phim nào.</div>';
+    if (hl.length) showHero(hl, 0);
   }
   function renderSearch(q) {
     var n = slug(q).replace(/-/g, " ");
-    var hits = titles.filter(function (t) { return slug(t.name).replace(/-/g, " ").indexOf(n) >= 0; });
-    main.innerHTML = "<h2>Kết quả cho “" + esc(q) + "”</h2>" + (hits.length ? "<div class=row>" + hits.map(function (t) { return card(t); }).join("") + "</div>"
-      : '<div class="empty">Không tìm thấy phim nào.</div>');
+    var hits = !n ? [] : titles.filter(function (t) { return slug(t.name).replace(/-/g, " ").indexOf(n) >= 0; });
+    main.innerHTML = q ? section("Kết quả cho “" + q + "”", "", hits.map(function (t) { return card(t); }).join(""), hits.length) + (hits.length ? "" : '<div class="empty">Không tìm thấy phim nào.</div>')
+      : '<div class="empty">Gõ tên phim vào ô tìm ở góc trên rồi bấm Enter.</div>' + section("Gợi ý", "", titles.slice(0, 6).map(function (t) { return card(t); }).join(""));
   }
   function renderTitle(key) {
     var t = byKey[key];
     if (!t) { location.hash = "#/"; return; }
-    // Tập nên xem: tập đang xem dở gần nhất, không thì tập đầu
-    var resume = null, best = 0;
-    for (var i = 0; i < t.eps.length; i++) { var p = progOf(t.eps[i].id); if (p && p.updated > best) { best = p.updated; resume = t.eps[i]; } }
-    var start = resume || t.eps[0];
-    var fav = state.favs.indexOf(t.key) >= 0;
-    var m = t.meta || {};
-    var info = [m.year, m.genres && m.genres.slice(0, 3).join(", "), t.show ? t.eps.length + " tập" : fmt(t.eps[0].duration)].filter(Boolean).join(" · ");
-    var html = '<div class="detail"><div class="pic" style="background-image:url(\'' + esc(t.poster || t.thumb || "icons/icon-512.png") + '\')"></div><div>' +
-      "<h1>" + esc(t.name) + '</h1><div class="muted">' + esc(info) + "</div>" +
-      '<p style="max-width:760px">' + esc(t.desc || (t.eps[0].description || m.overview || "")) + "</p>" +
-      '<a class="btn" href="#/play/' + start.id + '">' + (resume ? "Xem tiếp" + (t.show ? " tập " + (resume.episode || "") : "") : t.show ? "Xem tập " + (start.episode || 1) : "Xem phim") + "</a>" +
-      '<a class="btn gray" href="javascript:void 0" id="fav">' + (fav ? "Đã trong danh sách" : "+ Thêm vào danh sách") + "</a>";
+    var resume = resumeOf(t), start = resume || t.eps[0], rp = resume && progOf(resume.id);
+    var fav = state.favs.indexOf(t.key) >= 0, m = t.meta || {};
+    var desc = t.desc || t.eps[0].description || m.overview || "";
+    var label = resume ? "Xem tiếp" + (t.show ? " tập " + (resume.episode == null ? "" : resume.episode) : "") : t.show ? "Xem tập " + (start.episode || 1) : "Xem phim";
+    var html = '<div class="dhead" style="background-image:url(\'' + esc(t.thumb || t.poster || "") + '\')"><div class="shade"></div><div class="in">' +
+      '<div class="pic" style="background-image:url(\'' + esc(t.poster || t.thumb || "icons/icon-512.png") + '\')"></div><div>' +
+      "<h1>" + esc(t.name) + "</h1>" + chips(t) + (desc ? "<p>" + esc(desc) + "</p>" : "") +
+      (rp ? '<div class="resume"><i><b style="width:' + pct(rp) + '%"></b></i>' + esc((t.show ? "Tập " + resume.episode + " · " : "") + left(rp)) + "</div>" : "") +
+      '<a class="btn" href="#/play/' + start.id + '">' + ICON.play + esc(label) + "</a>" +
+      (resume && rp ? '<a class="btn gray" href="#/play/' + start.id + '/0">Xem từ đầu</a>' : "") +
+      '<a class="btn gray" href="javascript:void 0" data-fav="' + esc(t.key) + '">' + (fav ? ICON.check + "Trong danh sách" : ICON.plus + "Thêm vào danh sách") + "</a>" +
+      "</div></div></div>";
     if (t.show) {
-      html += '<div class="eps">' + t.eps.map(function (e) {
-        var p = progOf(e.id);
-        return '<a class="ep" href="#/play/' + e.id + '">Tập ' + esc(e.episode == null ? "?" : e.episode) +
-          (p ? '<i class="bar" style="width:' + Math.round(p.time / p.duration * 100) + '%"></i>' : "") + "</a>";
+      html += '<div class="sec"><h2>Các tập</h2><span class="count">' + t.eps.length + " tập</span></div><div class=eplist>" + t.eps.map(function (e) {
+        var p = progOf(e.id), cur = resume && e.id === resume.id;
+        return '<a class="epc' + (cur ? " cur" : "") + (p && p.time / p.duration > 0.9 ? " seen" : "") + '" href="#/play/' + e.id + '">' +
+          '<div class="pic" style="background-image:url(\'' + esc(e.thumb || t.thumb || "icons/icon-512.png") + '\')"><span class="num">Tập ' + esc(e.episode == null ? "?" : e.episode) + "</span>" +
+          (p ? '<i class="bar" style="width:' + pct(p) + '%"></i>' : "") + "</div>" +
+          "<b>" + esc(e.title && e.title !== t.name ? e.title : "Tập " + (e.episode == null ? "?" : e.episode)) + "</b><small>" +
+          esc(cur ? "Đang xem · " + left(p) : dur(e.duration)) + "</small></a>";
       }).join("") + "</div>";
     }
-    main.innerHTML = html + "</div></div>";
-    document.getElementById("fav").onclick = function () {
-      var i = state.favs.indexOf(t.key);
-      if (i >= 0) state.favs.splice(i, 1); else state.favs.unshift(t.key);
-      putState("favs", state.favs);
-      renderTitle(key);
-    };
+    // Gợi ý: phim cùng thể loại, thiếu thì thêm phim mới
+    var g = (m.genres || []), sim = titles.filter(function (x) { return x !== t && (x.meta && x.meta.genres || []).some(function (y) { return g.indexOf(y) >= 0; }); });
+    for (var i = 0; i < titles.length && sim.length < 6; i++) if (titles[i] !== t && sim.indexOf(titles[i]) < 0) sim.push(titles[i]);
+    if (sim.length) html += section("Có thể bạn thích", "", sim.slice(0, 6).map(function (x) { return card(x); }).join(""));
+    main.innerHTML = html;
+    bindFav(main, function () { renderTitle(key); });
   }
   function renderLogin(msg) {
     main.innerHTML = '<form class="form" id="lf"><h2 style="margin-top:0">Đăng nhập Net &amp; Chill</h2>' +
@@ -472,11 +555,12 @@
     if (!boot) return;
     var h = location.hash.replace(/^#\/?/, "").split("/");
     var page = h[0] || "", arg = decodeURIComponent(h.slice(1).join("/"));
+    clearInterval(heroTimer);
     if (page !== "play" && video) closePlayer();
     setNav(page);
     window.scrollTo(0, 0);
     if (page === "t") renderTitle(arg);
-    else if (page === "play") play(arg, false, 0);
+    else if (page === "play") { var pa = arg.split("/"); play(pa[0], false, pa[1] === "0" ? -1 : 0); }
     else if (page === "profiles") renderProfiles();
     else if (page === "account") renderAccount();
     else if (page === "test") renderTest();

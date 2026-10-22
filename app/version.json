@@ -1,31 +1,31 @@
 {
- "version": "2.3.2",
- "code": 27,
- "notes": "Tự bỏ qua đoạn quảng cáo được đánh dấu (vạch vàng trên thanh tua)",
+ "version": "2.4.0",
+ "code": 28,
+ "notes": "Bản Switch / máy tính bảng nằm ngang: giao diện kiểu TV (menu dọc, ảnh bìa ngang, trang phim có poster + lưới tập), nút Xem từ đầu",
  "size": {
   "NetChill.apk": "3,0 MB",
   "NetChill-Switch.apk": "3,0 MB",
   "NetChill.nro": "9,3 MB"
  },
  "bytes": {
-  "NetChill.apk": 3112330,
+  "NetChill.apk": 3128714,
   "NetChill-Switch.apk": 3112334,
-  "NetChill.nro": 9757263
+  "NetChill.nro": 9777743
  },
  "nro": {
-  "version": "1.5.0",
-  "code": 6,
-  "bytes": 9757263,
-  "notes": "• Chuyển sang tên miền mới netchill.id.vn (giữ nguyên đăng nhập)\n• Phim Switch chưa phát được: báo rõ định dạng và lý do"
+  "version": "1.6.0",
+  "code": 7,
+  "bytes": 9777743,
+  "notes": "• Giao diện mới: trang phim ngay trong ứng dụng (poster, mô tả, các tập có ảnh và tiến độ)\n• Tìm phim ngay trong ứng dụng (X), thêm / bỏ Danh sách của tôi (Y)\n• Ảnh bìa có nhãn năm, Full HD, số tập, thời gian còn lại"
  },
  "updated": {
-  "NetChill-Switch.apk": 1792642415801,
-  "NetChill.apk": 1792642415801,
-  "NetChill.nro": 1792426017788
+  "NetChill-Switch.apk": 1792656942301,
+  "NetChill.apk": 1792656942301,
+  "NetChill.nro": 1792656942301
  },
  "sha256": {
-  "NetChill-Switch.apk": "bfeeaf1eac783e87d5156a3ced8179becb06f4bd2d914101bb79ac1344e1c2c0",
-  "NetChill.apk": "b00679f0aedf8d32c7f53aa78ed2733456b78d37a995ac7917d737647ce9cd33",
-  "NetChill.nro": "555f8a18e537458a0b4634520bd0d846bfdebb6746b8dc99fdc1647dcb68dea8"
+  "NetChill-Switch.apk": "4a44773ac867830ab921457022cf4e8dbb112eade52408874c6aa51bd4eb3e74",
+  "NetChill.apk": "70997a665e71642a4feb1a638cef0ae94eb8fa9737b7bccbf32d236312eb57ee",
+  "NetChill.nro": "ea84643a55dc495483837520f01544f27f6c9e98042993e1e8a5bd81f46f5a84"
  }
 }

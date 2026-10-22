@@ -293,12 +293,38 @@ fun ProfilesScreen(state: AppState) {
 // ---------- Khung chính có thanh dưới ----------
 @Composable
 fun MainTabs(state: AppState) {
+    val tabs = listOf(Triple(Screen.Home, Icons.Filled.Home, "Trang chủ"), Triple(Screen.Search, Icons.Filled.Search, "Tìm kiếm"),
+        Triple(Screen.Downloads, Icons.Filled.DownloadForOffline, "Tải xuống"), Triple(Screen.Account, Icons.Filled.Person, "Tài khoản"))
+    // Màn ngang (Switch, máy tính bảng): thanh menu dọc bên trái kiểu TV
+    if (isWide()) {
+        Row(Modifier.fillMaxSize().background(Bg)) {
+            NavigationRail(containerColor = Color(0xFF0E0E0E), header = {
+                Image(painterResource(R.drawable.ic_mark), null, Modifier.padding(top = 10.dp).size(30.dp))
+            }) {
+                Spacer(Modifier.height(12.dp))
+                tabs.forEach { (s, ic, label) ->
+                    NavigationRailItem(selected = state.screen == s, onClick = { state.tab(s) }, icon = { Icon(ic, null) }, label = { Text(label, fontSize = 11.sp) },
+                        modifier = Modifier.padding(vertical = 4.dp).focusRing(14),
+                        colors = NavigationRailItemDefaults.colors(selectedIconColor = Color.White, selectedTextColor = Color.White, indicatorColor = Red,
+                            unselectedIconColor = Color.Gray, unselectedTextColor = Color.Gray))
+                }
+            }
+            Box(Modifier.weight(1f)) {
+                when (state.screen) {
+                    Screen.Search -> SearchScreen(state)
+                    Screen.Account -> AccountScreen(state)
+                    Screen.Downloads -> DownloadsScreen(state)
+                    else -> HomeScreen(state)
+                }
+            }
+        }
+        return
+    }
     Scaffold(
         containerColor = Bg,
         bottomBar = {
             NavigationBar(containerColor = Color(0xFF0E0E0E)) {
-                listOf(Triple(Screen.Home, Icons.Filled.Home, "Trang chủ"), Triple(Screen.Search, Icons.Filled.Search, "Tìm kiếm"),
-                    Triple(Screen.Downloads, Icons.Filled.DownloadForOffline, "Tải xuống"), Triple(Screen.Account, Icons.Filled.Person, "Tài khoản")).forEach { (s, ic, label) ->
+                tabs.forEach { (s, ic, label) ->
                     NavigationBarItem(selected = state.screen == s, onClick = { state.tab(s) }, icon = { Icon(ic, null) }, label = { Text(label) },
                         colors = NavigationBarItemDefaults.colors(selectedIconColor = Color.White, selectedTextColor = Color.White, indicatorColor = Color(0xFF333333),
                             unselectedIconColor = Color.Gray, unselectedTextColor = Color.Gray))
@@ -331,8 +357,13 @@ fun HomeScreen(state: AppState) {
     val cont = titles.mapNotNull { t -> t.episodes.mapNotNull { v -> state.progress[v.id]?.let { v to it } }.maxByOrNull { it.second.updated }?.let { Triple(t, it.first, it.second) } }
         .sortedByDescending { it.third.updated }
     val genres = titles.flatMap { it.meta?.genres.orEmpty() }.groupingBy { it }.eachCount().entries.sortedByDescending { it.value }.take(5).map { it.key }
+    val wide = isWide()
     LazyColumn(Modifier.fillMaxSize()) {
-        item {
+        if (wide) item {
+            // Phim đang xem dở gần nhất + 4 phim mới có ảnh
+            val picks = (cont.take(1).map { it.first } + titles.filter { it.backdrop != null }).distinctBy { it.key }.take(5)
+            WideHero(state, picks.ifEmpty { listOf(hero) })
+        } else item {
             Box(Modifier.fillMaxWidth().aspectRatio(0.78f)) {
                 AsyncImage(api.abs(hero.poster ?: hero.backdrop), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                 Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0x99000000), Color.Transparent, Color.Transparent, Bg))))
@@ -355,7 +386,7 @@ fun HomeScreen(state: AppState) {
             RowTitle("Xem tiếp")
             LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(cont) { (t, v, p) ->
-                    Column(Modifier.width(220.dp).clickable { playVideo(ctx, v) }) {
+                    Column(Modifier.width(if (wide) 200.dp else 220.dp).focusRing(6).clickable { playVideo(ctx, v) }) {
                         Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(6.dp)).background(Card)) {
                             AsyncImage(api.abs(v.thumb ?: t.backdrop), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                             Icon(Icons.Filled.PlayCircleOutline, null, tint = Color.White, modifier = Modifier.align(Alignment.Center).size(44.dp))
@@ -398,9 +429,10 @@ fun RowTitle(text: String) = Text(text, fontSize = 18.sp, fontWeight = FontWeigh
 
 @Composable
 fun PosterRow(state: AppState, title: String, list: List<Title>) {
+    val wide = isWide()
     RowTitle(title)
-    LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        items(list, key = { it.key }) { t -> Poster(state, t, Modifier.width(118.dp)) }
+    LazyRow(contentPadding = PaddingValues(horizontal = if (wide) 22.dp else 12.dp), horizontalArrangement = Arrangement.spacedBy(if (wide) 12.dp else 8.dp)) {
+        items(list, key = { it.key }) { t -> Poster(state, t, Modifier.width(if (wide) 128.dp else 118.dp)) }
     }
 }
 
@@ -426,8 +458,10 @@ fun DetailScreen(state: AppState, key: String) {
     val ctx = LocalContext.current
     val t = state.titleByKey(key) ?: run { state.back(); return }
     val (resume, rp) = state.resumeOf(t)
+    val wide = isWide()
     LazyColumn(Modifier.fillMaxSize()) {
-        item {
+        if (wide) item { WideDetailHeader(state, t) }
+        else item {
             Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f)) {
                 AsyncImage(state.api.abs(t.backdrop ?: t.poster), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                 Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0x88000000), Color.Transparent, Bg))))
@@ -435,16 +469,16 @@ fun DetailScreen(state: AppState, key: String) {
             }
         }
         item {
-            Column(Modifier.padding(horizontal = 16.dp)) {
-                Text(t.name, fontSize = 26.sp, fontWeight = FontWeight.Black)
+            Column(Modifier.padding(horizontal = if (wide) 28.dp else 16.dp)) {
+                if (!wide) Text(t.name, fontSize = 26.sp, fontWeight = FontWeight.Black)
                 val m = t.meta
                 val line = listOfNotNull(m?.year?.toString(), m?.age, m?.rating?.let { "★ %.1f".format(it) }, if (t.isShow) "${t.episodes.size} tập" else null,
                     m?.countries?.firstOrNull()).joinToString("  ·  ")
-                if (line.isNotEmpty()) Text(line, color = Color.LightGray, fontSize = 13.sp, modifier = Modifier.padding(vertical = 6.dp))
-                Spacer(Modifier.height(8.dp))
+                if (line.isNotEmpty() && !wide) Text(line, color = Color.LightGray, fontSize = 13.sp, modifier = Modifier.padding(vertical = 6.dp))
+                if (!wide) Spacer(Modifier.height(8.dp))
                 // Phim độc quyền 18+ chưa mở khoá → nút mở khoá nằm ở khung 18+ bên dưới
                 val locked = t.adult && !resume.unlockWatch
-                Button(onClick = { playVideo(ctx, resume) }, enabled = !locked, modifier = Modifier.fillMaxWidth().height(48.dp), shape = RoundedCornerShape(6.dp),
+                if (!wide) Button(onClick = { playVideo(ctx, resume) }, enabled = !locked, modifier = Modifier.fillMaxWidth().height(48.dp), shape = RoundedCornerShape(6.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black)) {
                     Icon(if (locked) Icons.Filled.Lock else Icons.Filled.PlayArrow, null)
                     Text(when {
@@ -455,20 +489,21 @@ fun DetailScreen(state: AppState, key: String) {
                         else -> "Phát"
                     }, fontWeight = FontWeight.Bold)
                 }
-                if (rp != null) LinearProgressIndicator(progress = { rp.pct }, Modifier.fillMaxWidth().padding(top = 6.dp).height(3.dp), color = Red, trackColor = Color(0x33FFFFFF))
+                if (rp != null && !wide) LinearProgressIndicator(progress = { rp.pct }, Modifier.fillMaxWidth().padding(top = 6.dp).height(3.dp), color = Red, trackColor = Color(0x33FFFFFF))
                 if (!t.isShow) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
                     DownloadButton(state, t.first, t)
                     Text(when (Offline.states[t.first.id]?.done) { true -> "Đã tải — xem được khi không có mạng"; else -> "Tải về xem offline" }, color = Color.LightGray, fontSize = 13.sp)
                 }
                 if (t.adult) AdultDetailPanel(state, t)
                 TitleActions(state, t)
-                if (t.description.isNotBlank()) Text(t.description, color = Color(0xFFDDDDDD), fontSize = 14.sp, lineHeight = 20.sp, modifier = Modifier.padding(top = 12.dp))
+                if (t.description.isNotBlank() && !wide) Text(t.description, color = Color(0xFFDDDDDD), fontSize = 14.sp, lineHeight = 20.sp, modifier = Modifier.padding(top = 12.dp))
                 m?.genres?.takeIf { it.isNotEmpty() }?.let { Text("Thể loại: " + it.joinToString(", "), color = Color.Gray, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp)) }
                 if (!t.adult) m?.cast?.takeIf { it.isNotEmpty() }?.let { Text("Diễn viên: " + it.take(6).joinToString(", "), color = Color.Gray, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp)) }
                 if (t.isShow) Text("Các tập", fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 20.dp, bottom = 8.dp))
             }
         }
-        if (t.isShow) items(t.episodes, key = { it.id }) { v ->
+        if (t.isShow && wide) items(t.episodes.chunked(4), key = { it.first().id }) { row -> WideEpisodeRow(state, t, row, 4) }
+        if (t.isShow && !wide) items(t.episodes, key = { it.id }) { v ->
             val p = state.progress[v.id]
             Row(Modifier.fillMaxWidth().clickable { playVideo(ctx, v) }.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.width(140.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(6.dp)).background(Card)) {

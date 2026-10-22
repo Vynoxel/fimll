@@ -105,6 +105,7 @@ class PlayerActivity : ComponentActivity() {
             }
         })
         intent.getDoubleExtra("t", -1.0).takeIf { it >= 0 }?.let { startOverride = it }
+        if (intent.getBooleanExtra("fromStart", false)) startOverride = 0.0 // "Xem từ đầu" ở trang phim
         load(intent.getStringExtra("id") ?: return finish())
         intent.getStringExtra("party")?.let { extras.join(it) }
     }

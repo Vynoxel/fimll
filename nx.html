@@ -14,7 +14,7 @@ html, body { margin: 0; background: #0f1014; color: #fff; font: 20px/1.4 NX, san
 a { color: inherit; text-decoration: none; }
 button, input { font: inherit; }
 #top { position: fixed; left: 0; right: 0; top: 0; height: 76px; padding: 0 36px; display: flex; align-items: center;
-  background: #0f1014; border-bottom: 1px solid #222; z-index: 5; }
+  background: rgba(15,16,20,.94); border-bottom: 1px solid rgba(255,255,255,.06); z-index: 5; }
 #top img { height: 30px; margin-right: 36px; }
 .nav { padding: 10px 18px; margin-right: 6px; border-radius: 22px; color: #bbb; font-weight: 600; }
 .nav.on, .nav:hover { background: #24252b; color: #fff; }
@@ -22,6 +22,33 @@ button, input { font: inherit; }
 #who { margin-left: 16px; width: 40px; height: 40px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: 600; background: #e50914; }
 #main { padding: 100px 36px 60px; }
 h2 { font-size: 26px; margin: 26px 0 14px; }
+/* Tiêu đề mục + "Xem tất cả" */
+.sec { display: flex; align-items: center; margin: 30px 0 12px; }
+.sec h2 { margin: 0; }
+.sec .more { margin-left: auto; padding: 6px 14px; border-radius: 16px; color: #aaa; font-size: 17px; }
+.sec .more:hover { background: #24252b; color: #fff; }
+.sec .count { margin-left: 12px; color: #777; font-size: 18px; }
+/* Ảnh bìa lớn đầu trang chủ (tự đổi phim) */
+.hero { position: relative; height: 470px; margin: -100px -36px 0; padding: 150px 36px 0; background: #000 center/cover no-repeat; overflow: hidden; }
+.shade { position: absolute; left: 0; top: 0; right: 0; bottom: 0;
+  background: linear-gradient(90deg, #0f1014 0%, rgba(15,16,20,.88) 34%, rgba(15,16,20,.2) 68%, rgba(15,16,20,0) 100%); }
+.shade:after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 160px; background: linear-gradient(rgba(15,16,20,0), #0f1014); }
+.hero .in, .dhead .in { position: relative; }
+.hero .in { max-width: 640px; }
+.hero h1 { margin: 0 0 12px; font-size: 48px; line-height: 1.08; }
+.hero p { margin: 12px 0 20px; color: #cfcfd4; font-size: 18px; max-height: 51px; overflow: hidden; }
+.kicker { display: inline-block; margin-bottom: 12px; color: #ff5a63; font-size: 16px; font-weight: 600; letter-spacing: 1px; text-transform: uppercase; }
+.chips span { display: inline-block; margin: 0 8px 8px 0; padding: 3px 11px; border-radius: 7px; background: rgba(255,255,255,.13); color: #e6e6ea; font-size: 16px; }
+.chips span.hd { background: #f5b301; color: #1a1300; font-weight: 600; }
+.dots { position: absolute; right: 36px; bottom: 34px; }
+.dots a { display: inline-block; width: 10px; height: 10px; margin-left: 10px; border-radius: 5px; background: rgba(255,255,255,.3); }
+.dots a.on { width: 28px; background: #fff; }
+.btn svg { width: 22px; height: 22px; margin: 0 8px -4px -4px; fill: currentColor; }
+.btn.white { background: #fff; color: #111; }
+.btn.white:hover { background: #e2e2e2; }
+.btn:hover { background: #f6121e; }
+.btn.gray:hover { background: #3a3b42; }
+.btn.ghost { background: rgba(255,255,255,.14); }
 .row { display: flex; flex-wrap: wrap; margin: 0 -8px; }
 .card { width: 16.666%; padding: 8px; }
 .card.wide { width: 25%; }
@@ -29,14 +56,37 @@ h2 { font-size: 26px; margin: 26px 0 14px; }
 .wide .pic { padding-top: 56.25%; }
 .pic .bar { position: absolute; left: 0; bottom: 0; height: 5px; background: #e50914; }
 .pic .tag { position: absolute; left: 8px; top: 8px; padding: 2px 8px; border-radius: 6px; background: #e50914; font-size: 14px; font-weight: 600; }
+.pic .neps { position: absolute; right: 8px; bottom: 8px; padding: 2px 8px; border-radius: 6px; background: rgba(0,0,0,.72); font-size: 14px; font-weight: 600; }
+.pic .left { position: absolute; left: 10px; bottom: 12px; font-size: 15px; font-weight: 600; text-shadow: 0 1px 3px #000; }
+.wide .pic:after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 60px; background: linear-gradient(rgba(0,0,0,0), rgba(0,0,0,.75)); }
+.wide .pic .left, .wide .pic .bar { z-index: 1; }
 .card b { display: block; margin-top: 8px; font-size: 18px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .card small { color: #999; font-size: 15px; }
-.card:hover .pic, .card:focus .pic { outline: 4px solid #fff; }
+.pic { -webkit-transition: -webkit-transform .15s; transition: transform .15s; }
+.card:hover .pic, .card:focus .pic { outline: 4px solid #fff; -webkit-transform: scale(1.04); transform: scale(1.04); }
+.card:hover b { color: #fff; }
 .btn { display: inline-block; padding: 14px 30px; margin: 0 12px 12px 0; border: 0; border-radius: 12px; background: #e50914; color: #fff; font-weight: 600; cursor: pointer; }
 .btn.gray { background: #2a2b31; }
-.detail { display: flex; }
-.detail .pic { width: 280px; padding-top: 420px; flex: none; margin-right: 36px; }
-.detail h1 { margin: 0 0 8px; font-size: 40px; }
+/* Trang phim: ảnh nền mờ + poster + thông tin */
+.dhead { position: relative; margin: -100px -36px 0; padding: 130px 36px 34px; background: #000 center/cover no-repeat; }
+.dhead .in { display: flex; }
+.dhead .pic { width: 250px; padding-top: 375px; flex: none; margin-right: 40px; box-shadow: 0 10px 40px rgba(0,0,0,.6); }
+.dhead h1 { margin: 6px 0 12px; font-size: 44px; line-height: 1.1; }
+.dhead p { max-width: 760px; color: #d0d0d6; font-size: 19px; margin: 8px 0 22px; }
+.resume { margin: -8px 0 18px; color: #bbb; font-size: 17px; }
+.resume i { display: inline-block; width: 160px; height: 5px; margin-right: 10px; vertical-align: middle; border-radius: 3px; background: #444; overflow: hidden; }
+.resume i b { display: block; height: 5px; background: #e50914; }
+/* Danh sách tập: ảnh từng tập + tiến độ */
+.eplist { display: flex; flex-wrap: wrap; margin: 0 -8px; }
+.epc { width: 25%; padding: 8px; }
+.epc .pic { padding-top: 56.25%; }
+.epc .pic .num { position: absolute; left: 8px; top: 8px; padding: 2px 9px; border-radius: 6px; background: rgba(0,0,0,.72); font-size: 15px; font-weight: 600; }
+.epc b { display: block; margin-top: 8px; font-size: 18px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.epc small { color: #999; font-size: 15px; }
+.epc:hover .pic { outline: 4px solid #fff; }
+.epc.cur .pic { outline: 3px solid #e50914; }
+.epc.cur:hover .pic { outline-color: #fff; }
+.epc.seen b { color: #999; }
 .muted { color: #9a9a9a; }
 .eps { display: flex; flex-wrap: wrap; margin-top: 18px; }
 .ep { width: 120px; padding: 14px 0; margin: 0 10px 10px 0; text-align: center; border-radius: 10px; background: #1d1e23; font-weight: 600; }
