@@ -303,7 +303,6 @@ function ocrShared() {
   shared ||= ocrPool(Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 4) - 1))).catch((e) => { shared = null; throw e; });
   return shared;
 }
-export const ocrText = async (c) => (await ocrShared()).read(c); // đọc chữ một ảnh (thử / chẩn đoán)
 function ocrRelease() {
   clearTimeout(idle);
   idle = setTimeout(() => { const p = shared; shared = null; p?.then((x) => x.end(), () => {}); }, 60000);
