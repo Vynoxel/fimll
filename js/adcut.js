@@ -279,8 +279,19 @@ function near(p, t) {
 const slack = (n) => (n >= 9 ? 2 : n >= 5 ? 1 : 0);
 export function matchKeywords(text, keys) {
   const t = foldText(text);
-  return keys.filter((k) => k.f && (t.includes(k.f) || (slack(k.f.length) && near(k.f, t) <= slack(k.f.length)))).map((k) => k.raw);
+  return keys.filter((k) => k.f && (t.includes(k.f) || (slack(k.f.length) && near(k.f, t) <= slack(k.f.length))));
 }
+// Từ khoá cờ bạc có sẵn — tổng hợp tên nhà cái / cổng game hay chèn vào phim trên các web phim (tên đủ dài để ít nhầm).
+// brands: thấy là quảng cáo; words: cụm từ chung (có thể gặp trong phim) → chỉ báo để duyệt, không tự cắt.
+export const GAMBLING = {
+  brands: ["9922.com", "New88", "Jun88", "Hi88", "F8bet", "Shbet", "789bet", "MB66", "Kubet", "8xbet", "Fb88", "Fun88", "Fi88", "Sv88", "Qq88",
+    "Mu88", "Vn88", "Bk8", "188bet", "Dafabet", "Thabet", "Five88", "Bong88", "Typhu88", "Lucky88", "Debet", "Sodo66", "Vin777", "Gk88",
+    "Hb88", "Tf88", "Yo88", "Xin88", "8kbet", "33win", "98win", "23win", "69vn", "Ok9", "Ae888", "Ae88", "Nohu90", "Abc8", "79king", "Twin68",
+    "Go88", "Sunwin", "Hitclub", "Rikvip", "B52club", "Iwin", "Zowin", "Man88", "Win79", "Nhatvip", "Gemwin", "Okvip", "Ole777",
+    "12bet", "Cmd368", "1xbet", "22bet", "Bet365", "Nbet", "Ku11"],
+  words: ["nhà cái", "cá cược", "cá độ", "casino", "nạp đầu", "tặng 100%", "khuyến mãi nạp", "hoàn trả", "nổ hũ", "bắn cá", "tài xỉu",
+    "xóc đĩa", "đá gà", "game bài", "lô đề", "thể thao ảo", "link vào", "uy tín số 1", "đăng ký nhận", "rút tiền nhanh", "slot game"],
+};
 // Tên miền lạ (…88.com, abc.vip, xyz.bet…) — bắt cả quảng cáo chưa có trong danh sách từ khoá (cần người xem duyệt)
 const DOMAIN = /\b([a-z0-9][a-z0-9-]{1,30})\s?[.,·]\s?(com|net|vip|bet|cc|club|xyz|win|io|me|tv|top|live|fun|app|asia|info|vn|co)\b/gi;
 export const findDomains = (text) => [...String(text || "").matchAll(DOMAIN)].map((m) => `${m[1]}.${m[2]}`.toLowerCase()).filter((d) => /[a-z]/i.test(d.split(".")[0]) || /\d{2}/.test(d));
@@ -316,8 +327,12 @@ async function ocrPool(n) {
 }
 
 // keywords: ["9922.com", …]; domains: bắt cả tên miền lạ. → { total, segments, overlay, frames }
-export async function keywordScan({ url, keywords = [], domains = false, onProgress, signal }) {
-  const keys = [...new Set(keywords.map((k) => String(k).trim()).filter(Boolean))].map((raw) => ({ raw, f: foldText(raw) })).filter((k) => k.f.length >= 3);
+// preset: thêm danh sách cờ bạc có sẵn (GAMBLING)
+export async function keywordScan({ url, keywords = [], domains = false, preset = false, onProgress, signal }) {
+  const keys = [], seen = new Set();
+  const add = (list, weak) => { for (const raw of list) { const f = foldText(raw); if (f.length >= 3 && !seen.has(f)) { seen.add(f); keys.push({ raw: String(raw).trim(), f, weak }); } } };
+  add(keywords, false);
+  if (preset) { add(GAMBLING.brands, false); add(GAMBLING.words, true); }
   if (!keys.length && !domains) throw new Error("Nhập ít nhất một từ khoá (vd 9922.com)");
   const MB = await import(LIB);
   const input = await openInput(MB, url);
@@ -377,14 +392,15 @@ export async function keywordScan({ url, keywords = [], domains = false, onProgr
       const b = after ? await sceneEdge(small, lastF.t, after.t, after.t, signal) : total;
       const span = frames.slice(gr.start, gr.end + 1).filter(marked);
       if (b - a > LONG) { overlay += span.length; continue; }
-      const kw = [...new Set(span.flatMap((f) => f.hit))], dom = [...new Set(span.flatMap((f) => f.dom))];
+      const kw = [...new Set(span.flatMap((f) => f.hit.map((k) => k.raw)))], dom = [...new Set(span.flatMap((f) => f.dom))];
+      const strong = span.filter((f) => f.hit.some((k) => !k.weak)).length;
       const mid = span[Math.floor(span.length / 2)];
       segs.push({
         a: Math.max(0, a), b: Math.min(total, b), kind: kw.length ? "keyword" : "domain",
         text: (kw.length ? kw : dom).slice(0, 3).join(" · "), thumb: mid.canvas.toDataURL("image/jpeg", 0.7), hits: span.length,
-        confidence: kw.length ? Math.min(1, 0.6 + span.length * 0.15) : 0.4,
-        // Chắc chắn: đúng từ khoá ở ≥ 2 khung; chỉ 1 khung hoặc chỉ là tên miền lạ → để người xem duyệt
-        sure: kw.length > 0 && span.filter((f) => f.hit.length).length >= 2,
+        confidence: strong ? Math.min(1, 0.6 + strong * 0.15) : kw.length ? 0.5 : 0.4,
+        // Chắc chắn: đúng từ khoá / tên nhà cái ở ≥ 2 khung; 1 khung, chỉ cụm từ chung hoặc tên miền lạ → để người xem duyệt
+        sure: strong >= 2,
       });
     }
     onProgress?.({ pct: 100, left: 0 });

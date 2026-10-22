@@ -413,6 +413,19 @@
         document.getElementById("pnext").style.display = nextOf(v) && video.duration && video.duration - video.currentTime < 90 ? "block" : "none";
       });
       video.addEventListener("pause", function () { saveProgress(true); });
+      // Đoạn quảng cáo được đánh dấu (không cắt khỏi file): tự nhảy qua
+      var skips = v.adSkip && !v.nxNeed ? v.adSkip : [];
+      if (skips.length) video.addEventListener("timeupdate", function () {
+        var t = video.currentTime;
+        for (var k = 0; k < skips.length; k++) {
+          if (t >= skips[k][0] && t < skips[k][1] - 0.5 && !video.seeking) {
+            video.currentTime = skips[k][1];
+            loadShow("Đã bỏ qua quảng cáo", Math.round(skips[k][1] - skips[k][0]) + " giây");
+            setTimeout(loadHide, 2000);
+            return;
+          }
+        }
+      });
       // Chỉ có tiếng, không có hình (bộ giải mã của Switch không đọc được luồng hình) → báo rõ + gửi chi tiết cho quản trị viên
       var checkedPic = false;
       video.addEventListener("timeupdate", function () {

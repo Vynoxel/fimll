@@ -320,6 +320,7 @@ window.Cloud = (() => {
       publishAt: v.publishAt || null, // hẹn giờ công chiếu (chỉ quản trị viên thấy trước)
       airedAt: v.airedAt || null, // lúc phim hẹn giờ lên sóng
       intro: v.intro || null, credits: v.credits || null, // mốc mở đầu / đoạn kết tự nhận
+      adSkip: v.adSkip || null, // đoạn quảng cáo trình phát tự bỏ qua (không cắt file)
       hq: v.hq || null, // bản chất lượng cao (4K) — chỉ ChillX phát được
       lite: v.lite || null, // có bản 720p nhẹ → phát khi tiết kiệm dữ liệu 4G
       vip: v.vip || null, // độc quyền ChillX ({ until }: ChillX xem trước, mở cho mọi người từ lúc đó)
@@ -1469,6 +1470,14 @@ window.Cloud = (() => {
       vid.scrollIntoView({ block: "nearest", behavior: "smooth" });
       return;
     }
+    if (e.target.closest("[data-ad-unskip]")) {
+      const v = form._video;
+      post(`/api/videos/${v.id}/skip`, { ranges: [] }).then(() => {
+        v.adSkip = null; e.target.closest(".ad-skipnow")?.remove(); emit();
+        F().toast("Đã thôi bỏ qua — trình phát sẽ phát cả các đoạn đó");
+      }, (x) => F().toast(x.message, { error: true }));
+      return;
+    }
     if (e.target.closest("[data-ad-add]")) {
       const segs = form._job.found.segments, vid = form.querySelector(".ad-preview");
       const at = vid && !vid.hidden ? vid.currentTime : 0;
@@ -1502,7 +1511,7 @@ window.Cloud = (() => {
       };
       // Từ khoá: đọc chữ trên khung hình ngay trên máy (không tốn lượt AI); không thì AI xem từng khung
       const r = job.kw
-        ? await A.keywordScan({ url: job.src, signal: job.abort.signal, keywords: job.kw.words, domains: job.kw.domains, onProgress })
+        ? await A.keywordScan({ url: job.src, signal: job.abort.signal, keywords: job.kw.words, domains: job.kw.domains, preset: job.kw.preset, onProgress })
         : await A.scan({
           url: job.src, signal: job.abort.signal, onProgress,
           check: (image, count) => post("/api/ai/adscan", { image, count, engine: adEng() }),
@@ -1566,14 +1575,18 @@ window.Cloud = (() => {
     F().openModal(`
       <form class="form-pad" id="ad-form" data-job="${job.key}">
         <h2>Cắt quảng cáo — ${esc(job.title)}</h2>
-        <p class="muted small">AI tìm thấy các đoạn dưới đây. Bấm <b>Xem thử</b> để kiểm tra, sửa giờ (phút:giây) nếu cần, bỏ tick đoạn không phải quảng cáo.
-          Phim được ghép lại không nén (giữ nguyên chất lượng); phụ đề tự dời giờ cho khớp.</p>
+        <p class="muted small">Tìm thấy các đoạn dưới đây. Bấm <b>Xem thử</b> để kiểm tra, sửa giờ (phút:giây) nếu cần, bỏ tick đoạn không phải quảng cáo.
+          <b>Cắt</b>: ghép lại phim không nén (giữ nguyên chất lượng), phụ đề tự dời giờ. <b>Bỏ qua khi phát</b>: không đụng tới file —
+          trình phát (web, ứng dụng, Switch) tự nhảy qua đoạn đó, đổi ý lúc nào cũng được.</p>
+        ${v.adSkip?.length ? `<p class="muted small ad-skipnow">Đang bỏ qua khi phát ${v.adSkip.length} đoạn: ${v.adSkip.map(([a, b]) => `${clock(a)}–${clock(b)}`).join(", ")}
+          <button type="button" class="btn btn-gray btn-sm" data-ad-unskip>Thôi bỏ qua</button></p>` : ""}
         <video controlslist="nodownload" class="ad-preview" controls playsinline preload="none" hidden></video>
         <div class="ad-list">${job.found.segments.map(segRow).join("")}</div>
         <button type="button" class="btn btn-gray btn-sm" data-ad-add>${F().icon("plus")} Thêm đoạn tự chọn</button>
         ${v.hq ? `<label class="switch-row ad-hq">Cắt cả bản chất lượng cao (ChillX)<input type="checkbox" name="hq" checked /><span class="switch"></span></label>` : ""}
         <p class="form-error" id="ad-error"></p>
-        <div class="btns"><button class="btn btn-red btn-sm">${F().icon("trash")} Cắt các đoạn đã chọn</button>
+        <div class="btns"><button class="btn btn-red btn-sm" name="act" value="cut">${F().icon("trash")} Cắt các đoạn đã chọn</button>
+          <button class="btn btn-white btn-sm" name="act" value="skip">${F().icon("skip")} Bỏ qua khi phát</button>
           <button type="button" class="btn btn-gray btn-sm" data-close>Để sau</button></div>
       </form>`);
     const form = document.getElementById("ad-form");
@@ -2571,7 +2584,7 @@ window.Cloud = (() => {
     box.dataset.mode = mode;
     const sub = form.querySelector(".sq-sub"), m = SQ_MODES.find(([k]) => k === mode);
     if (sub && m) sub.textContent = m[2];
-    try { localStorage.setItem("fimll:squeeze", JSON.stringify({ mode, preset })); } catch {}
+    try { localStorage.setItem("fimll:squeeze", JSON.stringify({ ...squeezePref(), mode, preset })); } catch {}
     if (mode === "off") { out.textContent = ""; return; }
     const C = await compressor();
     const secs = await Promise.all(items.map((x) => x.seconds || (x.file ? durationOf(x.file) : null)));
@@ -4315,11 +4328,12 @@ window.Cloud = (() => {
       if (!ids.length) { document.getElementById("adscan-error").textContent = "Chọn ít nhất một phim"; return; }
       const auto = !!form.elements.auto?.checked, byKw = form.elements.mode?.value === "keyword";
       const words = String(form.elements.keywords?.value || "").split(/[\n,;]+/).map((x) => x.trim()).filter(Boolean), domains = !!form.elements.domains?.checked;
-      if (byKw && !words.length && !domains) { document.getElementById("adscan-error").textContent = "Nhập ít nhất một từ khoá (vd 9922.com)"; return; }
+      const preset = !!form.elements.preset?.checked;
+      if (byKw && !words.length && !domains && !preset) { document.getElementById("adscan-error").textContent = "Nhập ít nhất một từ khoá (vd 9922.com)"; return; }
       try { localStorage.setItem("fimll:squeeze", JSON.stringify({ ...squeezePref(), adAuto: auto, adEngine: form.elements.adEngine?.value || "",
-        adMode: byKw ? "keyword" : "deep", adKeywords: words, adDomains: domains })); } catch {}
+        adMode: byKw ? "keyword" : "deep", adKeywords: words, adDomains: domains, adPreset: preset })); } catch {}
       F().closeModal();
-      afterAdStart(startAdScan(ids, { auto, kw: byKw ? { words, domains } : null }));
+      afterAdStart(startAdScan(ids, { auto, kw: byKw ? { words, domains, preset } : null }));
       return;
     }
     if (form.id === "ad-form") {
@@ -4331,8 +4345,21 @@ window.Cloud = (() => {
         if (!(a >= 0) || !(b > a)) { err.textContent = `Giờ của đoạn ${Number(i) + 1} không hợp lệ (dạng phút:giây, kết thúc sau bắt đầu)`; return; }
         ranges.push([a, b]);
       }
-      if (!ranges.length) { err.textContent = "Chưa chọn đoạn nào để cắt"; return; }
+      if (!ranges.length) { err.textContent = "Chưa chọn đoạn nào"; return; }
       const total = ranges.reduce((n, [a, b]) => n + b - a, 0);
+      // Bỏ qua khi phát: gộp với các đoạn đang bỏ qua, không đụng tới file
+      if (e.submitter?.value === "skip") {
+        const v = form._video;
+        try {
+          const r = await post(`/api/videos/${v.id}/skip`, { ranges: [...(v.adSkip || []), ...ranges] });
+          v.adSkip = r.ranges.length ? r.ranges : null;
+          F().closeModal();
+          const i = queue.indexOf(job); if (i >= 0) queue.splice(i, 1);
+          paintUploads(); emit();
+          F().toast(`Trình phát sẽ tự bỏ qua ${ranges.length} đoạn quảng cáo (${fmtDur(total) || Math.round(total) + " giây"})`);
+        } catch (x) { err.textContent = x.message; }
+        return;
+      }
       if (!confirm(`Cắt ${ranges.length} đoạn (${fmtDur(total) || Math.round(total) + " giây"}) khỏi phim? File cũ sẽ bị thay.`)) return;
       F().closeModal();
       const i = queue.indexOf(job); if (i >= 0) queue.splice(i, 1);
@@ -6789,7 +6816,8 @@ window.Cloud = (() => {
     if (ids && all.length && !vids.length) { F().toast(`${all.length > 1 ? "Các tập này" : "Tập này"} đã xoá quảng cáo — muốn dò lại thì bỏ đánh dấu ở Công cụ → Đã xoá quảng cáo`); return; }
     const cur = adEng() || "";
     const vis = (aiEng?.engines || []).filter((e) => e.needs); // Workers AI chỉ có model nhìn ảnh riêng → gộp chung một lựa chọn
-    const pref = squeezePref(), words = Array.isArray(pref.adKeywords) ? pref.adKeywords : ["9922.com"];
+    const pref = squeezePref(), words = Array.isArray(pref.adKeywords) ? pref.adKeywords : [];
+    const GAMB = (await import(new URL("js/adcut.js", document.baseURI).href)).GAMBLING;
     F().openModal(`
       <form class="form-pad" id="adscan-form">
         <h2>Dò quảng cáo trong phim</h2>
@@ -6801,10 +6829,15 @@ window.Cloud = (() => {
           <label><input type="radio" name="mode" value="deep"${pref.adMode === "deep" ? " checked" : ""} /><b>${F().icon("spark")} AI xem từng khung</b></label>
         </div>
         <div class="ad-kw"${pref.adMode === "deep" ? " hidden" : ""}>
-          <label class="field"><span>Từ khoá có trên quảng cáo</span>
+          <label class="field"><span>Từ khoá riêng của bạn</span>
             <textarea name="keywords" rows="3" placeholder="9922.com&#10;nạp tiền">${esc(words.join("\n"))}</textarea>
             <small class="muted">Mỗi dòng một từ khoá — thường là tên miền / tên nhà cái hiện trên quảng cáo. Máy đọc chữ trên khung hình
               ngay trong trình duyệt (miễn phí, không tốn lượt AI), đọc nhầm 1–2 ký tự vẫn nhận ra. Lần đầu tải bộ đọc chữ ~7 MB.</small></label>
+          <label class="switch-row ad-auto"><span><b>Dùng danh sách cờ bạc có sẵn</b><small class="muted">${GAMB.brands.length} tên nhà cái hay chèn vào phim
+            (New88, Jun88, Hi88, F8bet, 789bet, Kubet, 8xbet…) + ${GAMB.words.length} cụm từ chung (nạp đầu, nổ hũ, tài xỉu… — chỉ báo để duyệt).
+            <a href="#" data-ad-preset>Xem danh sách</a></small></span>
+            <input type="checkbox" name="preset" ${pref.adPreset === false ? "" : "checked"} /><span class="switch"></span></label>
+          <p class="muted small ad-preset-list" hidden><b>Tên nhà cái:</b> ${GAMB.brands.map(esc).join(", ")}<br><b>Cụm từ chung:</b> ${GAMB.words.map(esc).join(", ")}</p>
           <label class="switch-row ad-auto"><span><b>Bắt cả tên miền lạ</b><small class="muted">Chữ dạng tên miền (abc88.com, xyz.vip…) không có trong danh sách
             cũng được báo — để bạn duyệt, không tự cắt.</small></span>
             <input type="checkbox" name="domains" ${pref.adDomains ? "checked" : ""} /><span class="switch"></span></label>
@@ -6828,7 +6861,9 @@ window.Cloud = (() => {
       </form>`, { narrow: true });
     const form = document.getElementById("adscan-form");
     if (form && vids.length) syncSqueezePick(form);
+    form?.querySelector("[data-ad-preset]")?.addEventListener("click", (e) => { e.preventDefault(); const l = form.querySelector(".ad-preset-list"); l.hidden = !l.hidden; });
     form?.addEventListener("change", (e) => {
+      if (e.target.name === "preset") form.querySelector(".ad-preset-list").hidden ||= !e.target.checked;
       if (e.target.name !== "mode") return;
       form.querySelector(".ad-kw").hidden = e.target.value !== "keyword";
       form.querySelector(".ad-deep").hidden = e.target.value === "keyword";

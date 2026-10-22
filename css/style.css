@@ -1445,6 +1445,7 @@ body.watching, body.watching .player-page { overscroll-behavior: none; }
 .vp-buf, .vp-played { position: absolute; left: 0; top: 0; bottom: 0; width: 0; }
 .vp-played { width: 100%; transform-origin: left center; transform: scaleX(0); will-change: transform; }
 .vp-buf { background: rgba(255,255,255,.4); }
+.vp-adskip { position: absolute; top: 0; bottom: 0; background: rgba(245,179,1,.75); z-index: 1; pointer-events: none; }
 .vp-played { background: #fff; }
 .vp-knob { position: absolute; width: 16px; height: 16px; border-radius: 50%; background: #fff; border: 3px solid #fff; transform: translateX(-50%); box-shadow: 0 0 0 2px rgba(0,0,0,.4); pointer-events: none; }
 .vp-seek input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }

@@ -1,7 +1,7 @@
 {
- "version": "2.3.1",
- "code": 26,
- "notes": "• Thông báo trong trình phát đúng theo tình huống: Đang mở phim, Đang tải phần đầu phim, Đang tải đoạn phim vừa tua, Đang chuyển chất lượng, Đang kết nối lại — không còn báo nhầm mạng yếu khi phim mới mở\n• Báo rõ lý do khi không phát được: mất mạng, phiên xem hết hạn, máy chủ bận, file phim lỗi, máy không hỗ trợ định dạng\n• Hiện tốc độ mạng và số giây đã tải trước khi mạng chậm; xem bản 4K mà mạng yếu có nút Xem bản thường, bản 4K lỗi tự chuyển về bản thường\n• Phim không mở được thì báo ngay trong trình phát kèm nút Thử lại / Đóng thay vì tự thoát",
+ "version": "2.3.2",
+ "code": 27,
+ "notes": "Tự bỏ qua đoạn quảng cáo được đánh dấu (vạch vàng trên thanh tua)",
  "size": {
   "NetChill.apk": "3,0 MB",
   "NetChill-Switch.apk": "3,0 MB",
@@ -19,13 +19,13 @@
   "notes": "• Chuyển sang tên miền mới netchill.id.vn (giữ nguyên đăng nhập)\n• Phim Switch chưa phát được: báo rõ định dạng và lý do"
  },
  "updated": {
-  "NetChill-Switch.apk": 1792637430947,
-  "NetChill.apk": 1792637430947,
+  "NetChill-Switch.apk": 1792642415801,
+  "NetChill.apk": 1792642415801,
   "NetChill.nro": 1792426017788
  },
  "sha256": {
-  "NetChill-Switch.apk": "b1f8a3ed49376daa54d43f66e4c3b4aa46b3c7568a6451e881f8e64ee1e063aa",
-  "NetChill.apk": "85008913d06b1365768a03ee641e564a7350f9beb47431447ef098433a0cdd0c",
+  "NetChill-Switch.apk": "bfeeaf1eac783e87d5156a3ced8179becb06f4bd2d914101bb79ac1344e1c2c0",
+  "NetChill.apk": "b00679f0aedf8d32c7f53aa78ed2733456b78d37a995ac7917d737647ce9cd33",
   "NetChill.nro": "555f8a18e537458a0b4634520bd0d846bfdebb6746b8dc99fdc1647dcb68dea8"
  }
 }

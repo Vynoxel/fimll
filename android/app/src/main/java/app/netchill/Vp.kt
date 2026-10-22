@@ -30,6 +30,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
@@ -51,6 +54,7 @@ import androidx.compose.ui.unit.sp
 import androidx.media3.common.util.UnstableApi
 import coil.compose.AsyncImage
 import kotlinx.coroutines.Job
+import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONObject
@@ -379,6 +383,11 @@ class Vp(val act: PlayerActivity) {
     /** Gọi mỗi nhịp (Activity): vào đoạn kết đã nhận ra → mời xem tập tiếp */
     fun onTick(t: Double) {
         val v = act.currentVideo() ?: return
+        // Đoạn quảng cáo được đánh dấu (không cắt khỏi file): tự nhảy qua
+        v.adSkip.firstOrNull { (a, b) -> t >= a && t < b - 0.5 }?.let { (a, b) ->
+            if (seekPreview == null) { act.seekTo(b); toastVp("Đã bỏ qua quảng cáo · ${(b - a).roundToInt()} giây") }
+            return
+        }
         val c = v.credits ?: return
         if (creditsShown || t < c || t > c + 30 || !playing || act.nextEpisode() == null) return
         creditsShown = true
@@ -590,7 +599,12 @@ private fun SeekRow(vp: Vp, act: PlayerActivity, on: Boolean) {
                     onDragCancel = { vp.seekPreview = null },
                 ) { ch, _ -> vp.seekPreview = d * (ch.position.x / w).coerceIn(0f, 1f); vp.showUi() }
             }, contentAlignment = Alignment.CenterStart) {
-            Box(Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)).background(Color(0x40FFFFFF))) {
+            val skips = act.currentVideo()?.adSkip.orEmpty()
+            Box(Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)).background(Color(0x40FFFFFF)).drawWithContent {
+                drawContent()
+                // Đoạn quảng cáo sẽ tự bỏ qua: vạch vàng
+                if (d > 0) skips.forEach { (a, b) -> drawRect(Color(0xBFF5B301), topLeft = Offset(size.width * (a / d).toFloat(), 0f), size = Size(size.width * ((minOf(b, d) - a) / d).toFloat(), size.height)) }
+            }) {
                 Box(Modifier.fillMaxHeight().fillMaxWidth(bpct).background(Color(0x66FFFFFF)))
                 Box(Modifier.fillMaxHeight().fillMaxWidth(pct).background(Color.White))
             }

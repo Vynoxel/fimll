@@ -37,6 +37,8 @@ data class Video(
     val adult: Boolean = false,
     val unlockWatch: Boolean = true, val unlockSub: Boolean = true,
     val priceWatch: Int = 0, val priceSub: Int = 0, val excl: String? = null,
+    /** Đoạn quảng cáo trình phát tự bỏ qua (giây) — quản trị viên đánh dấu, không cắt khỏi file */
+    val adSkip: List<Pair<Double, Double>> = emptyList(),
 ) {
     companion object {
         fun parse(j: JSONObject) = Video(
@@ -57,6 +59,8 @@ data class Video(
             unlockSub = j.optJSONObject("unlock")?.optBoolean("sub", true) ?: true,
             priceWatch = j.optJSONObject("price")?.optInt("watch") ?: 0, priceSub = j.optJSONObject("price")?.optInt("sub") ?: 0,
             excl = j.str("excl"),
+            adSkip = j.optJSONArray("adSkip")?.let { a -> (0 until a.length()).mapNotNull { i -> a.optJSONArray(i)?.takeIf { it.length() == 2 }?.let { it.optDouble(0) to it.optDouble(1) } }
+                .filter { (x, y) -> !x.isNaN() && !y.isNaN() && y > x } } ?: emptyList(),
         )
     }
 }

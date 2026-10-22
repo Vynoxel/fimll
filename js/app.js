@@ -3229,6 +3229,24 @@
       });
     }
 
+    // ---------- Đoạn quảng cáo được đánh dấu (không cắt khỏi file): tự nhảy qua, vạch vàng trên thanh tua ----------
+    const adSkip = (Array.isArray(m.adSkip) ? m.adSkip : []).filter((r) => r?.length === 2 && r[1] > r[0]);
+    if (adSkip.length) {
+      const track = $p(".vp-track");
+      const paintSkip = () => {
+        const d = video.duration;
+        if (!d || !track || track.querySelector(".vp-adskip")) return;
+        track.insertAdjacentHTML("beforeend", adSkip.map(([a, b]) => `<i class="vp-adskip" style="left:${(a / d) * 100}%;width:${(Math.min(b, d) - a) / d * 100}%"></i>`).join(""));
+      };
+      video.addEventListener("loadedmetadata", paintSkip); paintSkip();
+      video.addEventListener("timeupdate", () => {
+        const t = video.currentTime, r = adSkip.find(([a, b]) => t >= a && t < b - 0.5);
+        if (!r || video.seeking) return;
+        video.currentTime = r[1];
+        toastVp(`Đã bỏ qua quảng cáo · ${Math.round(r[1] - r[0])} giây`);
+      });
+    }
+
     // ---------- Tự động phát ----------
     const saved = startAt ? null : getProgress()[m.id]; // mở đúng giây (?t=) thì không "xem tiếp"
     const unmuteBtn = $p("[data-unmute]");
