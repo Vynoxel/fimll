@@ -913,20 +913,55 @@
       `<option value="${v}"${String(browse[key]) === String(v) ? " selected" : ""}>${l}</option>`).join("")}</select>`;
     const chips = (key, items) => `<div class="chips scroll-chips">${[["Tất cả", all.length], ...items].map(([g, n]) =>
       `<button class="chip ${genreKey(g) === genreKey(browse[key]) ? "active" : ""}" data-bfilter="${key}" data-v="${esc(g)}">${esc(g)}<small>${n}</small></button>`).join("")}</div>`;
+    const title = kind === "series" ? "Phim bộ" : kind === "movie" ? "Phim lẻ" : "Thể loại";
+    const pickedGenre = browse.genre !== "Tất cả" ? genres.find(([g]) => genreKey(g) === genreKey(browse.genre))?.[0] || browse.genre : null;
+    const accent = pickedGenre ? genreHue(genreKey(pickedGenre)) : kind === "series" ? "#7b2cbf" : kind === "movie" ? "#1e88e5" : "#e50914";
+    // Ô thể loại (khi chưa chọn thể loại): màu riêng, ảnh phim tiêu biểu, số phim
+    const tiles = !pickedGenre && genres.length ? `<div class="bw-tiles">${genres.slice(0, 12).map(([g, n]) => {
+      const m = all.find((x) => has(x.genres, g) && (x.vposter || x.poster));
+      return `<button class="sx-genre bw-tile" data-bfilter="genre" data-v="${esc(g)}" style="--c:${genreHue(genreKey(g))}">
+        <b>${esc(g)}</b><small>${n} phim</small>${m ? `<i style="background-image:url('${esc(m.vposter || m.poster)}')"></i>` : ""}</button>`;
+    }).join("")}</div>` : "";
+    const active = [pickedGenre && ["genre", pickedGenre], browse.country !== "Tất cả" && ["country", browse.country],
+      browse.decade !== "all" && ["decade", `Thập niên ${browse.decade}`]].filter(Boolean);
     app.innerHTML = `
-      <div class="page">
-        <div class="page-head"><h1>${kind === "series" ? "Phim bộ" : kind === "movie" ? "Phim lẻ" : "Duyệt phim"}</h1></div>
-        ${countries.length ? `<div class="filter-label">Quốc gia</div>${chips("country", countries)}` : ""}
-        ${genres.length ? `<div class="filter-label">Thể loại</div>${chips("genre", genres)}` : ""}
-        <div class="filters">
-          ${kind ? "" : sel("type", [["all", "Phim bộ & phim lẻ"], ["movie", "Phim lẻ"], ["series", "Phim bộ"]])}
-          ${sel("decade", [["all", "Mọi năm"], ...decades.map((d) => [d, `Thập niên ${d}`])])}
-          ${sel("sort", [["new", "Mới thêm"], ["score", "Điểm cao"], ["match", "Phù hợp với bạn"], ["year", "Năm mới nhất"], ["az", "Tên A → Z"]])}
-          <span class="muted small">${list.length} phim</span>
-          ${browse.genre !== "Tất cả" || browse.country !== "Tất cả" || browse.decade !== "all" ? `<button class="btn btn-gray btn-sm" data-bclear>${icon("close")} Bỏ lọc</button>` : ""}
+      <div class="page bw-page" style="--bw:${accent}">
+        <div class="bw-hero">
+          <span class="bw-kicker">${icon("film")} ${kind ? "Danh mục" : "Khám phá"}</span>
+          <h1>${pickedGenre ? esc(pickedGenre) : title}</h1>
+          <p class="muted">${pickedGenre ? `${list.length} phim ${esc(pickedGenre.toLowerCase())}${kind ? ` · ${title.toLowerCase()}` : ""}` : kind ? `${all.length} ${title.toLowerCase()} trên Net &amp; Chill` : "Chọn thể loại, quốc gia, thập niên — tìm đúng phim bạn muốn xem tối nay."}</p>
         </div>
-        ${list.length ? `<div class="grid">${list.map(card).join("")}</div>` : `<p class="empty">Không có phim nào khớp bộ lọc.</p>`}
+        ${tiles}
+        <div class="bw-panel">
+          ${genres.length ? `<div class="bw-row"><span class="filter-label">Thể loại</span>${chips("genre", genres)}</div>` : ""}
+          ${countries.length ? `<div class="bw-row"><span class="filter-label">Quốc gia</span>${chips("country", countries)}</div>` : ""}
+          <div class="filters">
+            ${kind ? "" : sel("type", [["all", "Phim bộ & phim lẻ"], ["movie", "Phim lẻ"], ["series", "Phim bộ"]])}
+            ${sel("decade", [["all", "Mọi năm"], ...decades.map((d) => [d, `Thập niên ${d}`])])}
+            ${sel("sort", [["new", "Mới thêm"], ["score", "Điểm cao"], ["match", "Phù hợp với bạn"], ["year", "Năm mới nhất"], ["az", "Tên A → Z"]])}
+            <span class="bw-count">${list.length} phim</span>
+            ${active.length ? `<button class="btn btn-gray btn-sm" data-bclear>${icon("close")} Bỏ lọc</button>` : ""}
+          </div>
+        </div>
+        ${list.length ? `<div class="grid bw-grid">${list.map(posterCard).join("")}</div>` : `<p class="empty">Không có phim nào khớp bộ lọc.</p>`}
       </div>`;
+  }
+  // Thẻ poster dọc + tên / năm bên dưới (trang lưới: Thể loại, Phim bộ, Phim lẻ)
+  function posterCard(m) {
+    const p = progressPct(m.id), sc = scoreOf(m)?.value;
+    return `
+      <button class="pcard" data-card="${m.id}" aria-label="${esc(m.title)}">
+        <span ${bgAttr({ ...m, poster: m.vposter || m.poster }, "pcard-img", true)}${m.vposter && m.poster ? ` data-fb="${esc(m.poster)}"` : ""}>
+          ${m.badge ? `<span class="card-new">${esc(m.badge)}</span>` : ""}
+          ${vipTag(m)}
+          ${m.show ? `<span class="card-badge">${m.episodes.length} tập</span>` : ""}
+          ${sc ? `<span class="pcard-score" style="--c:${scoreColor(sc)}">★ ${sc.toFixed(1)}</span>` : ""}
+          ${p ? `<span class="card-progress"><i style="width:${p}%"></i></span>` : ""}
+          <span class="pcard-play">${icon("play")}</span>
+        </span>
+        <b class="pcard-name">${esc(m.title)}</b>
+        <small class="pcard-meta">${[m.year, m.show ? null : m.duration, m.countries?.[0]].filter(Boolean).map(esc).join(" · ")}</small>
+      </button>`;
   }
 
   // ---------- Bảng xếp hạng ----------
@@ -1073,10 +1108,10 @@
         ${tiles.length ? `<section class="sx-sec"><h2>Thể loại</h2><div class="sx-genres">${tiles.map(({ g, n, m }) => `
           <a class="sx-genre" href="#/browse/g/${encodeURIComponent(g)}" style="--c:${genreHue(genreKey(g))}">
             <b>${esc(g)}</b><small>${n} phim</small>${m.vposter || m.poster ? `<i style="background-image:url('${esc(m.vposter || m.poster)}')"></i>` : ""}</a>`).join("")}</div></section>` : ""}
-        <section class="sx-sec"><h2>${search.kind === "series" ? "Phim bộ" : search.kind === "movie" ? "Phim lẻ" : "Mới cập nhật"}</h2><div class="grid">${results.slice(0, search.kind === "all" ? 18 : 60).map(card).join("")}</div></section>`;
+        <section class="sx-sec"><h2>${search.kind === "series" ? "Phim bộ" : search.kind === "movie" ? "Phim lẻ" : "Mới cập nhật"}</h2><div class="grid bw-grid">${results.slice(0, search.kind === "all" ? 18 : 60).map(posterCard).join("")}</div></section>`;
     } else {
       body = `<p class="sx-count">${results.length} phim${nq ? ` cho “${esc(q.trim())}”` : ""}</p>
-        ${results.length ? `<div class="grid">${results.map(card).join("")}</div>`
+        ${results.length ? `<div class="grid bw-grid">${results.map(posterCard).join("")}</div>`
           : `<p class="empty">Không tìm thấy phim nào${nq ? ` cho “${esc(q.trim())}”` : ""}.<br/>Thử tên khác, tên diễn viên, hoặc bỏ bớt bộ lọc.</p>`}`;
     }
     app.innerHTML = `
