@@ -19,20 +19,21 @@ import androidx.media3.effect.Presentation
  */
 @UnstableApi
 object Sharpen {
-    fun effects(ctx: Context): List<Effect> {
-        val dm = ctx.resources.displayMetrics
-        val h = minOf(dm.widthPixels, dm.heightPixels).coerceIn(480, 1440)
-        return listOf(Presentation.createForHeight(h), CasEffect(0.6f))
-    }
+    /** Mức đang dùng — đổi giữa chừng không cần dựng lại trình phát (GPU đọc lại mỗi khung hình). 0 = để nguyên hình */
+    @Volatile var strength = 0f
+    @Volatile var denoise = 0f
+    /** Chiều cao hình sau khi phóng (theo màn hình) */
+    fun target(ctx: Context): Int { val dm = ctx.resources.displayMetrics; return minOf(dm.widthPixels, dm.heightPixels).coerceIn(480, 1440) }
+    fun effects(ctx: Context): List<Effect> = listOf(Presentation.createForHeight(target(ctx)), CasEffect())
 }
 
 @UnstableApi
-private class CasEffect(private val amount: Float) : GlEffect {
-    override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram = CasProgram(useHdr, amount)
+private class CasEffect : GlEffect {
+    override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram = CasProgram(useHdr)
 }
 
 @UnstableApi
-private class CasProgram(useHdr: Boolean, private val amount: Float) : BaseGlShaderProgram(useHdr, 1) {
+private class CasProgram(useHdr: Boolean) : BaseGlShaderProgram(useHdr, 1) {
     private val program = GlProgram(VERTEX, FRAGMENT).apply {
         setBufferAttribute("aFramePosition", GlUtil.getNormalizedCoordinateBounds(), GlUtil.HOMOGENEOUS_COORDINATE_VECTOR_SIZE)
     }
@@ -47,7 +48,8 @@ private class CasProgram(useHdr: Boolean, private val amount: Float) : BaseGlSha
         program.use()
         program.setSamplerTexIdUniform("uTexSampler", inputTexId, 0)
         program.setFloatsUniform("uTexel", texel)
-        program.setFloatUniform("uAmount", amount)
+        program.setFloatUniform("uAmount", Sharpen.strength)
+        program.setFloatUniform("uDenoise", Sharpen.denoise)
         program.bindAttributesAndUniforms()
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
     }
@@ -71,6 +73,7 @@ precision mediump float;
 uniform sampler2D uTexSampler;
 uniform vec2 uTexel;
 uniform float uAmount;
+uniform float uDenoise;
 varying vec2 vTexSamplingCoord;
 void main() {
   vec2 uv = vTexSamplingCoord;
@@ -80,6 +83,12 @@ void main() {
   vec3 s = texture2D(uTexSampler, uv + vec2(0.0, uTexel.y)).rgb;
   vec3 w = texture2D(uTexSampler, uv + vec2(-uTexel.x, 0.0)).rgb;
   vec3 e = texture2D(uTexSampler, uv + vec2(uTexel.x, 0.0)).rgb;
+  if (uAmount <= 0.0 && uDenoise <= 0.0) { gl_FragColor = src; return; }
+  // Khử nhiễu / vỡ khối nhẹ: kéo điểm về trung bình lân cận khi chênh lệch nhỏ (giữ cạnh rõ)
+  vec3 avg = (n + s + w + e) * 0.25;
+  float flatness = 1.0 - smoothstep(0.02, 0.12, length(c - avg));
+  c = mix(c, avg, uDenoise * 0.7 * flatness);
+  if (uAmount <= 0.0) { gl_FragColor = vec4(c, src.a); return; }
   vec3 mn = min(c, min(min(n, s), min(w, e)));
   vec3 mx = max(c, max(max(n, s), max(w, e)));
   vec3 amp = sqrt(clamp(min(mn, 1.0 - mx) / max(mx, vec3(0.0001)), 0.0, 1.0));

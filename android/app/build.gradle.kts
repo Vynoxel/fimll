@@ -24,7 +24,8 @@ android {
         versionCode = 24
         versionName = "2.2.1"
         // Địa chỉ web mặc định (đổi được trong ứng dụng)
-        buildConfigField("String", "DEFAULT_SERVER", "\"https://netchill.id.vn\"")
+        // Chạy thử với máy chủ trên máy tính: gradle -PncServer=http://10.0.2.2:8787 assemblePhoneDebug
+        buildConfigField("String", "DEFAULT_SERVER", "\"${(project.findProperty("ncServer") as String?) ?: "https://netchill.id.vn"}\"")
     }
 
     // Hai bản: "phone" (điện thoại, máy tính bảng, TV box) và "switch" (LineageOS cho Nintendo Switch).
