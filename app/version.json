@@ -1,15 +1,15 @@
 {
- "version": "2.5.0",
- "code": 30,
- "notes": "Giao diện mới cho cả ứng dụng: thanh menu gọn, Tìm kiếm có chọn nhanh thể loại, Tài khoản chia nhóm rõ ràng, Tải xuống / Đang xem / Lịch chiếu / Chọn hồ sơ làm lại, màu nền đồng bộ với web",
+ "version": "2.5.1",
+ "code": 31,
+ "notes": "Trang chủ: thanh trên cùng (tìm, hồ sơ), nút chọn nhanh Phim bộ / Phim lẻ / Danh sách / Lịch chiếu / AI gợi ý, Xem tất cả, Top 10. Tìm kiếm: lọc Phim bộ / Phim lẻ, sắp xếp, ô thể loại, tìm gần đây",
  "size": {
   "NetChill.apk": "3,0 MB",
   "NetChill-Switch.apk": "3,0 MB",
   "NetChill.nro": "9,3 MB"
  },
  "bytes": {
-  "NetChill.apk": 3161482,
-  "NetChill-Switch.apk": 3128718,
+  "NetChill.apk": 3177866,
+  "NetChill-Switch.apk": 3145102,
   "NetChill.nro": 9777743
  },
  "nro": {
@@ -19,13 +19,13 @@
   "notes": "• Giao diện mới: trang phim ngay trong ứng dụng (poster, mô tả, các tập có ảnh và tiến độ)\n• Tìm phim ngay trong ứng dụng (X), thêm / bỏ Danh sách của tôi (Y)\n• Ảnh bìa có nhãn năm, Full HD, số tập, thời gian còn lại"
  },
  "updated": {
-  "NetChill-Switch.apk": 1792664930144,
-  "NetChill.apk": 1792664930144,
+  "NetChill-Switch.apk": 1792666853531,
+  "NetChill.apk": 1792666853531,
   "NetChill.nro": 1792656942301
  },
  "sha256": {
-  "NetChill-Switch.apk": "a0b84efa14a14e300be2bb027b7425b61abd6c95045cd84a344af29ed58589a1",
-  "NetChill.apk": "87bdf9820e2c6b0da8aae8cc14c19dbf35fccd806458e10a1cfd217151f2fedf",
+  "NetChill-Switch.apk": "077b2c9053321ea98ee8cb40711fd9b9cb3ef01b275cb7b4ab3c68313fd2369d",
+  "NetChill.apk": "9ac376861a063721bce7ed8cc335cc7c37de740f17fa6d4f0f0ae1d5eb41d098",
   "NetChill.nro": "ea84643a55dc495483837520f01544f27f6c9e98042993e1e8a5bd81f46f5a84"
  }
 }

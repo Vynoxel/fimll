@@ -349,16 +349,20 @@ fun playVideo(ctx: android.content.Context, v: Video) {
 
 @Composable
 fun HomeScreen(state: AppState) {
-    val ctx = LocalContext.current
     val api = state.api
     val titles = state.titles
-    if (titles.isEmpty()) { Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("Chưa có phim nào", color = Color.Gray) }; return }
+    if (titles.isEmpty()) { EmptyState(Icons.Filled.Movie, "Chưa có phim nào", "Phim mới sẽ hiện ở đây"); return }
     val hero = titles.first()
     val cont = titles.mapNotNull { t -> t.episodes.mapNotNull { v -> state.progress[v.id]?.let { v to it } }.maxByOrNull { it.second.updated }?.let { Triple(t, it.first, it.second) } }
         .sortedByDescending { it.third.updated }
     val genres = titles.flatMap { it.meta?.genres.orEmpty() }.groupingBy { it }.eachCount().entries.sortedByDescending { it.value }.take(5).map { it.key }
     val wide = isWide()
-    LazyColumn(Modifier.fillMaxSize()) {
+    val list = androidx.compose.foundation.lazy.rememberLazyListState()
+    // Thanh trên cùng đậm dần khi cuộn qua ảnh bìa
+    val solid by remember { derivedStateOf { if (list.firstVisibleItemIndex > 0) 1f else (list.firstVisibleItemScrollOffset / 900f).coerceIn(0f, 1f) } }
+    val openSearch = { kind: String, genre: String? -> state.searchKind = kind; state.searchGenre = genre; state.tab(Screen.Search) }
+    Box(Modifier.fillMaxSize()) {
+    LazyColumn(Modifier.fillMaxSize(), state = list) {
         if (wide) item {
             // Phim đang xem dở gần nhất + 4 phim mới có ảnh
             val picks = (cont.take(1).map { it.first } + titles.filter { it.backdrop != null }).distinctBy { it.key }.take(5)
@@ -367,38 +371,40 @@ fun HomeScreen(state: AppState) {
             // Chỉ phim có ảnh (phim chưa có ảnh làm ảnh bìa trống)
             val picks = (cont.take(1).map { it.first } + titles).filter { it.poster != null || it.backdrop != null }.distinctBy { it.key }.take(5).ifEmpty { listOf(hero) }
             PhoneHero(state, picks, cont.take(1).map { it.first.key }.toSet())
-            if (!state.offline) TextButton(onClick = { state.go(Screen.AiPick) }, modifier = Modifier.fillMaxWidth()) { Text("✦ Tối nay xem gì? (AI gợi ý)", color = Gold) }
+            QuickChips(state)
         }
         if (cont.isNotEmpty()) item {
-            RowTitle("Xem tiếp")
-            LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SectionHead("Xem tiếp", { state.go(Screen.History) })
+            LazyRow(contentPadding = PaddingValues(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 items(cont) { (t, v, p) -> ContinueCard(state, t, v, p.pct, if (wide) 200.dp else 210.dp) }
             }
         }
-        state.favs.mapNotNull { id -> titles.firstOrNull { it.webId == id } }.takeIf { it.isNotEmpty() }?.let { l -> item { PosterRow(state, "Danh sách của tôi", l) } }
+        state.favs.mapNotNull { id -> titles.firstOrNull { it.webId == id } }.takeIf { it.isNotEmpty() }?.let { l -> item { PosterSection(state, "Danh sách của tôi", l) { state.go(Screen.MyList) } } }
         if (state.schedule.isNotEmpty()) item {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { state.go(Screen.Schedule) }) {
-                RowTitle("Sắp chiếu"); Icon(Icons.Filled.ChevronRight, null, modifier = Modifier.padding(top = 10.dp))
-            }
-            LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SectionHead("Sắp chiếu", { state.go(Screen.Schedule) })
+            LazyRow(contentPadding = PaddingValues(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 items(state.schedule.take(12)) { it ->
-                    Column(Modifier.width(200.dp).clickable { state.go(Screen.Schedule) }) {
-                        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(6.dp)).background(Card)) {
+                    Column(Modifier.width(200.dp).clip(RoundedCornerShape(10.dp)).focusRing(10).clickable { state.go(Screen.Schedule) }) {
+                        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(10.dp)).background(Card)) {
                             AsyncImage(api.abs(it.optString("thumb").ifEmpty { null }), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                             Text(java.text.SimpleDateFormat("HH:mm dd/MM", java.util.Locale("vi")).format(java.util.Date(it.optLong("at"))),
-                                Modifier.align(Alignment.BottomStart).padding(4.dp).clip(RoundedCornerShape(4.dp)).background(Red).padding(horizontal = 6.dp, vertical = 2.dp), fontSize = 11.sp)
+                                Modifier.align(Alignment.BottomStart).padding(6.dp).clip(RoundedCornerShape(5.dp)).background(Red).padding(horizontal = 6.dp, vertical = 2.dp),
+                                fontSize = 11.sp, fontWeight = FontWeight.Bold)
                         }
-                        Text(if (it.isNull("series")) it.optString("title") else "${it.optString("series")} · Tập ${it.optInt("episode")}", fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(if (it.isNull("series")) it.optString("title") else "${it.optString("series")} · Tập ${it.optInt("episode")}", fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp, start = 2.dp))
                     }
                 }
             }
         }
-        item { PosterRow(state, "Mới cập nhật", titles.take(20)) }
-        titles.filter { (state.likes[it.webId] ?: 0) > 0 }.sortedByDescending { state.likes[it.webId] }.take(15).takeIf { it.isNotEmpty() }?.let { l -> item { PosterRow(state, "Được yêu thích nhất", l) } }
-        titles.filter { it.isShow }.takeIf { it.isNotEmpty() }?.let { l -> item { PosterRow(state, "Phim bộ", l) } }
-        titles.filter { !it.isShow }.takeIf { it.isNotEmpty() }?.let { l -> item { PosterRow(state, "Phim lẻ", l) } }
-        for (g in genres) item { PosterRow(state, g, titles.filter { g in it.meta?.genres.orEmpty() }) }
+        item { PosterSection(state, "Mới cập nhật", titles.take(20)) { openSearch("", null) } }
+        titles.filter { (state.likes[it.webId] ?: 0) > 0 }.sortedByDescending { state.likes[it.webId] }.takeIf { it.size >= 3 }?.let { l -> item { Top10Row(state, l) } }
+        titles.filter { it.isShow }.takeIf { it.isNotEmpty() }?.let { l -> item { PosterSection(state, "Phim bộ", l.take(20)) { openSearch("show", null) } } }
+        titles.filter { !it.isShow }.takeIf { it.isNotEmpty() }?.let { l -> item { PosterSection(state, "Phim lẻ", l.take(20)) { openSearch("movie", null) } } }
+        for (g in genres) item { PosterSection(state, g, titles.filter { g in it.meta?.genres.orEmpty() }.take(20)) { openSearch("", g) } }
         item { Spacer(Modifier.height(24.dp)) }
+    }
+    if (!wide) HomeTopBar(state, solid)
     }
 }
 
@@ -527,13 +533,29 @@ fun DetailScreen(state: AppState, key: String) {
 // ---------- Tìm kiếm ----------
 private fun fold(s: String) = java.text.Normalizer.normalize(s.lowercase(), java.text.Normalizer.Form.NFD).replace(Regex("\\p{M}+"), "").replace('đ', 'd')
 
+// Tìm gần đây (lưu trên máy, tối đa 8)
+private fun recentSearches(ctx: android.content.Context) =
+    ctx.getSharedPreferences("app", android.content.Context.MODE_PRIVATE).getString("recentSearch", "")!!.split("\n").filter { it.isNotBlank() }
+private fun saveRecent(ctx: android.content.Context, list: List<String>) =
+    ctx.getSharedPreferences("app", android.content.Context.MODE_PRIVATE).edit().putString("recentSearch", list.take(8).joinToString("\n")).apply()
+
+// Màu ô thể loại (ổn định theo tên)
+private val GENRE_COLORS = listOf(0xFFE50914, 0xFF7B2CBF, 0xFF1E88E5, 0xFF00897B, 0xFFF4511E, 0xFF6D4C41, 0xFFD81B60, 0xFF3949AB, 0xFF43A047, 0xFFFB8C00)
+    .map { Color(it) }
+
 @Composable
 fun SearchScreen(state: AppState) {
     var q by remember { mutableStateOf("") }
+    var kind by remember { mutableStateOf(state.searchKind) }         // "" | show | movie
+    var genre by remember { mutableStateOf(state.searchGenre) }
+    var sort by remember { mutableStateOf("new") }                      // new | az | year
+    LaunchedEffect(Unit) { state.searchKind = ""; state.searchGenre = null }
     val ctx = LocalContext.current
+    var recent by remember { mutableStateOf(recentSearches(ctx)) }
+    val addRecent = { term: String -> val t = term.trim(); if (t.length >= 2) { recent = (listOf(t) + recent.filter { !it.equals(t, true) }).take(8); saveRecent(ctx, recent) } }
     // Tìm bằng giọng nói (tiếng Việt) qua bộ nhận giọng nói có sẵn của Android
     val voice = rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()) { r ->
-        r.data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.let { q = it }
+        r.data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.let { q = it; addRecent(it) }
     }
     val voiceIntent = remember {
         android.content.Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
@@ -542,44 +564,128 @@ fun SearchScreen(state: AppState) {
             .putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, "Nói tên phim, diễn viên hoặc thể loại…")
     }
     val canVoice = remember { voiceIntent.resolveActivity(ctx.packageManager) != null }
+    val all = state.titles
+    val genreCount = remember(all) { all.flatMap { it.meta?.genres.orEmpty() }.groupingBy { it }.eachCount().entries.sortedByDescending { it.value }.map { it.key to it.value } }
     val k = fold(q.trim())
-    val res = if (k.isEmpty()) state.titles else state.titles.filter { t ->
-        fold(t.name).contains(k) || t.meta?.originalTitle?.let { fold(it).contains(k) } == true || t.meta?.cast?.any { fold(it).contains(k) } == true ||
-            t.meta?.genres?.any { fold(it).contains(k) } == true
+    val filtering = k.isNotEmpty() || kind.isNotEmpty() || genre != null
+    val res = all.filter { t ->
+        (kind.isEmpty() || (kind == "show") == t.isShow) && (genre == null || genre in t.meta?.genres.orEmpty()) &&
+            (k.isEmpty() || fold(t.name).contains(k) || t.meta?.originalTitle?.let { fold(it).contains(k) } == true ||
+                t.meta?.cast?.any { fold(it).contains(k) } == true || t.meta?.genres?.any { fold(it).contains(k) } == true)
+    }.let { l -> when (sort) { "az" -> l.sortedBy { fold(it.name) }; "year" -> l.sortedByDescending { it.meta?.year ?: 0 }; else -> l } }
+    val chip = @Composable { label: String, on: Boolean, click: () -> Unit ->
+        Text(label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = if (on) Color.White else Color(0xFFD0D0D6),
+            modifier = Modifier.clip(RoundedCornerShape(18.dp)).background(if (on) Red else Card).focusRing(18).clickable(onClick = click)
+                .padding(horizontal = 14.dp, vertical = 7.dp))
     }
-    // Thể loại hay gặp → nút chọn nhanh
-    val genres = remember(state.titles) { state.titles.flatMap { it.meta?.genres.orEmpty() }.groupingBy { it }.eachCount().entries.sortedByDescending { it.value }.take(12).map { it.key } }
-    Column(Modifier.fillMaxSize().statusBarsPadding()) {
-        ScreenTitle("Tìm kiếm")
-        TextField(q, { q = it }, placeholder = { Text("Tên phim, diễn viên, thể loại…", color = Muted) }, singleLine = true,
-            leadingIcon = { Icon(Icons.Filled.Search, null, tint = Muted) },
-            trailingIcon = {
-                if (q.isNotEmpty()) IconButton(onClick = { q = "" }) { Icon(Icons.Filled.Close, "Xoá") }
-                else if (canVoice) IconButton(onClick = { runCatching { voice.launch(voiceIntent) } }) { Icon(Icons.Filled.Mic, "Tìm bằng giọng nói", tint = Color(0xFFFF4D57)) }
-            },
-            shape = RoundedCornerShape(16.dp),
-            colors = TextFieldDefaults.colors(focusedContainerColor = Card, unfocusedContainerColor = Card, focusedIndicatorColor = Color.Transparent,
-                unfocusedIndicatorColor = Color.Transparent, cursorColor = Color(0xFFFF4D57)),
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp))
-        if (genres.isNotEmpty()) LazyRow(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(genres) { g ->
-                val on = fold(g) == k
-                Text(g, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = if (on) Color.White else Color(0xFFD0D0D6),
-                    modifier = Modifier.clip(RoundedCornerShape(18.dp)).background(if (on) Red else Card).focusRing(18).clickable { q = if (on) "" else g }
-                        .padding(horizontal = 14.dp, vertical = 7.dp))
+    val openTitle = { t: Title -> if (k.isNotEmpty()) addRecent(q); state.go(Screen.Detail(t.key)) }
+    // Bấm poster (mở trang phim) cũng lưu từ khoá đang tìm
+    DisposableEffect(Unit) { onDispose { if (q.trim().length >= 2 && res.isNotEmpty()) saveRecent(ctx, (listOf(q.trim()) + recentSearches(ctx).filter { !it.equals(q.trim(), true) })) } }
+    LazyVerticalGrid(GridCells.Adaptive(108.dp), Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 14.dp, end = 14.dp, bottom = 20.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        val full = { content: @Composable () -> Unit -> item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) { content() } }
+        full {
+            Column(Modifier.statusBarsPadding().padding(top = 14.dp)) {
+                Text("Tìm kiếm", fontSize = 28.sp, fontWeight = FontWeight.Black, modifier = Modifier.padding(start = 4.dp, bottom = 10.dp))
+                TextField(q, { q = it }, placeholder = { Text("Tên phim, diễn viên, thể loại…", color = Muted) }, singleLine = true,
+                    leadingIcon = { Icon(Icons.Filled.Search, null, tint = Muted) },
+                    trailingIcon = {
+                        if (q.isNotEmpty()) IconButton(onClick = { q = "" }) { Icon(Icons.Filled.Close, "Xoá") }
+                        else if (canVoice) IconButton(onClick = { runCatching { voice.launch(voiceIntent) } }) { Icon(Icons.Filled.Mic, "Tìm bằng giọng nói", tint = Color(0xFFFF4D57)) }
+                    },
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { addRecent(q) }),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = TextFieldDefaults.colors(focusedContainerColor = Card, unfocusedContainerColor = Card, focusedIndicatorColor = Color.Transparent,
+                        unfocusedIndicatorColor = Color.Transparent, cursorColor = Color(0xFFFF4D57)),
+                    modifier = Modifier.fillMaxWidth())
+                // Lọc: loại phim + sắp xếp
+                Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    chip("Tất cả", kind.isEmpty()) { kind = "" }
+                    chip("Phim bộ", kind == "show") { kind = if (kind == "show") "" else "show" }
+                    chip("Phim lẻ", kind == "movie") { kind = if (kind == "movie") "" else "movie" }
+                    Spacer(Modifier.weight(1f))
+                    var open by remember { mutableStateOf(false) }
+                    Box {
+                        Row(Modifier.clip(RoundedCornerShape(18.dp)).focusRing(18).clickable { open = true }.padding(horizontal = 8.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Filled.Sort, null, tint = Muted, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(4.dp))
+                            Text(mapOf("new" to "Mới nhất", "az" to "A–Z", "year" to "Năm")[sort]!!, color = Muted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                        DropdownMenu(open, { open = false }) {
+                            listOf("new" to "Mới cập nhật", "az" to "Tên A–Z", "year" to "Năm phát hành").forEach { (key, label) ->
+                                DropdownMenuItem(text = { Text(label, fontWeight = if (sort == key) FontWeight.Bold else FontWeight.Normal) }, onClick = { sort = key; open = false },
+                                    leadingIcon = { if (sort == key) Icon(Icons.Filled.Check, null, tint = Red) })
+                            }
+                        }
+                    }
+                }
+                genre?.let { g ->
+                    Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Thể loại:", color = Muted, fontSize = 13.sp); Spacer(Modifier.width(8.dp))
+                        Row(Modifier.clip(RoundedCornerShape(18.dp)).background(Red).clickable { genre = null }.padding(start = 12.dp, end = 8.dp, top = 5.dp, bottom = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Text(g, fontSize = 13.sp, fontWeight = FontWeight.Bold); Icon(Icons.Filled.Close, "Bỏ lọc", modifier = Modifier.padding(start = 4.dp).size(16.dp))
+                        }
+                    }
+                }
             }
         }
-        Text(if (k.isEmpty()) "Tất cả phim · ${res.size}" else "Kết quả · ${res.size} phim", color = Muted, fontSize = 13.sp, fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(start = 18.dp, bottom = 4.dp))
-        if (res.isEmpty()) EmptyState(Icons.Filled.SearchOff, "Không tìm thấy phim nào", "Thử tên khác, tên diễn viên hoặc thể loại")
-        LazyVerticalGrid(GridCells.Adaptive(108.dp), contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            items(res, key = { it.key }) { t ->
+        if (!filtering) {
+            // Chưa gõ gì: tìm gần đây + ô thể loại
+            if (recent.isNotEmpty()) full {
                 Column {
-                    Poster(state, t)
-                    // Phim không có poster dọc: tên đã ghi trên ảnh
-                    if (t.poster != null) Text(t.name, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 5.dp, start = 2.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
+                        Text("Tìm gần đây", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.weight(1f))
+                        Text("Xoá", color = Muted, fontSize = 13.sp, modifier = Modifier.clip(RoundedCornerShape(12.dp)).clickable { recent = emptyList(); saveRecent(ctx, recent) }.padding(8.dp))
+                    }
+                    recent.forEach { r ->
+                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).focusRing(10).clickable { q = r }.padding(vertical = 9.dp, horizontal = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Filled.History, null, tint = Muted, modifier = Modifier.size(20.dp)); Spacer(Modifier.width(12.dp))
+                            Text(r, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Icon(Icons.Filled.NorthWest, null, tint = Color(0xFF6B6B75), modifier = Modifier.size(18.dp))
+                        }
+                    }
                 }
+            }
+            if (genreCount.isNotEmpty()) full {
+                Column {
+                    Text("Thể loại", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(top = 8.dp, bottom = 10.dp))
+                    genreCount.take(12).chunked(2).forEach { pair ->
+                        Row(Modifier.padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            pair.forEach { (g, n) ->
+                                val c = GENRE_COLORS[(g.hashCode() and 0x7fffffff) % GENRE_COLORS.size]
+                                val pic = all.firstOrNull { g in it.meta?.genres.orEmpty() && (it.poster ?: it.backdrop) != null }
+                                Box(Modifier.weight(1f).height(72.dp).clip(RoundedCornerShape(14.dp)).background(Brush.linearGradient(listOf(c, c.copy(alpha = 0.55f))))
+                                    .focusRing(14).clickable { genre = g }) {
+                                    pic?.let {
+                                        AsyncImage(state.api.abs(it.poster ?: it.backdrop), null, Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(54.dp)
+                                            .graphicsLayer { rotationZ = 14f; translationX = 18f; translationY = 10f }.clip(RoundedCornerShape(6.dp)), contentScale = ContentScale.Crop)
+                                    }
+                                    Column(Modifier.align(Alignment.CenterStart).padding(start = 14.dp, end = 60.dp)) {
+                                        Text(g, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text("$n phim", fontSize = 11.sp, color = Color(0xDDFFFFFF))
+                                    }
+                                }
+                            }
+                            if (pair.size == 1) Spacer(Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+            full { Text("Gợi ý cho bạn", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(top = 4.dp)) }
+        } else full {
+            Text("${res.size} phim" + if (k.isNotEmpty()) " cho “${q.trim()}”" else "", color = Muted, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        }
+        if (filtering && res.isEmpty()) full { EmptyState(Icons.Filled.SearchOff, "Không tìm thấy phim nào", "Thử tên khác, tên diễn viên hoặc bỏ bớt bộ lọc") }
+        items((if (filtering) res else all.take(18)), key = { it.key }) { t ->
+            Column(Modifier.clickable { openTitle(t) }) {
+                Poster(state, t)
+                // Phim không có poster dọc: tên đã ghi trên ảnh
+                if (t.poster != null) Text(t.name, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 5.dp, start = 2.dp))
+                Text(listOfNotNull(t.meta?.year?.toString(), if (t.isShow) "${t.episodes.size} tập" else null).joinToString(" · "), fontSize = 11.sp, color = Muted,
+                    modifier = Modifier.padding(start = 2.dp))
             }
         }
     }

@@ -68,7 +68,6 @@ fun PhoneHero(state: AppState, picks: List<Title>, continuing: Set<String>) {
             AsyncImage(state.api.abs(picks[i].poster ?: picks[i].backdrop), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         }
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color(0xAA000000), 0.22f to Color.Transparent, 0.5f to Color.Transparent, 0.82f to Bg.copy(alpha = 0.92f), 1f to Bg)))
-        Box(Modifier.statusBarsPadding().padding(16.dp)) { Logo() }
         Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(if (t.key in continuing) "ĐANG XEM DỞ" else if (t.isFresh()) "MỚI CẬP NHẬT" else "NỔI BẬT", color = Color(0xFFFF5A63),
                 fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)

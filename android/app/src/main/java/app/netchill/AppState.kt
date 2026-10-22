@@ -76,6 +76,9 @@ class AppState(val api: Api) {
     var follows by mutableStateOf<Set<String>>(emptySet())
     var likes by mutableStateOf<Map<String, Int>>(emptyMap())
     var schedule by mutableStateOf<List<JSONObject>>(emptyList())
+    /** Mở Tìm kiếm với bộ lọc có sẵn (bấm "Xem tất cả" ở trang chủ): kind = "show" | "movie" | "", genre */
+    var searchKind by mutableStateOf("")
+    var searchGenre by mutableStateOf<String?>(null)
 
     val screen get() = stack.last()
     val profile get() = library?.profiles?.firstOrNull { it.id == api.profileId }
