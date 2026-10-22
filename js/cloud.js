@@ -1788,9 +1788,12 @@ window.Cloud = (() => {
     pumpSqueeze();
     pumpAi();
     pumpMove();
-    const parallel = Math.max(1, storages?.length || 1);
+    // Số phim tải cùng lúc: mạng tải lên của máy là có hạn — chia cho 5 phim thì phim nào cũng rùa bò, không phim nào xong sớm.
+    // Tải ít phim một lúc: mỗi phim nhanh gấp mấy lần, tập nào xong là lên web luôn (tổng thời gian không đổi)
+    const parallel = Math.min(Math.max(1, storages?.length || 1), fileLanes());
+    const ready = (j) => !j.ai && !j.adscan && !j.move && !j.error && !j.cancelled && !j.begun && (!j.squeeze || j.squeezed);
     while (running < parallel) {
-      const job = queue.find((j) => !j.ai && !j.adscan && !j.move && !j.error && !j.cancelled && !j.begun && (!j.squeeze || j.squeezed));
+      const job = queue.find(ready);
       if (!job) break;
       job.begun = true;
       running++;
@@ -1802,6 +1805,22 @@ window.Cloud = (() => {
       await started;
       starting = false;
     }
+    const wait = queue.filter(ready);
+    if (wait.length && running >= parallel) {
+      wait.forEach((j, i) => { j.state = `Chờ lượt tải · thứ ${i + 1} — đang tải ${running} phim cùng lúc cho nhanh`; });
+      paintUploads();
+    }
+  }
+  // Máy tính 3 phim, điện thoại 2, mạng yếu / tiết kiệm dữ liệu 1. Chỉnh tay: localStorage "fimll:upFiles"
+  function fileLanes() {
+    let set = 0;
+    try { set = Number(localStorage.getItem("fimll:upFiles")); } catch {}
+    return set >= 1 && set <= 6 ? set : fileLanesAuto();
+  }
+  function fileLanesAuto() {
+    const c = navigator.connection;
+    if (c?.saveData || /(^|-)(2g|3g)$/.test(c?.effectiveType || "")) return 1;
+    return matchMedia("(pointer: coarse)").matches ? 2 : 3;
   }
 
   function putPart(job, url, blob, onProgress) {
@@ -1895,11 +1914,16 @@ window.Cloud = (() => {
       // Tải nhiều phần cùng lúc (R2 / S3); Google Drive phải tải tuần tự
       const todo = Array.from({ length: total }, (_, i) => i + 1).filter((n) => !job.done.has(n));
       const inflight = new Map(); // phần đang gửi → số byte đã gửi
+      const marks = []; // [lúc, số byte] trong 20 giây gần nhất → tốc độ hiện tại (không phải trung bình từ đầu, vốn tính cả lúc chờ)
       const report = () => {
         const done = doneBytes() + [...inflight.values()].reduce((a, x) => a + x, 0);
         // Không cho % đi lùi khi một phần gửi lỗi phải gửi lại (phần đó được tính lại từ đầu)
         job.pct = Math.max(job.pct || 0, Math.min(100, (done / file.size) * 100));
-        const speed = (done - base0) / Math.max(1, (Date.now() - t0) / 1000);
+        const now = Date.now();
+        marks.push([now, done]);
+        while (marks.length > 2 && now - marks[0][0] > 20000) marks.shift();
+        const span = (now - marks[0][0]) / 1000;
+        const speed = span >= 3 ? Math.max(0, done - marks[0][1]) / span : (done - base0) / Math.max(1, (now - t0) / 1000);
         const left = (file.size - done) / Math.max(1, speed);
         job.state = `→ ${job.target}${job.direct ? " (thẳng tới kho)" : ""} · ${job.pct.toFixed(0)}% · ${(speed / 1e6).toFixed(1)} MB/s · còn ${fmtDur(left) || "vài giây"}` +
           (inflight.size > 1 ? ` · ${inflight.size} luồng` : "") + (job.retrying ? ` · đang gửi lại ${job.retrying} phần lỗi mạng` : "");
@@ -2311,6 +2335,12 @@ window.Cloud = (() => {
     if ((e.target.name === "sq" || e.target.name === "sqPreset") && e.target.form?.querySelector(".sq-box")) {
       const form = e.target.form;
       paintSqueezeEstimate(form, form._sqItems || chosenFiles.map((file) => ({ file }))).catch(() => {});
+      return;
+    }
+    if (e.target.matches?.("[data-up-files]")) {
+      try { if (e.target.value) localStorage.setItem("fimll:upFiles", e.target.value); else localStorage.removeItem("fimll:upFiles"); } catch {}
+      F().toast(`Tải lên ${e.target.value ? e.target.value + " phim" : fileLanesAuto() + " phim (tự động)"} cùng lúc`);
+      pump();
       return;
     }
     if (e.target.matches?.("[data-bg-upload]")) {
@@ -2867,6 +2897,8 @@ window.Cloud = (() => {
             ${all.length ? `<button class="btn btn-gray${selecting ? " on" : ""}" data-cloud="select-mode">${F().icon("check")} ${selecting ? "Xong" : "Chọn nhiều"}</button>` : ""}
             ${bgSupported() && storages.length ? `<label class="switch-row bg-toggle" title="Trình duyệt tự tải tiếp kể cả khi tắt màn hình hoặc đóng trang">Tải dưới nền
               <input type="checkbox" data-bg-upload ${bgOn() ? "checked" : ""} /><span class="switch"></span></label>` : ""}
+            ${storages.length ? (() => { const cur = localStorage.getItem("fimll:upFiles") || ""; return `<label class="up-lanes" title="Mạng tải lên của máy có hạn: tải ít phim một lúc thì mỗi phim nhanh hơn, tập nào xong lên web trước">Tải cùng lúc
+              <select class="select" data-up-files>${[["", `Tự động (${fileLanesAuto()})`], ["1", "1 phim"], ["2", "2 phim"], ["3", "3 phim"], ["4", "4 phim"]].map(([v, l]) => `<option value="${v}"${v === cur ? " selected" : ""}>${l}</option>`).join("")}</select></label>`; })() : ""}
           </div>
         </div>
         ${storages.length ? "" : `

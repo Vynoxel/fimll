@@ -3717,3 +3717,6 @@ body.watching .site-footer, body.choosing .site-footer { display: none; }
 .ad-modes label { flex: 1 1 0; min-width: 0; }
 .ad-modes b { white-space: nowrap; padding: 10px 6px; font-size: .9rem; }
 @media (max-width: 420px) { .ad-modes b { flex-direction: column; gap: 3px; font-size: .82rem; } }
+/* Phim của tôi: chọn số phim tải lên cùng lúc */
+.up-lanes { display: inline-flex; align-items: center; gap: 8px; font-size: .88rem; color: var(--muted); white-space: nowrap; }
+.up-lanes .select { width: auto; padding: 6px 28px 6px 10px; font-size: .88rem; }
