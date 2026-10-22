@@ -1363,6 +1363,30 @@ async function handleApi(request, env, url) {
     await d.prepare("DELETE FROM app_crashes WHERE id NOT IN (SELECT id FROM app_crashes ORDER BY id DESC LIMIT 100)").run();
     return json({ ok: true });
   }
+  // Mẫu hình ảnh quảng cáo (dò quảng cáo theo từ khoá): dùng chung mọi máy của quản trị viên.
+  // PUT gộp: mỗi từ khoá giữ mẫu dài hơn (đầy đủ hơn); DELETE ?key= xoá một mẫu
+  if (path === "/api/adtpl") {
+    if (user.role !== "admin") throw new HttpError(403, "Chỉ quản trị viên");
+    let cur = {};
+    try { cur = JSON.parse(await getSetting(d, "ad_templates") || "{}") || {}; } catch {}
+    if (method === "GET") return json(cur);
+    if (method === "PUT") {
+      const b = await readJson(request);
+      for (const [k, v] of Object.entries(b.templates || {})) {
+        if (!/^[a-z0-9]{3,60}$/.test(k) || !Array.isArray(v?.h) || !(v.len > 0 && v.len <= 300) || v.h.length > 700) continue;
+        if (!cur[k] || v.len > cur[k].len + 0.5) cur[k] = { len: v.len, h: v.h.map((x) => (typeof x === "string" && /^[01]{64}$/.test(x) ? x : null)), raw: String(v.raw || k).slice(0, 80), at: Number(v.at) || Date.now() };
+      }
+      const keys = Object.keys(cur).sort((x, y) => (cur[y].at || 0) - (cur[x].at || 0)).slice(0, 40);
+      cur = Object.fromEntries(keys.map((k) => [k, cur[k]]));
+      await setSetting(d, "ad_templates", JSON.stringify(cur));
+      return json(cur);
+    }
+    if (method === "DELETE") {
+      delete cur[url.searchParams.get("key") || ""];
+      await setSetting(d, "ad_templates", JSON.stringify(cur));
+      return json(cur);
+    }
+  }
   if (path === "/api/app/crashes" && method === "GET") {
     if (user.role !== "admin") throw new HttpError(403, "Chỉ quản trị viên");
     return json((await d.prepare("SELECT id, at, username, device, text FROM app_crashes ORDER BY id DESC LIMIT 30").all()).results);

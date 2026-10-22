@@ -1485,6 +1485,33 @@ window.Cloud = (() => {
       form.querySelector(".ad-list").insertAdjacentHTML("beforeend", adSegRow(segs[segs.length - 1], segs.length - 1));
     }
   });
+  // Mẫu hình ảnh quảng cáo dùng chung mọi máy của quản trị viên (lưu trên máy chủ)
+  async function syncAdTpl(A, push) {
+    try {
+      if (push) A.adTemplates.merge(await post("/api/adtpl", { templates: A.adTemplates.all() }, "PUT"));
+      else A.adTemplates.merge(await api("/api/adtpl"));
+    } catch {}
+  }
+  async function paintAdTpls(form) {
+    const box = form?.querySelector("[data-tpl-list]");
+    if (!box) return;
+    const A = await import(new URL("js/adcut.js", document.baseURI).href);
+    await syncAdTpl(A, false);
+    const list = A.adTemplates.list();
+    form.querySelector("[data-tpl-n]").textContent = list.length;
+    box.innerHTML = list.length ? list.map((t) => `<div class="ad-tpl-row"><b>${esc(t.raw)}</b><small class="muted">${Math.round(t.len)} giây${t.at ? ` · học ${new Date(t.at).toLocaleDateString("vi-VN")}` : ""}</small>
+        <button type="button" class="btn btn-gray btn-sm" data-tpl-del="${esc(t.key)}">${F().icon("trash")}</button></div>`).join("")
+      : `<p class="muted small">Chưa có mẫu nào — dò một tập có quảng cáo dài ≥ 15 giây chứa từ khoá, máy sẽ tự học.</p>`;
+  }
+  document.addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-tpl-del]");
+    if (!b) return;
+    if (!confirm("Xoá mẫu quảng cáo này? Các tập sau sẽ không còn nhận ra quảng cáo đó bằng hình (vẫn dò được bằng chữ).")) return;
+    const A = await import(new URL("js/adcut.js", document.baseURI).href);
+    A.adTemplates.remove(b.dataset.tplDel);
+    await api(`/api/adtpl?key=${encodeURIComponent(b.dataset.tplDel)}`, { method: "DELETE" }).catch(() => {});
+    paintAdTpls(b.closest("form"));
+  });
   function startAdScan(ids, { auto = false, kw = null } = {}) {
     let n = 0;
     for (const id of ids) {
@@ -1510,6 +1537,7 @@ window.Cloud = (() => {
         paintUploads();
       };
       // Từ khoá: đọc chữ trên khung hình ngay trên máy (không tốn lượt AI); không thì AI xem từng khung
+      if (job.kw) await syncAdTpl(A, false); // lấy mẫu quảng cáo đã học trên máy khác
       const r = job.kw
         ? await A.keywordScan({ url: job.src, signal: job.abort.signal, keywords: job.kw.words, domains: job.kw.domains, preset: job.kw.preset, onProgress })
         : await A.scan({
@@ -1518,6 +1546,7 @@ window.Cloud = (() => {
           verify: (image) => post("/api/ai/adverify", { image, engine: adEng() }),
         });
       if (job.cancelled) return remove();
+      if (job.kw) syncAdTpl(A, true); // gửi mẫu mới học (nếu có) lên máy chủ
       const over = r.overlay ? ` · ${r.overlay} khung có chữ quảng cáo đè lên phim (không cắt được)` : "";
       if (!r.segments.length) {
         remove();
@@ -6852,6 +6881,10 @@ window.Cloud = (() => {
           <label class="switch-row ad-auto"><span><b>Bắt cả tên miền lạ</b><small class="muted">Chữ dạng tên miền (abc88.com, xyz.vip…) không có trong danh sách
             cũng được báo — để bạn duyệt, không tự cắt.</small></span>
             <input type="checkbox" name="domains" ${pref.adDomains ? "checked" : ""} /><span class="switch"></span></label>
+          <details class="ad-tpls"><summary>${F().icon("image")} Mẫu quảng cáo đã học (<span data-tpl-n>…</span>)</summary>
+            <p class="muted small">Cắt đủ một quảng cáo (≥ 15 giây có từ khoá), máy nhớ hình ảnh của nó. Tập sau có quảng cáo giống hệt sẽ được
+              nhận ra <b>bằng hình</b> và cắt đúng độ dài — kể cả khi chữ quá nhỏ / không đọc được. Mẫu dùng chung mọi máy của quản trị viên.</p>
+            <div data-tpl-list></div></details>
         </div>
         <div class="ad-deep"${pref.adMode === "deep" ? "" : " hidden"}>
           <p class="muted small">AI xem khung hình khắp phim, bắt được quảng cáo chưa biết tên — nhưng tốn nhiều lượt AI (gói miễn phí ~10.000 neuron/ngày).</p>
@@ -6872,6 +6905,7 @@ window.Cloud = (() => {
       </form>`, { narrow: true });
     const form = document.getElementById("adscan-form");
     if (form && vids.length) syncSqueezePick(form);
+    paintAdTpls(form);
     form?.querySelector("[data-ad-preset]")?.addEventListener("click", (e) => { e.preventDefault(); const l = form.querySelector(".ad-preset-list"); l.hidden = !l.hidden; });
     form?.addEventListener("change", (e) => {
       if (e.target.name === "preset") form.querySelector(".ad-preset-list").hidden ||= !e.target.checked;

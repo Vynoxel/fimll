@@ -351,6 +351,19 @@ function saveTpl(t) {
   if (keys.length > 30) for (const k of keys.slice(0, keys.length - 30)) delete t[k];
   try { localStorage.setItem(TPL_KEY, JSON.stringify(t)); } catch {}
 }
+// Quản lý mẫu từ trang quản trị: danh sách, xoá, gộp với mẫu trên máy chủ (dùng chung mọi máy)
+export const adTemplates = {
+  all: loadTpl,
+  list: () => Object.entries(loadTpl()).map(([k, t]) => ({ key: k, raw: t.raw || k, len: t.len, at: t.at || 0 })).sort((x, y) => (y.at || 0) - (x.at || 0)),
+  remove(key) { const t = loadTpl(); delete t[key]; saveTpl(t); return t; },
+  // Gộp: mỗi từ khoá giữ mẫu dài hơn (đủ hơn); trả về true nếu có thay đổi so với máy này
+  merge(remote) {
+    const t = loadTpl(); let changed = false;
+    for (const [k, v] of Object.entries(remote || {})) if (v?.h?.length && (!t[k] || v.len > t[k].len + 0.5)) { t[k] = v; changed = true; }
+    if (changed) saveTpl(t);
+    return changed;
+  },
+};
 async function tplHashes(small, a, b, signal) {
   const ts = []; for (let t = a; t < b; t += 0.5) ts.push(t);
   const out = [];
@@ -425,12 +438,27 @@ export async function keywordScan({ url, keywords = [], domains = false, preset 
     }
 
     const marked = (f) => f.hit.length || f.dom.length;
-    const groups = [];
+    let groups = [];
     frames.forEach((f, i) => {
       if (!marked(f)) return;
       const g = groups[groups.length - 1];
       if (g && i - g.end <= 2) g.end = i; else groups.push({ start: i, end: i });
     });
+    // Dò bằng hình: khung giống khung trong mẫu quảng cáo đã học → nghi là quảng cáo dù không đọc được chữ nào
+    // (bỏ khung gần như một màu — khung đen / trắng giống nhau ở mọi phim)
+    const tpls = loadTpl();
+    const informative = (h) => { const n = h.reduce((x, y) => x + y, 0); return n >= 10 && n <= 54; };
+    const tplH = Object.entries(tpls).map(([k, t]) => [k, (t.h || []).filter(Boolean).map((x) => x.split("").map(Number)).filter(informative)]).filter(([, H]) => H.length >= 4);
+    if (tplH.length) {
+      for (const f of frames) { f.vis = null; if (!marked(f)) for (const [k, H] of tplH) if (H.some((h) => dist(h, f.hash) <= 6)) { f.vis = k; break; } }
+      const nearKw = (i) => groups.some((g) => i >= g.start - 2 && i <= g.end + 2);
+      let cur = null;
+      frames.forEach((f, i) => {
+        if (!f.vis || nearKw(i)) return;
+        if (cur && cur.tpl === f.vis && i - cur.end <= 3) { cur.end = i; cur.n++; } else { cur = { start: i, end: i, tpl: f.vis, n: 1 }; groups.push(cur); }
+      });
+      groups = groups.filter((g) => !g.tpl || g.n >= 2).sort((x, y) => x.start - y.start);
+    }
     // Soát kỹ từng giây quanh mỗi cụm khung có chữ: mẫu thưa (8 giây, theo khung chính) dễ trượt hoặc đọc sót chữ
     // → trước đây có đoạn quảng cáo 30 giây chỉ cắt được 2–5 giây
     const readDense = async (ts) => {
@@ -454,7 +482,6 @@ export async function keywordScan({ url, keywords = [], domains = false, preset 
       }
       return out;
     };
-    const tpls = loadTpl();
     const segs = [];
     let overlay = 0;
     for (const [gi, gr] of groups.entries()) {
@@ -483,27 +510,30 @@ export async function keywordScan({ url, keywords = [], domains = false, preset 
       const strong = span.filter((x) => x.hit.some((k) => !k.weak)).length;
       // Quảng cáo đã gặp (cùng từ khoá): khớp hình ảnh với mẫu đã lưu → đúng đầu / cuối cả khi chữ chỉ hiện một phần quảng cáo
       let tplUsed = false, note = "";
-      const tk = kwKeys.find((k) => !k.weak && tpls[k.f]);
+      const tk = kwKeys.find((k) => !k.weak && tpls[k.f]) || (gr.tpl ? { f: gr.tpl, raw: tpls[gr.tpl]?.raw || gr.tpl } : null);
       if (tk) {
         const m = alignTpl(tpls[tk.f], dense, a, b);
         if (m) { a = await sceneEdge(small, Math.max(0, m.a - 1.5), m.a + 1.5, m.a, signal); b = await sceneEdge(small, m.b - 1.5, Math.min(total, m.b + 1.5), m.b, signal); tplUsed = true; }
       }
+      // Cụm chỉ giống hình (không có chữ) mà không khớp được cả mẫu → bỏ, tránh cắt nhầm cảnh phim
+      if (gr.tpl && !tplUsed && !kwKeys.length) continue;
       if (b - a > LONG) { overlay += span.length; continue; }
       const sk = kwKeys.find((k) => !k.weak);
       // Đoạn đủ chắc (nhiều khung có chữ, dài vừa phải) → lưu làm mẫu cho các tập sau
       if (!tplUsed && sk && strong >= 3 && b - a >= 15 && b - a <= 120 && (!tpls[sk.f] || b - a > tpls[sk.f].len + 1)) {
-        tpls[sk.f] = { len: b - a, h: await tplHashes(small, a, b, signal) };
+        tpls[sk.f] = { len: b - a, h: await tplHashes(small, a, b, signal), raw: sk.raw, at: Date.now() };
         saveTpl(tpls);
       }
       const len = b - a, typical = sk && tpls[sk.f] ? tpls[sk.f].len : 0;
       if (!tplUsed && (len < 15 || (typical && len < typical * 0.7))) note = `Đoạn ngắn ${Math.round(len)} giây${typical > len + 1 ? ` (quảng cáo này thường ${Math.round(typical)} giây)` : ""} — có thể thiếu, xem thử rồi sửa giờ`;
       const mid = span[Math.floor(span.length / 2)] || dense[Math.floor(dense.length / 2)];
+      const byPic = gr.tpl && !kw.length;
       segs.push({
-        a: Math.max(0, a), b: Math.min(total, b), kind: kw.length ? "keyword" : "domain",
-        text: (kw.length ? kw : dom).slice(0, 3).join(" · "), thumb: (mid?.sm || first.canvas).toDataURL("image/jpeg", 0.7), hits: span.length, note,
-        confidence: strong ? Math.min(1, 0.6 + strong * 0.08 + (tplUsed ? 0.2 : 0)) : kw.length ? 0.5 : 0.4,
+        a: Math.max(0, a), b: Math.min(total, b), kind: kw.length || byPic ? "keyword" : "domain",
+        text: byPic ? `Khớp mẫu quảng cáo “${tk.raw}” (nhận ra bằng hình)` : (kw.length ? kw : dom).slice(0, 3).join(" · "), thumb: (mid?.sm || first.canvas).toDataURL("image/jpeg", 0.7), hits: span.length, note,
+        confidence: strong ? Math.min(1, 0.6 + strong * 0.08 + (tplUsed ? 0.2 : 0)) : byPic && tplUsed ? 0.85 : kw.length ? 0.5 : 0.4,
         // Chắc chắn (được tự cắt): đúng từ khoá / tên nhà cái ở ≥ 2 khung và độ dài hợp lý; còn lại để người xem duyệt
-        sure: strong >= 2 && !note,
+        sure: (strong >= 2 || (byPic && tplUsed)) && !note,
       });
     }
     // Hai cụm soát kỹ ra cùng một quảng cáo → gộp

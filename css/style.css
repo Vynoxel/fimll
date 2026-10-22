@@ -3659,3 +3659,56 @@ body.watching .site-footer, body.choosing .site-footer { display: none; }
   .topbar:has(.search.open) { gap: 8px; }
   .topbar:has(.search.open) .top-right { gap: 8px; }
 }
+.ad-tpls { margin: 12px 0 4px; padding: 10px 12px; border-radius: 12px; background: rgba(255,255,255,.04); border: 1px solid rgba(255,255,255,.08); }
+.ad-tpls summary { cursor: pointer; font-weight: 600; display: flex; align-items: center; gap: 8px; }
+.ad-tpls p { margin: 8px 0; }
+.ad-tpl-row { display: flex; align-items: center; gap: 10px; padding: 6px 0; border-top: 1px solid rgba(255,255,255,.06); }
+.ad-tpl-row small { flex: 1; }
+
+/* ---------- Trang Tài khoản (bố cục mới) ---------- */
+.ac.ac2 { display: block; max-width: 1180px; }
+.ac-banner { position: relative; overflow: hidden; padding: 26px 26px 20px; border-radius: 22px; margin-bottom: 16px; border: 1px solid rgba(255,255,255,.08);
+  background: radial-gradient(120% 140% at 0% 0%, color-mix(in srgb, var(--pc) 45%, transparent), transparent 60%), linear-gradient(160deg, #1d1e24, #131418); }
+.ac-banner.gold { border-color: rgba(245,179,1,.35);
+  background: radial-gradient(120% 140% at 0% 0%, rgba(245,179,1,.28), transparent 60%), radial-gradient(80% 120% at 100% 100%, color-mix(in srgb, var(--pc) 30%, transparent), transparent 60%), linear-gradient(160deg, #201d10, #131418); }
+.ac-banner-top { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
+.ac-banner .ac-who { flex: 1; min-width: 240px; }
+.ac-banner .ac-pic { width: 92px; height: 92px; font-size: 2.4rem; }
+.ac-hello { color: var(--muted); font-size: .85rem; }
+.ac-banner .ac-id b { font-size: clamp(1.5rem, 2.6vw, 2rem); }
+.ac-banner .ac-actions { margin: 0; flex: none; }
+.ac-banner .ac-actions .acc-pill { flex: none; }
+.ac-banner .ac-profiles { margin-top: 18px; }
+.ac-banner .ac-stats { grid-template-columns: repeat(4, 1fr); margin-top: 20px; }
+.ac-banner .ac-stat { background: rgba(0,0,0,.28); border-color: rgba(255,255,255,.08); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
+.ac-banner .ac-stat:hover { background: rgba(0,0,0,.4); }
+.ac2 .ac-admin { margin-bottom: 16px; }
+.ac-recent { margin: 6px 0 22px; }
+.ac-recent-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+.ac-recent-head h2 { margin: 0; font-size: .82rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.ac-recent-head a { display: inline-flex; align-items: center; gap: 2px; color: var(--muted); font-size: .85rem; }
+.ac-recent-head a:hover { color: #fff; }
+.ac-recent-list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.ac-rc { display: flex; flex-direction: column; gap: 7px; min-width: 0; color: inherit; }
+.ac-rc-img { position: relative; display: block; aspect-ratio: 16 / 9; border-radius: 12px; overflow: hidden; background: var(--surface-3) center / cover no-repeat; }
+.ac-rc-play { position: absolute; inset: 0; display: grid; place-items: center; background: rgba(0,0,0,.3); opacity: 0; transition: opacity .2s; }
+.ac-rc-play svg.i { width: 44px; height: 44px; padding: 12px; border-radius: 50%; background: rgba(229,9,20,.92); }
+.ac-rc:hover .ac-rc-play { opacity: 1; }
+.ac-rc b { font-size: .9rem; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ac2 .ac-main { gap: 22px; grid-template-columns: minmax(0, 1fr); }
+.ac2 .ac-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.ac2 .ac-item { border-radius: 14px; transition: background-color .2s, transform .2s, border-color .2s; }
+.ac2 .ac-item:hover { transform: translateY(-2px); border-color: rgba(255,255,255,.14); }
+@media (max-width: 1099px) { .ac2 .ac-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 799px) {
+  .ac-banner { padding: 20px 16px 16px; border-radius: 18px; }
+  .ac-banner .ac-pic { width: 72px; height: 72px; font-size: 1.9rem; }
+  .ac-banner .ac-actions { width: 100%; }
+  .ac-banner .ac-actions .acc-pill { flex: 1; }
+  .ac-banner .ac-stats { grid-template-columns: repeat(2, 1fr); gap: 8px; }
+  .ac-recent-list { display: flex; gap: 10px; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; margin: 0 -16px; padding: 0 16px; }
+  .ac-recent-list::-webkit-scrollbar { display: none; }
+  .ac-rc { flex: 0 0 64%; scroll-snap-align: start; }
+  .ac-rc b { font-size: .85rem; }
+  .ac2 .ac-grid { grid-template-columns: minmax(0, 1fr); }
+}

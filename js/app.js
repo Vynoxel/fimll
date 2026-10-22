@@ -4311,33 +4311,42 @@
     const sec = (name, body) => (body.trim() ? `<section class="ac-sec"><h2>${name}</h2><div class="ac-grid">${body}</div></section>` : "");
     const stat = (href, n, label, cls = "") => `<a class="ac-stat${cls}" href="${href}"><b>${n}</b><small>${label}</small></a>`;
     const contact = window.NETCHILL_CONFIG?.contactEmail;
+    // Đang xem gần đây (3 phim) — vào trang Tài khoản là xem tiếp được ngay
+    const recent = Object.entries(getProgress()).sort((x, y) => (y[1].updated || 0) - (x[1].updated || 0))
+      .map(([id]) => byId(id)).filter((m) => m && !m.adult).slice(0, 3);
+    const pc = a?.color || "#e50914";
     app.innerHTML = `
-      <div class="page ac">
-        <aside class="ac-side">
-          <section class="ac-card${cx ? " gold" : ""}">
+      <div class="page ac ac2" style="--pc:${esc(pc)}">
+        <section class="ac-banner${cx ? " gold" : ""}">
+          <div class="ac-banner-top">
             <div class="ac-who">
               ${a ? pfp(a, "ac-pic" + (cx ? " gold" : "")) : `<span class="ac-pic empty">${icon("user")}</span>`}
               <div class="ac-id">
+                <small class="ac-hello">${a ? "Xin chào," : ""}</small>
                 <b>${a ? esc(a.name) : authed ? "Đã đăng nhập" : "Khách"}</b>
-                <span>${authed ? `${esc(u?.username || "")} · ${Cloud.canEdit() ? "Quản Trị Viên" : "Thành Viên"}` : "Đăng nhập để lưu phim đang xem trên mọi máy"}</span>
+                <span>${authed ? `@${esc(u?.username || "")} · ${Cloud.canEdit() ? "Quản trị viên" : "Thành viên"}` : "Đăng nhập để lưu phim đang xem trên mọi máy"}</span>
                 ${cx || a?.kids ? `<div class="acc-tags">${cx ? `<span class="chillx-pill">${icon("spark")}ChillX</span>` : ""}${a?.kids ? `<span class="kids-pill">Trẻ em</span>` : ""}</div>` : ""}
               </div>
             </div>
-            ${others.length ? `<div class="ac-profiles"><small>Đổi hồ sơ</small><div>${others.map((p) =>
-              `<button data-switch-profile="${p.id}" title="Đổi sang ${esc(p.name)}">${pfp(p, "mini-avatar")}<span>${esc(p.name)}</span></button>`).join("")}</div></div>` : ""}
             <div class="ac-actions">
               ${a ? `<button class="acc-pill accent" data-edit-profile>${icon("edit")} Sửa hồ sơ</button>` : ""}
-              ${authed ? `<button class="acc-pill" data-action="logout">Đăng xuất</button>` : showLogin || !Cloud.isReady() ? `<a class="acc-pill accent" href="#/login">Đăng nhập</a>` : ""}
+              ${authed ? `<button class="acc-pill" data-action="logout">${icon("logout")} Đăng xuất</button>` : showLogin || !Cloud.isReady() ? `<a class="acc-pill accent" href="#/login">Đăng nhập</a>` : ""}
             </div>
-          </section>
+          </div>
+          ${others.length ? `<div class="ac-profiles"><small>Đổi hồ sơ</small><div>${others.map((p) =>
+            `<button data-switch-profile="${p.id}" title="Đổi sang ${esc(p.name)}">${pfp(p, "mini-avatar")}<span>${esc(p.name)}</span></button>`).join("")}</div></div>` : ""}
           ${authed ? `<div class="ac-stats">
             ${stat("#/history", Object.keys(getProgress()).length, "đang xem")}
-            ${stat("#/list", getFavs().length, "danh sách")}
+            ${stat("#/list", getFavs().length, "trong danh sách")}
             ${!kids && !owner ? stat("#/wallet", kfmt(u?.balance || 0) + " C", "số dư Coin") : stat("#/notices", notices, "thông báo mới")}
             ${!kids ? stat("#/chillx", esc(cxState), "ChillX", cx ? " gold" : "") : stat("#/profiles", P.list().length, "hồ sơ")}
           </div>` : ""}
-          ${admin ? `<a class="acc-alert ac-admin" href="#/admin">${icon("lock")}<span><b>Quản trị</b><small>Phim, thành viên, ChillX, nguồn lưu, báo lỗi ứng dụng</small></span><em class="rp-badge" data-rp-badge hidden></em>${icon("right")}</a>` : ""}
-        </aside>
+        </section>
+        ${admin ? `<a class="acc-alert ac-admin" href="#/admin">${icon("lock")}<span><b>Quản trị</b><small>Phim, thành viên, ChillX, nguồn lưu, báo lỗi ứng dụng</small></span><em class="rp-badge" data-rp-badge hidden></em>${icon("right")}</a>` : ""}
+        ${recent.length ? `<section class="ac-recent"><div class="ac-recent-head"><h2>Xem tiếp</h2><a href="#/history">Tất cả ${icon("right")}</a></div>
+          <div class="ac-recent-list">${recent.map((m) => `<a class="ac-rc" href="${playHref(m)}">
+            <span ${bgAttr(m, "ac-rc-img")}><span class="card-progress"><i style="width:${progressPct(m.id) || 0}%"></i></span><span class="ac-rc-play">${icon("play")}</span></span>
+            <b>${esc(m.label || m.title)}</b></a>`).join("")}</div></section>` : ""}
         <div class="ac-main">
           ${sec("Xem phim", `
             ${item("#/history", "clock", "red", "Đang xem", "Xem tiếp đúng chỗ đã dừng")}
