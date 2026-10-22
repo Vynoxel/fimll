@@ -53,9 +53,14 @@ class LogicTest {
         val lib = Library.parse(b)
         assertEquals(listOf("Phim thường"), lib.forProfile(null).map { it.name })
         assertEquals(listOf("Phim thường"), lib.forProfile(lib.profiles[0]).map { it.name })
-        val x = lib.adultTitles.single().first
-        assertTrue(x.adult && !x.unlockWatch && x.unlockSub)
-        assertEquals(5000, x.priceWatch); assertEquals("coin", x.excl)
+        if (ADULT_ZONE) {
+            val x = lib.adultTitles.single().first
+            assertTrue(x.adult && !x.unlockWatch && x.unlockSub)
+            assertEquals(5000, x.priceWatch); assertEquals("coin", x.excl)
+        } else {
+            // Góc 18+ đang tắt: phim 18+ bị bỏ hẳn khỏi thư viện (không mở được cả khi biết mã)
+            assertTrue(lib.adultTitles.isEmpty()); assertEquals(null, lib.video("b2"))
+        }
         assertTrue(lib.video("a1")!!.unlockWatch)
     }
 }

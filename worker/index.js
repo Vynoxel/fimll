@@ -978,10 +978,15 @@ function publicVideo(v, storageNames) {
 }
 
 // ---------- API ----------
+// Bật lại Góc 18+ cho ứng dụng Android / trang Switch: đổi thành true (kèm ADULT_ZONE trong app)
+const ADULT_IN_APPS = false;
 async function handleApi(request, env, url) {
   const path = url.pathname;
   const method = request.method;
   chillx.useEnv(env);
+  // Góc 18+ trên ứng dụng (Android "android", trang Switch "nx") đang tắt: không gửi phim 18+, chặn mọi API 18+
+  const fromApp = !ADULT_IN_APPS && !!request.headers.get("x-fimll-app");
+  if (fromApp && (path.startsWith("/api/adult/") || path.startsWith("/api/account/adult"))) throw new HttpError(403, "Góc 18+ không có trên ứng dụng");
   // Chống giả mạo yêu cầu từ trang web khác (CSRF): thao tác ghi phải đến từ chính trang này
   if (method !== "GET" && method !== "HEAD" && path !== "/api/pay/sepay") {
     const origin = request.headers.get("origin");
@@ -1002,7 +1007,7 @@ async function handleApi(request, env, url) {
     ]);
     const out = { enabled: true, configured: !!env.FIMLL_PASSWORD, db: !!env.DB, authed: !!user, publicCatalog, user: publicUser(user) };
     if (user && url.searchParams.get("boot")) {
-      const [videos, series, profiles] = await Promise.all([videoList(d, { admin: user.role === "admin", adult: user.role === "admin" || !!user.adult, user }), seriesList(d), profileList(d, user)]);
+      const [videos, series, profiles] = await Promise.all([videoList(d, { admin: user.role === "admin", adult: !fromApp && (user.role === "admin" || !!user.adult), user }), seriesList(d), profileList(d, user)]);
       out.boot = { videos, series, profiles };
     }
     return json(out);
@@ -1395,7 +1400,7 @@ async function handleApi(request, env, url) {
   if (path === "/api/account/schedule" && method === "GET") {
     const rows = (await d.prepare(`SELECT id, title, series, episode, publish_at, vip, vip_until, adult, updated, thumb IS NOT NULL AS has_thumb FROM videos
         WHERE status = 'ready' AND hq_of IS NULL AND publish_at > ? ORDER BY publish_at LIMIT 100`).bind(Date.now()).all()).results;
-    return json(rows.filter((r) => (user.role === "admin" || r.vip !== 2) && !adultBlocked(r, user)).map((r) => ({ id: r.id, title: r.title, series: r.series, episode: r.episode, at: r.publish_at,
+    return json(rows.filter((r) => (user.role === "admin" || r.vip !== 2) && !adultBlocked(r, user) && !(fromApp && r.adult)).map((r) => ({ id: r.id, title: r.title, series: r.series, episode: r.episode, at: r.publish_at,
       vip: !!r.vip, thumb: r.has_thumb ? `/media/${r.id}/thumb.jpg?v=${r.updated}` : null })));
   }
   // Quản trị viên: báo ngay (không chờ 5 phút)
@@ -1749,7 +1754,7 @@ async function handleApi(request, env, url) {
   if (apm && method === "GET") {
     const id = apm[1];
     const v = await d.prepare("SELECT id, title, series, storage, ref, url, type, hq_of, vip, vip_until, adult, adult_x, adult_xprice, status, publish_at, updated FROM videos WHERE id = ? AND status = 'ready'").bind(id).first();
-    if (!v || adultBlocked(v, user)) throw new HttpError(404, "Không tìm thấy phim");
+    if (!v || adultBlocked(v, user) || (fromApp && await adultBase(d, v))) throw new HttpError(404, "Không tìm thấy phim");
     if (v.adult && !(await adultPaid(d, user, v, "watch"))) throw new HttpError(402, "Phim độc quyền Góc 18+ — mở khoá trong trang phim");
     if (unreleased(v) && user.role !== "admin") throw new HttpError(403, "Phim chưa tới giờ công chiếu");
     if (adminOnly(v) && user.role !== "admin") throw new HttpError(404, "Không tìm thấy phim");
@@ -2411,7 +2416,7 @@ async function handleApi(request, env, url) {
   }
 
   // ----- Phim -----
-  if (path === "/api/videos" && method === "GET") return json(await videoList(d, { admin: user.role === "admin", adult: user.role === "admin" || !!user.adult, user }));
+  if (path === "/api/videos" && method === "GET") return json(await videoList(d, { admin: user.role === "admin", adult: !fromApp && (user.role === "admin" || !!user.adult), user }));
 
   if (path === "/api/videos/link" && method === "POST") {
     const body = await readJson(request);

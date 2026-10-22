@@ -31,6 +31,8 @@ data class Video(
     /** Mã nguồn lưu đang chứa phim ("link" = liên kết ngoài) */
     val storage: String? = null,
     val size: Long = 0,
+    /** Độ phân giải bản thường (chiều cao, vd 1080) — nhãn Chất lượng trong trình phát */
+    val res: Int? = null,
     /** Phim Góc 18+: đã mở khoá xem / phụ đề chưa, giá Coin, độc quyền ("coin" | "chillx") */
     val adult: Boolean = false,
     val unlockWatch: Boolean = true, val unlockSub: Boolean = true,
@@ -49,6 +51,7 @@ data class Video(
             aiSrc = j.optJSONObject("aiSub")?.str("src"),
             publishAt = j.optLong("publishAt").takeIf { it > 0 },
             storage = j.str("storage"), size = j.optLong("size"),
+            res = j.optInt("res").takeIf { it > 0 },
             adult = j.optBoolean("adult"),
             unlockWatch = j.optJSONObject("unlock")?.optBoolean("watch", true) ?: true,
             unlockSub = j.optJSONObject("unlock")?.optBoolean("sub", true) ?: true,
@@ -89,7 +92,8 @@ class Library(val titles: List<Title>, val profiles: List<Profile>) {
 
     companion object {
         fun parse(b: JSONObject): Library {
-            val vids = b.optJSONArray("videos")?.let { a -> (0 until a.length()).map { Video.parse(a.getJSONObject(it)) } } ?: emptyList()
+            // Góc 18+ đang tắt (ADULT_ZONE = false): bỏ hẳn phim 18+ khỏi thư viện — không lọt vào danh sách, tìm kiếm, quản trị, trình phát
+            val vids = b.optJSONArray("videos")?.let { a -> (0 until a.length()).map { Video.parse(a.getJSONObject(it)) } }?.filter { ADULT_ZONE || !it.adult } ?: emptyList()
             val seriesInfo = mutableMapOf<String, JSONObject>()
             b.optJSONArray("series")?.let { a -> for (i in 0 until a.length()) a.getJSONObject(i).let { seriesInfo[it.optString("name").lowercase()] = it } }
             val titles = mutableListOf<Title>()

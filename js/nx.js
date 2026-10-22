@@ -16,6 +16,7 @@
     var x = new XMLHttpRequest();
     x.open(method, path, true);
     x.withCredentials = true;
+    x.setRequestHeader("x-fimll-app", "nx"); // trang Switch: máy chủ không gửi phim 18+
     if (body) x.setRequestHeader("content-type", "application/json");
     x.onload = function () {
       var j = {};
