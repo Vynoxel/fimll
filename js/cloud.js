@@ -1672,8 +1672,8 @@ window.Cloud = (() => {
         <h2>Đã cắt quảng cáo</h2>
         <p class="muted small">Bấm <b>Xem</b> để phát lại đúng đoạn đã cắt (từ bản gốc). Cắt nhầm thì bấm <b>Khôi phục</b> — phim trở lại như trước khi cắt.
           Bản gốc tự xoá sau 7 ngày; xem xong thấy đúng thì có thể <b>Xoá bản gốc</b> ngay cho nhẹ.</p>
-        ${list.length ? `<div class="cut-refine-bar"><button type="button" class="btn btn-white btn-sm" data-cut-refine>${F().icon("search")} Soát lại mép ${list.length} phim</button>
-          <small class="muted">Dò lại bản gốc tìm đúng chỗ quảng cáo nối vào phim — báo đoạn cắt thiếu (còn sót quảng cáo) hoặc lẹm vào phim, bấm một nút để cắt lại cho chuẩn.</small></div>` : ""}
+        ${list.length ? `<div class="cut-refine-bar"><button type="button" class="btn btn-white btn-sm" data-cut-refine>${F().icon("search")} Soát tất cả ${list.length} phim</button>
+          <small class="muted">Dò lại bản gốc tìm đúng chỗ quảng cáo nối vào phim — báo đoạn cắt thiếu (còn sót quảng cáo) hoặc lẹm vào phim. Muốn duyệt từng phim: bấm <b>Soát mép phim này</b> trong từng phim, xem đề xuất rồi mới cắt lại.</small></div>` : ""}
         <video controlslist="nodownload" class="ad-preview" controls playsinline preload="none" hidden></video>
         ${list.length ? list.map((v) => `
           <section class="cut-item" data-id="${v.id}">
@@ -1682,7 +1682,8 @@ window.Cloud = (() => {
             <div class="cut-segs">${v.backup.cuts.map(([a, b]) => `<button type="button" class="chip" data-cut-play="${v.id}" data-a="${a}" data-b="${b}">
               ${F().icon("play")} ${clock(a)} – ${clock(b)}</button>`).join("")}</div>
             <div class="cut-fix" data-fix="${v.id}" hidden></div>
-            <div class="btns"><button type="button" class="btn btn-gray btn-sm" data-cloud="cut-restore" data-id="${v.id}">Khôi phục bản gốc</button>
+            <div class="btns"><button type="button" class="btn btn-white btn-sm" data-cut-refine="${v.id}">${F().icon("search")} Soát mép phim này</button>
+              <button type="button" class="btn btn-gray btn-sm" data-cloud="cut-restore" data-id="${v.id}">Khôi phục bản gốc</button>
               <button type="button" class="btn btn-gray btn-sm" data-cloud="cut-drop" data-id="${v.id}">${F().icon("trash")} Xoá bản gốc</button></div>
           </section>`).join("") : `<p class="empty">Chưa có phim nào vừa cắt quảng cáo (bản gốc chỉ giữ 7 ngày).</p>`}
         <div class="btns"><button type="button" class="btn btn-gray btn-sm" data-close>Đóng</button></div>
@@ -1751,12 +1752,15 @@ window.Cloud = (() => {
   let refining = false;
   document.addEventListener("click", async (e) => {
     const go = e.target.closest?.("[data-cut-refine]");
+    if (go && refining) { F().toast("Đang soát phim khác — chờ xong rồi bấm lại", { type: "info" }); return; }
     if (go && !refining) {
+      // data-cut-refine="<id>": chỉ soát phim đó (duyệt từng phim); để trống: soát tất cả
+      const one = go.dataset.cutRefine;
       refining = true; go.disabled = true;
       const A = await import(new URL("js/adcut.js", document.baseURI).href);
       let fixable = 0;
       try {
-        for (const box of document.querySelectorAll("#cuts-review .cut-fix")) {
+        for (const box of document.querySelectorAll(one ? `#cuts-review .cut-fix[data-fix="${one}"]` : "#cuts-review .cut-fix")) {
           const v = videos.find((x) => x.id === box.dataset.fix);
           if (!v?.backup) continue;
           box.hidden = false;
@@ -1792,7 +1796,8 @@ window.Cloud = (() => {
           } catch (err) { box.innerHTML = `<small class="form-error">Không soát được: ${esc(err.message)}</small>`; }
         }
         // Số phiên bản cách soát (đổi khi sửa thuật toán) — để biết máy đang chạy bản nào (bộ nhớ đệm cũ cho kết quả cũ)
-        F().toast(`${fixable ? `${fixable} phim nên cắt lại cho chuẩn — xem đề xuất trong danh sách` : "Các phim đã cắt đều đúng mép"} · soát mép bản 6`, { type: "info" });
+        F().toast(one ? `${fixable ? "Phim này nên cắt lại — bấm Xem để kiểm tra đề xuất" : "Phim này đã đúng mép"} · soát mép bản 6`
+          : `${fixable ? `${fixable} phim nên cắt lại cho chuẩn — xem đề xuất trong danh sách` : "Các phim đã cắt đều đúng mép"} · soát mép bản 6`, { type: "info" });
       } finally { refining = false; go.disabled = false; }
       return;
     }
@@ -1806,8 +1811,11 @@ window.Cloud = (() => {
         await loadVideos(); emit();
         const v = videos.find((x) => x.id === id);
         startCut(id, ranges, { hq: !!v?.hq, mode: "review", notes: ranges.map(() => "Cắt lại theo mép chuẩn") });
-        F().closeModal();
-        F().toast("Đang cắt lại theo mép chuẩn — xem tiến độ ở Phim của tôi");
+        // Giữ hộp mở để duyệt tiếp phim khác; phim này ghi "đang cắt lại"
+        const sec = redo.closest(".cut-item");
+        if (sec) sec.innerHTML = `<div class="cut-head"><b>${esc(v ? (v.series ? `${v.series} · Tập ${v.episode ?? "?"}` : v.title) : "")}</b>
+          <small class="muted">Đang cắt lại theo mép chuẩn (${ranges.map(([a, b]) => `${clock(a)}–${clock(b)}`).join(", ")}) — xem tiến độ ở Phim của tôi</small></div>`;
+        F().toast("Đang cắt lại phim này — duyệt tiếp các phim khác được");
       } catch (err) { redo.disabled = false; F().toast(err.message, { error: true }); }
       return;
     }
