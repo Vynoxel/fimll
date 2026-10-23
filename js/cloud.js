@@ -1772,7 +1772,7 @@ window.Cloud = (() => {
               const da = x.a - x.na, db = x.nb - x.b; // > 0: quảng cáo còn sót ở phía đó; < 0: đã cắt lẹm vào phim
               if (Math.abs(da) < 0.5 && Math.abs(db) < 0.5) return `<li class="ok"><span>${F().icon("check")} ${clock(x.a)} – ${clock(x.b)}</span><small class="muted">mép chuẩn</small></li>`;
               const miss = Math.max(0, da) + Math.max(0, db), over = Math.max(0, -da) + Math.max(0, -db);
-              return `<li class="fix"><span>${clock(x.a)} – ${clock(x.b)} → <b>${clock(x.na)} – ${clock(x.nb)}</b></span><small>${[miss >= 0.5 ? `còn sót ${Math.round(miss)} giây quảng cáo` : "", over >= 0.5 ? `lẹm ${Math.round(over)} giây phim` : ""].filter(Boolean).join(" · ")}</small>
+              return `<li class="fix"><span>${clock(x.a)} – ${clock(x.b)} → <b>${clock(x.na)} – ${clock(x.nb)}</b></span><small>${[miss >= 0.5 ? `còn sót ${Math.round(miss)} giây quảng cáo` : "", over >= 0.5 ? `lẹm ${Math.round(over)} giây phim` : "", x.guess ? "mép đoán (không thấy mối nối) — xem thử trước" : ""].filter(Boolean).join(" · ")}</small>
                 <button type="button" class="btn btn-gray btn-sm" data-cut-play="${v.id}" data-a="${x.na}" data-b="${x.nb}">${F().icon("play")} Xem</button></li>`;
             });
             const need = r.some((x) => x.na != null && (Math.abs(x.a - x.na) >= 0.5 || Math.abs(x.nb - x.b) >= 0.5));

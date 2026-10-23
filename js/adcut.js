@@ -476,20 +476,68 @@ async function findSplice(small, a0, b0, total, signal, { startMax = a0 + 0.5, e
   const cut = fr.map((f, i) => (i ? gridDiff(fr[i - 1].g, f.g) : 0));
   const starts = [], ends = [];
   fr.forEach((f, i) => { if (i && cut[i] >= CUT_MIN) { if (f.t <= startMax) starts.push(i); if (f.t >= endMin) ends.push(i); } });
+  // Khung có "bản sao" ở phần phim xung quanh (cảnh quay đi quay lại) → là phim. Hình quảng cáo không lặp lại ngoài quảng cáo.
+  // Đoạn định cắt mà nhiều khung là phim → mối nối giả (vd cảnh A → cảnh B → quảng cáo → cảnh A: A trước ≈ A sau nhưng B là phim)
+  const SAME = 14, twins = fr.map(() => null);
+  const twinOf = (k) => (twins[k] ??= fr.map((_, m) => m).filter((m) => Math.abs(m - k) > 2 && gridDiff(fr[k].g, fr[m].g) <= SAME));
+  const filmy = (i, j) => { // tỉ lệ khung trong [i, j) có bản sao nằm ngoài đoạn
+    let n = 0, c = 0;
+    for (let k = i; k < j; k += 2) { n++; if (twinOf(k).some((m) => m < i - 1 || m > j)) c++; }
+    return n ? c / n : 0;
+  };
   let best = null;
   for (const i of starts) for (const j of ends) {
     const len = fr[j].t - fr[i].t;
     if (len < 5 || len > 180) continue;
     const cont = gridDiff(fr[i - 1].g, fr[j].g);
     if (cont > CONT_MAX || cont * 2.5 >= Math.min(cut[i], cut[j])) continue;
-    const score = cont - 0.05 * (cut[i] + cut[j]); // mối nối giống nhất, rồi tới mép chuyển cảnh rõ nhất
-    if (!best || score < best.score) best = { i, j, score };
+    // Mối nối giống nhất, mép rõ nhất; càng nới xa khỏi đoạn có chữ / đoạn đã cắt càng bị trừ điểm (ưu tiên mối nối sát nhất)
+    const ext = Math.max(0, a0 - fr[i].t) + Math.max(0, fr[j].t - b0), shrink = Math.max(0, fr[i].t - a0) + Math.max(0, b0 - fr[j].t);
+    const score = cont - 0.05 * (cut[i] + cut[j]) + 0.25 * ext + 0.1 * shrink;
+    if (best && score >= best.score) continue;
+    if (filmy(i, j) > 0.2) continue;
+    best = { i, j, score };
   }
-  if (!best) return null;
+  if (!best) return guessEdges(small, fr, cut, a0, b0, signal);
   // Tinh chỉnh từng 0,1 giây trong khoảng nửa giây chứa mép
   const a = await sceneEdge(small, fr[best.i - 1].t, fr[best.i].t, fr[best.i].t, signal, 0.1);
   const b = await sceneEdge(small, fr[best.j - 1].t, fr[best.j].t, fr[best.j].t, signal, 0.1);
   return { a, b };
+}
+// Không có mối nối liền mạch (quảng cáo chèn đúng chỗ chuyển cảnh): đoán mép — nới từ đoạn có chữ ra từng chỗ chuyển cảnh, dừng ở chỗ
+// mà phía bên kia chắc chắn là phim (cảnh có bản sao ở cảnh khác quanh đó: phim quay đi quay lại, quảng cáo thì không).
+// Chỉ là đoán (cảnh phim chỉ xuất hiện một lần thì không chứng minh được) → { a, b, guess: true }: để người xem duyệt, không tự cắt
+async function guessEdges(small, fr, cut, a0, b0, signal) {
+  const shot = []; let sid = 0;
+  fr.forEach((f, i) => { if (i && cut[i] >= CUT_MIN) sid++; shot.push(sid); });
+  // Điểm xuất phát lùi vào trong đoạn 0,6 giây: khung đúng ở mép (vd mép của đoạn đã cắt) có thể đã là phim
+  let ia = fr.findIndex((f) => f.t >= a0 + 0.6), ib = fr.findLastIndex((f) => f.t <= b0 - 0.6);
+  if (ia < 0 || ib < ia) { ia = fr.findIndex((f) => f.t >= a0 - 0.01); ib = fr.findLastIndex((f) => f.t <= b0 + 0.01); }
+  if (ia < 1 || ib < ia || ib >= fr.length - 1) return null;
+  // Khung k là phim chắc chắn: giống một khung ở cảnh khác, nằm ngoài [lo, hi]
+  const film = (k, lo, hi) => fr.some((f, m) => (m < lo || m > hi) && shot[m] !== shot[k] && gridDiff(fr[k].g, f.g) <= 14);
+  // Gọt hai đầu: khung ở mép đoạn đã là phim (đoạn cắt cũ lố sang phim) → bỏ ra trước khi đoán
+  const lo0 = ia, hi0 = ib;
+  while (ia <= ib && film(ia, lo0, hi0)) ia++;
+  while (ib >= ia && film(ib, lo0, hi0)) ib--;
+  if (ia < 1 || ib < ia) return null;
+  const proven = (from, to, lo, hi) => { let n = 0, c = 0; for (let k = from; k < to; k++) { n++; if (film(k, lo, hi)) c++; } return n >= 3 && c / n >= 0.5; };
+  const MAXEXT = 30;
+  let si = null, ej = null;
+  for (let i = ia; i >= 1 && fr[ia].t - fr[i].t <= MAXEXT; i--) {
+    if (cut[i] < CUT_MIN) continue;
+    if (proven(Math.max(0, i - 6), i, i, ib)) { si = i; break; } // phía trước chỗ chuyển cảnh là phim → đây là đầu quảng cáo
+    if (proven(i, Math.min(ia, i + 6), i - 1, i - 1)) break; // phía sau đã là phim → không nới tiếp
+  }
+  for (let j = ib + 1; j < fr.length && fr[j].t - fr[ib].t <= MAXEXT; j++) {
+    if (cut[j] < CUT_MIN) continue;
+    if (proven(j, Math.min(fr.length, j + 6), ia, j - 1)) { ej = j; break; }
+    if (proven(Math.max(ib + 1, j - 6), j, j, j)) break;
+  }
+  if (si == null || ej == null) return null;
+  const a = await sceneEdge(small, fr[si - 1].t, fr[si].t, fr[si].t, signal, 0.1);
+  const b = await sceneEdge(small, fr[ej - 1].t, fr[ej].t, fr[ej].t, signal, 0.1);
+  return { a, b, guess: true };
 }
 // Soát lại mép các đoạn đã cắt (trên bản gốc): tìm mối nối quanh mỗi đoạn — đoạn cắt thiếu (còn sót quảng cáo) hoặc lẹm vào phim
 // → đề xuất mép chuẩn. cuts: [[a, b]…] → [{ a, b, na, nb }] (na / nb null: không thấy mối nối, giữ nguyên)
@@ -504,10 +552,9 @@ export async function refineCuts({ url, cuts, signal, onProgress }) {
     const out = [];
     for (const [k, [a, b]] of cuts.entries()) {
       onProgress?.(k / cuts.length);
-      // Mép thật có thể sớm / muộn hơn mép đã cắt: cho đầu lệch tới +4 giây, cuối lệch tới −4 giây (đoạn cắt lẹm vào phim)
-      const room = Math.min(4, (b - a) / 3);
-      const sp = await findSplice(small, a, b, total, signal, { startMax: a + room, endMin: b - room });
-      out.push({ a, b, na: sp ? sp.a : null, nb: sp ? sp.b : null });
+      // Mép thật có thể nằm sâu bên trong đoạn đã cắt (đoạn cũ cắt lố sang phim): cho đầu / cuối lùi vào trong tới sát nhau (còn ≥ 5 giây)
+      const sp = await findSplice(small, a, b, total, signal, { startMax: b - 5, endMin: a + 5 });
+      out.push({ a, b, na: sp ? sp.a : null, nb: sp ? sp.b : null, guess: !!sp?.guess });
     }
     onProgress?.(1);
     return out;
@@ -658,7 +705,8 @@ export async function keywordScan({ url, keywords = [], domains = false, preset 
       }
       // Biên: tìm "mối nối" (quảng cáo chèn giữa phim: khung phim ngay trước = khung ngay sau) — ra đủ cả phần quảng cáo không có chữ;
       // không thấy mối nối (quảng cáo ở đầu / cuối phim…) → chỗ chuyển cảnh mạnh nhất ngay trước chữ đầu tiên / sau chữ cuối cùng
-      const sp = await findSplice(small, a0, b0, total, signal);
+      let sp = await findSplice(small, a0, b0, total, signal);
+      const guessed = !!sp?.guess, exact = !!sp && !guessed;
       let a = sp ? sp.a : await sceneEdge(small, Math.max(0, a0 - 3), a0, a0, signal);
       let b = sp ? sp.b : await sceneEdge(small, b0, Math.min(total, b0 + 3), Math.min(total, b0 + 1), signal);
       const span = dense.filter((x) => x.t >= a0 - 0.01 && x.t <= b0 + 0.01 && marked(x));
@@ -668,29 +716,30 @@ export async function keywordScan({ url, keywords = [], domains = false, preset 
       // Quảng cáo đã gặp (cùng từ khoá): khớp hình ảnh với mẫu đã lưu → đúng đầu / cuối cả khi chữ chỉ hiện một phần quảng cáo
       let tplUsed = false, note = "";
       const tk = kwKeys.find((k) => !k.weak && tpls[k.f]) || (gr.tpl ? { f: gr.tpl, raw: tpls[gr.tpl]?.raw || gr.tpl } : null);
-      if (tk && !sp) { // có mối nối thì mép đã chính xác tới khung hình — không cần (và không nên) lấy theo mẫu
+      if (tk && !exact) { // có mối nối thì mép đã chính xác tới khung hình — không cần (và không nên) lấy theo mẫu
         const m = alignTpl(tpls[tk.f], dense, a, b);
         if (m) { a = await sceneEdge(small, Math.max(0, m.a - 1.5), m.a + 1.5, m.a, signal); b = await sceneEdge(small, m.b - 1.5, Math.min(total, m.b + 1.5), m.b, signal); tplUsed = true; }
       }
       // Cụm chỉ giống hình (không có chữ) mà không khớp được cả mẫu → bỏ, tránh cắt nhầm cảnh phim
-      if (gr.tpl && !tplUsed && !sp && !kwKeys.length) continue;
+      if (gr.tpl && !tplUsed && !exact && !kwKeys.length) continue;
       if (b - a > LONG) { overlay += span.length; continue; }
       const sk = kwKeys.find((k) => !k.weak);
       // Đoạn đủ chắc (nhiều khung có chữ, dài vừa phải) → lưu làm mẫu cho các tập sau
-      if (!tplUsed && sk && strong >= 3 && b - a >= 15 && b - a <= 120 && !tpls[sk.f]?.ok && (!tpls[sk.f] || b - a > tpls[sk.f].len + 1)) {
+      if (!tplUsed && !guessed && sk && strong >= 3 && b - a >= 15 && b - a <= 120 && !tpls[sk.f]?.ok && (!tpls[sk.f] || b - a > tpls[sk.f].len + 1)) {
         tpls[sk.f] = { len: b - a, h: await tplHashes(small, a, b, signal), raw: sk.raw, at: Date.now() };
         saveTpl(tpls);
       }
       const len = b - a, typical = sk && tpls[sk.f] ? tpls[sk.f].len : 0;
-      if (!tplUsed && !sp && (len < 15 || (typical && len < typical * 0.7))) note = `Đoạn ngắn ${Math.round(len)} giây${typical > len + 1 ? ` (quảng cáo này thường ${Math.round(typical)} giây)` : ""} — có thể thiếu, xem thử rồi sửa giờ`;
+      if (guessed && !tplUsed) note = "Mép đoán theo hình (quảng cáo chèn đúng chỗ chuyển cảnh, không thấy mối nối) — xem thử trước khi cắt";
+      else if (!tplUsed && !exact && (len < 15 || (typical && len < typical * 0.7))) note = `Đoạn ngắn ${Math.round(len)} giây${typical > len + 1 ? ` (quảng cáo này thường ${Math.round(typical)} giây)` : ""} — có thể thiếu, xem thử rồi sửa giờ`;
       const mid = span[Math.floor(span.length / 2)] || dense[Math.floor(dense.length / 2)];
       const byPic = gr.tpl && !kw.length;
       segs.push({
         a: Math.max(0, a), b: Math.min(total, b), kind: kw.length || byPic ? "keyword" : "domain",
         text: byPic ? `Khớp mẫu quảng cáo “${tk.raw}” (nhận ra bằng hình)` : (kw.length ? kw : dom).slice(0, 3).join(" · "), thumb: (mid?.sm || first.canvas).toDataURL("image/jpeg", 0.7), hits: span.length, note,
-        confidence: strong ? Math.min(1, 0.6 + strong * 0.08 + (tplUsed || sp ? 0.2 : 0)) : byPic && (tplUsed || sp) ? 0.85 : kw.length ? 0.5 : 0.4,
+        confidence: strong ? Math.min(1, 0.6 + strong * 0.08 + (tplUsed || exact ? 0.2 : 0)) : byPic && (tplUsed || exact) ? 0.85 : kw.length ? 0.5 : 0.4,
         // Chắc chắn (được tự cắt): đúng từ khoá / tên nhà cái ở ≥ 2 khung và độ dài hợp lý; còn lại để người xem duyệt
-        sure: (strong >= 2 || (byPic && (tplUsed || sp))) && !note,
+        sure: (strong >= 2 || (byPic && (tplUsed || exact))) && !note,
       });
     }
     // Hai cụm soát kỹ ra cùng một quảng cáo → gộp
