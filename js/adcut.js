@@ -52,8 +52,25 @@ async function sceneEdge(sink, from, to, fallback, signal, step = 0.5) {
   return best;
 }
 
+// Đọc phim qua mạng (4 luồng song song). Lỗi 416 (xin đọc quá cuối file — luồng đọc trước chạy vượt cuối file, hoặc Google Drive báo
+// thoáng qua) trước đây làm hỏng cả lượt dò ("Error fetching …: 416"): giờ thử lại 1 lần, vẫn 416 thì trả "rỗng" = đã tới cuối file
+async function fetch416(input, init) {
+  let res = await fetch(input, init);
+  if (res.status !== 416) return res;
+  await new Promise((r) => setTimeout(r, 800));
+  res = await fetch(input, init);
+  if (res.status !== 416) return res;
+  const start = Number(/bytes=(\d+)-/.exec(new Headers(init?.headers).get("range") || "")?.[1]);
+  const total = Number(/\/(\d+)/.exec(res.headers.get("content-range") || "")?.[1]);
+  const k = `${input}|${start}`;
+  fetch416.seen.set(k, (fetch416.seen.get(k) || 0) + 1);
+  if (!Number.isFinite(start) || fetch416.seen.get(k) > 3) return res; // lặp lại mãi ở cùng chỗ → để báo lỗi thật
+  return new Response(new Uint8Array(0), { status: 206, headers: { "content-length": "0",
+    ...(Number.isFinite(total) ? { "content-range": `bytes ${start}-${start}/${total}` } : {}) } });
+}
+fetch416.seen = new Map();
 async function openInput(MB, url) {
-  return new MB.Input({ source: new MB.UrlSource(url, { requestInit: { credentials: "same-origin", headers: { "x-fimll-tool": "1" } }, parallelism: 4 }), formats: MB.ALL_FORMATS });
+  return new MB.Input({ source: new MB.UrlSource(url, { requestInit: { credentials: "same-origin", headers: { "x-fimll-tool": "1" } }, parallelism: 4, fetchFn: fetch416 }), formats: MB.ALL_FORMATS });
 }
 
 // check(image, count) → { ads: [{ tile, kind: "gambling" | "ad" | "overlay", text }] } (máy chủ gọi AI xem ảnh)
