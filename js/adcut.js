@@ -605,7 +605,9 @@ async function guessEdges(small, fr, cut, a0, b0, signal) {
 }
 // Soát lại mép các đoạn đã cắt (trên bản gốc): tìm mối nối quanh mỗi đoạn — đoạn cắt thiếu (còn sót quảng cáo) hoặc lẹm vào phim
 // → đề xuất mép chuẩn. cuts: [[a, b]…] → [{ a, b, na, nb }] (na / nb null: không thấy mối nối, giữ nguyên)
-export async function refineCuts({ url, cuts, keywords = [], signal, onProgress }) {
+// Soát mép một đoạn [a, b] (dùng chung cho Soát lại mép và bước cuối của Dò quảng cáo): độ rực màu, đối chiếu chữ quảng cáo
+// đọc được (cả logo nhỏ ở góc), mối nối sát chữ. → { a, b, na, nb, sure, noText }
+function makeRefiner({ small, big, total, keywords = [], signal, needPool }) {
   // Chữ quảng cáo dùng để neo mép: từ khoá riêng + tên nhà cái có sẵn + tên miền lạ (cụm từ chung bỏ qua — dễ gặp trong phim)
   // Tên nhà cái có sẵn phải khớp đúng từng ký tự (khớp gần đúng thì phụ đề / chữ trong phim dễ bị đọc thành "Thabet", "Fi88"…);
   // từ khoá người dùng tự nhập được sai 1–2 ký tự như khi dò; tên miền lạ phải có chữ số (9922.com, new88.vip…)
@@ -613,6 +615,55 @@ export async function refineCuts({ url, cuts, keywords = [], signal, onProgress 
   for (const raw of keywords) { const f = foldText(raw); if (f.length >= 3 && !seen.has(f)) { seen.add(f); mine.push({ raw, f }); } }
   for (const raw of GAMBLING.brands) { const f = foldText(raw); if (f.length >= 4 && !seen.has(f)) { seen.add(f); brands.push(f); } }
   const isAd = (x) => { const t = foldText(x); return matchKeywords(x, mine).length > 0 || brands.some((f) => t.includes(f)) || findDomains(x).some((d) => /\d/.test(d)); };
+  // Đọc chữ (kỹ, cả logo ở góc) ở các giây trong [from, to] → các giây có chữ quảng cáo
+  const textAt = async (from, to) => {
+    const ts = []; for (let t = Math.max(0, from); t <= Math.min(total - 0.1, to); t += 1) ts.push(t);
+    const jobs = [];
+    for await (const wc of big.canvasesAtTimestamps(ts)) {
+      if (signal?.aborted) throw cancelled();
+      if (!wc) continue;
+      const c = Object.assign(document.createElement("canvas"), { width: OW, height: OH }); c.getContext("2d").drawImage(wc.canvas, 0, 0);
+      const t = wc.timestamp;
+      jobs.push(needPool().then((p) => readAll(p, c, true)).then((x) => (isAd(x) ? t : null)));
+    }
+    return (await Promise.all(jobs)).filter((t) => t != null);
+  };
+  // Chỉ tính chữ hiện liền ≥ 2 giây (chữ đọc nhầm thường chỉ lóe 1 khung)
+  const steady = (hits) => { const h = [...new Set(hits)].sort((x, y) => x - y); return h.filter((t, i) => (i > 0 && t - h[i - 1] <= 1.5) || (i < h.length - 1 && h[i + 1] - t <= 1.5));
+  };
+  return async (a, b) => {
+    // Độ rực tách bạch quảng cáo / phim → mép theo độ rực; luôn đối chiếu với chữ quảng cáo (cảnh phim rực màu sát quảng cáo)
+    const ce = await colorEdges(small, a, b, total, signal);
+    // Đọc cả đoạn và 13 giây ra mỗi bên; chữ còn chạm mép vùng đọc thì đọc tiếp ra ngoài (tới 40 giây)
+    let hits = await textAt(a - 13, b + 13);
+    for (let lo = a - 13; hits.length && Math.min(...hits) <= lo + 1.5 && lo > a - 40 && lo > 0; lo -= 13) hits.push(...(await textAt(lo - 13, lo - 1)));
+    for (let hi = b + 13; hits.length && Math.max(...hits) >= hi - 1.5 && hi < b + 40 && hi < total; hi += 13) hits.push(...(await textAt(hi + 1, hi + 13)));
+    hits = steady(hits);
+    if (!hits.length) { // không đọc được chữ quảng cáo → không đoán (mép nào đo được bằng độ rực thì vẫn dùng)
+      return ce ? { a, b, na: ce.a ?? a, nb: ce.b ?? b, sure: false, color: true } : { a, b, na: null, nb: null, noText: true };
+    }
+    const ta = Math.min(...hits), tb = Math.max(...hits);
+    const sp = await findSplice(small, a, b, total, signal, { startMax: b - 5, endMin: a + 5 });
+    // Mép theo mối nối chỉ nhận khi sát chữ quảng cáo (≤ 3 giây trước chữ đầu / sau chữ cuối); không thì lấy chỗ chuyển cảnh sát chữ.
+    // Mối nối giả (cảnh phim chen ngang) nằm xa chữ → bị loại; cắt lố sang phim không có chữ → bị gọt
+    let na = sp && !sp.guess && sp.a >= ta - 3.5 && sp.a <= ta + 0.5 ? sp.a : null;
+    let nb = sp && !sp.guess && sp.b <= tb + 4 && sp.b >= tb - 0.5 ? sp.b : null;
+    // Chữ phủ gần kín quảng cáo (logo hiện suốt) → mép theo chữ đáng tin, được thu hẹp đoạn cũ lố sang phim.
+    // Chữ chỉ hiện một phần → không thu hẹp (phần quảng cáo không chữ có thể nằm ở đó), chỉ nới ra
+    // "Phủ kín": chữ dày đặc trong [ta, tb] VÀ vùng chữ chiếm phần lớn đoạn cũ (chữ to chỉ hiện giữa quảng cáo thì không tính)
+    const dense = new Set(hits.filter((t) => t >= ta && t <= tb).map(Math.round)).size / (Math.round(tb) - Math.round(ta) + 1);
+    const tight = dense >= 0.8 && tb - ta >= 0.6 * (b - a);
+    if (na == null) { na = await sceneEdge(small, Math.max(0, ta - 3), ta, ta, signal); if (na > a && !(tight && a < ta - 3.5)) na = a; }
+    if (nb == null) { nb = await sceneEdge(small, tb, Math.min(total, tb + 3), Math.min(total, tb + 1), signal); if (nb < b && !(tight && b > tb + 4)) nb = b; }
+    // Mép nào đo được bằng độ rực thì lấy theo độ rực — trừ khi chữ phủ kín mà mép rực nằm xa chữ > 6,5 giây (cảnh phim rực màu sát quảng cáo)
+    if (ce?.a != null && !(tight && ce.a < ta - 6.5)) na = ce.a;
+    if (ce?.b != null && !(tight && ce.b > tb + 6.5)) nb = ce.b;
+    // sure: mép đã được xác minh (độ rực / chữ phủ kín / cả hai mép theo mối nối sát chữ)
+    const sure = tight || (sp && !sp.guess && na === sp.a && nb === sp.b) || (ce?.a != null && ce?.b != null && na === ce.a && nb === ce.b);
+    return { a, b, na, nb, text: true, sure };
+  };
+}
+export async function refineCuts({ url, cuts, keywords = [], signal, onProgress }) {
   const MB = await import(LIB);
   const input = await openInput(MB, url);
   let pool = null;
@@ -622,57 +673,10 @@ export async function refineCuts({ url, cuts, keywords = [], signal, onProgress 
     const total = await input.computeDuration();
     const small = new MB.CanvasSink(track, { width: TW, height: TH, fit: "fill", poolSize: 0 });
     const big = new MB.CanvasSink(track, { width: OW, height: OH, fit: "fill", poolSize: 0 });
-    // Bộ đọc chữ chỉ tải khi cần (đoạn nào không tách được bằng độ rực)
-    const needPool = async () => (pool ||= await ocrShared());
-    // Đọc chữ (kỹ, cả logo ở góc) ở các giây trong [from, to] → các giây có chữ quảng cáo
-    const textAt = async (from, to) => {
-      const ts = []; for (let t = Math.max(0, from); t <= Math.min(total - 0.1, to); t += 1) ts.push(t);
-      const jobs = [];
-      for await (const wc of big.canvasesAtTimestamps(ts)) {
-        if (signal?.aborted) throw cancelled();
-        if (!wc) continue;
-        const c = Object.assign(document.createElement("canvas"), { width: OW, height: OH }); c.getContext("2d").drawImage(wc.canvas, 0, 0);
-        const t = wc.timestamp;
-        jobs.push(needPool().then((p) => readAll(p, c, true)).then((x) => (isAd(x) ? t : null)));
-      }
-      return (await Promise.all(jobs)).filter((t) => t != null);
-    };
-    // Chỉ tính chữ hiện liền ≥ 2 giây (chữ đọc nhầm thường chỉ lóe 1 khung)
-    const steady = (hits) => { const h = [...new Set(hits)].sort((x, y) => x - y); return h.filter((t, i) => (i > 0 && t - h[i - 1] <= 1.5) || (i < h.length - 1 && h[i + 1] - t <= 1.5));
-    };
+    // Bộ đọc chữ chỉ tải khi cần
+    const refine = makeRefiner({ small, big, total, keywords, signal, needPool: async () => (pool ||= await ocrShared()) });
     const out = [];
-    for (const [k, [a, b]] of cuts.entries()) {
-      onProgress?.(k / cuts.length);
-      // Độ rực tách bạch quảng cáo / phim → mép theo độ rực; luôn đối chiếu với chữ quảng cáo (cảnh phim rực màu sát quảng cáo)
-      const ce = await colorEdges(small, a, b, total, signal);
-      // Đọc cả đoạn và 13 giây ra mỗi bên; chữ còn chạm mép vùng đọc thì đọc tiếp ra ngoài (tới 40 giây)
-      let hits = await textAt(a - 13, b + 13);
-      for (let lo = a - 13; hits.length && Math.min(...hits) <= lo + 1.5 && lo > a - 40 && lo > 0; lo -= 13) hits.push(...(await textAt(lo - 13, lo - 1)));
-      for (let hi = b + 13; hits.length && Math.max(...hits) >= hi - 1.5 && hi < b + 40 && hi < total; hi += 13) hits.push(...(await textAt(hi + 1, hi + 13)));
-      hits = steady(hits);
-      if (!hits.length) { // không đọc được chữ quảng cáo → không đoán (mép nào đo được bằng độ rực thì vẫn dùng)
-        out.push(ce ? { a, b, na: ce.a ?? a, nb: ce.b ?? b, sure: false, color: true } : { a, b, na: null, nb: null, noText: true }); continue;
-      }
-      const ta = Math.min(...hits), tb = Math.max(...hits);
-      const sp = await findSplice(small, a, b, total, signal, { startMax: b - 5, endMin: a + 5 });
-      // Mép theo mối nối chỉ nhận khi sát chữ quảng cáo (≤ 3 giây trước chữ đầu / sau chữ cuối); không thì lấy chỗ chuyển cảnh sát chữ.
-      // Mối nối giả (cảnh phim chen ngang) nằm xa chữ → bị loại; cắt lố sang phim không có chữ → bị gọt
-      let na = sp && !sp.guess && sp.a >= ta - 3.5 && sp.a <= ta + 0.5 ? sp.a : null;
-      let nb = sp && !sp.guess && sp.b <= tb + 4 && sp.b >= tb - 0.5 ? sp.b : null;
-      // Chữ phủ gần kín quảng cáo (logo hiện suốt) → mép theo chữ đáng tin, được thu hẹp đoạn cũ lố sang phim.
-      // Chữ chỉ hiện một phần → không thu hẹp (phần quảng cáo không chữ có thể nằm ở đó), chỉ nới ra
-      // "Phủ kín": chữ dày đặc trong [ta, tb] VÀ vùng chữ chiếm phần lớn đoạn cũ (chữ to chỉ hiện giữa quảng cáo thì không tính)
-      const dense = new Set(hits.filter((t) => t >= ta && t <= tb).map(Math.round)).size / (Math.round(tb) - Math.round(ta) + 1);
-      const tight = dense >= 0.8 && tb - ta >= 0.6 * (b - a);
-      if (na == null) { na = await sceneEdge(small, Math.max(0, ta - 3), ta, ta, signal); if (na > a && !(tight && a < ta - 3.5)) na = a; }
-      if (nb == null) { nb = await sceneEdge(small, tb, Math.min(total, tb + 3), Math.min(total, tb + 1), signal); if (nb < b && !(tight && b > tb + 4)) nb = b; }
-      // Mép nào đo được bằng độ rực thì lấy theo độ rực — trừ khi chữ phủ kín mà mép rực nằm xa chữ > 6,5 giây (cảnh phim rực màu sát quảng cáo)
-      if (ce?.a != null && !(tight && ce.a < ta - 6.5)) na = ce.a;
-      if (ce?.b != null && !(tight && ce.b > tb + 6.5)) nb = ce.b;
-      // sure: mép đã được xác minh (độ rực / chữ phủ kín / cả hai mép theo mối nối sát chữ)
-      const sure = tight || (sp && !sp.guess && na === sp.a && nb === sp.b) || (ce?.a != null && ce?.b != null && na === ce.a && nb === ce.b);
-      out.push({ a, b, na, nb, text: true, sure });
-    }
+    for (const [k, [a, b]] of cuts.entries()) { onProgress?.(k / cuts.length); out.push(await refine(a, b)); }
     onProgress?.(1);
     return out;
   } finally { if (pool) ocrRelease(); input.dispose?.(); }
@@ -873,6 +877,21 @@ export async function keywordScan({ url, keywords = [], domains = false, preset 
         l.text = [...new Set((l.text + " · " + g.text).split(" · ").filter(Boolean))].slice(0, 3).join(" · ");
         if (l.sure) l.note = "";
       } else merged.push(g);
+    }
+    // Bước cuối: soát mép từng đoạn như "Soát lại mép" (độ rực màu, đối chiếu chữ quảng cáo, mối nối sát chữ) → mép chuẩn trước khi
+    // hiện ra / tự cắt. Đoạn bị soát dời mép mà không xác minh được → không tự cắt, để duyệt
+    if (!visual) {
+      const refine = makeRefiner({ small, big: sink, total, keywords, signal, needPool: async () => pool });
+      for (const [k, g] of merged.entries()) {
+        onProgress?.({ pct: 99.5, state: `Soát mép đoạn ${k + 1}/${merged.length}…` });
+        const r = await refine(g.a, g.b);
+        if (r.na == null) continue;
+        const moved = Math.abs(r.na - g.a) >= 0.5 || Math.abs(r.nb - g.b) >= 0.5;
+        if (r.nb - r.na < 1) continue;
+        g.a = r.na; g.b = r.nb;
+        if (moved && !r.sure) { g.sure = false; g.note ||= "Mép đã soát lại nhưng chưa xác minh chắc chắn — xem thử trước khi cắt"; }
+        if (r.sure && moved) g.confidence = Math.max(g.confidence || 0, 0.9);
+      }
     }
     onProgress?.({ pct: 100, left: 0 });
     return { total, segments: merged.filter((s) => s.b - s.a >= 1), overlay, frames: frames.length };
