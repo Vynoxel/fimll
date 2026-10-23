@@ -1485,6 +1485,12 @@ window.Cloud = (() => {
       }, (x) => F().toast(x.message, { error: true }));
       return;
     }
+    if (e.target.closest("[data-ad-next]")) { // để phim này sau, duyệt phim kế tiếp
+      const rest = queue.filter((j) => j.adscan && j.review && j.found?.segments?.length);
+      const nx = rest[(rest.indexOf(form._job) + 1) % rest.length];
+      if (nx && nx !== form._job) adReviewDialog(nx);
+      return;
+    }
     const nd = e.target.closest("[data-ad-nudge]");
     if (nd) { // chỉnh mép ±1 giây
       const inp = form.elements[nd.dataset.adNudge], t = unclock(inp?.value);
@@ -1637,6 +1643,12 @@ window.Cloud = (() => {
             <button type="button" class="btn btn-gray btn-sm" data-ad-preview="${i}">${F().icon("play")} Xem thử</button></div>
         </div>
       </div>`;
+  // Duyệt xong một phim (Cắt / Bỏ qua khi phát) → mở luôn phim kế tiếp đang chờ duyệt, khỏi phải quay lại hàng chờ bấm từng phim
+  function nextAdReview() {
+    const rest = queue.filter((j) => j.adscan && j.review && j.found?.segments?.length);
+    if (!rest.length) return;
+    setTimeout(() => { adReviewDialog(rest[0]); F().toast(`Còn ${rest.length} phim chờ duyệt cắt quảng cáo`, { type: "info" }); }, 300);
+  }
   function adReviewDialog(job) {
     const v = videos.find((x) => x.id === job.adFor);
     if (!v) return;
@@ -1644,6 +1656,9 @@ window.Cloud = (() => {
     F().openModal(`
       <form class="form-pad" id="ad-form" data-job="${job.key}">
         <h2>Cắt quảng cáo — ${esc(job.title)}</h2>
+        ${(() => { const rest = queue.filter((j) => j.adscan && j.review && j.found?.segments?.length); const k = rest.indexOf(job);
+          return rest.length > 1 ? `<p class="ad-progress"><b>Phim ${k + 1}/${rest.length}</b> đang chờ duyệt · cắt xong phim này sẽ tự mở phim tiếp theo
+            <button type="button" class="btn btn-gray btn-sm" data-ad-next>Phim tiếp ${F().icon("right")}</button></p>` : ""; })()}
         <p class="muted small">Tìm thấy các đoạn dưới đây. Bấm <b>Xem thử</b> để kiểm tra, sửa giờ (phút:giây) nếu cần, bỏ tick đoạn không phải quảng cáo.
           <b>Cắt</b>: ghép lại phim không nén (giữ nguyên chất lượng), phụ đề tự dời giờ. <b>Bỏ qua khi phát</b>: không đụng tới file —
           trình phát (web, ứng dụng, Switch) tự nhảy qua đoạn đó, đổi ý lúc nào cũng được.</p>
@@ -4589,6 +4604,7 @@ window.Cloud = (() => {
           paintUploads(); emit();
           F().toast(`Trình phát sẽ tự bỏ qua ${ranges.length} đoạn quảng cáo (${fmtDur(total) || Math.round(total) + " giây"})`);
           learnConfirmed(v, picked);
+          nextAdReview();
         } catch (x) { err.textContent = x.message; }
         return;
       }
@@ -4598,6 +4614,7 @@ window.Cloud = (() => {
       learnConfirmed(form._video, picked);
       startCut(job.adFor, ranges, { hq: !!form.elements.hq?.checked, mode: job.review ? "review" : "manual" });
       F().toast("Đang cắt quảng cáo — xem tiến độ ở Phim của tôi");
+      nextAdReview();
       return;
     }
     if (form.id === "squeeze-form") {
