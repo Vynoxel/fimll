@@ -378,9 +378,15 @@ function binarize(src, w, h, cut = 150) {
   return c;
 }
 // Đọc chữ nhiều cách (ảnh gốc + trắng đen; kỹ: thêm cỡ nhỏ) rồi gộp lại
+// Góc trên trái / phải phóng to ×2,5 (logo nhà cái nhỏ ở góc, vd "9922.com", hay hiện suốt cả quảng cáo nhưng quá nhỏ để đọc ở cỡ thường)
+function corner(src, right) {
+  const cw = OW * 0.32, ch = OH * 0.2, c = Object.assign(document.createElement("canvas"), { width: cw * 2.5, height: ch * 2.5 });
+  c.getContext("2d").drawImage(src, right ? OW - cw : 0, 0, cw, ch, 0, 0, c.width, c.height);
+  return binarize(c, c.width, c.height);
+}
 async function readAll(pool, src, deep) {
   const list = [src, binarize(src, OW, OH)];
-  if (deep) list.push(binarize(src, OW / 2, OH / 2), binarize(src, OW, OH, 200));
+  if (deep) list.push(binarize(src, OW / 2, OH / 2), binarize(src, OW, OH, 200), corner(src, true), corner(src, false));
   return (await Promise.all(list.map((c) => pool.read(c)))).join("\n");
 }
 // keywords: ["9922.com", …]; domains: bắt cả tên miền lạ. → { total, segments, overlay, frames }
@@ -448,7 +454,9 @@ async function tplHashes(small, a, b, signal) {
 // giống khung ngay sau cuối — vì quảng cáo bị cắt chèn vào giữa một cảnh phim đang liền mạch. → { a, b } (chính xác tới ~0,1 giây) hoặc null
 // So bằng ảnh thu nhỏ 16×9 (trung bình từng ô, độ sáng 0–255): vân tay 8×8 bị nhiễu khi cảnh phim lia chậm → mối nối thật bị lẫn
 // (đo trên phim thử: chuyển cảnh ≥ 30, hai khung liền nhau của phim ~4, mối nối ~8, hai khung bất kỳ ~80)
-const SPLICE_WIN = 60, CUT_MIN = 20, CONT_MAX = 12;
+// MAX_EXT: mép chỉ được nới tối đa 12 giây ra ngoài vùng có chữ / đoạn đã cắt — cảnh phim chen ngang (A → B → A) trông y hệt một đoạn
+// bị chèn vào, nên mối nối xa vùng có chữ dễ là mối nối giả (đã gặp: nới 15–17 giây sang phim)
+const SPLICE_WIN = 60, CUT_MIN = 20, CONT_MAX = 12, MAX_EXT = 12;
 const lumaCv = Object.assign(document.createElement("canvas"), { width: TW, height: TH });
 const lumaCtx = lumaCv.getContext("2d", { willReadFrequently: true });
 function lumaGrid(canvas) {
@@ -492,6 +500,9 @@ async function findSplice(small, a0, b0, total, signal, { startMax = a0 + 0.5, e
     const cont = gridDiff(fr[i - 1].g, fr[j].g);
     if (cont > CONT_MAX || cont * 2.5 >= Math.min(cut[i], cut[j])) continue;
     // Mối nối giống nhất, mép rõ nhất; càng nới xa khỏi đoạn có chữ / đoạn đã cắt càng bị trừ điểm (ưu tiên mối nối sát nhất)
+    if (a0 - fr[i].t > MAX_EXT || fr[j].t - b0 > MAX_EXT) continue;
+    const mid = (a0 + b0) / 2;
+    if (fr[i].t > mid || fr[j].t < mid) continue; // phải chứa điểm giữa vùng có chữ / đoạn cũ (không nhảy sang một đoạn khác)
     const ext = Math.max(0, a0 - fr[i].t) + Math.max(0, fr[j].t - b0), shrink = Math.max(0, fr[i].t - a0) + Math.max(0, b0 - fr[j].t);
     const score = cont - 0.05 * (cut[i] + cut[j]) + 0.25 * ext + 0.1 * shrink;
     if (best && score >= best.score) continue;
@@ -522,7 +533,7 @@ async function guessEdges(small, fr, cut, a0, b0, signal) {
   while (ib >= ia && film(ib, lo0, hi0)) ib--;
   if (ia < 1 || ib < ia) return null;
   const proven = (from, to, lo, hi) => { let n = 0, c = 0; for (let k = from; k < to; k++) { n++; if (film(k, lo, hi)) c++; } return n >= 3 && c / n >= 0.5; };
-  const MAXEXT = 30;
+  const MAXEXT = MAX_EXT;
   let si = null, ej = null;
   for (let i = ia; i >= 1 && fr[ia].t - fr[i].t <= MAXEXT; i--) {
     if (cut[i] < CUT_MIN) continue;

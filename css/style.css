@@ -3736,3 +3736,4 @@ body.watching .site-footer, body.choosing .site-footer { display: none; }
 .cut-fix-list li.ok svg.i { width: 15px; height: 15px; }
 .cut-fix-list li.fix small { color: #ffbe55; }
 .cut-fix-list li .btn { padding: 3px 10px; }
+.cut-fix-v { display: block; font-size: .72rem; margin: -4px 0 8px; }

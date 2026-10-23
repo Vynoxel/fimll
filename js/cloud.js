@@ -1777,10 +1777,11 @@ window.Cloud = (() => {
             });
             const need = r.some((x) => x.na != null && (Math.abs(x.a - x.na) >= 0.5 || Math.abs(x.nb - x.b) >= 0.5));
             if (need) fixable++;
-            box.innerHTML = `<ul class="cut-fix-list">${lines.join("")}</ul>` + (need ? `<button type="button" class="btn btn-red btn-sm" data-cut-redo="${v.id}" data-ranges='${JSON.stringify(ranges)}'>${F().icon("trash")} Cắt lại theo mép chuẩn</button>` : "");
+            box.innerHTML = `<ul class="cut-fix-list">${lines.join("")}</ul><small class="muted cut-fix-v">Soát mép bản 3</small>` + (need ? `<button type="button" class="btn btn-red btn-sm" data-cut-redo="${v.id}" data-ranges='${JSON.stringify(ranges)}'>${F().icon("trash")} Cắt lại theo mép chuẩn</button>` : "");
           } catch (err) { box.innerHTML = `<small class="form-error">Không soát được: ${esc(err.message)}</small>`; }
         }
-        F().toast(fixable ? `${fixable} phim nên cắt lại cho chuẩn — xem đề xuất trong danh sách` : "Các phim đã cắt đều đúng mép", { type: "info" });
+        // Số phiên bản cách soát (đổi khi sửa thuật toán) — để biết máy đang chạy bản nào (bộ nhớ đệm cũ cho kết quả cũ)
+        F().toast(`${fixable ? `${fixable} phim nên cắt lại cho chuẩn — xem đề xuất trong danh sách` : "Các phim đã cắt đều đúng mép"} · soát mép bản 3`, { type: "info" });
       } finally { refining = false; go.disabled = false; }
       return;
     }
