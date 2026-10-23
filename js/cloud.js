@@ -204,12 +204,14 @@ window.Cloud = (() => {
   // Mạng yếu / máy chủ lỗi tạm thời: thử lại vài lần trước khi kết luận. 404 = trang tĩnh (GitHub Pages), không có máy chủ.
   let unreachable = false;
   let bootProfiles = null;
+  // Mỗi lượt chờ tối đa 45 giây (kèm cả danh sách phim — mạng rất chậm vẫn kịp); treo quá thì thử lại thay vì chờ mãi
   async function fetchStatus() {
     for (let i = 0; ; i++) {
-      try { return await api("/api/status?boot=1"); } catch (e) {
-        if (e.status === 404 || i >= 3) { unreachable = e.status !== 404; return null; }
+      const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 45000);
+      try { return await api("/api/status?boot=1", { signal: ctl.signal }); } catch (e) {
+        if (e.status === 404 || i >= (e.name === "AbortError" ? 1 : 3)) { unreachable = e.status !== 404; return null; }
         await new Promise((r) => setTimeout(r, 1000 * 2 ** i));
-      }
+      } finally { clearTimeout(timer); }
     }
   }
   // Mất kết nối lúc mở trang → có mạng lại / quay lại trang thì tự kết nối lại
@@ -229,15 +231,20 @@ window.Cloud = (() => {
   function init() {
     readyPromise = (async () => {
       unreachable = false;
-      status = await fetchStatus();
-      // Máy chủ gửi kèm danh sách phim + hồ sơ ngay trong lượt gọi đầu → không phải chờ thêm các lượt gọi nối tiếp
-      const boot = status?.boot;
-      if (boot) {
-        videos = boot.videos;
-        seriesMeta = Object.fromEntries(boot.series.map((x) => [x.name.toLowerCase(), x]));
-        bootProfiles = boot.profiles;
-        delete status.boot;
-      } else if (canSee()) await loadVideos();
+      try {
+        status = await fetchStatus();
+        // Máy chủ gửi kèm danh sách phim + hồ sơ ngay trong lượt gọi đầu → không phải chờ thêm các lượt gọi nối tiếp
+        const boot = status?.boot;
+        if (boot) {
+          videos = boot.videos;
+          seriesMeta = Object.fromEntries(boot.series.map((x) => [x.name.toLowerCase(), x]));
+          bootProfiles = boot.profiles;
+          delete status.boot;
+        } else if (canSee()) await loadVideos();
+      } catch (e) { // dữ liệu lỗi / mất mạng giữa chừng → báo "không kết nối được" + nút Thử lại, không treo ở khung chờ
+        console.error("Khởi động lỗi", e);
+        if (!status) unreachable = true;
+      }
       ready = true;
       updateChrome();
       emit();

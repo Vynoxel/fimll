@@ -3737,3 +3737,8 @@ body.watching .site-footer, body.choosing .site-footer { display: none; }
 .cut-fix-list li.fix small { color: #ffbe55; }
 .cut-fix-list li .btn { padding: 3px 10px; }
 .cut-fix-v { display: block; font-size: .72rem; margin: -4px 0 8px; }
+/* Trang chủ chờ lâu (mạng chậm): báo rõ đang tải */
+.slow-note { display: flex; align-items: center; gap: 12px; margin: 0 0 16px; padding: 12px 14px; border-radius: 12px; background: #1c1d23; border: 1px solid rgba(255,255,255,.08); }
+.slow-note > svg.i { width: 22px; height: 22px; flex: none; color: #ffbe55; }
+.slow-note span { flex: 1; display: flex; flex-direction: column; gap: 2px; }
+.slow-note small { color: var(--muted); font-size: .82rem; }

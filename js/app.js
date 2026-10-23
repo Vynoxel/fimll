@@ -784,7 +784,14 @@
     const series = all.filter((m) => m.show), movies = all.filter((m) => !m.show);
     if (!all.length && !Cloud.isReady()) {
       app.innerHTML = skeleton(8);
-      Cloud.whenReady().then(() => { if (currentPage === "home") rerender(); });
+      Cloud.whenReady().then(() => { if (currentPage === "home") rerender(); }, () => { if (currentPage === "home") rerender(); });
+      // Chờ lâu (mạng chậm) → nói rõ đang làm gì, có nút tải lại — không để khung xám im lặng
+      setTimeout(() => {
+        if (currentPage !== "home" || Cloud.isReady() || app.querySelector(".slow-note")) return;
+        app.querySelector(".page")?.insertAdjacentHTML("afterbegin", `<div class="slow-note">${icon("clock")}<span><b>Đang tải danh sách phim…</b>
+          <small>Mạng đang chậm nên lâu hơn bình thường. Chờ thêm chút, hoặc tải lại trang.</small></span>
+          <button class="btn btn-gray btn-sm" onclick="location.reload()">Tải lại</button></div>`);
+      }, 6000);
       return;
     }
     if (!all.length) {
