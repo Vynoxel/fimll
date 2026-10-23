@@ -1980,7 +1980,7 @@ body.watching, body.watching .player-page { overscroll-behavior: none; }
 .ad-info b { color: #ff6b6b; }
 .ad-info small { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ad-times { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.ad-times input { width: 74px; padding: 6px 8px; border-radius: 8px; border: 1px solid rgba(255,255,255,.2); background: #111; color: #fff; font: inherit; text-align: center; }
+.ad-times input { width: 86px; padding: 6px 8px; border-radius: 8px; border: 1px solid rgba(255,255,255,.2); background: #111; color: #fff; font: inherit; text-align: center; }
 .ad-hq { margin: 12px 0 0; }
 @media (max-width: 560px) { .ad-seg { grid-template-columns: auto 1fr; } .ad-seg img, .ad-seg .ad-noimg { grid-column: 2; width: 100%; } .ad-info { grid-column: 1 / -1; } }
 

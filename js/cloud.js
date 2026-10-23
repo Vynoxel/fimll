@@ -1496,7 +1496,7 @@ window.Cloud = (() => {
       const inp = form.elements[nd.dataset.adNudge], t = unclock(inp?.value);
       if (!(inp && t >= 0)) return;
       const nt = Math.max(0, t + Number(nd.dataset.d)), vid = form.querySelector(".ad-preview");
-      inp.value = clock(nt);
+      inp.value = clockD(nt);
       // Phát 2 giây quanh mép mới để thấy ngay đã đúng chỗ nối chưa
       vid.hidden = false; vid.src = `${form._video.video}#t=${Math.max(0, nt - 2)},${nt + 2}`; vid.play().catch(() => {});
       return;
@@ -1629,7 +1629,9 @@ window.Cloud = (() => {
   }
   const clock = (t) => { t = Math.max(0, Math.round(t)); const h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), x = t % 60;
     return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(x).padStart(2, "0"); };
-  const unclock = (s) => { const p = String(s).trim().split(":").map(Number); if (p.some((x) => !Number.isFinite(x))) return NaN; return p.reduce((n, x) => n * 60 + x, 0); };
+  // Giờ có phần mười giây (15:19,4) — mép dò được chính xác tới 0,1 giây, làm tròn thành giây thì cắt lệch tới 0,5 giây
+  const clockD = (t) => { t = Math.max(0, Math.round(t * 10) / 10); const w = Math.floor(t), d = Math.round((t - w) * 10); return clock(w) + (d ? "," + d : ""); };
+  const unclock = (s) => { const p = String(s).trim().replace(",", ".").split(":").map(Number); if (p.some((x) => !Number.isFinite(x))) return NaN; return p.reduce((n, x) => n * 60 + x, 0); };
   const adSegRow = (sg, i) => `
       <div class="ad-seg" data-i="${i}">
         <label class="ad-pick"><input type="checkbox" name="seg" value="${i}" ${sg.sure === false ? "" : "checked"} /></label>
@@ -1639,7 +1641,7 @@ window.Cloud = (() => {
             ${sg.sure === false ? `<em class="ad-unsure">Có thể nhầm — xem thử trước</em>` : sg.confidence ? `<em class="ad-sure">chắc ${Math.round(sg.confidence * 100)}%</em>` : ""}</b>
           ${sg.text ? `<small>“${esc(sg.text)}”</small>` : ""}
           ${sg.note ? `<small class="ad-note">${esc(sg.note)}</small>` : ""}
-          <div class="ad-times"><input name="a${i}" value="${clock(sg.a)}" aria-label="Bắt đầu" /><span class="ad-nudge"><button type="button" data-ad-nudge="a${i}" data-d="-1" title="Sớm 1 giây">−1</button><button type="button" data-ad-nudge="a${i}" data-d="1" title="Muộn 1 giây">+1</button></span> → <input name="b${i}" value="${clock(sg.b)}" aria-label="Kết thúc" /><span class="ad-nudge"><button type="button" data-ad-nudge="b${i}" data-d="-1" title="Sớm 1 giây">−1</button><button type="button" data-ad-nudge="b${i}" data-d="1" title="Muộn 1 giây">+1</button></span>
+          <div class="ad-times"><input name="a${i}" value="${clockD(sg.a)}" aria-label="Bắt đầu" /><span class="ad-nudge"><button type="button" data-ad-nudge="a${i}" data-d="-1" title="Sớm 1 giây">−1</button><button type="button" data-ad-nudge="a${i}" data-d="1" title="Muộn 1 giây">+1</button></span> → <input name="b${i}" value="${clockD(sg.b)}" aria-label="Kết thúc" /><span class="ad-nudge"><button type="button" data-ad-nudge="b${i}" data-d="-1" title="Sớm 1 giây">−1</button><button type="button" data-ad-nudge="b${i}" data-d="1" title="Muộn 1 giây">+1</button></span>
             <button type="button" class="btn btn-gray btn-sm" data-ad-preview="${i}">${F().icon("play")} Xem thử</button></div>
         </div>
       </div>`;
@@ -4589,7 +4591,7 @@ window.Cloud = (() => {
       for (const box of form.querySelectorAll('input[name="seg"]:checked')) {
         const i = box.value, a = unclock(form.elements["a" + i].value), b = unclock(form.elements["b" + i].value);
         if (!(a >= 0) || !(b > a)) { err.textContent = `Giờ của đoạn ${Number(i) + 1} không hợp lệ (dạng phút:giây, kết thúc sau bắt đầu)`; return; }
-        ranges.push([a, b]); picked.push({ ...job.found.segments[i], a, b });
+        ranges.push([a, b]); picked.push({ ...job.found.segments[i], a, b, i: Number(i) });
       }
       if (!ranges.length) { err.textContent = "Chưa chọn đoạn nào"; return; }
       const total = ranges.reduce((n, [a, b]) => n + b - a, 0);
@@ -4612,7 +4614,16 @@ window.Cloud = (() => {
       F().closeModal();
       const i = queue.indexOf(job); if (i >= 0) queue.splice(i, 1);
       learnConfirmed(form._video, picked);
-      startCut(job.adFor, ranges, { hq: !!form.elements.hq?.checked, mode: job.review ? "review" : "manual" });
+      // Ghi lại mép máy đề xuất và mép người duyệt sửa (Lịch sử cắt) — để biết máy lệch bao nhiêu, ở mép nào
+      const sgn = (x) => (x > 0 ? "+" : "−") + String(Math.abs(Math.round(x * 10) / 10)).replace(".", ",");
+      const notes = picked.map((g) => {
+        const o = job.found.segments[g.i];
+        if (!o || o.kind === "manual") return "Đoạn tự chọn";
+        const da = g.a - o.a, db = g.b - o.b;
+        if (Math.abs(da) < 0.3 && Math.abs(db) < 0.3) return "Máy dò, giữ nguyên mép";
+        return `Máy ${clockD(o.a)}–${clockD(o.b)}, sửa${Math.abs(da) >= 0.3 ? " đầu " + sgn(da) + "s" : ""}${Math.abs(db) >= 0.3 ? " cuối " + sgn(db) + "s" : ""}`.slice(0, 80);
+      });
+      startCut(job.adFor, ranges, { hq: !!form.elements.hq?.checked, mode: job.review ? "review" : "manual", notes });
       F().toast("Đang cắt quảng cáo — xem tiến độ ở Phim của tôi");
       nextAdReview();
       return;
