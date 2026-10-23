@@ -515,6 +515,52 @@ async function findSplice(small, a0, b0, total, signal, { startMax = a0 + 0.5, e
   const b = await sceneEdge(small, fr[best.j - 1].t, fr[best.j].t, fr[best.j].t, signal, 0.1);
   return { a, b };
 }
+// Độ rực màu của khung (độ bão hoà × độ sáng, 0–1): quảng cáo cờ bạc vàng / đỏ / neon rực gấp nhiều lần phim
+// (đo trên phim thật: quảng cáo 9922 ~0,17–0,40, phim truyền hình ~0,02–0,08)
+function vivid(canvas) {
+  lumaCtx.drawImage(canvas, 0, 0, TW, TH);
+  const d = lumaCtx.getImageData(0, 0, TW, TH).data;
+  let sum = 0, n = 0;
+  for (let i = 0; i < d.length; i += 16) {
+    const r = d[i], g = d[i + 1], b = d[i + 2], mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+    sum += mx ? ((mx - mn) / mx) * (mx / 255) : 0; n++;
+  }
+  return sum / n;
+}
+// Mép theo độ rực, từng mép riêng: quanh mép tham chiếu ra (mép đoạn cũ khi soát / mép vùng có chữ khi dò), tìm chỗ khung chuyển từ
+// rực (quảng cáo) sang nhạt đúng mức phim. Chỉ nhận mép lệch ≤ 6 giây so với tham chiếu (cảnh phim rực màu ngay cạnh quảng cáo
+// không bị nuốt), phía ngoài phải nhạt hẳn ≥ 2 khung. Phim rực sẵn / quảng cáo không rực hơn phim → null.
+// → { a, b } (mép nào không chắc thì null)
+const COLOR_EXT = 6;
+async function colorEdges(small, a0, b0, total, signal) {
+  const lo = Math.max(0, a0 - 40), hi = Math.min(total, b0 + 40);
+  const ts = []; for (let t = lo; t <= hi; t += 0.5) ts.push(t);
+  const fr = [];
+  for await (const wc of small.canvasesAtTimestamps(ts)) {
+    if (signal?.aborted) throw cancelled();
+    if (wc) fr.push({ t: wc.timestamp, v: vivid(wc.canvas) });
+  }
+  const med = (xs) => { const y = xs.slice().sort((p, q) => p - q); return y.length ? y[Math.floor(y.length / 2)] : 0; };
+  const outside = fr.filter((f) => f.t < a0 - 15 || f.t > b0 + 15).map((f) => f.v), inside = fr.filter((f) => f.t >= a0 && f.t <= b0).map((f) => f.v);
+  if (outside.length < 10 || inside.length < 4) return null;
+  const base = med(outside), core = med(inside);
+  if (base > 0.12 || core < Math.max(0.15, base * 3)) return null; // phim rực sẵn / quảng cáo không rực hơn phim → không dùng được
+  const hot = Math.max(0.1, base * 2.5), film = Math.max(base * 1.8, base + 0.03); // rực = quảng cáo; ≤ film = chắc chắn là phim
+  const isAd = (k) => fr[k].v >= hot, isFilm = (k) => fr[k] && fr[k].v <= film;
+  // Đầu: trong [a0 − 6, a0 + 6] tìm k: k rực, k−1 và k−2 nhạt mức phim, và từ k tới a0 rực liền (lẫn ≤ 1 khung)
+  const solid = (from, to) => { let miss = 0; for (let k = from; k <= to; k++) { if (!isAd(k)) { if (++miss > 1 || !isAd(k + 1)) return false; } else miss = 0; } return true; };
+  const ia0 = fr.findIndex((f) => f.t >= a0), ib0 = fr.findLastIndex((f) => f.t <= b0);
+  let a = null, b = null;
+  for (let k = 2; k < fr.length; k++) {
+    if (Math.abs(fr[k].t - a0) > COLOR_EXT) continue;
+    if (isAd(k) && isFilm(k - 1) && isFilm(k - 2) && solid(k, Math.max(k, ia0))) { a = await sceneEdge(small, fr[k - 1].t, fr[k].t, fr[k].t, signal, 0.1); break; }
+  }
+  for (let k = fr.length - 3; k >= 0; k--) {
+    if (Math.abs(fr[k + 1].t - b0) > COLOR_EXT) continue;
+    if (isAd(k) && isFilm(k + 1) && isFilm(k + 2) && solid(Math.min(k, ib0), k)) { b = await sceneEdge(small, fr[k].t, fr[k + 1].t, fr[k + 1].t, signal, 0.1); break; }
+  }
+  return a == null && b == null ? null : { a, b, color: true };
+}
 // Không có mối nối liền mạch (quảng cáo chèn đúng chỗ chuyển cảnh): đoán mép — nới từ đoạn có chữ ra từng chỗ chuyển cảnh, dừng ở chỗ
 // mà phía bên kia chắc chắn là phim (cảnh có bản sao ở cảnh khác quanh đó: phim quay đi quay lại, quảng cáo thì không).
 // Chỉ là đoán (cảnh phim chỉ xuất hiện một lần thì không chứng minh được) → { a, b, guess: true }: để người xem duyệt, không tự cắt
@@ -569,7 +615,8 @@ export async function refineCuts({ url, cuts, keywords = [], signal, onProgress 
     const total = await input.computeDuration();
     const small = new MB.CanvasSink(track, { width: TW, height: TH, fit: "fill", poolSize: 0 });
     const big = new MB.CanvasSink(track, { width: OW, height: OH, fit: "fill", poolSize: 0 });
-    pool = await ocrShared();
+    // Bộ đọc chữ chỉ tải khi cần (đoạn nào không tách được bằng độ rực)
+    const needPool = async () => (pool ||= await ocrShared());
     // Đọc chữ (kỹ, cả logo ở góc) ở các giây trong [from, to] → các giây có chữ quảng cáo
     const textAt = async (from, to) => {
       const ts = []; for (let t = Math.max(0, from); t <= Math.min(total - 0.1, to); t += 1) ts.push(t);
@@ -579,7 +626,7 @@ export async function refineCuts({ url, cuts, keywords = [], signal, onProgress 
         if (!wc) continue;
         const c = Object.assign(document.createElement("canvas"), { width: OW, height: OH }); c.getContext("2d").drawImage(wc.canvas, 0, 0);
         const t = wc.timestamp;
-        jobs.push(readAll(pool, c, true).then((x) => (isAd(x) ? t : null)));
+        jobs.push(needPool().then((p) => readAll(p, c, true)).then((x) => (isAd(x) ? t : null)));
       }
       return (await Promise.all(jobs)).filter((t) => t != null);
     };
@@ -589,12 +636,16 @@ export async function refineCuts({ url, cuts, keywords = [], signal, onProgress 
     const out = [];
     for (const [k, [a, b]] of cuts.entries()) {
       onProgress?.(k / cuts.length);
+      // Độ rực tách bạch quảng cáo / phim → mép theo độ rực; luôn đối chiếu với chữ quảng cáo (cảnh phim rực màu sát quảng cáo)
+      const ce = await colorEdges(small, a, b, total, signal);
       // Đọc cả đoạn và 13 giây ra mỗi bên; chữ còn chạm mép vùng đọc thì đọc tiếp ra ngoài (tới 40 giây)
       let hits = await textAt(a - 13, b + 13);
       for (let lo = a - 13; hits.length && Math.min(...hits) <= lo + 1.5 && lo > a - 40 && lo > 0; lo -= 13) hits.push(...(await textAt(lo - 13, lo - 1)));
       for (let hi = b + 13; hits.length && Math.max(...hits) >= hi - 1.5 && hi < b + 40 && hi < total; hi += 13) hits.push(...(await textAt(hi + 1, hi + 13)));
       hits = steady(hits);
-      if (!hits.length) { out.push({ a, b, na: null, nb: null, noText: true }); continue; } // không đọc được chữ quảng cáo → không đoán
+      if (!hits.length) { // không đọc được chữ quảng cáo → không đoán (mép nào đo được bằng độ rực thì vẫn dùng)
+        out.push(ce ? { a, b, na: ce.a ?? a, nb: ce.b ?? b, sure: false, color: true } : { a, b, na: null, nb: null, noText: true }); continue;
+      }
       const ta = Math.min(...hits), tb = Math.max(...hits);
       const sp = await findSplice(small, a, b, total, signal, { startMax: b - 5, endMin: a + 5 });
       // Mép theo mối nối chỉ nhận khi sát chữ quảng cáo (≤ 3 giây trước chữ đầu / sau chữ cuối); không thì lấy chỗ chuyển cảnh sát chữ.
@@ -608,8 +659,11 @@ export async function refineCuts({ url, cuts, keywords = [], signal, onProgress 
       const tight = dense >= 0.8 && tb - ta >= 0.6 * (b - a);
       if (na == null) { na = await sceneEdge(small, Math.max(0, ta - 3), ta, ta, signal); if (na > a && !(tight && a < ta - 3.5)) na = a; }
       if (nb == null) { nb = await sceneEdge(small, tb, Math.min(total, tb + 3), Math.min(total, tb + 1), signal); if (nb < b && !(tight && b > tb + 4)) nb = b; }
-      // sure: mép đã được xác minh (chữ phủ kín, hoặc cả hai mép theo mối nối sát chữ)
-      const sure = tight || (sp && !sp.guess && na === sp.a && nb === sp.b);
+      // Mép nào đo được bằng độ rực thì lấy theo độ rực — trừ khi chữ phủ kín mà mép rực nằm xa chữ > 6,5 giây (cảnh phim rực màu sát quảng cáo)
+      if (ce?.a != null && !(tight && ce.a < ta - 6.5)) na = ce.a;
+      if (ce?.b != null && !(tight && ce.b > tb + 6.5)) nb = ce.b;
+      // sure: mép đã được xác minh (độ rực / chữ phủ kín / cả hai mép theo mối nối sát chữ)
+      const sure = tight || (sp && !sp.guess && na === sp.a && nb === sp.b) || (ce?.a != null && ce?.b != null && na === ce.a && nb === ce.b);
       out.push({ a, b, na, nb, text: true, sure });
     }
     onProgress?.(1);
@@ -761,10 +815,13 @@ export async function keywordScan({ url, keywords = [], domains = false, preset 
       }
       // Biên: tìm "mối nối" (quảng cáo chèn giữa phim: khung phim ngay trước = khung ngay sau) — ra đủ cả phần quảng cáo không có chữ;
       // không thấy mối nối (quảng cáo ở đầu / cuối phim…) → chỗ chuyển cảnh mạnh nhất ngay trước chữ đầu tiên / sau chữ cuối cùng
-      let sp = await findSplice(small, a0, b0, total, signal);
-      const guessed = !!sp?.guess, exact = !!sp && !guessed;
-      let a = sp ? sp.a : await sceneEdge(small, Math.max(0, a0 - 3), a0, a0, signal);
-      let b = sp ? sp.b : await sceneEdge(small, b0, Math.min(total, b0 + 3), Math.min(total, b0 + 1), signal);
+      // Độ rực tách bạch quảng cáo / phim → mép theo độ rực; không thì tìm mối nối
+      const ce = await colorEdges(small, a0, b0, total, signal);
+      const byColor = ce?.a != null && ce?.b != null;
+      let sp = byColor ? ce : await findSplice(small, a0, b0, total, signal);
+      const guessed = !!sp?.guess && ce?.a == null && ce?.b == null, exact = !!sp && !sp.guess;
+      let a = ce?.a ?? (sp ? sp.a : await sceneEdge(small, Math.max(0, a0 - 3), a0, a0, signal));
+      let b = ce?.b ?? (sp ? sp.b : await sceneEdge(small, b0, Math.min(total, b0 + 3), Math.min(total, b0 + 1), signal));
       const span = dense.filter((x) => x.t >= a0 - 0.01 && x.t <= b0 + 0.01 && marked(x));
       const kwKeys = [...new Map(span.concat(frames.slice(gr.start, gr.end + 1).filter(marked)).flatMap((x) => x.hit).map((k) => [k.f, k])).values()];
       const kw = kwKeys.map((k) => k.raw), dom = [...new Set(span.flatMap((x) => x.dom))];

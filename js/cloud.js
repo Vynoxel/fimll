@@ -1765,7 +1765,7 @@ window.Cloud = (() => {
               return [x, y + (sk ? sk[1] - sk[0] : 0)];
             });
             const r = await A.refineCuts({ url: new URL(v.backup.video, location.href).href, cuts: eff, keywords: squeezePref().adKeywords || [],
-              onProgress: (p) => { box.innerHTML = `<small class="muted">Đang đọc chữ quảng cáo & soát mép… ${Math.round(p * 100)}% (lần đầu tải bộ đọc chữ ~7 MB)</small>`; } });
+              onProgress: (p) => { box.innerHTML = `<small class="muted">Đang đọc chữ quảng cáo & soát mép… ${Math.round(p * 100)}% (đo độ rực màu + đọc chữ quảng cáo; lần đầu tải bộ đọc chữ ~7 MB)</small>`; } });
             const ranges = r.map((x) => (x.na != null ? [x.na, x.nb] : [x.a, x.b]));
             const lines = r.map((x) => {
               if (x.na == null) return `<li><span>${clock(x.a)} – ${clock(x.b)}</span><small class="muted">${x.noText ? "không đọc được chữ quảng cáo quanh đoạn này — giữ nguyên" : "không thấy chỗ nối rõ — giữ nguyên"}</small></li>`;
@@ -1779,11 +1779,11 @@ window.Cloud = (() => {
             });
             const need = r.some((x) => x.na != null && (Math.abs(x.a - x.na) >= 0.5 || Math.abs(x.nb - x.b) >= 0.5));
             if (need) fixable++;
-            box.innerHTML = `<ul class="cut-fix-list">${lines.join("")}</ul><small class="muted cut-fix-v">Soát mép bản 4</small>` + (need ? `<button type="button" class="btn btn-red btn-sm" data-cut-redo="${v.id}" data-ranges='${JSON.stringify(ranges)}'>${F().icon("trash")} Cắt lại theo mép chuẩn</button>` : "");
+            box.innerHTML = `<ul class="cut-fix-list">${lines.join("")}</ul><small class="muted cut-fix-v">Soát mép bản 5</small>` + (need ? `<button type="button" class="btn btn-red btn-sm" data-cut-redo="${v.id}" data-ranges='${JSON.stringify(ranges)}'>${F().icon("trash")} Cắt lại theo mép chuẩn</button>` : "");
           } catch (err) { box.innerHTML = `<small class="form-error">Không soát được: ${esc(err.message)}</small>`; }
         }
         // Số phiên bản cách soát (đổi khi sửa thuật toán) — để biết máy đang chạy bản nào (bộ nhớ đệm cũ cho kết quả cũ)
-        F().toast(`${fixable ? `${fixable} phim nên cắt lại cho chuẩn — xem đề xuất trong danh sách` : "Các phim đã cắt đều đúng mép"} · soát mép bản 4`, { type: "info" });
+        F().toast(`${fixable ? `${fixable} phim nên cắt lại cho chuẩn — xem đề xuất trong danh sách` : "Các phim đã cắt đều đúng mép"} · soát mép bản 5`, { type: "info" });
       } finally { refining = false; go.disabled = false; }
       return;
     }
