@@ -547,17 +547,24 @@ async function colorEdges(small, a0, b0, total, signal) {
   if (base > 0.12 || core < Math.max(0.15, base * 3)) return null; // phim rực sẵn / quảng cáo không rực hơn phim → không dùng được
   const hot = Math.max(0.1, base * 2.5), film = Math.max(base * 1.8, base + 0.03); // rực = quảng cáo; ≤ film = chắc chắn là phim
   const isAd = (k) => fr[k].v >= hot, isFilm = (k) => fr[k] && fr[k].v <= film;
-  // Đầu: trong [a0 − 6, a0 + 6] tìm k: k rực, k−1 và k−2 nhạt mức phim, và từ k tới a0 rực liền (lẫn ≤ 1 khung)
-  const solid = (from, to) => { let miss = 0; for (let k = from; k <= to; k++) { if (!isAd(k)) { if (++miss > 1 || !isAd(k + 1)) return false; } else miss = 0; } return true; };
-  const ia0 = fr.findIndex((f) => f.t >= a0), ib0 = fr.findLastIndex((f) => f.t <= b0);
+  // Dò từ giữa đoạn ra ngoài, dừng ở chỗ ĐẦU TIÊN có 2 khung liền nhạt đúng mức phim (1 khung tối thoáng qua trong quảng cáo không tính).
+  // (Dò từ ngoài vào thì một khung phim hơi rực ngay sau quảng cáo bị tính nhầm là quảng cáo → lố ~1 giây)
+  const mid = fr.findIndex((f) => f.t >= (a0 + b0) / 2);
+  if (mid < 2 || !isAd(mid) && !isAd(mid - 1) && !isAd(mid + 1)) return null;
   let a = null, b = null;
-  for (let k = 2; k < fr.length; k++) {
-    if (Math.abs(fr[k].t - a0) > COLOR_EXT) continue;
-    if (isAd(k) && isFilm(k - 1) && isFilm(k - 2) && solid(k, Math.max(k, ia0))) { a = await sceneEdge(small, fr[k - 1].t, fr[k].t, fr[k].t, signal, 0.1); break; }
+  for (let k = mid; k >= 2; k--) {
+    if (isFilm(k - 1) && isFilm(k - 2)) { // k là khung quảng cáo đầu tiên
+      while (k < mid && !isAd(k)) k++;
+      if (isAd(k) && Math.abs(fr[k].t - a0) <= COLOR_EXT) a = await sceneEdge(small, fr[k - 1].t, fr[k].t, fr[k].t, signal, 0.1);
+      break;
+    }
   }
-  for (let k = fr.length - 3; k >= 0; k--) {
-    if (Math.abs(fr[k + 1].t - b0) > COLOR_EXT) continue;
-    if (isAd(k) && isFilm(k + 1) && isFilm(k + 2) && solid(Math.min(k, ib0), k)) { b = await sceneEdge(small, fr[k].t, fr[k + 1].t, fr[k + 1].t, signal, 0.1); break; }
+  for (let k = mid; k < fr.length - 2; k++) {
+    if (isFilm(k + 1) && isFilm(k + 2)) { // k là khung quảng cáo cuối cùng
+      while (k > mid && !isAd(k)) k--;
+      if (isAd(k) && Math.abs(fr[k + 1].t - b0) <= COLOR_EXT) b = await sceneEdge(small, fr[k].t, fr[k + 1].t, fr[k + 1].t, signal, 0.1);
+      break;
+    }
   }
   return a == null && b == null ? null : { a, b, color: true };
 }

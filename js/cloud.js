@@ -1774,16 +1774,18 @@ window.Cloud = (() => {
                 ? `<li><span>${clock(x.a)} – ${clock(x.b)}</span><small class="muted">chữ quảng cáo chỉ hiện một phần — chưa đủ chắc để sửa, giữ nguyên (nghi thì bấm nút phát giờ cắt ở trên để xem lại)</small></li>`
                 : `<li class="ok"><span>${F().icon("check")} ${clock(x.a)} – ${clock(x.b)}</span><small class="muted">mép chuẩn</small></li>`;
               const miss = Math.max(0, da) + Math.max(0, db), over = Math.max(0, -da) + Math.max(0, -db);
-              return `<li class="fix"><span>${clock(x.a)} – ${clock(x.b)} → <b>${clock(x.na)} – ${clock(x.nb)}</b></span><small>${[miss >= 0.5 ? `còn sót ${Math.round(miss)} giây quảng cáo` : "", over >= 0.5 ? `lẹm ${Math.round(over)} giây phim` : "", x.guess ? "mép đoán (không thấy mối nối) — xem thử trước" : ""].filter(Boolean).join(" · ")}</small>
+              // Mép đề xuất hiện tới phần mười giây (15:19,6) — làm tròn thành 15:20 thì khó đối chiếu khi xem lại
+              const cl = (t) => { const w = Math.floor(t), d = Math.floor((t - w) * 10 + 1e-6); return clock(w) + (d ? "," + d : ""); };
+              return `<li class="fix"><span>${clock(x.a)} – ${clock(x.b)} → <b>${cl(x.na)} – ${cl(x.nb)}</b></span><small>${[miss >= 0.5 ? `còn sót ${Math.round(miss)} giây quảng cáo` : "", over >= 0.5 ? `lẹm ${Math.round(over)} giây phim` : "", x.guess ? "mép đoán (không thấy mối nối) — xem thử trước" : ""].filter(Boolean).join(" · ")}</small>
                 <button type="button" class="btn btn-gray btn-sm" data-cut-play="${v.id}" data-a="${x.na}" data-b="${x.nb}">${F().icon("play")} Xem</button></li>`;
             });
             const need = r.some((x) => x.na != null && (Math.abs(x.a - x.na) >= 0.5 || Math.abs(x.nb - x.b) >= 0.5));
             if (need) fixable++;
-            box.innerHTML = `<ul class="cut-fix-list">${lines.join("")}</ul><small class="muted cut-fix-v">Soát mép bản 5</small>` + (need ? `<button type="button" class="btn btn-red btn-sm" data-cut-redo="${v.id}" data-ranges='${JSON.stringify(ranges)}'>${F().icon("trash")} Cắt lại theo mép chuẩn</button>` : "");
+            box.innerHTML = `<ul class="cut-fix-list">${lines.join("")}</ul><small class="muted cut-fix-v">Soát mép bản 6</small>` + (need ? `<button type="button" class="btn btn-red btn-sm" data-cut-redo="${v.id}" data-ranges='${JSON.stringify(ranges)}'>${F().icon("trash")} Cắt lại theo mép chuẩn</button>` : "");
           } catch (err) { box.innerHTML = `<small class="form-error">Không soát được: ${esc(err.message)}</small>`; }
         }
         // Số phiên bản cách soát (đổi khi sửa thuật toán) — để biết máy đang chạy bản nào (bộ nhớ đệm cũ cho kết quả cũ)
-        F().toast(`${fixable ? `${fixable} phim nên cắt lại cho chuẩn — xem đề xuất trong danh sách` : "Các phim đã cắt đều đúng mép"} · soát mép bản 5`, { type: "info" });
+        F().toast(`${fixable ? `${fixable} phim nên cắt lại cho chuẩn — xem đề xuất trong danh sách` : "Các phim đã cắt đều đúng mép"} · soát mép bản 6`, { type: "info" });
       } finally { refining = false; go.disabled = false; }
       return;
     }
