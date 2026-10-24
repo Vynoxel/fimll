@@ -163,9 +163,9 @@ fun AdminUsersScreen(state: AppState) {
     }
     if (adding) {
         var name by remember { mutableStateOf("") }; var pass by remember { mutableStateOf("") }; var admin by remember { mutableStateOf(false) }
-        AlertDialog(onDismissRequest = { adding = false }, title = { Text("Thêm tài khoản") }, text = { Column {
-            OutlinedTextField(name, { name = it }, label = { Text("Tên đăng nhập") }, singleLine = true)
-            OutlinedTextField(pass, { pass = it }, label = { Text("Mật khẩu (≥ 8 ký tự)") }, singleLine = true)
+        AlertDialog(onDismissRequest = { adding = false }, title = { Text("Thêm tài khoản".tc()) }, text = { Column {
+            OutlinedTextField(name, { name = it }, label = { Text("Tên đăng nhập".tc()) }, singleLine = true)
+            OutlinedTextField(pass, { pass = it }, label = { Text("Mật khẩu (≥ 8 ký tự)".tc()) }, singleLine = true)
             Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(admin, { admin = it }); Text("Quản trị viên") }
         } }, confirmButton = { TextButton(onClick = { scope.launch {
             runCatching { state.api.post("/api/users", JSONObject().put("username", name).put("password", pass).put("role", if (admin) "admin" else "viewer")) }
@@ -191,12 +191,12 @@ fun AdminUsersScreen(state: AppState) {
                 }, contentPadding = PaddingValues(horizontal = 10.dp), colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Color(0xFF1A1300))) { Text("+$m th") }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                OutlinedButton(onClick = { grant(JSONObject().put("chillx", "life"), { it.put("chillx", true); it.put("chillx_life", true); it.put("chillx_req", JSONObject.NULL) }, "Đã tặng ChillX vĩnh viễn") }) { Text("Vĩnh viễn") }
+                OutlinedButton(onClick = { grant(JSONObject().put("chillx", "life"), { it.put("chillx", true); it.put("chillx_life", true); it.put("chillx_req", JSONObject.NULL) }, "Đã tặng ChillX vĩnh viễn") }) { Text("Vĩnh viễn".tc()) }
                 if (u.optBoolean("chillx")) OutlinedButton(onClick = { grant(JSONObject().put("chillx", false), { it.put("chillx", false); it.put("chillx_life", false) }, "Đã tắt ChillX") }) { Text("Tắt ChillX", color = Danger) }
             }
             Text("Ví Coin · số dư ${"%,d".format(u.optLong("balance")).replace(',', '.')}", color = Gold, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 14.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(coins, { coins = it.filter { c -> c.isDigit() || c == '-' } }, label = { Text("Cộng / trừ (vd -5000)") }, singleLine = true,
+                OutlinedTextField(coins, { coins = it.filter { c -> c.isDigit() || c == '-' } }, label = { Text("Cộng / trừ (vd -5000)".tc()) }, singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f))
                 TextButton(onClick = { val n = coins.toLongOrNull() ?: 0; if (n != 0L) grant(JSONObject().put("walletAdd", n), { it.put("balance", maxOf(0, it.optLong("balance") + n)) }, "Đã cập nhật Coin") }) { Text("OK") }
             }
@@ -211,7 +211,7 @@ fun AdminUsersScreen(state: AppState) {
             dismissButton = { TextButton(onClick = { pwOf = null }) { Text("Huỷ") } })
     }
     delOf?.let { u ->
-        AlertDialog(onDismissRequest = { delOf = null }, title = { Text("Xoá tài khoản?") },
+        AlertDialog(onDismissRequest = { delOf = null }, title = { Text("Xoá tài khoản?".tc()) },
             text = { Text("Xoá “${u.optString("username")}” cùng hồ sơ, danh sách và lịch sử xem của tài khoản đó. Không thể hoàn tác.") },
             confirmButton = { TextButton(onClick = { val id = u.optString("id"); delOf = null; act(id, null, "Đã xoá tài khoản") { state.api.delete("/api/users/$id") } }) { Text("Xoá", color = Danger) } },
             dismissButton = { TextButton(onClick = { delOf = null }) { Text("Huỷ") } })
@@ -260,9 +260,9 @@ private fun UserCard(u: JSONObject, onChillx: () -> Unit, onLock: () -> Unit, on
             Box {
                 IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "Thêm thao tác", tint = Color.Gray) }
                 DropdownMenu(menu, { menu = false }) {
-                    DropdownMenuItem(text = { Text(if (admin) "Chuyển thành Thành Viên" else "Chuyển thành Quản Trị Viên") }, leadingIcon = { Icon(Icons.Filled.Person, null) }, onClick = { menu = false; onRole() })
-                    DropdownMenuItem(text = { Text("Đặt lại mật khẩu") }, leadingIcon = { Icon(Icons.Filled.Lock, null) }, onClick = { menu = false; onReset() })
-                    if (u.optInt("sessions") > 0) DropdownMenuItem(text = { Text("Đăng xuất mọi máy") }, leadingIcon = { Icon(Icons.Filled.Logout, null) }, onClick = { menu = false; onKick() })
+                    DropdownMenuItem(text = { Text(if (admin) "Chuyển Thành Thành Viên" else "Chuyển Thành Quản Trị Viên") }, leadingIcon = { Icon(Icons.Filled.Person, null) }, onClick = { menu = false; onRole() })
+                    DropdownMenuItem(text = { Text("Đặt lại mật khẩu".tc()) }, leadingIcon = { Icon(Icons.Filled.Lock, null) }, onClick = { menu = false; onReset() })
+                    if (u.optInt("sessions") > 0) DropdownMenuItem(text = { Text("Đăng xuất mọi máy".tc()) }, leadingIcon = { Icon(Icons.Filled.Logout, null) }, onClick = { menu = false; onKick() })
                     DropdownMenuItem(text = { Text("Xoá tài khoản", color = Danger) }, leadingIcon = { Icon(Icons.Filled.Delete, null, tint = Danger) }, onClick = { menu = false; onDelete() })
                 }
             }
@@ -282,7 +282,7 @@ private fun UserCard(u: JSONObject, onChillx: () -> Unit, onLock: () -> Unit, on
                 Icon(Icons.Filled.AutoAwesome, null, Modifier.size(16.dp)); Spacer(Modifier.width(6.dp)); Text(if (req) "Duyệt ChillX" else "ChillX & Coin")
             }
             Button(onClick = onLock, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF3A3A3A), contentColor = Color.White)) {
-                Icon(if (off) Icons.Filled.LockOpen else Icons.Filled.Lock, null, Modifier.size(16.dp)); Spacer(Modifier.width(6.dp)); Text(if (off) "Mở khoá" else "Khoá")
+                Icon(if (off) Icons.Filled.LockOpen else Icons.Filled.Lock, null, Modifier.size(16.dp)); Spacer(Modifier.width(6.dp)); Text(if (off) "Mở Khoá" else "Khoá")
             }
         }
     }
@@ -404,7 +404,7 @@ fun AdminPremiereScreen(state: AppState) {
                 toast(ctx, "Đang tải ${files.size} phim lên · công chiếu ${whenFmt.format(Date(time))}")
                 files = emptyList()
             }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Red)) {
-                Icon(Icons.Filled.Upload, null); Spacer(Modifier.width(6.dp)); Text("Tải lên & hẹn giờ")
+                Icon(Icons.Filled.Upload, null); Spacer(Modifier.width(6.dp)); Text("Tải lên & hẹn giờ".tc())
             }
         }
         // ----- Phim đã có -----
@@ -451,15 +451,15 @@ fun AdminPremiereScreen(state: AppState) {
                                 busy = v.id
                                 scope.launch { runCatching { schedule(listOf(v.id), nt) }.onSuccess { toast(ctx, "Đã đổi giờ: " + whenFmt.format(Date(nt))) }.onFailure { toast(ctx, it.message) }; busy = null }
                             }
-                        }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 6.dp)) { Text("Đổi giờ") }
+                        }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 6.dp)) { Text("Đổi giờ".tc()) }
                         var confirm by remember(v.id) { mutableStateOf(false) }
                         Button(enabled = !working, onClick = { confirm = true }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 6.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = Red)) { Icon(Icons.Filled.PlayArrow, null, Modifier.size(18.dp)); Text("Chiếu ngay") }
                         IconButton(onClick = { state.go(Screen.AdminVideo(v.id)) }) { Icon(Icons.Filled.Edit, "Sửa", tint = Color.Gray) }
-                        if (confirm) AlertDialog(onDismissRequest = { confirm = false }, title = { Text("Công chiếu ngay?") },
+                        if (confirm) AlertDialog(onDismissRequest = { confirm = false }, title = { Text("Công chiếu ngay?".tc()) },
                             text = { Text("Phim lên sóng ngay bây giờ và người theo dõi nhận thông báo.") },
                             confirmButton = { TextButton(onClick = { confirm = false; busy = v.id
-                                scope.launch { runCatching { schedule(listOf(v.id), null) }.onSuccess { toast(ctx, "Đã công chiếu — phim đã lên sóng") }.onFailure { toast(ctx, it.message) }; busy = null } }) { Text("Chiếu ngay") } },
+                                scope.launch { runCatching { schedule(listOf(v.id), null) }.onSuccess { toast(ctx, "Đã công chiếu — phim đã lên sóng") }.onFailure { toast(ctx, it.message) }; busy = null } }) { Text("Chiếu ngay".tc()) } },
                             dismissButton = { TextButton(onClick = { confirm = false }) { Text("Huỷ") } })
                     }
                 }
@@ -482,7 +482,7 @@ private fun PickToSchedule(state: AppState, onClose: () -> Unit, onDone: (List<S
     var time by remember { mutableLongStateOf(presets().firstOrNull { it.first.contains("20:00") }?.second ?: at(1, 20)) }
     var every by remember { mutableLongStateOf(0L) }
     var open by remember { mutableStateOf<String?>(null) }
-    AlertDialog(onDismissRequest = onClose, title = { Text("Hẹn giờ công chiếu") }, text = {
+    AlertDialog(onDismissRequest = onClose, title = { Text("Hẹn giờ công chiếu".tc()) }, text = {
         Column {
             LazyColumn(Modifier.heightIn(max = 300.dp)) {
                 items(groups, key = { it.first.key }) { (t, eps) ->
@@ -511,7 +511,7 @@ private fun PickToSchedule(state: AppState, onClose: () -> Unit, onDone: (List<S
         // Theo thứ tự bộ → tập để "cách nhau" xếp đúng
         val order = groups.flatMap { (_, eps) -> eps.map { it.id } }
         onDone(order.filter { it in picked }, time, every)
-    }) { Text(if (picked.isEmpty()) "Hẹn giờ" else "Hẹn giờ ${picked.size} phim") } }, dismissButton = { TextButton(onClick = onClose) { Text("Huỷ") } })
+    }) { Text(if (picked.isEmpty()) "Hẹn Giờ" else "Hẹn Giờ ${picked.size} Phim") } }, dismissButton = { TextButton(onClick = onClose) { Text("Huỷ") } })
 }
 
 private fun nameOf(ctx: android.content.Context, uri: Uri): String =
@@ -541,7 +541,7 @@ fun EngineDialog(state: AppState, onDismiss: () -> Unit, onPick: (String) -> Uni
         runCatching { JSONObject(state.api.get("/api/settings")) }
             .onSuccess { info = it; pick = it.optString("studioEngine") }.onFailure { err = it.message }
     }
-    AlertDialog(onDismissRequest = onDismiss, title = { Text("Model dịch") }, text = {
+    AlertDialog(onDismissRequest = onDismiss, title = { Text("Model dịch".tc()) }, text = {
         Column(Modifier.verticalScroll(rememberScrollState())) {
             val i = info
             if (i == null) { if (err != null) Text(err!!, color = Danger) else CircularProgressIndicator(color = Red); return@Column }
@@ -565,7 +565,7 @@ fun EngineDialog(state: AppState, onDismiss: () -> Unit, onPick: (String) -> Uni
             }
             Text("Làm xong phụ đề vào Kho sub chờ duyệt. Tiến độ được lưu sau từng bước.", color = Color.Gray, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
         }
-    }, confirmButton = { TextButton(enabled = pick != null, onClick = { pick?.let(onPick) }) { Text("Bắt đầu") } },
+    }, confirmButton = { TextButton(enabled = pick != null, onClick = { pick?.let(onPick) }) { Text("Bắt đầu".tc()) } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Huỷ") } })
 }
 
@@ -583,7 +583,7 @@ fun MoveDialog(state: AppState, v: Video, onDismiss: () -> Unit) {
     val total = items.sumOf { it.size }
     fun free(s: JSONObject) = s.optJSONObject("usage")?.let { u -> if (u.optLong("limit") > 0) maxOf(0, u.optLong("limit") - u.optLong("used")) else Long.MAX_VALUE } ?: Long.MAX_VALUE
     fun gb(b: Long) = if (b == Long.MAX_VALUE) "không giới hạn" else "%.1f GB".format(b / 1e9)
-    AlertDialog(onDismissRequest = onDismiss, title = { Text("Chuyển kho") }, text = {
+    AlertDialog(onDismissRequest = onDismiss, title = { Text("Chuyển kho".tc()) }, text = {
         Column(Modifier.verticalScroll(rememberScrollState())) {
             Text("Máy chủ tự chép phim sang kho mới (không tốn mạng điện thoại), chép xong mới xoá bản ở kho cũ. Lượt xem, tiến độ, bình luận, phụ đề giữ nguyên.",
                 color = Color.Gray, fontSize = 12.sp)

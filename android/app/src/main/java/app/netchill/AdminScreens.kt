@@ -102,7 +102,7 @@ fun AdminScreen(state: AppState) {
             for (j in AdminJobs.list) Column(Modifier.fillMaxWidth().padding(12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(j.title, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                    if (j.done && j.kind == "adscan" && j.segments.isNotEmpty() && j.videoId != null) TextButton(onClick = { state.go(Screen.AdminCut(j.videoId)) }) { Text("Xem & cắt") }
+                    if (j.done && j.kind == "adscan" && j.segments.isNotEmpty() && j.videoId != null) TextButton(onClick = { state.go(Screen.AdminCut(j.videoId)) }) { Text("Xem & cắt".tc()) }
                     if (!j.done && j.error == null) TextButton(onClick = { j.job?.cancel() }) { Text("Huỷ") }
                     else TextButton(onClick = { AdminJobs.list.remove(j) }) { Text("Ẩn") }
                 }
@@ -127,20 +127,20 @@ private fun UploadDialog(state: AppState, uri: Uri, close: () -> Unit) {
         ctx.contentResolver.query(uri, null, null, null, null)?.use { c -> if (c.moveToFirst()) c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME).takeIf { it >= 0 }?.let { title = c.getString(it).substringBeforeLast('.') } }
     }
     LaunchedEffect(show) { if (show.isNotBlank() && ep.isEmpty()) state.allTitles.firstOrNull { it.isShow && it.name.equals(show.trim(), true) }?.let { t -> ep = ((t.episodes.mapNotNull { it.episode }.maxOrNull() ?: 0) + 1).toString() } }
-    AlertDialog(onDismissRequest = close, title = { Text("Tải phim lên") }, text = {
+    AlertDialog(onDismissRequest = close, title = { Text("Tải phim lên".tc()) }, text = {
         Column(Modifier.verticalScroll(rememberScrollState())) {
-            OutlinedTextField(title, { title = it }, label = { Text("Tên phim / tên tập") }, singleLine = true)
+            OutlinedTextField(title, { title = it }, label = { Text("Tên phim / tên tập".tc()) }, singleLine = true)
             OutlinedTextField(show, { show = it }, label = { Text("Thuộc bộ phim (để trống nếu phim lẻ)") }, singleLine = true)
             if (series.isNotEmpty() && show.isEmpty()) Row(Modifier.padding(vertical = 4.dp)) {
                 series.take(4).forEach { n -> AssistChip(onClick = { show = n }, label = { Text(n, fontSize = 11.sp, maxLines = 1) }, modifier = Modifier.padding(end = 4.dp)) }
             }
-            if (show.isNotBlank()) OutlinedTextField(ep, { ep = it.filter(Char::isDigit) }, label = { Text("Tập số") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-            OutlinedTextField(desc, { desc = it }, label = { Text("Mô tả (không bắt buộc)") }, minLines = 2)
+            if (show.isNotBlank()) OutlinedTextField(ep, { ep = it.filter(Char::isDigit) }, label = { Text("Tập số".tc()) }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+            OutlinedTextField(desc, { desc = it }, label = { Text("Mô tả (không bắt buộc)".tc()) }, minLines = 2)
         }
     }, confirmButton = { TextButton(enabled = title.isNotBlank(), onClick = {
         AdminJobs.upload(ctx, AdminJobs.UploadInfo(uri, title.trim(), show.trim().ifEmpty { null }, ep.toIntOrNull(), desc.trim().ifEmpty { null }))
         say(ctx, "Đang tải lên — xem tiến độ ở mục Quản trị"); close()
-    }) { Text("Tải lên") } }, dismissButton = { TextButton(onClick = close) { Text("Huỷ") } })
+    }) { Text("Tải lên".tc()) } }, dismissButton = { TextButton(onClick = close) { Text("Huỷ") } })
 }
 
 // ---------- Quản lý phim ----------
@@ -206,9 +206,9 @@ fun AdminVideoScreen(state: AppState, id: String) {
         Column(Modifier.padding(horizontal = 16.dp)) {
             AsyncImage(state.api.abs(v.thumb), null, Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(10.dp)).background(Color.Black), contentScale = ContentScale.Crop)
             OutlinedTextField(title, { title = it }, label = { Text("Tên") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(series, { series = it }, label = { Text("Bộ phim (trống = phim lẻ)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(series, { series = it }, label = { Text("Bộ phim (trống = phim lẻ)".tc()) }, singleLine = true, modifier = Modifier.fillMaxWidth())
             if (series.isNotBlank()) OutlinedTextField(ep, { ep = it.filter(Char::isDigit) }, label = { Text("Tập") }, singleLine = true, modifier = Modifier.fillMaxWidth(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-            OutlinedTextField(desc, { desc = it }, label = { Text("Mô tả") }, minLines = 3, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(desc, { desc = it }, label = { Text("Mô tả".tc()) }, minLines = 3, modifier = Modifier.fillMaxWidth())
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) { Text("Độc quyền ChillX", Modifier.weight(1f)); Switch(vip, { vip = it }) }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(publish?.let { "Công chiếu lúc " + dt.format(Date(it)) } ?: "Hẹn giờ công chiếu", Modifier.weight(1f))
@@ -217,7 +217,7 @@ fun AdminVideoScreen(state: AppState, id: String) {
                     android.app.DatePickerDialog(ctx, { _, y, m, d ->
                         android.app.TimePickerDialog(ctx, { _, h, mi -> publish = Calendar.getInstance().apply { set(y, m, d, h, mi, 0) }.timeInMillis }, 20, 0, true).show()
                     }, c.get(Calendar.YEAR), c.get(Calendar.MONTH), c.get(Calendar.DAY_OF_MONTH)).show()
-                }) { Text("Chọn giờ") }
+                }) { Text("Chọn giờ".tc()) }
                 if (publish != null) TextButton(onClick = { publish = null }) { Text("Bỏ") }
             }
             Button(onClick = {
@@ -227,18 +227,18 @@ fun AdminVideoScreen(state: AppState, id: String) {
                     if (publish != null) body.put("publishAt", publish)
                     runCatching { state.api.patch("/api/videos/$id", body) }.onSuccess { say(ctx, "Đã lưu"); state.boot() }.onFailure { say(ctx, it.message) }
                 }
-            }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp), colors = ButtonDefaults.buttonColors(containerColor = Red)) { Text("Lưu thay đổi") }
+            }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp), colors = ButtonDefaults.buttonColors(containerColor = Red)) { Text("Lưu thay đổi".tc()) }
             Text("Ảnh bìa & phụ đề".tc(), color = Gold, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 18.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { img.launch("image/*") }) { Text("Đổi ảnh bìa") }
-                OutlinedButton(onClick = { subFile.launch("*/*") }) { Text(if (v.subtitle != null) "Đổi phụ đề (.srt/.vtt)" else "Thêm phụ đề (.srt/.vtt)") }
+                OutlinedButton(onClick = { img.launch("image/*") }) { Text("Đổi ảnh bìa".tc()) }
+                OutlinedButton(onClick = { subFile.launch("*/*") }) { Text((if (v.subtitle != null) "Đổi phụ đề" else "Thêm phụ đề").tc() + " (.srt/.vtt)") }
             }
             Text("Xử lý video (ngay trên điện thoại)".tc(), color = Gold, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 18.dp))
             var compressing by remember { mutableStateOf(false) }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { AdminJobs.adScan(ctx, v); say(ctx, "Đang dò quảng cáo — xong bấm “Xem & cắt” ở Quản trị") }) { Text("Dò quảng cáo") }
-                OutlinedButton(onClick = { state.go(Screen.AdminCut(id)) }) { Text("Cắt thủ công") }
-                OutlinedButton(enabled = v.hqId == null, onClick = { compressing = true }) { Text(if (v.hqId == null) "Nén phim" else "Đã có bản gốc") }
+                OutlinedButton(onClick = { AdminJobs.adScan(ctx, v); say(ctx, "Đang dò quảng cáo — xong bấm “Xem & cắt” ở Quản trị") }) { Text("Dò quảng cáo".tc()) }
+                OutlinedButton(onClick = { state.go(Screen.AdminCut(id)) }) { Text("Cắt thủ công".tc()) }
+                OutlinedButton(enabled = v.hqId == null, onClick = { compressing = true }) { Text((if (v.hqId == null) "Nén phim" else "Đã có bản gốc").tc()) }
             }
             var moving by remember { mutableStateOf(false) }
             if (v.storage != null && v.storage != "link") OutlinedButton(onClick = { moving = true }, modifier = Modifier.padding(top = 8.dp)) { Text("Chuyển kho…") }
@@ -248,7 +248,7 @@ fun AdminVideoScreen(state: AppState, id: String) {
             if (compressing) {
                 var h by remember { mutableIntStateOf(720) }
                 var drop by remember { mutableStateOf(false) }
-                AlertDialog(onDismissRequest = { compressing = false }, title = { Text("Nén phim") }, text = { Column {
+                AlertDialog(onDismissRequest = { compressing = false }, title = { Text("Nén phim".tc()) }, text = { Column {
                     Text("Điện thoại nén bằng bộ mã hoá phần cứng (H.264), rồi tải bản nén lên và đổi file. Phim giữ nguyên tiến độ xem, bình luận…", fontSize = 13.sp, color = Color.LightGray)
                     Row(Modifier.padding(top = 8.dp)) { for (x in listOf(480, 720, 1080)) { FilterChip(h == x, { h = x }, { Text("${x}p") }); Spacer(Modifier.width(6.dp)) } }
                     Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(drop, { drop = it }); Text("Xoá bản gốc (không giữ làm bản chất lượng cao)", fontSize = 13.sp) }
@@ -259,9 +259,9 @@ fun AdminVideoScreen(state: AppState, id: String) {
             var subKind by remember { mutableStateOf<String?>(null) }
             Text("Phụ đề AI (vào Kho sub chờ duyệt)".tc(), color = Gold, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 18.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { subKind = "studio" }) { Text("Phụ đề studio") }
-                if (v.aiSrc != null) OutlinedButton(onClick = { subKind = "retr" }) { Text("Dịch lại") }
-                if (v.subtitle != null || v.aiSub != null) OutlinedButton(onClick = { subKind = "upgrade" }) { Text("Nâng cấp") }
+                OutlinedButton(onClick = { subKind = "studio" }) { Text("Phụ đề studio".tc()) }
+                if (v.aiSrc != null) OutlinedButton(onClick = { subKind = "retr" }) { Text("Dịch lại".tc()) }
+                if (v.subtitle != null || v.aiSub != null) OutlinedButton(onClick = { subKind = "upgrade" }) { Text("Nâng cấp".tc()) }
             }
             subKind?.let { k ->
                 EngineDialog(state, onDismiss = { subKind = null }) { eng ->
@@ -332,7 +332,7 @@ fun AdminSubsScreen(state: AppState) {
             items(req, key = { "r" + it.optString("video") }) { r ->
                 Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Card).padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) { Text(r.optString("title"), fontWeight = FontWeight.Bold); Text("${r.optInt("n")} người xin", color = Color.Gray, fontSize = 12.sp) }
-                    state.library?.video(r.optString("video"))?.let { v -> Button(onClick = { reqFor = v }, colors = ButtonDefaults.buttonColors(containerColor = Red)) { Text("Làm sub") } }
+                    state.library?.video(r.optString("video"))?.let { v -> Button(onClick = { reqFor = v }, colors = ButtonDefaults.buttonColors(containerColor = Red)) { Text("Làm sub".tc()) } }
                 }
             }
             item {
@@ -357,13 +357,13 @@ fun AdminSubsScreen(state: AppState) {
                     s.optString("note").takeIf { it.isNotEmpty() && it != "null" }?.let { Text(it, color = Color(0xFFFF8A80), fontSize = 12.sp) }
                     Row {
                         if ((st == "paused" || st == "working") && running.none { it.endsWith(s.optString("title")) }) state.library?.video(s.optString("video"))?.let { v ->
-                            TextButton(onClick = { AdminJobs.subtitle(ctx, v, s.optString("kind"), s.optInt("best", 1) == 1); say(ctx, "Đang làm tiếp từ chỗ đã lưu") }) { Text("▶ Làm tiếp") }
+                            TextButton(onClick = { AdminJobs.subtitle(ctx, v, s.optString("kind"), s.optInt("best", 1) == 1); say(ctx, "Đang làm tiếp từ chỗ đã lưu") }) { Text("▶ Làm tiếp".tc()) }
                         }
-                        if (st == "pending") TextButton(onClick = { state.go(Screen.AdminSub(s.optString("id"))) }) { Text("Xem & duyệt") }
-                        if (st == "approved") TextButton(onClick = { reopen = s }) { Text("↩ Hoàn lại") }
+                        if (st == "pending") TextButton(onClick = { state.go(Screen.AdminSub(s.optString("id"))) }) { Text("Xem & duyệt".tc()) }
+                        if (st == "approved") TextButton(onClick = { reopen = s }) { Text("↩ Hoàn lại".tc()) }
                         if (st in listOf("archived", "replaced", "rejected")) TextButton(onClick = {
                             scope.launch { runCatching { state.api.post("/api/subs/${s.optString("id")}/restore") }.onSuccess { say(ctx, "Đã đưa về Chờ duyệt"); tab = "pending" }.onFailure { say(ctx, it.message) }; load() }
-                        }) { Text("Khôi phục") }
+                        }) { Text("Khôi phục".tc()) }
                         if (st != "approved") TextButton(onClick = { scope.launch { runCatching { state.api.delete("/api/subs/${s.optString("id")}") }; load() } }) { Text("Xoá", color = Color.Gray) }
                     }
                 }
@@ -374,9 +374,9 @@ fun AdminSubsScreen(state: AppState) {
 
 @Composable
 private fun ReopenDialog(onDismiss: () -> Unit, go: (Boolean) -> Unit) {
-    AlertDialog(onDismissRequest = onDismiss, title = { Text("Hoàn lại để sửa") }, text = {
+    AlertDialog(onDismissRequest = onDismiss, title = { Text("Hoàn lại để sửa".tc()) }, text = {
         Text("Bản này về lại Chờ duyệt để sửa. Trong lúc sửa, phim vẫn dùng bản này — hoặc gỡ khỏi phim và dùng lại phụ đề trước đó.")
-    }, confirmButton = { TextButton(onClick = { go(false) }) { Text("Giữ trên phim") } },
+    }, confirmButton = { TextButton(onClick = { go(false) }) { Text("Giữ trên phim".tc()) } },
         dismissButton = { Row { TextButton(onClick = { go(true) }) { Text("Gỡ khỏi phim", color = Color(0xFFFF8A80)) }; TextButton(onClick = onDismiss) { Text("Huỷ") } } })
 }
 
@@ -395,12 +395,12 @@ private fun ReportRow(state: AppState, r: JSONObject, reload: () -> Unit) {
             })
         r.optString("text").takeIf { it.isNotEmpty() && it != "null" }?.let { Text("“$it”", color = Color(0xFFEE8888), fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp)) }
         r.optString("note").takeIf { it.isNotEmpty() && it != "null" }?.let { Text("Ghi chú: $it", color = Color.LightGray, fontSize = 12.sp) }
-        OutlinedTextField(fix, { fix = it }, label = { Text("Sửa thành") }, modifier = Modifier.fillMaxWidth().padding(top = 4.dp), textStyle = LocalTextStyle.current.copy(fontSize = 14.sp))
+        OutlinedTextField(fix, { fix = it }, label = { Text("Sửa thành".tc()) }, modifier = Modifier.fillMaxWidth().padding(top = 4.dp), textStyle = LocalTextStyle.current.copy(fontSize = 14.sp))
         Row {
             TextButton(enabled = fix.isNotBlank(), onClick = {
                 scope.launch { runCatching { state.api.post("/api/subreports/${r.optString("id")}/apply", JSONObject().put("text", fix.trim())) }
                     .onSuccess { say(ctx, "Đã sửa câu trên phim"); reload() }.onFailure { say(ctx, it.message) } }
-            }) { Text("✓ Áp dụng") }
+            }) { Text("✓ Áp dụng".tc()) }
             TextButton(onClick = { scope.launch { runCatching { state.api.put("/api/subreports/${r.optString("id")}", JSONObject().put("status", "dismissed")) }; reload() } }) { Text("Bỏ qua", color = Color.Gray) }
         }
     }
@@ -461,15 +461,15 @@ fun AdminSubScreen(state: AppState, sid: String) {
                         runCatching { if (edits.isNotEmpty()) state.api.put("/api/subs/$sid/lines", JSONObject().put("vtt", vtt())); state.api.post("/api/subs/$sid/approve") }
                             .onSuccess { say(ctx, "Đã duyệt — mọi tài khoản đã xem được"); state.boot(); state.back() }.onFailure { say(ctx, it.message) }
                     }
-                }, colors = ButtonDefaults.buttonColors(containerColor = Red)) { Text("Duyệt & đăng") }
+                }, colors = ButtonDefaults.buttonColors(containerColor = Red)) { Text("Duyệt & đăng".tc()) }
                 OutlinedButton(onClick = { scope.launch { runCatching { state.api.put("/api/subs/$sid/lines", JSONObject().put("vtt", vtt())) }
                     .onSuccess { say(ctx, "Đã lưu"); load() }.onFailure { say(ctx, it.message) } } }, enabled = edits.isNotEmpty()) { Text("Lưu") }
-                TextButton(onClick = { scope.launch { runCatching { state.api.post("/api/subs/$sid/reject", JSONObject()) }.onSuccess { say(ctx, "Đã từ chối"); state.back() } } }) { Text("Từ chối") }
+                TextButton(onClick = { scope.launch { runCatching { state.api.post("/api/subs/$sid/reject", JSONObject()) }.onSuccess { say(ctx, "Đã từ chối"); state.back() } } }) { Text("Từ chối".tc()) }
             }
-            if (st == "approved") OutlinedButton(onClick = { reopen = true }) { Text("↩ Hoàn lại để sửa") }
+            if (st == "approved") OutlinedButton(onClick = { reopen = true }) { Text("↩ Hoàn lại để sửa".tc()) }
             if (st in listOf("archived", "replaced", "rejected")) OutlinedButton(onClick = {
                 scope.launch { runCatching { state.api.post("/api/subs/$sid/restore") }.onSuccess { say(ctx, "Đã đưa về Chờ duyệt"); load() }.onFailure { say(ctx, it.message) } }
-            }) { Text("Khôi phục về Chờ duyệt") }
+            }) { Text("Khôi phục về Chờ duyệt".tc()) }
         }
         Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             if (old.isNotEmpty()) { Checkbox(onlyChanged, { onlyChanged = it; if (it) onlyQa = false }); Text("Câu AI đã sửa", fontSize = 13.sp) }
@@ -528,7 +528,7 @@ fun AdminPayScreen(state: AppState) {
                         Text("Mã ${o.optString("code")} · ${mapOf("pending" to "chờ thanh toán", "paid" to "đã thanh toán", "cancelled" to "đã huỷ")[o.optString("status")]} · " + dt.format(Date(o.optLong("created"))), color = Color.Gray, fontSize = 12.sp)
                     }
                     if (o.optString("status") == "pending") {
-                        TextButton(onClick = { scope.launch { runCatching { state.api.post("/api/chillx/orders/${o.optString("id")}/confirm") }.onSuccess { say(ctx, "Đã xác nhận nhận tiền"); load() }.onFailure { say(ctx, it.message) } } }) { Text("Đã nhận") }
+                        TextButton(onClick = { scope.launch { runCatching { state.api.post("/api/chillx/orders/${o.optString("id")}/confirm") }.onSuccess { say(ctx, "Đã xác nhận nhận tiền"); load() }.onFailure { say(ctx, it.message) } } }) { Text("Đã nhận".tc()) }
                         TextButton(onClick = { scope.launch { runCatching { state.api.post("/api/chillx/orders/${o.optString("id")}/cancel") }; load() } }) { Text("Huỷ", color = Color.Gray) }
                     }
                 }
@@ -536,7 +536,7 @@ fun AdminPayScreen(state: AppState) {
             item {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 12.dp)) {
                     Text("Giftcode", color = Gold, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                    Button(onClick = { making = true }, colors = ButtonDefaults.buttonColors(containerColor = Red)) { Text("+ Tạo giftcode") }
+                    Button(onClick = { making = true }, colors = ButtonDefaults.buttonColors(containerColor = Red)) { Text("+ Tạo giftcode".tc()) }
                 }
                 if (made.isNotEmpty()) Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Color(0x334ADE80)).padding(10.dp)) {
                     Text("Mã vừa tạo (chạm để chia sẻ):", fontSize = 12.sp)
@@ -560,14 +560,14 @@ fun AdminPayScreen(state: AppState) {
     if (making) {
         var kind by remember { mutableStateOf("gift") }; var months by remember { mutableStateOf("1") }; var days by remember { mutableStateOf("") }
         var coins by remember { mutableStateOf("") }; var max by remember { mutableStateOf("1") }; var count by remember { mutableStateOf("1") }; var note by remember { mutableStateOf("") }
-        AlertDialog(onDismissRequest = { making = false }, title = { Text("Tạo giftcode") }, text = { Column(Modifier.verticalScroll(rememberScrollState())) {
+        AlertDialog(onDismissRequest = { making = false }, title = { Text("Tạo giftcode".tc()) }, text = { Column(Modifier.verticalScroll(rememberScrollState())) {
             Row { FilterChip(kind == "gift", { kind = "gift" }, { Text("Quà Tặng") }); Spacer(Modifier.width(8.dp)); FilterChip(kind == "trial", { kind = "trial" }, { Text("Phiếu Trải Nghiệm") }) }
-            if (kind == "gift") OutlinedTextField(months, { months = it.filter(Char::isDigit) }, label = { Text("Số tháng ChillX") }, singleLine = true)
-            else OutlinedTextField(days, { days = it.filter(Char::isDigit) }, label = { Text("Số ngày dùng thử") }, singleLine = true)
-            if (kind == "gift") OutlinedTextField(coins, { coins = it.filter(Char::isDigit) }, label = { Text("Tặng thêm Coin") }, singleLine = true)
-            OutlinedTextField(max, { max = it.filter(Char::isDigit) }, label = { Text("Mỗi mã dùng được mấy lượt") }, singleLine = true)
-            OutlinedTextField(count, { count = it.filter(Char::isDigit) }, label = { Text("Tạo bao nhiêu mã (≤ 50)") }, singleLine = true)
-            OutlinedTextField(note, { note = it }, label = { Text("Ghi chú") }, singleLine = true)
+            if (kind == "gift") OutlinedTextField(months, { months = it.filter(Char::isDigit) }, label = { Text("Số tháng ChillX".tc()) }, singleLine = true)
+            else OutlinedTextField(days, { days = it.filter(Char::isDigit) }, label = { Text("Số ngày dùng thử".tc()) }, singleLine = true)
+            if (kind == "gift") OutlinedTextField(coins, { coins = it.filter(Char::isDigit) }, label = { Text("Tặng thêm Coin".tc()) }, singleLine = true)
+            OutlinedTextField(max, { max = it.filter(Char::isDigit) }, label = { Text("Mỗi mã dùng được mấy lượt".tc()) }, singleLine = true)
+            OutlinedTextField(count, { count = it.filter(Char::isDigit) }, label = { Text("Tạo bao nhiêu mã (≤ 50)".tc()) }, singleLine = true)
+            OutlinedTextField(note, { note = it }, label = { Text("Ghi chú".tc()) }, singleLine = true)
         } }, confirmButton = { TextButton(onClick = { scope.launch {
             runCatching { JSONObject(state.api.post("/api/chillx/codes", JSONObject().put("kind", kind).put("months", months.toIntOrNull() ?: 0).put("days", days.toIntOrNull() ?: 0)
                 .put("coins", coins.toLongOrNull() ?: 0).put("max", max.toIntOrNull() ?: 1).put("count", count.toIntOrNull() ?: 1).put("note", note))) }
@@ -600,7 +600,7 @@ fun AdminCutsScreen(state: AppState) {
                     Text((0 until cuts.length()).joinToString("   ") { i -> cuts.getJSONArray(i).let { c -> "${fmtTime(c.optDouble(0))}–${fmtTime(c.optDouble(1))}" } + (notes.optString(i).takeIf { it.isNotEmpty() }?.let { " ($it)" } ?: "") },
                         fontSize = 13.sp, color = Color(0xFFDDDDDD))
                     if (!r.isNull("backup")) Row {
-                        TextButton(onClick = { scope.launch { runCatching { state.api.post("/api/videos/${r.optString("video")}/restore") }.onSuccess { say(ctx, "Đã khôi phục bản gốc"); state.boot(); load() }.onFailure { say(ctx, it.message) } } }) { Text("Khôi phục bản gốc") }
+                        TextButton(onClick = { scope.launch { runCatching { state.api.post("/api/videos/${r.optString("video")}/restore") }.onSuccess { say(ctx, "Đã khôi phục bản gốc"); state.boot(); load() }.onFailure { say(ctx, it.message) } } }) { Text("Khôi phục bản gốc".tc()) }
                         TextButton(onClick = { scope.launch { runCatching { state.api.delete("/api/videos/${r.optString("video")}/backup") }.onSuccess { say(ctx, "Đã xoá bản gốc"); load() } } }) { Text("Xoá bản gốc", color = Color.Gray) }
                     }
                 }
@@ -645,7 +645,7 @@ fun AdminCutScreen(state: AppState, id: String) {
         }
         val chosen = segs.filter { it.on && it.b > it.a }
         Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = { segs.add(AdSeg(0.0, minOf(v.duration, 15.0), "")) }) { Text("+ Thêm đoạn") }
+            OutlinedButton(onClick = { segs.add(AdSeg(0.0, minOf(v.duration, 15.0), "")) }) { Text("+ Thêm đoạn".tc()) }
             Button(enabled = chosen.isNotEmpty(), modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = Red), onClick = {
                 AdminJobs.cut(ctx, v, chosen.map { it.a to it.b }, if (job != null) "review" else "manual", chosen.map { it.text })
                 say(ctx, "Đang cắt — xem tiến độ ở Quản trị"); state.back()
@@ -688,8 +688,8 @@ fun AdminStorageScreen(state: AppState) {
                     Text(if (lim > 0) "${gb(used)} / ${gb(lim)}" else gb(used) + if (u.optInt("active") > 0) " · đang tải ${u.optInt("active")} phim" else "", color = Color.Gray, fontSize = 13.sp)
                     if (lim > 0) LinearProgressIndicator(progress = { (used.toFloat() / lim).coerceIn(0f, 1f) }, Modifier.fillMaxWidth().padding(vertical = 6.dp), color = if (used > lim * 0.9) Color(0xFFE87C03) else Red, trackColor = Color(0x33FFFFFF))
                     Row {
-                        TextButton(onClick = { scope.launch { runCatching { JSONObject(state.api.post("/api/storages/${st.optString("id")}/test")) }.onSuccess { say(ctx, it.optString("message", "Kết nối tốt")) }.onFailure { say(ctx, it.message) } } }) { Text("Kiểm tra") }
-                        if (!st.optBoolean("isDefault")) TextButton(onClick = { scope.launch { runCatching { state.api.post("/api/storages/${st.optString("id")}/default") }; load() } }) { Text("Đặt mặc định") }
+                        TextButton(onClick = { scope.launch { runCatching { JSONObject(state.api.post("/api/storages/${st.optString("id")}/test")) }.onSuccess { say(ctx, it.optString("message", "Kết nối tốt")) }.onFailure { say(ctx, it.message) } } }) { Text("Kiểm tra".tc()) }
+                        if (!st.optBoolean("isDefault")) TextButton(onClick = { scope.launch { runCatching { state.api.post("/api/storages/${st.optString("id")}/default") }; load() } }) { Text("Đặt mặc định".tc()) }
                         TextButton(onClick = { edit = st }) { Text("Sửa") }
                         if (st.optString("kind") != "r2b") TextButton(onClick = { scope.launch { runCatching { state.api.delete("/api/storages/${st.optString("id")}") }.onSuccess { say(ctx, "Đã xoá"); load() }.onFailure { say(ctx, it.message) } } }) { Text("Xoá", color = Color.Gray) }
                     }
@@ -714,9 +714,9 @@ fun AdminStorageScreen(state: AppState) {
             else -> listOf("limitGb" to "Giới hạn GB")
         }
         val values = remember(kind, edit) { mutableStateMapOf<String, String>().apply { for ((k, _) in fields) put(k, old.optString(k).takeIf { it != "null" } ?: if (k == "preset") "r2" else "") } }
-        AlertDialog(onDismissRequest = { adding = null; edit = null }, title = { Text(if (edit != null) "Sửa nguồn lưu" else if (kind == "gdrive") "Thêm Google Drive" else "Thêm nguồn S3") }, text = {
+        AlertDialog(onDismissRequest = { adding = null; edit = null }, title = { Text((if (edit != null) "Sửa nguồn lưu" else if (kind == "gdrive") "Thêm Google Drive" else "Thêm nguồn S3").tc()) }, text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                OutlinedTextField(name, { name = it }, label = { Text("Tên hiển thị") }, singleLine = true)
+                OutlinedTextField(name, { name = it }, label = { Text("Tên hiển thị".tc()) }, singleLine = true)
                 for ((k, label) in fields) {
                     if (k == "preset") Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 4.dp)) {
                         for ((pk, pl, ep) in S3_PRESETS) FilterChip(values["preset"] == pk, { values["preset"] = pk; if (values["endpoint"].isNullOrBlank() || values["endpoint"]!!.contains("<")) values["endpoint"] = ep; if (pk == "r2") values["region"] = "auto" },
@@ -737,6 +737,6 @@ fun AdminStorageScreen(state: AppState) {
                 if (edit != null) JSONObject(state.api.put("/api/storages/${edit!!.optString("id")}", JSONObject().put("name", name).put("config", cfg)))
                 else JSONObject(state.api.post("/api/storages", JSONObject().put("kind", kind).put("name", name).put("config", cfg)))
             }.onSuccess { say(ctx, it.optString("message").ifEmpty { "Đã lưu" }); adding = null; edit = null; load() }.onFailure { say(ctx, it.message) }
-        } }) { Text("Kiểm tra & lưu") } }, dismissButton = { TextButton(onClick = { adding = null; edit = null }) { Text("Huỷ") } })
+        } }) { Text("Kiểm tra & lưu".tc()) } }, dismissButton = { TextButton(onClick = { adding = null; edit = null }) { Text("Huỷ") } })
     }
 }
