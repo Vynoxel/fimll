@@ -401,9 +401,11 @@ function corner(src, right) {
   c.getContext("2d").drawImage(src, right ? OW - cw : 0, 0, cw, ch, 0, 0, c.width, c.height);
   return binarize(c, c.width, c.height);
 }
+// deep: "edge" = nhẹ (ảnh gốc + trắng đen + 2 góc: đủ cho chữ to và logo góc, dùng khi soát mép); true = đủ 6 kiểu
 async function readAll(pool, src, deep) {
   const list = [src, binarize(src, OW, OH)];
-  if (deep) list.push(binarize(src, OW / 2, OH / 2), binarize(src, OW, OH, 200), corner(src, true), corner(src, false));
+  if (deep === "edge") list.push(corner(src, true), corner(src, false));
+  else if (deep) list.push(binarize(src, OW / 2, OH / 2), binarize(src, OW, OH, 200), corner(src, true), corner(src, false));
   return (await Promise.all(list.map((c) => pool.read(c)))).join("\n");
 }
 // keywords: ["9922.com", …]; domains: bắt cả tên miền lạ. → { total, segments, overlay, frames }
@@ -550,7 +552,7 @@ function vivid(canvas) {
 // → { a, b } (mép nào không chắc thì null)
 const COLOR_EXT = 6;
 async function colorEdges(small, a0, b0, total, signal) {
-  const lo = Math.max(0, a0 - 40), hi = Math.min(total, b0 + 40);
+  const lo = Math.max(0, a0 - 25), hi = Math.min(total, b0 + 25);
   const ts = []; for (let t = lo; t <= hi; t += 0.5) ts.push(t);
   const fr = [];
   for await (const wc of small.canvasesAtTimestamps(ts)) {
@@ -559,7 +561,7 @@ async function colorEdges(small, a0, b0, total, signal) {
   }
   const med = (xs) => { const y = xs.slice().sort((p, q) => p - q); return y.length ? y[Math.floor(y.length / 2)] : 0; };
   const outside = fr.filter((f) => f.t < a0 - 15 || f.t > b0 + 15).map((f) => f.v), inside = fr.filter((f) => f.t >= a0 && f.t <= b0).map((f) => f.v);
-  if (outside.length < 10 || inside.length < 4) return null;
+  if (outside.length < 8 || inside.length < 4) return null;
   const base = med(outside), core = med(inside);
   if (base > 0.12 || core < Math.max(0.15, base * 3)) return null; // phim rực sẵn / quảng cáo không rực hơn phim → không dùng được
   const hot = Math.max(0.1, base * 2.5), film = Math.max(base * 1.8, base + 0.03); // rực = quảng cáo; ≤ film = chắc chắn là phim
@@ -633,26 +635,33 @@ function makeRefiner({ small, big, total, keywords = [], signal, needPool }) {
   for (const raw of GAMBLING.brands) { const f = foldText(raw); if (f.length >= 4 && !seen.has(f)) { seen.add(f); brands.push(f); } }
   const isAd = (x) => { const t = foldText(x); return matchKeywords(x, mine).length > 0 || brands.some((f) => t.includes(f)) || findDomains(x).some((d) => /\d/.test(d)); };
   // Đọc chữ (kỹ, cả logo ở góc) ở các giây trong [from, to] → các giây có chữ quảng cáo
-  const textAt = async (from, to) => {
-    const ts = []; for (let t = Math.max(0, from); t <= Math.min(total - 0.1, to); t += 1) ts.push(t);
+  // Đọc mỗi giây trong ±8 giây quanh hai mép (ea, eb), chỗ khác 2 giây / khung — mép là chỗ cần chính xác
+  const textAt = async (from, to, ea = -1e9, eb = -1e9) => {
+    const ts = []; for (let t = Math.max(0, from); t <= Math.min(total - 0.1, to); t += Math.abs(t - ea) <= 8 || Math.abs(t - eb) <= 8 ? 1 : 2) ts.push(t);
+    read.push(...ts);
     const jobs = [];
     for await (const wc of big.canvasesAtTimestamps(ts)) {
       if (signal?.aborted) throw cancelled();
       if (!wc) continue;
       const c = Object.assign(document.createElement("canvas"), { width: OW, height: OH }); c.getContext("2d").drawImage(wc.canvas, 0, 0);
       const t = wc.timestamp;
-      jobs.push(needPool().then((p) => readAll(p, c, true)).then((x) => (isAd(x) ? t : null)));
+      jobs.push(needPool().then((p) => readAll(p, c, "edge")).then((x) => (isAd(x) ? t : null)));
     }
     return (await Promise.all(jobs)).filter((t) => t != null);
   };
-  // Chỉ tính chữ hiện liền ≥ 2 giây (chữ đọc nhầm thường chỉ lóe 1 khung)
-  const steady = (hits) => { const h = [...new Set(hits)].sort((x, y) => x - y); return h.filter((t, i) => (i > 0 && t - h[i - 1] <= 1.5) || (i < h.length - 1 && h[i + 1] - t <= 1.5));
+  // Chỉ tính chữ hiện ở ≥ 2 khung đọc liền nhau (chữ đọc nhầm thường chỉ lóe 1 khung); khung đọc cách nhau 1–2 giây
+  const steady = (hits) => { const h = [...new Set(hits)].sort((x, y) => x - y); return h.filter((t, i) => (i > 0 && t - h[i - 1] <= 2.5) || (i < h.length - 1 && h[i + 1] - t <= 2.5));
   };
+  let read = []; // các giây đã đọc chữ (để tính chữ phủ kín theo đúng số khung đã đọc)
   return async (a, b) => {
+    read = [];
     // Độ rực tách bạch quảng cáo / phim → mép theo độ rực; luôn đối chiếu với chữ quảng cáo (cảnh phim rực màu sát quảng cáo)
     const ce = await colorEdges(small, a, b, total, signal);
+    // Nhanh: độ rực ra đủ hai mép, chỉ lệch đoạn cũ ≤ 3 giây (trường hợp thường gặp) → không cần đọc chữ đối chiếu
+    // (đối chiếu chữ để chặn cảnh phim rực màu bị nuốt — chỉ cần khi mép dời xa)
+    if (ce?.a != null && ce?.b != null && Math.abs(ce.a - a) <= 3 && Math.abs(ce.b - b) <= 3) return { a, b, na: ce.a, nb: ce.b, sure: true, color: true };
     // Đọc cả đoạn và 13 giây ra mỗi bên; chữ còn chạm mép vùng đọc thì đọc tiếp ra ngoài (tới 40 giây)
-    let hits = await textAt(a - 13, b + 13);
+    let hits = await textAt(a - 13, b + 13, a, b);
     for (let lo = a - 13; hits.length && Math.min(...hits) <= lo + 1.5 && lo > a - 40 && lo > 0; lo -= 13) hits.push(...(await textAt(lo - 13, lo - 1)));
     for (let hi = b + 13; hits.length && Math.max(...hits) >= hi - 1.5 && hi < b + 40 && hi < total; hi += 13) hits.push(...(await textAt(hi + 1, hi + 13)));
     hits = steady(hits);
@@ -668,7 +677,7 @@ function makeRefiner({ small, big, total, keywords = [], signal, needPool }) {
     // Chữ phủ gần kín quảng cáo (logo hiện suốt) → mép theo chữ đáng tin, được thu hẹp đoạn cũ lố sang phim.
     // Chữ chỉ hiện một phần → không thu hẹp (phần quảng cáo không chữ có thể nằm ở đó), chỉ nới ra
     // "Phủ kín": chữ dày đặc trong [ta, tb] VÀ vùng chữ chiếm phần lớn đoạn cũ (chữ to chỉ hiện giữa quảng cáo thì không tính)
-    const dense = new Set(hits.filter((t) => t >= ta && t <= tb).map(Math.round)).size / (Math.round(tb) - Math.round(ta) + 1);
+    const dense = new Set(hits.filter((t) => t >= ta && t <= tb).map(Math.round)).size / Math.max(1, new Set(read.filter((t) => t >= ta - 0.01 && t <= tb + 0.01).map(Math.round)).size);
     const tight = dense >= 0.8 && tb - ta >= 0.6 * (b - a);
     if (na == null) { na = await sceneEdge(small, Math.max(0, ta - 3), ta, ta, signal); if (na > a && !(tight && a < ta - 3.5)) na = a; }
     if (nb == null) { nb = await sceneEdge(small, tb, Math.min(total, tb + 3), Math.min(total, tb + 1), signal); if (nb < b && !(tight && b > tb + 4)) nb = b; }
@@ -720,7 +729,7 @@ export async function checkJoins({ url, joins, keywords = [], signal }) {
         if (!wc) continue;
         const c = Object.assign(document.createElement("canvas"), { width: OW, height: OH }); c.getContext("2d").drawImage(wc.canvas, 0, 0);
         const t = wc.timestamp;
-        jobs.push((pool ||= ocrShared()).then((p) => readAll(p, c, true)).then((x) => (isAd(x) ? t : null)));
+        jobs.push((pool ||= ocrShared()).then((p) => readAll(p, c, "edge")).then((x) => (isAd(x) ? t : null)));
       }
       const hits = (await Promise.all(jobs)).filter((t) => t != null).sort((x, y) => x - y);
       const steady = hits.filter((t, i) => (i > 0 && t - hits[i - 1] <= 1.5) || (i < hits.length - 1 && hits[i + 1] - t <= 1.5));
