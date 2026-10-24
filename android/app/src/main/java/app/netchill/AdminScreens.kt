@@ -48,16 +48,19 @@ private fun JSONArray.objs() = (0 until length()).map { getJSONObject(it) }
 
 @Composable
 private fun Section(title: String, content: @Composable ColumnScope.() -> Unit) {
-    Text(title, fontSize = 13.sp, color = Gold, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 16.dp, top = 18.dp, bottom = 4.dp))
-    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp).clip(RoundedCornerShape(12.dp)).background(Card), content = content)
+    Text(title.tc(), fontSize = 15.sp, color = Color(0xFFD7D7DE), fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 18.dp, top = 20.dp, bottom = 8.dp))
+    Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp).clip(RoundedCornerShape(14.dp)).background(Card), content = content)
 }
 
 @Composable
-private fun NavRow(icon: ImageVector, label: String, sub: String? = null, click: () -> Unit) =
-    Row(Modifier.fillMaxWidth().clickable(onClick = click).padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(icon, null, tint = Color.LightGray); Spacer(Modifier.width(14.dp))
-        Column(Modifier.weight(1f)) { Text(label); sub?.let { Text(it, color = Color.Gray, fontSize = 12.sp) } }
-        Icon(Icons.Filled.ChevronRight, null, tint = Color.Gray)
+private fun NavRow(icon: ImageVector, label: String, sub: String? = null, tint: Color = Color(0xFFFF5A63), click: () -> Unit) =
+    Row(Modifier.fillMaxWidth().focusRing(12).clickable(onClick = click).padding(horizontal = 14.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+        IconTile(icon, tint); Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(label.tc(), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            sub?.let { Text(it, color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        }
+        Icon(Icons.Filled.ChevronRight, null, tint = Color(0xFF6B6B75))
     }
 
 // ---------- Trang Quản trị ----------
@@ -69,25 +72,31 @@ fun AdminScreen(state: AppState) {
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { upload = it }
     LaunchedEffect(Unit) { prefetchUsers(state) } // bấm vào Tài khoản là hiện ngay
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        PageHead(state, "Quản trị")
+        PageHead(state, "Quản trị".tc())
+        // Nhóm & thứ tự như trang Quản trị trên web; mô tả một dòng
         Section("Phim") {
-            NavRow(Icons.Filled.Upload, "Tải phim lên từ điện thoại", "Tự lấy thời lượng, độ phân giải, ảnh bìa; tải từng phần, song song") { pick.launch("video/*") }
-            NavRow(Icons.Filled.Schedule, "Công chiếu hẹn giờ", "Đăng phim mới hoặc chọn phim có sẵn, hẹn giờ — tới giờ tự lên sóng & báo người xem") { state.go(Screen.AdminPremiere) }
-            NavRow(Icons.Filled.VideoLibrary, "Quản lý phim", "Sửa thông tin, ảnh bìa, phụ đề · nén phim · dò & cắt quảng cáo · xoá") { state.go(Screen.AdminVideos) }
-            NavRow(Icons.Filled.ContentCut, "Lịch sử cắt quảng cáo", "Xem các lần cắt, khôi phục bản gốc") { state.go(Screen.AdminCuts) }
-            NavRow(Icons.Filled.Campaign, "Báo tập mới ngay", "Gửi thông báo cho người theo dõi (không chờ 5 phút)") {
+            NavRow(Icons.Filled.Upload, "Tải phim lên", "Từ điện thoại · tải từng phần, song song") { pick.launch("video/*") }
+            RowDivider()
+            NavRow(Icons.Filled.VideoLibrary, "Quản lý phim", "Sửa thông tin, ảnh bìa, phụ đề, nén", Color(0xFF6EA8FF)) { state.go(Screen.AdminVideos) }
+            RowDivider()
+            NavRow(Icons.Filled.Schedule, "Công chiếu hẹn giờ", "Tới giờ tự lên sóng & báo người xem", Color(0xFFFFBE55)) { state.go(Screen.AdminPremiere) }
+            RowDivider()
+            NavRow(Icons.Filled.ClosedCaption, "Kho phụ đề", "Duyệt, sửa & đăng phụ đề AI", Color(0xFFC08CFF)) { state.go(Screen.AdminSubs) }
+        }
+        Section("Quảng cáo") {
+            NavRow(Icons.Filled.ContentCut, "Lịch sử cắt quảng cáo", "Các lần cắt, khôi phục bản gốc", Color(0xFF3DDBB8)) { state.go(Screen.AdminCuts) }
+        }
+        Section("Thành viên & doanh thu") {
+            NavRow(Icons.Filled.People, "Tài khoản", "Tạo, phân quyền, khoá, ChillX, Coin", Color(0xFF6EA8FF)) { state.go(Screen.AdminUsers) }
+            RowDivider()
+            NavRow(Icons.Filled.Payments, "ChillX & giftcode", "Duyệt đơn nạp, tạo giftcode", Gold) { state.go(Screen.AdminPay) }
+        }
+        Section("Hệ thống") {
+            NavRow(Icons.Filled.Storage, "Nguồn lưu", "Dung lượng, thêm R2 / Drive / B2", Color(0xFFCCCCCC)) { state.go(Screen.AdminStorage) }
+            RowDivider()
+            NavRow(Icons.Filled.Campaign, "Báo tập mới ngay", "Gửi thông báo, không chờ 5 phút", Color(0xFF5BD68B)) {
                 scope.launch { runCatching { JSONObject(state.api.post("/api/push/run")) }.onSuccess { say(ctx, "Đã báo ${it.optInt("groups")} nhóm, gửi ${it.optInt("sent")} thiết bị") }.onFailure { say(ctx, it.message) } }
             }
-        }
-        Section("Phụ đề") {
-            NavRow(Icons.Filled.ClosedCaption, "Kho sub", "Duyệt & đăng, sửa từng câu, làm phụ đề studio ngay trên điện thoại, nâng cấp, làm tiếp khi hết lượt AI") { state.go(Screen.AdminSubs) }
-        }
-        Section("Tài khoản & thanh toán") {
-            NavRow(Icons.Filled.People, "Tài khoản", "Tạo, đổi quyền, khoá, ChillX, Coin, đặt lại mật khẩu") { state.go(Screen.AdminUsers) }
-            NavRow(Icons.Filled.Payments, "ChillX: đơn nạp & giftcode", "Duyệt đơn chuyển khoản, tạo giftcode / phiếu trải nghiệm") { state.go(Screen.AdminPay) }
-        }
-        Section("Nguồn lưu") {
-            NavRow(Icons.Filled.Storage, "Nguồn lưu", "Dung lượng, thêm R2 / Backblaze / S3 / Google Drive, đặt mặc định, kiểm tra") { state.go(Screen.AdminStorage) }
         }
         if (AdminJobs.list.isNotEmpty()) Section("Việc đang chạy") {
             for (j in AdminJobs.list) Column(Modifier.fillMaxWidth().padding(12.dp)) {
@@ -142,7 +151,7 @@ fun AdminVideosScreen(state: AppState) {
     val k = q.trim().lowercase()
     val list = if (k.isEmpty()) all else all.filter { (t, v) -> t.name.lowercase().contains(k) || v.title.lowercase().contains(k) }
     Column(Modifier.fillMaxSize()) {
-        PageHead(state, "Quản lý phim")
+        PageHead(state, "Quản lý phim".tc())
         OutlinedTextField(q, { q = it }, placeholder = { Text("Tìm phim / tập…") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp))
         LazyColumn(contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(list, key = { it.second.id }) { (t, v) ->
@@ -193,7 +202,7 @@ fun AdminVideoScreen(state: AppState, id: String) {
         }
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        PageHead(state, "Sửa phim")
+        PageHead(state, "Sửa phim".tc())
         Column(Modifier.padding(horizontal = 16.dp)) {
             AsyncImage(state.api.abs(v.thumb), null, Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(10.dp)).background(Color.Black), contentScale = ContentScale.Crop)
             OutlinedTextField(title, { title = it }, label = { Text("Tên") }, singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -219,12 +228,12 @@ fun AdminVideoScreen(state: AppState, id: String) {
                     runCatching { state.api.patch("/api/videos/$id", body) }.onSuccess { say(ctx, "Đã lưu"); state.boot() }.onFailure { say(ctx, it.message) }
                 }
             }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp), colors = ButtonDefaults.buttonColors(containerColor = Red)) { Text("Lưu thay đổi") }
-            Text("Ảnh bìa & phụ đề", color = Gold, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 18.dp))
+            Text("Ảnh bìa & phụ đề".tc(), color = Gold, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 18.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = { img.launch("image/*") }) { Text("Đổi ảnh bìa") }
                 OutlinedButton(onClick = { subFile.launch("*/*") }) { Text(if (v.subtitle != null) "Đổi phụ đề (.srt/.vtt)" else "Thêm phụ đề (.srt/.vtt)") }
             }
-            Text("Xử lý video (ngay trên điện thoại)", color = Gold, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 18.dp))
+            Text("Xử lý video (ngay trên điện thoại)".tc(), color = Gold, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 18.dp))
             var compressing by remember { mutableStateOf(false) }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = { AdminJobs.adScan(ctx, v); say(ctx, "Đang dò quảng cáo — xong bấm “Xem & cắt” ở Quản trị") }) { Text("Dò quảng cáo") }
@@ -248,7 +257,7 @@ fun AdminVideoScreen(state: AppState, id: String) {
                     dismissButton = { TextButton(onClick = { compressing = false }) { Text("Huỷ") } })
             }
             var subKind by remember { mutableStateOf<String?>(null) }
-            Text("Phụ đề AI (vào Kho sub chờ duyệt)", color = Gold, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 18.dp))
+            Text("Phụ đề AI (vào Kho sub chờ duyệt)".tc(), color = Gold, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 18.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = { subKind = "studio" }) { Text("Phụ đề studio") }
                 if (v.aiSrc != null) OutlinedButton(onClick = { subKind = "retr" }) { Text("Dịch lại") }
@@ -316,10 +325,10 @@ fun AdminSubsScreen(state: AppState) {
     val reps = reports?.optJSONArray("reports")?.objs().orEmpty()
     val running = AdminJobs.list.filter { !it.done && it.error == null && it.kind == "sub" }.map { it.title }
     Column(Modifier.fillMaxSize()) {
-        PageHead(state, "Kho sub")
+        PageHead(state, "Kho sub".tc())
         LazyColumn(contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             val req = data?.optJSONArray("requests")?.objs().orEmpty()
-            if (req.isNotEmpty()) item { Text("Thành viên đang xin phụ đề", color = Gold, fontWeight = FontWeight.Bold) }
+            if (req.isNotEmpty()) item { Text("Thành viên đang xin phụ đề".tc(), color = Gold, fontWeight = FontWeight.Bold) }
             items(req, key = { "r" + it.optString("video") }) { r ->
                 Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Card).padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) { Text(r.optString("title"), fontWeight = FontWeight.Bold); Text("${r.optInt("n")} người xin", color = Color.Gray, fontSize = 12.sp) }
@@ -328,7 +337,7 @@ fun AdminSubsScreen(state: AppState) {
             }
             item {
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    for ((k, l) in SUB_TABS) FilterChip(tab == k, { tab = k }, { Text("$l ${if (k == "reports") reps.size else subs.count { subTabOf(it.optString("status")) == k }}") })
+                    for ((k, l) in SUB_TABS) FilterChip(tab == k, { tab = k }, { Text("${l.tc()} ${if (k == "reports") reps.size else subs.count { subTabOf(it.optString("status")) == k }}") })
                 }
             }
             if (tab == "reports") {
@@ -507,10 +516,10 @@ fun AdminPayScreen(state: AppState) {
     LaunchedEffect(Unit) { load() }
     val money = { n: Long -> "%,d".format(n).replace(',', '.') }
     Column(Modifier.fillMaxSize()) {
-        PageHead(state, "ChillX & thanh toán")
+        PageHead(state, "ChillX & thanh toán".tc())
         LazyColumn(contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             val orders = data?.optJSONArray("orders")?.objs().orEmpty()
-            item { Text("Đơn nạp / mua", color = Gold, fontWeight = FontWeight.Bold) }
+            item { Text("Đơn nạp / mua".tc(), color = Gold, fontWeight = FontWeight.Bold) }
             if (orders.isEmpty()) item { Text("Chưa có đơn nào.", color = Color.Gray) }
             items(orders, key = { "o" + it.optString("id") }) { o ->
                 Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Card).padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -552,7 +561,7 @@ fun AdminPayScreen(state: AppState) {
         var kind by remember { mutableStateOf("gift") }; var months by remember { mutableStateOf("1") }; var days by remember { mutableStateOf("") }
         var coins by remember { mutableStateOf("") }; var max by remember { mutableStateOf("1") }; var count by remember { mutableStateOf("1") }; var note by remember { mutableStateOf("") }
         AlertDialog(onDismissRequest = { making = false }, title = { Text("Tạo giftcode") }, text = { Column(Modifier.verticalScroll(rememberScrollState())) {
-            Row { FilterChip(kind == "gift", { kind = "gift" }, { Text("Quà tặng") }); Spacer(Modifier.width(8.dp)); FilterChip(kind == "trial", { kind = "trial" }, { Text("Phiếu trải nghiệm") }) }
+            Row { FilterChip(kind == "gift", { kind = "gift" }, { Text("Quà Tặng") }); Spacer(Modifier.width(8.dp)); FilterChip(kind == "trial", { kind = "trial" }, { Text("Phiếu Trải Nghiệm") }) }
             if (kind == "gift") OutlinedTextField(months, { months = it.filter(Char::isDigit) }, label = { Text("Số tháng ChillX") }, singleLine = true)
             else OutlinedTextField(days, { days = it.filter(Char::isDigit) }, label = { Text("Số ngày dùng thử") }, singleLine = true)
             if (kind == "gift") OutlinedTextField(coins, { coins = it.filter(Char::isDigit) }, label = { Text("Tặng thêm Coin") }, singleLine = true)
@@ -577,7 +586,7 @@ fun AdminCutsScreen(state: AppState) {
     LaunchedEffect(Unit) { load() }
     val MODES = mapOf("auto" to "Tự động", "smart" to "Dò thông minh", "review" to "Duyệt đoạn AI", "manual" to "Thủ công")
     Column(Modifier.fillMaxSize()) {
-        PageHead(state, "Lịch sử cắt quảng cáo")
+        PageHead(state, "Lịch sử cắt quảng cáo".tc())
         val live = list.filter { it.isNull("restoredAt") }
         val secs = live.sumOf { r -> r.optJSONArray("cuts")?.let { a -> (0 until a.length()).sumOf { a.getJSONArray(it).let { c -> c.optDouble(1) - c.optDouble(0) } } } ?: 0.0 }
         Text("${list.size} lần cắt · đã bỏ ${fmtTime(secs)} quảng cáo", color = Color.Gray, modifier = Modifier.padding(horizontal = 16.dp))
@@ -611,7 +620,7 @@ fun AdminCutScreen(state: AppState, id: String) {
     val segs = remember(id) { mutableStateListOf<AdSeg>().apply { job?.segments?.let { addAll(it) } } }
     val parse = { s: String -> s.trim().split(":").mapNotNull { it.toDoubleOrNull() }.let { p -> when (p.size) { 3 -> p[0] * 3600 + p[1] * 60 + p[2]; 2 -> p[0] * 60 + p[1]; 1 -> p[0]; else -> null } } }
     Column(Modifier.fillMaxSize()) {
-        PageHead(state, "Cắt quảng cáo")
+        PageHead(state, "Cắt quảng cáo".tc())
         Text(v.title + " · " + fmtTime(v.duration), color = Color.Gray, modifier = Modifier.padding(horizontal = 16.dp))
         Text("Bấm ▶ để xem thử từ 3 giây trước đoạn. Sửa giờ dạng phút:giây. Bản gốc được giữ 7 ngày để khôi phục nếu cắt nhầm.",
             color = Color.Gray, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
@@ -666,7 +675,7 @@ fun AdminStorageScreen(state: AppState) {
     LaunchedEffect(Unit) { load() }
     val gb = { b: Long -> "%.1f GB".format(b / 1e9) }
     Column(Modifier.fillMaxSize()) {
-        PageHead(state, "Nguồn lưu")
+        PageHead(state, "Nguồn lưu".tc())
         LazyColumn(contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(list, key = { it.optString("id") }) { st ->
                 val u = st.optJSONObject("usage") ?: JSONObject()

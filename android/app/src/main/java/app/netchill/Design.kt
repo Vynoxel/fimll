@@ -22,6 +22,9 @@ import androidx.compose.ui.unit.sp
 
 // Bộ khối giao diện dùng chung cho ứng dụng điện thoại: tiêu đề trang, nhóm thẻ cài đặt, dòng có biểu tượng màu, thanh menu dưới.
 
+/** Viết hoa đầu mỗi từ cho tiêu đề (khu quản trị): "Nguồn lưu & chi phí" → "Nguồn Lưu & Chi Phí"; giữ nguyên phần còn lại của từ (ChillX, 720p) */
+fun String.tc(): String = split(" ").joinToString(" ") { w -> if (w.isNotEmpty() && w[0].isLowerCase()) w[0].uppercase(java.util.Locale("vi")) + w.substring(1) else w }
+
 val Line = Color(0x14FFFFFF)
 val Muted = Color(0xFF9A9AA2)
 

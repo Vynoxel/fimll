@@ -103,7 +103,7 @@ fun AdminUsersScreen(state: AppState) {
     }
     val users = UsersCache.list
     Column(Modifier.fillMaxSize()) {
-        PageHead(state, "Quản lý tài khoản")
+        PageHead(state, "Quản lý tài khoản".tc())
         if (users == null) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Red) }
             return@Column
@@ -320,7 +320,7 @@ private fun TimeChooser(value: Long, onChange: (Long) -> Unit) {
     val ctx = LocalContext.current
     val list = remember { presets() }
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        for ((l, t) in list) FilterChip(selected = value == t, onClick = { onChange(t) }, label = { Text(l) })
+        for ((l, t) in list) FilterChip(selected = value == t, onClick = { onChange(t) }, label = { Text(l.tc()) })
     }
     OutlinedButton(onClick = { pickDateTime(ctx, value, onChange) }, modifier = Modifier.fillMaxWidth()) {
         Icon(Icons.Filled.Event, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text(whenFmt.format(Date(value)))
@@ -365,12 +365,12 @@ fun AdminPremiereScreen(state: AppState) {
         state.boot()
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        PageHead(state, "Công chiếu")
+        PageHead(state, "Công chiếu".tc())
         Text("Đăng phim và hẹn giờ: trước giờ chiếu phim ẩn với người xem (họ thấy trong Lịch chiếu và bấm Nhắc tôi); đúng giờ phim tự lên sóng và người theo dõi nhận thông báo.",
             color = Color.Gray, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp))
         // ----- Đăng phim mới -----
         Column(Modifier.padding(12.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Card).padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Filled.Upload, null, tint = Red); Spacer(Modifier.width(8.dp)); Text("Đăng phim mới & hẹn giờ", fontWeight = FontWeight.Bold, fontSize = 17.sp) }
+            Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Filled.Upload, null, tint = Red); Spacer(Modifier.width(8.dp)); Text("Đăng phim mới & hẹn giờ".tc(), fontWeight = FontWeight.Bold, fontSize = 17.sp) }
             Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).border(2.dp, Red.copy(alpha = .7f), RoundedCornerShape(12.dp)).clickable { pick.launch("video/*") }.padding(18.dp),
                 horizontalAlignment = Alignment.CenterHorizontally) {
                 Icon(Icons.Filled.VideoFile, null, tint = Red, modifier = Modifier.size(32.dp))
@@ -387,7 +387,7 @@ fun AdminPremiereScreen(state: AppState) {
             if (files.size > 1) {
                 Text("Nhiều tập: mỗi tập lên sóng", color = Color.Gray, fontSize = 13.sp)
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    for ((l, v) in EVERY) FilterChip(selected = every == v, onClick = { every = v }, label = { Text(l) })
+                    for ((l, v) in EVERY) FilterChip(selected = every == v, onClick = { every = v }, label = { Text(l.tc()) })
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically) { Text("Độc quyền ChillX", Modifier.weight(1f)); Switch(vip, { vip = it }) }
@@ -410,12 +410,12 @@ fun AdminPremiereScreen(state: AppState) {
         // ----- Phim đã có -----
         Row(Modifier.padding(horizontal = 12.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Card).clickable { picking = true }.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Filled.Movie, null, tint = Red); Spacer(Modifier.width(10.dp))
-            Column(Modifier.weight(1f)) { Text("Hẹn giờ cho phim đã tải lên", fontWeight = FontWeight.Bold); Text("Chọn phim / tập — phim ẩn đi và lên sóng lại đúng giờ", color = Color.Gray, fontSize = 12.sp) }
+            Column(Modifier.weight(1f)) { Text("Hẹn giờ cho phim đã tải lên".tc(), fontWeight = FontWeight.Bold); Text("Chọn phim / tập — phim ẩn đi và lên sóng lại đúng giờ", color = Color.Gray, fontSize = 12.sp) }
             Icon(Icons.Filled.ChevronRight, null, tint = Color.Gray)
         }
         // ----- Danh sách chờ chiếu -----
         Row(Modifier.padding(start = 16.dp, top = 22.dp, bottom = 6.dp), verticalAlignment = Alignment.Bottom) {
-            Text("Đang chờ công chiếu", fontWeight = FontWeight.Bold, fontSize = 19.sp)
+            Text("Đang chờ công chiếu".tc(), fontWeight = FontWeight.Bold, fontSize = 19.sp)
             if (upcoming.isNotEmpty()) Text("  ${upcoming.size} phim", color = Color.Gray, fontSize = 13.sp)
         }
         Column(Modifier.padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -503,7 +503,7 @@ private fun PickToSchedule(state: AppState, onClose: () -> Unit, onDone: (List<S
             Spacer(Modifier.height(8.dp))
             TimeChooser(time) { time = it }
             if (picked.size > 1) Row(Modifier.horizontalScroll(rememberScrollState()).padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                for ((l, v) in EVERY) FilterChip(selected = every == v, onClick = { every = v }, label = { Text(l) })
+                for ((l, v) in EVERY) FilterChip(selected = every == v, onClick = { every = v }, label = { Text(l.tc()) })
             }
         }
     }, confirmButton = { TextButton(enabled = picked.isNotEmpty(), onClick = {
