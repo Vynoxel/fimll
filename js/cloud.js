@@ -1830,7 +1830,10 @@ window.Cloud = (() => {
             });
             const need = r.some((x) => x.na != null && (Math.abs(x.a - x.na) >= 0.5 || Math.abs(x.nb - x.b) >= 0.5));
             if (need) fixable++;
-            box.innerHTML = `<ul class="cut-fix-list">${lines.join("")}</ul><small class="muted cut-fix-v">Soát mép bản 6</small>` + (need ? `<button type="button" class="btn btn-red btn-sm" data-cut-redo="${v.id}" data-ranges='${JSON.stringify(ranges)}'>${F().icon("trash")} Cắt lại theo mép chuẩn</button>` : "");
+            // Chắc chắn = mọi mép đề xuất đã được xác minh (không phải "mép đoán" / "chưa chắc") → được cắt theo lượt "Cắt lại tất cả"
+            const sure = r.every((x) => x.na == null || (x.sure !== false && !x.guess));
+            box.innerHTML = `<ul class="cut-fix-list">${lines.join("")}</ul><small class="muted cut-fix-v">Soát mép bản 6</small>` + (need ? `<button type="button" class="btn btn-red btn-sm" data-cut-redo="${v.id}" data-sure="${sure ? 1 : 0}" data-ranges='${JSON.stringify(ranges)}'>${F().icon("trash")} Cắt lại theo mép chuẩn</button>` : "");
+            paintRedoAll();
           } catch (err) { box.innerHTML = `<small class="form-error">Không soát được: ${esc(err.message)}</small>`; }
         }
         // Số phiên bản cách soát (đổi khi sửa thuật toán) — để biết máy đang chạy bản nào (bộ nhớ đệm cũ cho kết quả cũ)
@@ -1839,10 +1842,45 @@ window.Cloud = (() => {
       } finally { refining = false; go.disabled = false; }
       return;
     }
+    const all = e.target.closest?.("[data-cut-redo-all]");
+    if (all) { // cắt lại một lượt mọi phim có đề xuất chắc chắn
+      const btns = [...document.querySelectorAll('#cuts-review [data-cut-redo][data-sure="1"]:not(:disabled)')];
+      if (!btns.length) return;
+      const names = btns.map((b) => b.closest(".cut-item")?.querySelector(".cut-head b")?.textContent || "").filter(Boolean);
+      if (!confirm(`Khôi phục bản gốc rồi cắt lại theo mép chuẩn ${btns.length} phim?\n\n${names.join("\n")}`)) return;
+      all.disabled = true;
+      let ok = 0;
+      for (const b of btns) if (await redoCut(b)) ok++;
+      all.disabled = false; paintRedoAll();
+      F().toast(`Đang cắt lại ${ok} phim theo mép chuẩn — xem tiến độ ở Phim của tôi; cắt xong máy tự kiểm tra chỗ nối`);
+      return;
+    }
     const redo = e.target.closest?.("[data-cut-redo]");
     if (redo) {
-      const id = redo.dataset.cutRedo, ranges = JSON.parse(redo.dataset.ranges);
+      const ranges = JSON.parse(redo.dataset.ranges);
       if (!confirm(`Khôi phục bản gốc rồi cắt lại ${ranges.length} đoạn theo mép chuẩn (${ranges.map(([a, b]) => `${clock(a)}–${clock(b)}`).join(", ")})?`)) return;
+      if (await redoCut(redo)) F().toast("Đang cắt lại phim này — duyệt tiếp các phim khác được");
+      paintRedoAll();
+      return;
+    }
+  });
+  // Nút "Cắt lại tất cả theo mép chuẩn": đếm các phim đã soát có đề xuất chắc chắn
+  function paintRedoAll() {
+    const bar = document.querySelector("#cuts-review .cut-refine-bar");
+    if (!bar) return;
+    const sure = document.querySelectorAll('#cuts-review [data-cut-redo][data-sure="1"]:not(:disabled)').length;
+    const unsure = document.querySelectorAll('#cuts-review [data-cut-redo][data-sure="0"]:not(:disabled)').length;
+    let btn = bar.querySelector("[data-cut-redo-all]");
+    if (!sure) { btn?.remove(); bar.querySelector(".redo-all-note")?.remove(); return; }
+    if (!btn) { bar.querySelector("[data-cut-refine]").insertAdjacentHTML("afterend", `<button type="button" class="btn btn-red btn-sm" data-cut-redo-all></button>`); btn = bar.querySelector("[data-cut-redo-all]"); }
+    btn.innerHTML = `${F().icon("trash")} Cắt lại tất cả ${sure} phim theo mép chuẩn`;
+    bar.querySelector(".redo-all-note")?.remove();
+    if (unsure) btn.insertAdjacentHTML("afterend", `<small class="muted redo-all-note">${unsure} phim mép chưa chắc — duyệt riêng từng phim</small>`);
+  }
+  // Khôi phục bản gốc rồi cắt lại theo đề xuất của một nút "Cắt lại theo mép chuẩn" → true nếu đã bắt đầu
+  async function redoCut(redo) {
+    {
+      const id = redo.dataset.cutRedo, ranges = JSON.parse(redo.dataset.ranges);
       redo.disabled = true;
       try {
         await post(`/api/videos/${id}/restore`);
@@ -1853,11 +1891,10 @@ window.Cloud = (() => {
         const sec = redo.closest(".cut-item");
         if (sec) sec.innerHTML = `<div class="cut-head"><b>${esc(v ? (v.series ? `${v.series} · Tập ${v.episode ?? "?"}` : v.title) : "")}</b>
           <small class="muted">Đang cắt lại theo mép chuẩn (${ranges.map(([a, b]) => `${clock(a)}–${clock(b)}`).join(", ")}) — xem tiến độ ở Phim của tôi</small></div>`;
-        F().toast("Đang cắt lại phim này — duyệt tiếp các phim khác được");
-      } catch (err) { redo.disabled = false; F().toast(err.message, { error: true }); }
-      return;
+        return true;
+      } catch (err) { redo.disabled = false; F().toast(err.message, { error: true }); return false; }
     }
-  });
+  }
   document.addEventListener("click", (e) => {
     const b = e.target.closest?.("[data-cut-play]");
     if (!b) return;
