@@ -1699,31 +1699,52 @@ window.Cloud = (() => {
     form._job = job; form._video = v;
   }
   // Xem lại các đoạn đã cắt (phát từ bản gốc còn giữ) → khôi phục nếu cắt nhầm, hoặc xoá bản gốc cho nhẹ
+  // Hộp "Đã cắt quảng cáo" kiểu thẻ (như Nguồn lưu & chi phí): nhóm theo bộ, mỗi tập một thẻ gọn — tên + nhãn trạng thái,
+  // giờ đã cắt, kết quả soát mép một dòng, nút biểu tượng nhỏ
+  const crName = (v) => (v.series ? `Tập ${v.episode ?? "?"}` : v.title);
+  const crDays = (t) => Math.max(0, Math.ceil((t - Date.now()) / 86_400_000));
+  // Nhãn trạng thái trên thẻ: kind = ok | warn | wait | bad | info
+  function crPill(sec, kind, text, title = "") {
+    const el = sec?.querySelector(".cr-pill");
+    if (el) { el.className = `cr-pill ${kind}`; el.textContent = text; el.title = title; }
+  }
   function cutsReviewDialog(ids) {
     const list = (ids ? ids.map((id) => videos.find((v) => v.id === id)) : videos).filter((v) => v?.backup)
       .sort((a, b) => (a.series || a.title).localeCompare(b.series || b.title, "vi", { numeric: true }) || (a.episode ?? 0) - (b.episode ?? 0));
-    const name = (v) => (v.series ? `${v.series} · Tập ${v.episode ?? "?"}` : v.title);
-    const day = (t) => new Date(t).toLocaleDateString("vi-VN");
-    F().openModal(`
-      <div class="form-pad" id="cuts-review">
-        <h2>Đã cắt quảng cáo</h2>
-        <p class="muted small">Bấm <b>Xem</b> để phát lại đúng đoạn đã cắt (từ bản gốc). Cắt nhầm thì bấm <b>Khôi phục</b> — phim trở lại như trước khi cắt.
-          Bản gốc tự xoá sau 7 ngày; xem xong thấy đúng thì có thể <b>Xoá bản gốc</b> ngay cho nhẹ.</p>
-        ${list.length ? `<div class="cut-refine-bar"><button type="button" class="btn btn-white btn-sm" data-cut-refine>${F().icon("search")} Soát tất cả ${list.length} phim</button>
-          <small class="muted">Dò lại bản gốc tìm đúng chỗ quảng cáo nối vào phim — báo đoạn cắt thiếu (còn sót quảng cáo) hoặc lẹm vào phim. Muốn duyệt từng phim: bấm <b>Soát mép phim này</b> trong từng phim, xem đề xuất rồi mới cắt lại.</small></div>` : ""}
-        <video controlslist="nodownload" class="ad-preview" controls playsinline preload="none" hidden></video>
-        ${list.length ? list.map((v) => `
-          <section class="cut-item" data-id="${v.id}">
-            ${adLeft.get(v.id)?.length ? `<p class="form-error small">Kiểm tra sau khi cắt: còn sót quảng cáo ở ${adLeft.get(v.id).map((x) => clock(x.j)).join(", ")} — bấm Soát mép phim này rồi cắt lại</p>` : ""}
-            <div class="cut-head"><b>${esc(name(v))}</b><small class="muted">${v.backup.cuts.length} đoạn · bớt ${fmtDur(v.backup.cuts.reduce((n, [a, b]) => n + b - a, 0)) || "vài giây"}
-              · giữ bản gốc tới ${day(v.backup.until)}</small></div>
-            <div class="cut-segs">${v.backup.cuts.map(([a, b]) => `<button type="button" class="chip" data-cut-play="${v.id}" data-a="${a}" data-b="${b}">
-              ${F().icon("play")} ${clock(a)} – ${clock(b)}</button>`).join("")}</div>
+    const groups = [];
+    for (const v of list) { const k = v.series || ""; const g = groups[groups.length - 1]; if (g && g.k === k) g.items.push(v); else groups.push({ k, items: [v] }); }
+    const removed = (v) => v.backup.cuts.reduce((n, [a, b]) => n + b - a, 0);
+    const total = list.reduce((n, v) => n + removed(v), 0);
+    const until = list.length ? Math.min(...list.map((v) => v.backup.until)) : 0;
+    const card = (v) => {
+      const left = adLeft.get(v.id);
+      return `
+          <section class="cut-item cr-card" data-id="${v.id}">
+            <div class="cr-head"><b>${esc(crName(v))}</b>${left?.length
+              ? `<span class="cr-pill warn" title="Kiểm tra sau khi cắt">Còn sót QC</span>` : `<span class="cr-pill info">Đã cắt</span>`}</div>
+            <div class="cr-meta">bớt ${fmtDur(removed(v)) || Math.round(removed(v)) + " giây"} · bản gốc còn ${crDays(v.backup.until)} ngày</div>
+            <div class="cut-segs">${v.backup.cuts.map(([a, b]) => `<button type="button" class="chip" data-cut-play="${v.id}" data-a="${a}" data-b="${b}" title="Xem lại đoạn đã cắt">${F().icon("play")} ${clock(a)} – ${clock(b)}</button>`).join("")}</div>
             <div class="cut-fix" data-fix="${v.id}" hidden></div>
-            <div class="btns"><button type="button" class="btn btn-white btn-sm" data-cut-refine="${v.id}">${F().icon("search")} Soát mép phim này</button>
-              <button type="button" class="btn btn-gray btn-sm" data-cloud="cut-restore" data-id="${v.id}">Khôi phục bản gốc</button>
-              <button type="button" class="btn btn-gray btn-sm" data-cloud="cut-drop" data-id="${v.id}">${F().icon("trash")} Xoá bản gốc</button></div>
-          </section>`).join("") : `<p class="empty">Chưa có phim nào vừa cắt quảng cáo (bản gốc chỉ giữ 7 ngày).</p>`}
+            <div class="cr-btns">
+              <button type="button" class="cr-ib" data-cut-refine="${v.id}" title="Soát mép phim này">${F().icon("search")}<span>Soát</span></button>
+              <button type="button" class="cr-ib" data-cloud="cut-restore" data-id="${v.id}" title="Khôi phục bản gốc">${F().icon("replay")}<span>Khôi phục</span></button>
+              <button type="button" class="cr-ib" data-cloud="cut-drop" data-id="${v.id}" title="Xoá bản gốc">${F().icon("trash")}<span>Xoá gốc</span></button>
+            </div>
+          </section>`;
+    };
+    F().openModal(`
+      <div class="form-pad cr2" id="cuts-review">
+        <h2>Đã cắt quảng cáo</h2>
+        ${list.length ? `
+        <div class="cr-sum">
+          <div class="usage-head"><b>${list.length} phim</b><span class="muted">bớt ${fmtDur(total) || Math.round(total) + " giây"} · gốc còn ≥ ${crDays(until)} ngày</span></div>
+          <div class="cut-refine-bar cr-actions"><button type="button" class="btn btn-white btn-sm" data-cut-refine>${F().icon("search")} Soát tất cả</button></div>
+          <small class="muted">Soát: dò lại bản gốc, báo đoạn sót quảng cáo / lố vào phim · bấm giờ cắt để xem lại · soát mép bản 7</small>
+        </div>` : ""}
+        <video controlslist="nodownload" class="ad-preview" controls playsinline preload="none" hidden></video>
+        ${list.length ? groups.map((g) => `
+          ${g.k ? `<div class="cr-group"><b>${esc(g.k)}</b><span class="muted">${g.items.length} tập</span></div>` : ""}
+          <div class="cr-grid">${g.items.map(card).join("")}</div>`).join("") : `<p class="empty">Chưa có phim nào vừa cắt quảng cáo (bản gốc chỉ giữ 7 ngày).</p>`}
         <div class="btns"><button type="button" class="btn btn-gray btn-sm" data-close>Đóng</button></div>
       </div>`);
   }
@@ -1806,9 +1827,10 @@ window.Cloud = (() => {
           if (!v?.backup) return;
           box.hidden = false;
           paintFixProgress(box, 0, "Đang mở phim");
+          crPill(box.closest(".cut-item"), "wait", "Đang soát");
           // Lấy lại thông tin bản gốc mới nhất (phim vừa cắt lại thì bản gốc cũ đã bị thay → link cũ báo 404)
           v = videos.find((x) => x.id === box.dataset.fix);
-          if (!v?.backup) { box.innerHTML = `<small class="muted">Bản gốc của phim này không còn (vừa được cắt lại hoặc khôi phục) — đóng hộp rồi mở lại "Đã cắt quảng cáo" để soát bản mới.</small>`; return; }
+          if (!v?.backup) { crPill(box.closest(".cut-item"), "bad", "Mất bản gốc", "Vừa được cắt lại hoặc khôi phục — đóng hộp rồi mở lại để soát bản mới"); box.hidden = true; return; }
           box.scrollIntoView({ block: "nearest", behavior: "smooth" });
           try {
             // Đoạn cắt + phần lẻ "bỏ qua khi phát" ngay sau chỗ nối (cắt không nén chỉ cắt được tới khung chính) = đoạn quảng cáo đã xử lý
@@ -1822,35 +1844,43 @@ window.Cloud = (() => {
             const r = await A.refineCuts({ url: new URL(v.backup.video, location.href).href, cuts: eff, keywords: squeezePref().adKeywords || [],
               onProgress: (p, stage) => paintFixProgress(box, p, stage) });
             const ranges = r.map((x) => (x.na != null ? [x.na, x.nb] : [x.a, x.b]));
-            const lines = r.map((x) => {
-              if (x.na == null) return `<li><span>${clock(x.a)} – ${clock(x.b)}</span><small class="muted">${x.noText ? "không đọc được chữ quảng cáo quanh đoạn này — giữ nguyên" : "không thấy chỗ nối rõ — giữ nguyên"}</small></li>`;
+            // Kết quả gọn: nhãn trạng thái trên thẻ + một dòng mỗi đoạn (giờ cũ → giờ đề xuất, nút xem) + nút cắt lại
+            const cl = (t) => { const w = Math.floor(t), d = Math.floor((t - w) * 10 + 1e-6); return clock(w) + (d ? "," + d : ""); };
+            const sec = box.closest(".cut-item");
+            let miss = 0, over = 0, unsure = false, unread = false;
+            const rows = r.map((x) => {
+              if (x.na == null) { unread = true; return ""; }
               const da = x.a - x.na, db = x.nb - x.b; // > 0: quảng cáo còn sót ở phía đó; < 0: đã cắt lẹm vào phim
-              if (Math.abs(da) < 0.5 && Math.abs(db) < 0.5) return x.sure === false
-                ? `<li><span>${clock(x.a)} – ${clock(x.b)}</span><small class="muted">chữ quảng cáo chỉ hiện một phần — chưa đủ chắc để sửa, giữ nguyên (nghi thì bấm nút phát giờ cắt ở trên để xem lại)</small></li>`
-                : `<li class="ok"><span>${F().icon("check")} ${clock(x.a)} – ${clock(x.b)}</span><small class="muted">mép chuẩn</small></li>`;
-              const miss = Math.max(0, da) + Math.max(0, db), over = Math.max(0, -da) + Math.max(0, -db);
-              // Mép đề xuất hiện tới phần mười giây (15:19,6) — làm tròn thành 15:20 thì khó đối chiếu khi xem lại
-              const cl = (t) => { const w = Math.floor(t), d = Math.floor((t - w) * 10 + 1e-6); return clock(w) + (d ? "," + d : ""); };
-              return `<li class="fix"><span>${clock(x.a)} – ${clock(x.b)} → <b>${cl(x.na)} – ${cl(x.nb)}</b></span><small>${[miss >= 0.5 ? `còn sót ${Math.round(miss)} giây quảng cáo` : "", over >= 0.5 ? `lẹm ${Math.round(over)} giây phim` : "", x.guess ? "mép đoán (không thấy mối nối) — xem thử trước" : ""].filter(Boolean).join(" · ")}</small>
-                <button type="button" class="btn btn-gray btn-sm" data-cut-play="${v.id}" data-a="${x.na}" data-b="${x.nb}">${F().icon("play")} Xem</button></li>`;
-            });
+              if (Math.abs(da) < 0.5 && Math.abs(db) < 0.5) { if (x.sure === false) unsure = true; return ""; }
+              miss += Math.max(0, da) + Math.max(0, db); over += Math.max(0, -da) + Math.max(0, -db);
+              if (x.sure === false || x.guess) unsure = true;
+              return `<div class="cr-fix"><span>${clock(x.a)}–${clock(x.b)} ${F().icon("right")} <b>${cl(x.na)}–${cl(x.nb)}</b></span>
+                <button type="button" class="cr-ib sm" data-cut-play="${v.id}" data-a="${x.na}" data-b="${x.nb}" title="Xem đoạn đề xuất">${F().icon("play")}</button></div>`;
+            }).join("");
             const need = r.some((x) => x.na != null && (Math.abs(x.a - x.na) >= 0.5 || Math.abs(x.nb - x.b) >= 0.5));
             if (need) fixable++;
             // Chắc chắn = mọi mép đề xuất đã được xác minh (không phải "mép đoán" / "chưa chắc") → được cắt theo lượt "Cắt lại tất cả"
             const sure = r.every((x) => x.na == null || (x.sure !== false && !x.guess));
-            box.innerHTML = `<ul class="cut-fix-list">${lines.join("")}</ul><small class="muted cut-fix-v">Soát mép bản 7</small>` + (need ? `<button type="button" class="btn btn-red btn-sm" data-cut-redo="${v.id}" data-sure="${sure ? 1 : 0}" data-ranges='${JSON.stringify(ranges)}'>${F().icon("trash")} Cắt lại theo mép chuẩn</button>` : "");
+            const fmtS = (n) => String(Math.round(n * 10) / 10).replace(".", ",") + "s";
+            if (!need) crPill(sec, unread ? "info" : unsure ? "info" : "ok", unread ? "Không đọc được" : unsure ? "Chưa chắc" : "Chuẩn",
+              unread ? "Không đọc được chữ / màu quảng cáo quanh đoạn này — giữ nguyên" : unsure ? "Chữ quảng cáo chỉ hiện một phần — chưa đủ chắc để sửa" : "Mép đã chuẩn");
+            else crPill(sec, sure ? "warn" : "info", [miss >= 0.5 ? "Sót " + fmtS(miss) : "", over >= 0.5 ? "Lố " + fmtS(over) : ""].filter(Boolean).join(" · ") + (sure ? "" : " ?"),
+              (miss >= 0.5 ? `Còn sót ${fmtS(miss)} quảng cáo. ` : "") + (over >= 0.5 ? `Cắt lẹm ${fmtS(over)} phim. ` : "") + (sure ? "" : "Mép đề xuất chưa chắc — xem trước khi cắt."));
+            box.innerHTML = need ? rows + `<button type="button" class="btn btn-red btn-sm cr-redo" data-cut-redo="${v.id}" data-sure="${sure ? 1 : 0}" data-ranges='${JSON.stringify(ranges)}'>${F().icon("trash")} Cắt lại theo mép chuẩn</button>` : "";
+            box.hidden = !need;
             paintRedoAll();
           } catch (err) {
-            box.innerHTML = /\b404\b/.test(err.message)
-              ? `<small class="form-error">Không mở được bản gốc (đã bị thay khi cắt lại, hoặc file trên nguồn lưu không còn). Đóng hộp, mở lại "Đã cắt quảng cáo" rồi soát lại.</small>`
-              : `<small class="form-error">Không soát được: ${esc(err.message)}</small>`;
+            const nf = /\b404\b/.test(err.message);
+            crPill(box.closest(".cut-item"), "bad", nf ? "Mất bản gốc" : "Lỗi", nf ? "Không mở được bản gốc (đã bị thay khi cắt lại, hoặc file trên nguồn lưu không còn). Đóng hộp, mở lại rồi soát lại." : err.message);
+            box.hidden = false;
+            box.innerHTML = `<small class="cr-err">${nf ? "Không mở được bản gốc — đóng hộp, mở lại rồi soát lại" : esc(err.message.slice(0, 120))}</small>`;
           }
                 };
         let next = 0;
         await Promise.all([0, 1].map(async () => { while (next < boxes.length) await work(boxes[next++]); }));
         // Số phiên bản cách soát (đổi khi sửa thuật toán) — để biết máy đang chạy bản nào (bộ nhớ đệm cũ cho kết quả cũ)
-        F().toast(one ? `${fixable ? "Phim này nên cắt lại — bấm Xem để kiểm tra đề xuất" : "Phim này đã đúng mép"} · soát mép bản 7`
-          : `${fixable ? `${fixable} phim nên cắt lại cho chuẩn — xem đề xuất trong danh sách` : "Các phim đã cắt đều đúng mép"} · soát mép bản 7`, { type: "info" });
+        // Soát một phim: nhãn trên thẻ đã đủ; soát tất cả: báo tổng
+        if (!one) F().toast(fixable ? `${fixable} phim nên cắt lại cho chuẩn — xem các thẻ có nhãn vàng` : "Đã soát xong — không phim nào cần cắt lại", { type: "info" });
       } finally { refining = false; go.disabled = false; }
       return;
     }
@@ -1913,8 +1943,11 @@ window.Cloud = (() => {
         startCut(id, ranges, { hq: !!v?.hq, mode: "review", notes: ranges.map(() => "Cắt lại theo mép chuẩn") });
         // Giữ hộp mở để duyệt tiếp phim khác; phim này ghi "đang cắt lại"
         const sec = redo.closest(".cut-item");
-        if (sec) sec.innerHTML = `<div class="cut-head"><b>${esc(v ? (v.series ? `${v.series} · Tập ${v.episode ?? "?"}` : v.title) : "")}</b>
-          <small class="muted">Đang cắt lại theo mép chuẩn (${ranges.map(([a, b]) => `${clock(a)}–${clock(b)}`).join(", ")}) — xem tiến độ ở Phim của tôi</small></div>`;
+        if (sec) {
+          crPill(sec, "wait", "Đang cắt lại", "Xem tiến độ ở Phim của tôi — cắt xong máy tự kiểm tra chỗ nối");
+          sec.querySelector(".cut-fix").innerHTML = `<small class="muted">Cắt lại ${ranges.map(([a, b]) => `${clock(a)}–${clock(b)}`).join(", ")} · xem tiến độ ở Phim của tôi</small>`;
+          sec.querySelectorAll(".cr-btns button").forEach((b) => { b.disabled = true; });
+        }
         return true;
       } catch (err) { redo.disabled = false; F().toast(err.message, { error: true }); return false; }
     }
