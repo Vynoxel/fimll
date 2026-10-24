@@ -4096,17 +4096,17 @@
     const bytes = eps.reduce((t, m) => t + (m.size || 0), 0);
     const size = bytes > 1e12 ? (bytes / 1e12).toFixed(2) + " TB" : bytes > 1e9 ? (bytes / 1e9).toFixed(1) + " GB" : Math.round(bytes / 1e6) + " MB";
     const tile = (href, ic, title, sub, extra = "") =>
-      `<a class="adm-tile" href="${href}">${icon(ic)}<span><b>${title}${extra}</b><small>${sub}</small></span>${icon("right")}</a>`;
+      `<a class="adm-tile" href="${href}" title="${sub}">${icon(ic)}<span><b>${title}${extra}</b><small>${sub}</small></span>${icon("right")}</a>`;
     const sec = (name, tiles) => `<section class="adm-sec"><h2>${name}</h2><div class="adm-grid">${tiles}</div></section>`;
     // Ô bấm mở hộp công cụ (không chuyển trang) — xử lý chung với Phim của tôi → Công cụ (data-cloud)
-    const act = (action, ic, title, sub) => `<button type="button" class="adm-tile" data-cloud="${action}">${icon(ic)}<span><b>${title}</b><small>${sub}</small></span>${icon("right")}</button>`;
+    const act = (action, ic, title, sub) => `<button type="button" class="adm-tile" data-cloud="${action}" title="${sub}">${icon(ic)}<span><b>${title}</b><small>${sub}</small></span>${icon("right")}</button>`;
     const ad = Cloud.adTools?.() || {};
     app.innerHTML = `
       <div class="page admin-hub">
         <div class="adm-head">
           <span class="adm-badge">${icon("lock")} Chỉ quản trị viên</span>
           <h1>Quản trị</h1>
-          <p class="muted">Đăng phim, thành viên, ChillX, nguồn lưu, AI và báo lỗi ứng dụng — thành viên thường không thấy mục này.</p>
+          <p class="muted">Phim, quảng cáo, thành viên, doanh thu và hệ thống — chỉ quản trị viên thấy trang này.</p>
           <div class="adm-stats">
             <div><b>${items.filter((m) => m.show).length}</b><small>bộ phim</small></div>
             <div><b>${eps.length}</b><small>tập & phim lẻ</small></div>
@@ -4115,31 +4115,29 @@
           </div>
         </div>
         ${sec("Phim", `
-          ${tile("#/mine", "upload", "Phim của tôi", "Tải phim lên, sửa thông tin, gộp bộ, nén, dò quảng cáo, kiểm tra định dạng")}
-          ${ADULT_ZONE ? tile("#/adult-mine", "lock", "Phim 18+", "Đăng & quản lý riêng phim 18+ — tải lên ở đây tự vào Góc 18+") : ""}
-          ${ADULT_ZONE ? tile("#/people", "users", "Diễn viên 18+", "Ảnh diễn viên, đổi tên / gộp tên viết khác nhau, xem phim của từng người") : ""}
-          ${tile("#/premiere", "clock", "Đăng phim & hẹn giờ công chiếu", "Lên lịch tập mới, chọn ai được xem trước")}
-          ${tile("#/subs", "cc", "Kho phụ đề", "Phụ đề AI, phụ đề studio, xuất / tải phụ đề")}
-          ${tile("#/check", "search", "Dò tập lỗi", "Tìm tập hỏng, thiếu ảnh, thiếu phụ đề")}
-`)}
-        ${sec("Bản trình duyệt", `
-          ${act("adscan-pick", "search", "Dò quảng cáo", "Tìm đoạn quảng cáo theo từ khoá (vd 9922.com) hoặc bằng AI & cắt bỏ")}
-          ${act("adclean", "check", "Đã xoá quảng cáo", ad.adClean ? `${ad.adClean} tập sạch quảng cáo — không hiện trong Dò quảng cáo` : "Đánh dấu tập đã sạch quảng cáo để không phải dò lại")}
-          ${act("cut-log", "clock", "Lịch sử cắt", ad.backups ? `${ad.backups} phim còn bản gốc để khôi phục` : "Mọi lần cắt quảng cáo, khôi phục khi cắt nhầm")}
-          ${ad.canSqueeze ? act("squeeze-pick", "film", "Nén phim", "Giảm dung lượng, giữ bản gốc cho ChillX — nén ngay trên máy này") : ""}`)}
-        ${sec("Bản Nintendo Switch", `
-          ${act("probe-pick", "search", "Kiểm tra định dạng & tạo bản Switch", `Xem tập nào trình duyệt Switch phát được, tạo bản 720p cho tập chưa phát được${ad.nx ? ` · ${ad.nx} tập đã có bản Switch` : ""}`)}
-          ${ad.nxNeed ? act("nx-cut", "film", "Cắt quảng cáo bản Switch", `${ad.nxNeed} tập: bản trình duyệt đã cắt, bản Switch còn quảng cáo — cắt cùng các đoạn cho khớp phụ đề`)
-            : act("nx-cut", "check", "Cắt quảng cáo bản Switch", "Cắt quảng cáo bản trình duyệt xong, bản Switch tự được cắt theo — hiện không có tập nào chờ")}`)}
+          ${tile("#/mine", "upload", "Phim của tôi", "Tải lên, sửa thông tin, gộp bộ")}
+          ${tile("#/premiere", "clock", "Công chiếu hẹn giờ", "Lên lịch tập mới, cho xem trước")}
+          ${tile("#/subs", "cc", "Kho phụ đề", "Phụ đề AI, studio, xuất / tải về")}
+          ${tile("#/check", "search", "Dò tập lỗi", "Tập hỏng, thiếu ảnh, thiếu phụ đề")}
+          ${ad.canSqueeze ? act("squeeze-pick", "film", "Nén phim", "Giảm dung lượng, giữ bản gốc") : ""}
+          ${tile("#/shares", "link", "Link chia sẻ", "Link xem không cần tài khoản")}
+          ${ADULT_ZONE ? tile("#/adult-mine", "lock", "Phim 18+", "Đăng & quản lý riêng Góc 18+") : ""}
+          ${ADULT_ZONE ? tile("#/people", "users", "Diễn viên 18+", "Ảnh, đổi tên, gộp tên trùng") : ""}`)}
+        ${sec("Quảng cáo & Switch", `
+          ${act("adscan-pick", "search", "Dò quảng cáo", "Theo từ khoá (9922.com…) hoặc AI")}
+          ${act("cuts-review", "check", "Đã cắt quảng cáo", ad.backups ? `${ad.backups} phim còn bản gốc · soát mép` : "Xem lại, soát mép, khôi phục")}
+          ${act("cut-log", "clock", "Lịch sử cắt", "Mọi lần cắt, ai cắt, khôi phục")}
+          ${act("adclean", "check", "Tập sạch quảng cáo", ad.adClean ? `${ad.adClean} tập — bỏ qua khi dò` : "Đánh dấu để khỏi dò lại")}
+          ${act("probe-pick", "search", "Kiểm tra định dạng", ad.nx ? `${ad.nx} tập đã có bản Switch 720p` : "Tạo bản Switch 720p khi cần")}
+          ${act("nx-cut", ad.nxNeed ? "film" : "check", "Cắt bản Switch", ad.nxNeed ? `${ad.nxNeed} tập chờ cắt cho khớp` : "Không có tập nào chờ")}`)}
         ${sec("Thành viên & doanh thu", `
-          ${tile("#/users", "users", "Quản lý tài khoản", "Tạo / khoá tài khoản, phân quyền, đặt lại mật khẩu")}
-          ${tile("#/shares", "link", "Link chia sẻ", "Link xem không cần tài khoản đang còn hạn — sao chép, thu hồi")}
-          ${tile("#/chillx-admin", "spark", "ChillX & thanh toán", "Duyệt yêu cầu nâng cấp, lịch sử nạp Coin, SePay")}
-          ${tile("#/giftcode-admin", "gift", "Quản lý Giftcode", "Tạo mã tặng Coin / ChillX")}`)}
+          ${tile("#/users", "users", "Tài khoản", "Tạo, khoá, phân quyền, mật khẩu")}
+          ${tile("#/chillx-admin", "spark", "ChillX & thanh toán", "Duyệt nâng cấp, nạp Coin, SePay")}
+          ${tile("#/giftcode-admin", "gift", "Giftcode", "Tạo mã tặng Coin / ChillX")}`)}
         ${sec("Hệ thống", `
-          ${tile("#/reports", "info", "Báo lỗi ứng dụng", "Android · LineageOS · Switch — văng app, phim không phát, thử phát", ` <em class="rp-badge" data-rp-badge hidden></em>`)}
-          ${tile("#/settings", "gear", "Cài đặt", "Nguồn lưu (R2, Drive, B2…), khoá AI (Claude, Gemini), chống tải phim")}
-          ${tile("#/download", "download", "Ứng dụng & phiên bản", "Bản Android, LineageOS, Switch (.nro) đang phát hành")}`)}
+          ${tile("#/reports", "info", "Báo lỗi ứng dụng", "Văng app, phim không phát", ` <em class="rp-badge" data-rp-badge hidden></em>`)}
+          ${tile("#/settings", "gear", "Cài đặt & nguồn lưu", "R2, Drive, B2 · khoá AI · chống tải")}
+          ${tile("#/download", "download", "Ứng dụng & phiên bản", "Android, LineageOS, Switch (.nro)")}`)}
       </div>`;
     Cloud.crashUnseen?.().then((n) => { const el = app.querySelector("[data-rp-num]"); if (el) el.textContent = n; }).catch(() => {});
     paintBadges();

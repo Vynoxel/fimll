@@ -3802,3 +3802,33 @@ body.watching .site-footer, body.choosing .site-footer { display: none; }
 .cr-card .cut-fix { min-width: 0; grid-template-columns: minmax(0, 1fr); }
 .cr-ib { white-space: nowrap; }
 .cr-fix span b { overflow: hidden; text-overflow: ellipsis; }
+/* Trang quản trị gọn & đều: tiêu đề viết hoa đầu mỗi từ, mô tả một dòng, thẻ cùng chiều cao */
+.admin-hub h1, .adm-sec h2, .adm-tile b, .adm-stats small, .adm-badge,
+[data-page="mine"] .mine-title h1, .mine-tools-title, .tool-txt b, .mine-storage summary, [data-page="mine"] .mine-actions .btn,
+.modal-card h2, .cr-group b, .cr-sum .usage-head b, .cr-ib span, .cr-actions .btn, .cr-redo { text-transform: capitalize; }
+.adm-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr)); gap: 10px; }
+.adm-tile { padding: 14px 16px; min-height: 76px; }
+.adm-tile > svg.i:first-child { width: 40px; height: 40px; padding: 9px; }
+.adm-tile span { min-width: 0; }
+.adm-tile b, .adm-tile small, .tool-txt b, .tool-txt small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.adm-tile b { font-size: .95rem; }
+.adm-tile small { font-size: .8rem; }
+.adm-sec h2 { font-size: 1rem; letter-spacing: .01em; }
+.tool-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr)); }
+.tool-card { min-height: 72px; }
+.mine-tools-title { margin-top: 6px; }
+/* Lưới quản trị: 3 cột máy tính, 2 cột máy tính bảng, 1 cột điện thoại — các nhóm xếp bội số 3 cho kín hàng */
+.adm-grid, .tool-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+@media (max-width: 900px) { .adm-grid, .tool-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 560px) { .adm-grid, .tool-grid { grid-template-columns: minmax(0, 1fr); } }
+/* Hàng cuối không bao giờ hụt: thẻ tự giãn lấp kín hàng (3 cột / 2 cột / 1 cột) */
+.adm-grid, .tool-grid { display: flex; flex-wrap: wrap; }
+.adm-grid > *, .tool-grid > * { flex: 1 1 calc((100% - 20px) / 3); min-width: 0; }
+@media (max-width: 900px) { .adm-grid > *, .tool-grid > * { flex-basis: calc((100% - 10px) / 2); } }
+@media (max-width: 560px) { .adm-grid > *, .tool-grid > * { flex-basis: 100%; } }
+@media (max-width: 600px) {
+  .tool-card { flex-direction: row; align-items: center; gap: 12px; padding: 12px 14px; min-height: 64px; }
+  .tool-card .tool-ic { width: 38px; height: 38px; }
+}
+@media (max-width: 600px) { .tool-txt small { display: block; -webkit-line-clamp: unset; white-space: nowrap; font-size: .76rem; } .tool-txt b { font-size: .92rem; } }
+[data-page="mine"] .mine-actions .switch-row, [data-page="mine"] .up-lanes { text-transform: capitalize; }

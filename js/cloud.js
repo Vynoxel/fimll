@@ -3188,35 +3188,34 @@ window.Cloud = (() => {
           // Số đỏ: chỉ phim 18+ chưa dò lần nào (đã dò mà còn thiếu thông tin thì vẫn bấm được để bổ sung, nhưng không báo số)
           const fzNew = adult ? fanzaTodo().filter((v) => !v.meta?.code) : [];
           const tools = [
-            ...(adult ? [['data-cloud="fz-bulk"', "search", "gold", "Dò mã phim 18+", "Tự điền / bổ sung diễn viên, thể loại, hãng, ngày phát hành, ảnh bìa theo mã", fzNew.length]] : []),
-            ['href="#/premiere"', "clock", "red", "Công chiếu hẹn giờ", "Đăng phim, hẹn giờ — tới giờ tự lên sóng & báo người xem", videos.filter((v) => v.publishAt > Date.now()).length],
-            ['href="#/subs"', "cc", "gold", "Kho sub", "Duyệt, sửa & đăng phụ đề AI; làm tiếp khi hết lượt", subsBadge],
-            ['data-cloud="sub-export"', "download", "violet", "Xuất phụ đề", "Tải phụ đề Việt / lời gốc / song ngữ của tập đã chọn (.zip)"],
-            ...(noSub ? [['data-cloud="ai-sub-missing"', "spark", "violet", "Phụ đề cho phim chưa có sub", "Chọn phim / tập để làm phụ đề studio"]] : []),
-            ...(storages.length > 1 ? [['data-cloud="move-pick"', "upload", "blue", "Chuyển kho", "Dời tập / cả bộ sang nguồn lưu khác, giữ nguyên mọi thứ"]] : []),
-            ['href="#/check"', "search", "orange", "Dò tập lỗi", "Tìm tập thiếu, trùng, file hỏng", gapCount],
+            ...(adult ? [['data-cloud="fz-bulk"', "search", "gold", "Dò mã phim 18+", "Điền diễn viên, thể loại, ảnh bìa theo mã", fzNew.length]] : []),
+            ['href="#/premiere"', "clock", "red", "Công chiếu hẹn giờ", "Hẹn giờ lên sóng, báo người xem", videos.filter((v) => v.publishAt > Date.now()).length],
+            ['href="#/subs"', "cc", "gold", "Kho phụ đề", "Duyệt, sửa & đăng phụ đề AI", subsBadge],
+            ['data-cloud="sub-export"', "download", "violet", "Xuất phụ đề", "Việt / gốc / song ngữ (.zip)"],
+            ...(noSub ? [['data-cloud="ai-sub-missing"', "spark", "violet", "Làm phụ đề còn thiếu", `${noSub} phim / tập chưa có phụ đề`]] : []),
+            ...(storages.length > 1 ? [['data-cloud="move-pick"', "upload", "blue", "Chuyển kho", "Dời phim sang nguồn lưu khác"]] : []),
+            ['href="#/check"', "search", "orange", "Dò tập lỗi", "Tập thiếu, trùng, file hỏng", gapCount],
+            ...(canSqueeze() ? [['data-cloud="squeeze-pick"', "film", "blue", "Nén phim", "Giảm dung lượng, giữ bản gốc"]] : []),
             ['href="#/settings"', "gear", "gray", "Nguồn lưu", used && cap ? `Đã dùng ${fmtSize(used)} / ${fmtSize(cap)}` : "R2, Backblaze, Google Drive…"],
           ];
-          // Tách riêng: bản trình duyệt (file gốc) và bản Nintendo Switch (bản 720p riêng)
+          // Quảng cáo (bản trình duyệt) và Định dạng & Switch (bản 720p riêng)
           const browserTools = [
-            ['data-cloud="adscan-pick"', "search", "red", "Dò quảng cáo", "Tìm đoạn quảng cáo theo từ khoá (vd 9922.com) & cắt bỏ"],
-            ['data-cloud="adclean"', "check", "green", "Đã xoá quảng cáo", videos.some((v) => v.adClean) ? `${videos.filter((v) => v.adClean).length} tập sạch quảng cáo — không hiện trong Dò quảng cáo` : "Đánh dấu tập đã sạch quảng cáo để không phải dò lại"],
-            ['data-cloud="cut-log"', "clock", "teal", "Lịch sử cắt", backups ? `${backups} phim còn bản gốc để khôi phục` : "Mọi lần cắt quảng cáo, khôi phục khi cắt nhầm"],
-            ...(backups ? [['data-cloud="cuts-review"', "check", "green", "Xem lại đoạn đã cắt", "Phát lại đúng đoạn đã cắt từ bản gốc", backups]] : []),
-            ...(canSqueeze() ? [['data-cloud="squeeze-pick"', "film", "blue", "Nén phim", "Giảm dung lượng, giữ bản gốc cho ChillX"]] : []),
+            ['data-cloud="adscan-pick"', "search", "red", "Dò quảng cáo", "Theo từ khoá (9922.com…) & cắt bỏ"],
+            ['data-cloud="cuts-review"', "check", "green", "Đã cắt quảng cáo", backups ? `${backups} phim còn bản gốc · soát mép` : "Xem lại, soát mép, khôi phục", backups],
+            ['data-cloud="cut-log"', "clock", "teal", "Lịch sử cắt", "Mọi lần cắt, khôi phục khi nhầm"],
+            ['data-cloud="adclean"', "check", "gray", "Tập sạch quảng cáo", videos.some((v) => v.adClean) ? `${videos.filter((v) => v.adClean).length} tập — bỏ qua khi dò` : "Đánh dấu để khỏi dò lại"],
           ];
           const nxCount = videos.filter((v) => v.lite).length, nxWait = videos.filter((v) => v.nxNeed && v.lite).length;
           const switchTools = [
-            ['data-cloud="probe-pick"', "search", "orange", "Kiểm tra định dạng & tạo bản Switch", `Xem tập nào trình duyệt Switch phát được, tạo bản 720p cho tập chưa phát được${nxCount ? ` · ${nxCount} tập đã có bản Switch` : ""}`],
-            ['data-cloud="nx-cut"', "film", "red", "Cắt quảng cáo bản Switch", nxWait ? `${nxWait} tập: bản trình duyệt đã cắt, bản Switch còn quảng cáo — cắt cùng các đoạn cho khớp phụ đề`
-              : "Cắt quảng cáo bản trình duyệt xong, bản Switch tự được cắt theo — hiện không có tập nào chờ"],
+            ['data-cloud="probe-pick"', "search", "orange", "Kiểm tra định dạng", nxCount ? `${nxCount} tập đã có bản Switch 720p` : "Tạo bản Switch 720p khi cần"],
+            ['data-cloud="nx-cut"', "film", "red", "Cắt quảng cáo bản Switch", nxWait ? `${nxWait} tập chờ cắt cho khớp` : "Không có tập nào chờ", nxWait],
           ];
           const card = ([attr, ic, color, title, desc, badge]) => {
             const tag = attr.startsWith("href") ? "a" : "button";
-            return `<${tag} class="tool-card tc-${color}" ${attr}><i class="tool-ic">${F().icon(ic)}</i><span class="tool-txt"><b>${title}</b><small>${desc}</small></span>${badge ? `<em class="tool-badge">${badge}</em>` : ""}</${tag}>`;
+            return `<${tag} class="tool-card tc-${color}" ${attr} title="${desc}"><i class="tool-ic">${F().icon(ic)}</i><span class="tool-txt"><b>${title}</b><small>${desc}</small></span>${badge ? `<em class="tool-badge">${badge}</em>` : ""}</${tag}>`;
           };
           const grid = (name, list) => `<h2 class="mine-tools-title">${name}</h2><div class="tool-grid">${list.map(card).join("")}</div>`;
-          return `<section class="mine-tools">${grid("Công cụ", tools)}${grid("Bản trình duyệt", browserTools)}${grid("Bản Nintendo Switch", switchTools)}</section>`;
+          return `<section class="mine-tools">${grid("Công cụ", tools)}${grid("Quảng cáo & Switch", [...browserTools, ...switchTools])}</section>`;
         })() : ""}
         ${storages.length ? `<details class="mine-storage"><summary>${F().icon("gear")} Nguồn lưu & chi phí</summary><div class="usage-row">${storages.map(usageHtml).join("")}</div>${r2CostHtml()}</details>` : ""}
         ${strays.map((m) => `
