@@ -5554,6 +5554,8 @@
     document.body.classList.toggle("adult-zone", azOn);
     paintAdultHead(azOn);
     const ADMIN_PAGES = ["admin", "people", "mine", "adult-mine", "premiere", "subs", "check", "users", "settings", "reports", "shares", "chillx-admin", "giftcode-admin"];
+    // Khu quản trị: áp chung kiểu chữ (viết hoa đầu mỗi từ cho tiêu đề / nút / nhãn) và độ rộng trang cho đồng bộ
+    document.body.classList.toggle("adm-area", ADMIN_PAGES.includes(currentPage) && !!Cloud.canEdit?.());
     document.querySelectorAll("[data-nav]").forEach((a) => a.classList.toggle("active", a.dataset.nav === currentPage || (a.dataset.nav === "admin" && ADMIN_PAGES.includes(currentPage))));
     topbar.classList.toggle("solid", scrollY > 10);
 
