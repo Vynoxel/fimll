@@ -571,7 +571,7 @@
     <div class="grid">${'<div class="sk sk-card"></div>'.repeat(n)}</div></div>`;
 
   // Thông báo: thẻ nổi phía trên, biểu tượng theo loại (lỗi / thành công / quà / thông tin), chạm để tắt, tối đa 3 cái
-  function toast(message, { error = false, type } = {}) {
+  function toast(message, { error = false, type, duration } = {}) {
     const box = $("#toast");
     const msg = String(message);
     const kind = type || (error ? "error" : /^🎉/u.test(msg) ? "party" : /^🎲/u.test(msg) ? "dice"
@@ -582,7 +582,7 @@
     el.setAttribute("role", kind === "error" ? "alert" : "status");
     el.innerHTML = `<span class="toast-ic">${icon(ic)}</span><span class="toast-msg"></span><button class="toast-x" aria-label="Đóng">${icon("close")}</button><i class="toast-bar"></i>`;
     el.querySelector(".toast-msg").textContent = msg.replace(/^(🎉|🎲|✅)\s*/u, "");
-    const ms = kind === "error" ? 5500 : kind === "party" ? 5000 : 3200;
+    const ms = duration || (kind === "error" ? 5500 : kind === "party" ? 5000 : 3200);
     el.style.setProperty("--ms", ms + "ms");
     let timer;
     const close = () => {

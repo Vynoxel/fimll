@@ -1645,6 +1645,26 @@ window.Cloud = (() => {
             <button type="button" class="btn btn-gray btn-sm" data-ad-preview="${i}">${F().icon("play")} Xem thử</button></div>
         </div>
       </div>`;
+  // Cắt xong → đọc lại file mới quanh mỗi chỗ nối; còn sót quảng cáo (khung rực / chữ quảng cáo sát chỗ nối) thì báo ngay
+  const adLeft = new Map(); // phim → chỗ nối còn sót quảng cáo (kiểm tra sau khi cắt, trong phiên này)
+  async function verifyCut(id, cuts) {
+    try {
+      await new Promise((r) => setTimeout(r, 3000));
+      await loadVideos().catch(() => {});
+      const v = videos.find((x) => x.id === id);
+      if (!v || !cuts?.length) return; // bản chất lượng cao / bản Switch: không kiểm
+      let gone = 0;
+      const joins = cuts.slice().sort((x, y) => x[0] - y[0]).map(([a, b]) => { const j = a - gone; gone += b - a; return j; });
+      const A = await import(new URL("js/adcut.js", document.baseURI).href);
+      const r = await A.checkJoins({ url: new URL(v.video, location.href).href, joins, keywords: squeezePref().adKeywords || [] });
+      const bad = r.filter((x) => x.after || x.before);
+      const name = v.series ? `${v.series} · Tập ${v.episode ?? "?"}` : v.title;
+      if (!bad.length) { adLeft.delete(id); F().toast(`“${name}”: đã kiểm tra chỗ nối — sạch quảng cáo`, { type: "info" }); return; }
+      const txt = bad.map((x) => `${clock(x.j)}${x.after ? ` (sót ~${Math.round(x.after)} giây sau chỗ nối)` : ""}${x.before ? ` (sót ~${Math.round(x.before)} giây trước chỗ nối)` : ""}`).join(", ");
+      F().toast(`“${name}” còn sót quảng cáo ở ${txt} — mở Đã cắt quảng cáo → Soát mép phim này để cắt lại`, { error: true, duration: 15000 });
+      adLeft.set(id, bad); emit();
+    } catch (e) { console.warn("kiểm tra sau khi cắt", e); }
+  }
   // Duyệt xong một phim (Cắt / Bỏ qua khi phát) → mở luôn phim kế tiếp đang chờ duyệt, khỏi phải quay lại hàng chờ bấm từng phim
   function nextAdReview() {
     const rest = queue.filter((j) => j.adscan && j.review && j.found?.segments?.length);
@@ -1694,6 +1714,7 @@ window.Cloud = (() => {
         <video controlslist="nodownload" class="ad-preview" controls playsinline preload="none" hidden></video>
         ${list.length ? list.map((v) => `
           <section class="cut-item" data-id="${v.id}">
+            ${adLeft.get(v.id)?.length ? `<p class="form-error small">Kiểm tra sau khi cắt: còn sót quảng cáo ở ${adLeft.get(v.id).map((x) => clock(x.j)).join(", ")} — bấm Soát mép phim này rồi cắt lại</p>` : ""}
             <div class="cut-head"><b>${esc(name(v))}</b><small class="muted">${v.backup.cuts.length} đoạn · bớt ${fmtDur(v.backup.cuts.reduce((n, [a, b]) => n + b - a, 0)) || "vài giây"}
               · giữ bản gốc tới ${day(v.backup.until)}</small></div>
             <div class="cut-segs">${v.backup.cuts.map(([a, b]) => `<button type="button" class="chip" data-cut-play="${v.id}" data-a="${a}" data-b="${b}">
@@ -2169,6 +2190,7 @@ window.Cloud = (() => {
           try {
             if (job.cutInfo) {
               const r = await post(`/api/videos/${job.parent}/replace`, { with: job.start.id, ...job.cutInfo, mode: job.cutMode, notes: job.cutNotes });
+              verifyCut(job.parent, job.cutInfo.cuts); // kiểm tra file mới còn sót quảng cáo quanh chỗ nối không (chạy ngầm)
               // Phim có bản Switch: cắt tiếp bản Switch cùng các đoạn (ghép không nén) để hai bản khớp giờ phụ đề
               if (r?.nxPending) { await loadVideos().catch(() => {}); cutNx(job.parent).catch(() => {}); }
             }

@@ -680,6 +680,58 @@ function makeRefiner({ small, big, total, keywords = [], signal, needPool }) {
     return { a, b, na, nb, text: true, sure };
   };
 }
+// Kiểm tra sau khi cắt: quanh mỗi chỗ nối của file mới, còn sót quảng cáo không (khung rực màu liền ngay sau / trước chỗ nối,
+// hoặc chữ quảng cáo hiện liền ≥ 2 giây sát chỗ nối). joins: giờ chỗ nối trong file mới → [{ j, after, before }] (giây sót, ước lượng)
+export async function checkJoins({ url, joins, keywords = [], signal }) {
+  const MB = await import(LIB);
+  const input = await openInput(MB, url);
+  let pool = null;
+  try {
+    const track = await input.getPrimaryVideoTrack();
+    if (!track || !(await track.canDecode())) return [];
+    const total = await input.computeDuration();
+    const small = new MB.CanvasSink(track, { width: TW, height: TH, fit: "fill", poolSize: 0 });
+    const big = new MB.CanvasSink(track, { width: OW, height: OH, fit: "fill", poolSize: 0 });
+    const mine = [], brands = [];
+    for (const raw of keywords) { const f = foldText(raw); if (f.length >= 3) mine.push({ raw, f }); }
+    for (const raw of GAMBLING.brands) { const f = foldText(raw); if (f.length >= 4) brands.push(f); }
+    const isAd = (x) => { const t = foldText(x); return matchKeywords(x, mine).length > 0 || brands.some((f) => t.includes(f)) || findDomains(x).some((d) => /\d/.test(d)); };
+    const out = [];
+    for (const j of joins) {
+      if (signal?.aborted) throw cancelled();
+      const lo = Math.max(0, j - 40), hi = Math.min(total, j + 40);
+      const ts = []; for (let t = lo; t <= hi; t += 0.5) ts.push(t);
+      const fr = [];
+      for await (const wc of small.canvasesAtTimestamps(ts)) { if (wc) fr.push({ t: wc.timestamp, v: vivid(wc.canvas) }); }
+      const med = (xs) => { const y = xs.slice().sort((p, q) => p - q); return y.length ? y[Math.floor(y.length / 2)] : 0; };
+      const base = med(fr.filter((f) => Math.abs(f.t - j) > 15).map((f) => f.v)), hot = Math.max(0.1, base * 2.5);
+      // Khung rực liền từ chỗ nối ra mỗi phía (lẫn ≤ 1 khung nhạt)
+      const run = (dir) => { let n = 0, miss = 0, len = 0;
+        for (const f of (dir > 0 ? fr.filter((x) => x.t >= j + 0.2) : fr.filter((x) => x.t <= j - 0.2).reverse())) {
+          if (f.v >= hot) { len = Math.abs(f.t - j) + 0.5; miss = 0; } else if (++miss > 1) break;
+          if (++n > 80) break;
+        }
+        return base <= 0.12 ? len : 0; };
+      let after = run(1), before = run(-1);
+      // Chữ quảng cáo sát chỗ nối (đọc 1 giây / khung trong ±12 giây)
+      const tts = []; for (let t = Math.max(0, j - 12); t <= Math.min(total - 0.1, j + 12); t += 1) tts.push(t);
+      const jobs = [];
+      for await (const wc of big.canvasesAtTimestamps(tts)) {
+        if (!wc) continue;
+        const c = Object.assign(document.createElement("canvas"), { width: OW, height: OH }); c.getContext("2d").drawImage(wc.canvas, 0, 0);
+        const t = wc.timestamp;
+        jobs.push((pool ||= ocrShared()).then((p) => readAll(p, c, true)).then((x) => (isAd(x) ? t : null)));
+      }
+      const hits = (await Promise.all(jobs)).filter((t) => t != null).sort((x, y) => x - y);
+      const steady = hits.filter((t, i) => (i > 0 && t - hits[i - 1] <= 1.5) || (i < hits.length - 1 && hits[i + 1] - t <= 1.5));
+      const aft = steady.filter((t) => t > j), bef = steady.filter((t) => t < j);
+      if (aft.length && aft[0] - j <= 3) after = Math.max(after, aft[aft.length - 1] - j + 1);
+      if (bef.length && j - bef[bef.length - 1] <= 3) before = Math.max(before, j - bef[0] + 1);
+      out.push({ j, after: after >= 1.5 ? after : 0, before: before >= 1.5 ? before : 0 });
+    }
+    return out;
+  } finally { if (pool) ocrRelease(); input.dispose?.(); }
+}
 export async function refineCuts({ url, cuts, keywords = [], signal, onProgress }) {
   const MB = await import(LIB);
   const input = await openInput(MB, url);
