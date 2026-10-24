@@ -1796,13 +1796,17 @@ window.Cloud = (() => {
       const one = go.dataset.cutRefine;
       refining = true; go.disabled = true;
       const A = await import(new URL("js/adcut.js", document.baseURI).href);
-      let fixable = 0;
+      let fixable = 0, fresh = false;
       try {
         for (const box of document.querySelectorAll(one ? `#cuts-review .cut-fix[data-fix="${one}"]` : "#cuts-review .cut-fix")) {
-          const v = videos.find((x) => x.id === box.dataset.fix);
+          let v = videos.find((x) => x.id === box.dataset.fix);
           if (!v?.backup) continue;
           box.hidden = false;
           box.innerHTML = `<small class="muted">Đang soát mép…</small>`;
+          // Lấy lại thông tin bản gốc mới nhất (phim vừa cắt lại thì bản gốc cũ đã bị thay → link cũ báo 404)
+          if (!fresh) { await loadVideos().catch(() => {}); fresh = true; }
+          v = videos.find((x) => x.id === box.dataset.fix);
+          if (!v?.backup) { box.innerHTML = `<small class="muted">Bản gốc của phim này không còn (vừa được cắt lại hoặc khôi phục) — đóng hộp rồi mở lại "Đã cắt quảng cáo" để soát bản mới.</small>`; continue; }
           box.scrollIntoView({ block: "nearest", behavior: "smooth" });
           try {
             // Đoạn cắt + phần lẻ "bỏ qua khi phát" ngay sau chỗ nối (cắt không nén chỉ cắt được tới khung chính) = đoạn quảng cáo đã xử lý
@@ -1834,7 +1838,11 @@ window.Cloud = (() => {
             const sure = r.every((x) => x.na == null || (x.sure !== false && !x.guess));
             box.innerHTML = `<ul class="cut-fix-list">${lines.join("")}</ul><small class="muted cut-fix-v">Soát mép bản 6</small>` + (need ? `<button type="button" class="btn btn-red btn-sm" data-cut-redo="${v.id}" data-sure="${sure ? 1 : 0}" data-ranges='${JSON.stringify(ranges)}'>${F().icon("trash")} Cắt lại theo mép chuẩn</button>` : "");
             paintRedoAll();
-          } catch (err) { box.innerHTML = `<small class="form-error">Không soát được: ${esc(err.message)}</small>`; }
+          } catch (err) {
+            box.innerHTML = /\b404\b/.test(err.message)
+              ? `<small class="form-error">Không mở được bản gốc (đã bị thay khi cắt lại, hoặc file trên nguồn lưu không còn). Đóng hộp, mở lại "Đã cắt quảng cáo" rồi soát lại.</small>`
+              : `<small class="form-error">Không soát được: ${esc(err.message)}</small>`;
+          }
         }
         // Số phiên bản cách soát (đổi khi sửa thuật toán) — để biết máy đang chạy bản nào (bộ nhớ đệm cũ cho kết quả cũ)
         F().toast(one ? `${fixable ? "Phim này nên cắt lại — bấm Xem để kiểm tra đề xuất" : "Phim này đã đúng mép"} · soát mép bản 6`
