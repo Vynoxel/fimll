@@ -1805,7 +1805,7 @@ window.Cloud = (() => {
           let v = videos.find((x) => x.id === box.dataset.fix);
           if (!v?.backup) return;
           box.hidden = false;
-          box.innerHTML = `<small class="muted">Đang soát mép…</small>`;
+          paintFixProgress(box, 0, "Đang mở phim");
           // Lấy lại thông tin bản gốc mới nhất (phim vừa cắt lại thì bản gốc cũ đã bị thay → link cũ báo 404)
           v = videos.find((x) => x.id === box.dataset.fix);
           if (!v?.backup) { box.innerHTML = `<small class="muted">Bản gốc của phim này không còn (vừa được cắt lại hoặc khôi phục) — đóng hộp rồi mở lại "Đã cắt quảng cáo" để soát bản mới.</small>`; return; }
@@ -1820,7 +1820,7 @@ window.Cloud = (() => {
               return [x, y + (sk ? sk[1] - sk[0] : 0)];
             });
             const r = await A.refineCuts({ url: new URL(v.backup.video, location.href).href, cuts: eff, keywords: squeezePref().adKeywords || [],
-              onProgress: (p) => { box.innerHTML = `<small class="muted">Đang đọc chữ quảng cáo & soát mép… ${Math.round(p * 100)}% (đo độ rực màu + đọc chữ quảng cáo; lần đầu tải bộ đọc chữ ~7 MB)</small>`; } });
+              onProgress: (p, stage) => paintFixProgress(box, p, stage) });
             const ranges = r.map((x) => (x.na != null ? [x.na, x.nb] : [x.a, x.b]));
             const lines = r.map((x) => {
               if (x.na == null) return `<li><span>${clock(x.a)} – ${clock(x.b)}</span><small class="muted">${x.noText ? "không đọc được chữ quảng cáo quanh đoạn này — giữ nguyên" : "không thấy chỗ nối rõ — giữ nguyên"}</small></li>`;
@@ -1876,6 +1876,18 @@ window.Cloud = (() => {
       return;
     }
   });
+  // Thanh tiến độ soát mép: thanh chạy + bước đang làm + %; không đi lùi; vẽ một lần rồi chỉ cập nhật (thanh chạy mượt)
+  function paintFixProgress(box, p, stage) {
+    let el = box.querySelector(".cf-prog");
+    if (!el) { box.innerHTML = `<div class="cf-prog"><div class="cf-bar"><i></i></div><div class="cf-line"><span class="cf-stage"></span><b class="cf-pct"></b></div><small class="muted cf-hint"></small></div>`; el = box.querySelector(".cf-prog"); el._p = 0; }
+    el._p = Math.max(el._p, p || 0);
+    const pct = Math.round(el._p * 100);
+    el.querySelector(".cf-bar i").style.width = pct + "%";
+    el.querySelector(".cf-stage").textContent = stage || "Đang soát mép";
+    el.querySelector(".cf-pct").textContent = pct + "%";
+    // Đọc chữ mà chưa nhích: lần đầu phải tải bộ đọc chữ
+    el.querySelector(".cf-hint").textContent = /Đọc chữ/.test(stage || "") && pct <= 31 ? "Lần đầu cần tải bộ đọc chữ (~7 MB) — chờ chút" : "";
+  }
   // Nút "Cắt lại tất cả theo mép chuẩn": đếm các phim đã soát có đề xuất chắc chắn
   function paintRedoAll() {
     const bar = document.querySelector("#cuts-review .cut-refine-bar");

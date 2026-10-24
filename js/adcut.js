@@ -492,11 +492,12 @@ function lumaGrid(canvas) {
 }
 const gridDiff = (a, b) => { let s = 0; for (let i = 0; i < a.length; i++) s += Math.abs(a[i] - b[i]); return s / a.length; };
 // startMax / endMin: đầu phải ≤ startMax, cuối phải ≥ endMin (mặc định: chứa trọn đoạn có chữ)
-async function findSplice(small, a0, b0, total, signal, { startMax = a0 + 0.5, endMin = b0 + 0.01 } = {}) {
+async function findSplice(small, a0, b0, total, signal, { startMax = a0 + 0.5, endMin = b0 + 0.01, tick } = {}) {
   const lo = Math.max(0, a0 - SPLICE_WIN), hi = Math.min(total, b0 + SPLICE_WIN);
   const ts = []; for (let t = lo; t <= hi; t += 0.5) ts.push(t);
   const fr = [];
   for await (const wc of small.canvasesAtTimestamps(ts)) {
+    tick?.(fr.length / ts.length);
     if (signal?.aborted) throw cancelled();
     if (wc) fr.push({ t: wc.timestamp, g: lumaGrid(wc.canvas) });
   }
@@ -551,11 +552,12 @@ function vivid(canvas) {
 // không bị nuốt), phía ngoài phải nhạt hẳn ≥ 2 khung. Phim rực sẵn / quảng cáo không rực hơn phim → null.
 // → { a, b } (mép nào không chắc thì null)
 const COLOR_EXT = 6;
-async function colorEdges(small, a0, b0, total, signal) {
+async function colorEdges(small, a0, b0, total, signal, tick) {
   const lo = Math.max(0, a0 - 25), hi = Math.min(total, b0 + 25);
   const ts = []; for (let t = lo; t <= hi; t += 0.5) ts.push(t);
   const fr = [];
   for await (const wc of small.canvasesAtTimestamps(ts)) {
+    tick?.(fr.length / ts.length);
     if (signal?.aborted) throw cancelled();
     if (wc) fr.push({ t: wc.timestamp, v: vivid(wc.canvas) });
   }
@@ -636,16 +638,17 @@ function makeRefiner({ small, big, total, keywords = [], signal, needPool }) {
   const isAd = (x) => { const t = foldText(x); return matchKeywords(x, mine).length > 0 || brands.some((f) => t.includes(f)) || findDomains(x).some((d) => /\d/.test(d)); };
   // Đọc chữ (kỹ, cả logo ở góc) ở các giây trong [from, to] → các giây có chữ quảng cáo
   // Đọc mỗi giây trong ±8 giây quanh hai mép (ea, eb), chỗ khác 2 giây / khung — mép là chỗ cần chính xác
+  let onText = null; // báo tiến độ đọc chữ: (đã đọc, tổng)
   const textAt = async (from, to, ea = -1e9, eb = -1e9) => {
     const ts = []; for (let t = Math.max(0, from); t <= Math.min(total - 0.1, to); t += Math.abs(t - ea) <= 8 || Math.abs(t - eb) <= 8 ? 1 : 2) ts.push(t);
     read.push(...ts);
-    const jobs = [];
+    const jobs = []; let done = 0;
     for await (const wc of big.canvasesAtTimestamps(ts)) {
       if (signal?.aborted) throw cancelled();
       if (!wc) continue;
       const c = Object.assign(document.createElement("canvas"), { width: OW, height: OH }); c.getContext("2d").drawImage(wc.canvas, 0, 0);
       const t = wc.timestamp;
-      jobs.push(needPool().then((p) => readAll(p, c, "edge")).then((x) => (isAd(x) ? t : null)));
+      jobs.push(needPool().then((p) => readAll(p, c, "edge")).then((x) => { done++; onText?.(done, ts.length); return isAd(x) ? t : null; }));
     }
     return (await Promise.all(jobs)).filter((t) => t != null);
   };
@@ -653,15 +656,21 @@ function makeRefiner({ small, big, total, keywords = [], signal, needPool }) {
   const steady = (hits) => { const h = [...new Set(hits)].sort((x, y) => x - y); return h.filter((t, i) => (i > 0 && t - h[i - 1] <= 2.5) || (i < h.length - 1 && h[i + 1] - t <= 2.5));
   };
   let read = []; // các giây đã đọc chữ (để tính chữ phủ kín theo đúng số khung đã đọc)
-  return async (a, b) => {
+  // step({ p: 0–1, stage }) — tiến độ soát đoạn này: đo độ rực 0–30%, đọc chữ 30–90%, tìm mối nối 90–100%
+  return async (a, b, step) => {
     read = [];
+    const say = (p, stage) => step?.({ p: Math.min(1, p), stage });
+    say(0, "Đo độ rực màu");
     // Độ rực tách bạch quảng cáo / phim → mép theo độ rực; luôn đối chiếu với chữ quảng cáo (cảnh phim rực màu sát quảng cáo)
-    const ce = await colorEdges(small, a, b, total, signal);
+    const ce = await colorEdges(small, a, b, total, signal, (f) => say(0.3 * f, "Đo độ rực màu"));
     // Nhanh: độ rực ra đủ hai mép, chỉ lệch đoạn cũ ≤ 3 giây (trường hợp thường gặp) → không cần đọc chữ đối chiếu
     // (đối chiếu chữ để chặn cảnh phim rực màu bị nuốt — chỉ cần khi mép dời xa)
     if (ce?.a != null && ce?.b != null && Math.abs(ce.a - a) <= 3 && Math.abs(ce.b - b) <= 3) return { a, b, na: ce.a, nb: ce.b, sure: true, color: true };
     // Đọc cả đoạn và 13 giây ra mỗi bên; chữ còn chạm mép vùng đọc thì đọc tiếp ra ngoài (tới 40 giây)
+    say(0.3, "Đọc chữ quảng cáo");
+    onText = (d, n) => say(0.3 + 0.6 * (d / n), "Đọc chữ quảng cáo");
     let hits = await textAt(a - 13, b + 13, a, b);
+    onText = null;
     for (let lo = a - 13; hits.length && Math.min(...hits) <= lo + 1.5 && lo > a - 40 && lo > 0; lo -= 13) hits.push(...(await textAt(lo - 13, lo - 1)));
     for (let hi = b + 13; hits.length && Math.max(...hits) >= hi - 1.5 && hi < b + 40 && hi < total; hi += 13) hits.push(...(await textAt(hi + 1, hi + 13)));
     hits = steady(hits);
@@ -669,7 +678,8 @@ function makeRefiner({ small, big, total, keywords = [], signal, needPool }) {
       return ce ? { a, b, na: ce.a ?? a, nb: ce.b ?? b, sure: false, color: true } : { a, b, na: null, nb: null, noText: true };
     }
     const ta = Math.min(...hits), tb = Math.max(...hits);
-    const sp = await findSplice(small, a, b, total, signal, { startMax: b - 5, endMin: a + 5 });
+    say(0.9, "Tìm chỗ nối");
+    const sp = await findSplice(small, a, b, total, signal, { startMax: b - 5, endMin: a + 5, tick: (f) => say(0.9 + 0.09 * f, "Tìm chỗ nối") });
     // Mép theo mối nối chỉ nhận khi sát chữ quảng cáo (≤ 3 giây trước chữ đầu / sau chữ cuối); không thì lấy chỗ chuyển cảnh sát chữ.
     // Mối nối giả (cảnh phim chen ngang) nằm xa chữ → bị loại; cắt lố sang phim không có chữ → bị gọt
     let na = sp && !sp.guess && sp.a >= ta - 3.5 && sp.a <= ta + 0.5 ? sp.a : null;
@@ -754,7 +764,10 @@ export async function refineCuts({ url, cuts, keywords = [], signal, onProgress 
     // Bộ đọc chữ chỉ tải khi cần
     const refine = makeRefiner({ small, big, total, keywords, signal, needPool: async () => (pool ||= await ocrShared()) });
     const out = [];
-    for (const [k, [a, b]] of cuts.entries()) { onProgress?.(k / cuts.length); out.push(await refine(a, b)); }
+    for (const [k, [a, b]] of cuts.entries()) {
+      onProgress?.(k / cuts.length, "Đo độ rực màu");
+      out.push(await refine(a, b, ({ p, stage }) => onProgress?.((k + p) / cuts.length, cuts.length > 1 ? `${stage} · đoạn ${k + 1}/${cuts.length}` : stage)));
+    }
     onProgress?.(1);
     return out;
   } finally { if (pool) ocrRelease(); input.dispose?.(); }
@@ -804,7 +817,7 @@ export async function keywordScan({ url, keywords = [], domains = false, preset 
     const frames = [], jobs = new Set();
     let done = 0, last = null, err = null;
     const t0 = Date.now();
-    const report = () => { const pct = Math.min(95, (done / times.length) * 95); onProgress?.({ pct, left: pct > 3 ? ((Date.now() - t0) / 1000 / pct) * (100 - pct) : null }); };
+    const report = () => { const pct = Math.min(90, (done / times.length) * 90); onProgress?.({ pct, left: pct > 3 ? ((Date.now() - t0) / 1000 / pct) * (100 - pct) : null }); };
     for await (const wc of sink.canvasesAtTimestamps(times)) {
       if (signal?.aborted) throw cancelled();
       if (err) throw err;
@@ -877,7 +890,7 @@ export async function keywordScan({ url, keywords = [], domains = false, preset 
     const segs = [];
     let overlay = 0;
     for (const [gi, gr] of groups.entries()) {
-      onProgress?.({ pct: 95 + (gi / Math.max(1, groups.length)) * 4.5, state: `${visual ? "Khớp mẫu" : "Soát kỹ"} đoạn ${gi + 1}/${groups.length}…` });
+      onProgress?.({ pct: 90 + (gi / Math.max(1, groups.length)) * 5, state: `${visual ? "Khớp mẫu" : "Soát kỹ"} đoạn ${gi + 1}/${groups.length}…` });
       const first = frames[gr.start], lastF = frames[gr.end];
       if (lastF.t - first.t > LONG) { overlay += gr.end - gr.start + 1; continue; }
       const lo = Math.max(0, first.t - DENSE_WIN), hi = Math.min(total, lastF.t + DENSE_WIN);
@@ -961,8 +974,7 @@ export async function keywordScan({ url, keywords = [], domains = false, preset 
     if (!visual) {
       const refine = makeRefiner({ small, big: sink, total, keywords, signal, needPool: async () => pool });
       for (const [k, g] of merged.entries()) {
-        onProgress?.({ pct: 99.5, state: `Soát mép đoạn ${k + 1}/${merged.length}…` });
-        const r = await refine(g.a, g.b);
+        const r = await refine(g.a, g.b, ({ p, stage }) => onProgress?.({ pct: 95 + 5 * ((k + p) / merged.length), state: `Soát mép đoạn ${k + 1}/${merged.length} · ${stage} · ${Math.round(p * 100)}%` }));
         if (r.na == null) continue;
         const moved = Math.abs(r.na - g.a) >= 0.5 || Math.abs(r.nb - g.b) >= 0.5;
         if (r.nb - r.na < 1) continue;
