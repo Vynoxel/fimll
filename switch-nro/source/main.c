@@ -29,8 +29,8 @@
 #ifndef ASSET_DIR
 #define ASSET_DIR "romfs:/"
 #endif
-#define VERSION "1.7.0"
-#define VERSION_CODE 8
+#define VERSION "1.8.0"
+#define VERSION_CODE 9
 #define W 1280
 #define H 720
 
@@ -123,7 +123,7 @@ static const char* jstr(json_t* o, const char* k) { const char* s = json_string_
 
 // ============================================================ Thư viện ============================================================
 typedef struct { char id[16], title[160], series[160], thumb[220], vposter[220], desc[400]; int episode, res; double duration, created; } Vid;
-typedef struct { char key[180], name[160], poster[220], thumb[220], meta[160], desc[400]; bool show; int* eps; int nEps, year, res; double created; } Title;
+typedef struct { char key[180], name[160], poster[220], thumb[220], meta[160], desc[400], genres[120]; bool show; int* eps; int nEps, year, res; double created; } Title;
 typedef struct { int title, vid; float pct; double updated; } Cont;
 typedef struct { char id[48], name[64]; Uint32 color; } Prof;
 
@@ -220,6 +220,7 @@ static void buildLibrary(json_t* boot) {
                 }
                 int y = (int)json_integer_value(json_object_get(meta, "year"));
                 t->year = y;
+                snprintf(t->genres, sizeof t->genres, "%s", g);
                 if (y && *g) snprintf(t->meta, sizeof t->meta, "%d  ·  %s", y, g);
                 else if (y) snprintf(t->meta, sizeof t->meta, "%d", y);
                 else snprintf(t->meta, sizeof t->meta, "%s", g);
@@ -453,11 +454,23 @@ static int drawWrap(TTF_Font* f, const char* s, int x, int y, int wrap, int maxL
     SDL_RenderCopy(R, e->t, &(SDL_Rect){ 0, 0, e->w, h }, &(SDL_Rect){ x, y, e->w, h });
     return h;
 }
-// Nút tay cầm vẽ tay: hình tròn trắng + chữ
+// ---------- Chạm màn hình (cầm tay): mỗi khung vẽ ghi lại các vùng bấm được; chạm vào → chọn mục / giả lập nút ----------
+enum { HK_PAD = 1, HK_CARD, HK_DBTN, HK_EP, HK_FIELD, HK_MENU, HK_PROF };
+typedef struct { SDL_Rect r; int kind; long long a; int b; } Hit;
+#define NHIT 200
+static Hit hits[NHIT]; static int nHits;
+static void addHit(int x, int y, int w, int h, int kind, long long a, int b) { if (nHits < NHIT) hits[nHits++] = (Hit){ { x, y, w, h }, kind, a, b }; }
+static long long padBit(const char* k) {
+    return !strcmp(k, "A") ? HidNpadButton_A : !strcmp(k, "B") ? HidNpadButton_B : !strcmp(k, "X") ? HidNpadButton_X
+         : !strcmp(k, "Y") ? HidNpadButton_Y : !strcmp(k, "+") ? HidNpadButton_Plus : 0;
+}
+// Nút tay cầm vẽ tay: hình tròn trắng + chữ (chạm vào = bấm nút đó)
 static int padBtn(const char* k, const char* label, int x, int y, Uint32 labelColor) {
     roundRect(x, y, 30, 30, 15, 0xffffff, 240);
     draw(fBold, k, x + 15, y + 2, C_BG, 1);
-    return 40 + draw(fSmall, label, x + 40, y + 2, labelColor, 0) + 30;
+    int w = 40 + draw(fSmall, label, x + 40, y + 2, labelColor, 0) + 30;
+    addHit(x - 10, y - 12, w - 10, 54, HK_PAD, padBit(k), 0);
+    return w;
 }
 static void spinner(int cx, int cy, int r) {
     for (int i = 0; i < 10; i++) {
@@ -572,7 +585,8 @@ static volatile bool bootReady, stateReady;
 static SDL_mutex* dataLock;                         // giữ thư viện / tiến độ khi luồng nền đang ghi
 
 typedef struct { const char* name; bool wide; int items[400]; int n; float scroll; int sel; } Row;
-static Row rows[8]; static int nRows;
+static Row rows[12]; static int nRows;
+static char genreNames[4][48];
 static char searchQ[80], searchName[120];             // tìm phim ngay trong ứng dụng (hàng "Kết quả" đầu trang)
 static int detTitle = -1, detFocus, detBtn, detEp;    // trang phim: 0 = hàng nút, 1 = hàng tập
 static float detScroll;
@@ -584,7 +598,7 @@ static char toast[200]; static Uint32 toastUntil;
 static void say(const char* s) { snprintf(toast, sizeof toast, "%s", s); toastUntil = SDL_GetTicks() + 4000; }
 
 static void buildRows(void) {
-    int keepSel[8] = {0}; for (int i = 0; i < nRows && i < 8; i++) keepSel[i] = rows[i].sel;
+    int keepSel[12] = {0}; for (int i = 0; i < nRows && i < 12; i++) keepSel[i] = rows[i].sel;
     nRows = 0; nConts = 0;
     // Xem tiếp: tập xem dở gần nhất của mỗi phim
     const char* k; json_t* v;
@@ -621,6 +635,28 @@ static void buildRows(void) {
     if (!r->n) nRows--;
     r = &rows[nRows++]; *r = (Row){ .name = "Phim lẻ" }; for (int i = 0; i < nTitles && r->n < 400; i++) if (!titles[i].show) r->items[r->n++] = i;
     if (!r->n) nRows--;
+    // Hàng theo thể loại: 4 thể loại có nhiều phim nhất (từ 3 phim trở lên)
+    struct { char n[48]; int c; } gc[48]; int ng = 0;
+    for (int i = 0; i < nTitles; i++) {
+        char g[120]; snprintf(g, sizeof g, "%s", titles[i].genres);
+        char* save = NULL;
+        for (char* tok = strtok_r(g, ",", &save); tok; tok = strtok_r(NULL, ",", &save)) {
+            while (*tok == ' ') tok++;
+            if (!*tok) continue;
+            int f = -1; for (int j = 0; j < ng; j++) if (!strcmp(gc[j].n, tok)) { f = j; break; }
+            if (f >= 0) gc[f].c++; else if (ng < 48) { snprintf(gc[ng].n, sizeof gc[ng].n, "%s", tok); gc[ng++].c = 1; }
+        }
+    }
+    for (int k2 = 0; k2 < 4 && nRows < 12; k2++) {
+        int best = -1; for (int j = 0; j < ng; j++) if (gc[j].c >= 3 && (best < 0 || gc[j].c > gc[best].c)) best = j;
+        if (best < 0) break;
+        snprintf(genreNames[k2], sizeof genreNames[k2], "%s", gc[best].n); gc[best].c = 0;
+        r = &rows[nRows++]; *r = (Row){ .name = genreNames[k2] };
+        for (int i = 0; i < nTitles && r->n < 400; i++) {
+            char g[120]; snprintf(g, sizeof g, "%s", titles[i].genres); char* save = NULL;
+            for (char* tok = strtok_r(g, ",", &save); tok; tok = strtok_r(NULL, ",", &save)) { while (*tok == ' ') tok++; if (!strcmp(tok, genreNames[k2])) { r->items[r->n++] = i; break; } }
+        }
+    }
     for (int i = 0; i < nRows; i++) rows[i].sel = keepSel[i] < rows[i].n ? keepSel[i] : 0;
     if (*searchQ && nRows) rows[0].sel = rows[0].sel < rows[0].n ? rows[0].sel : 0;
     if (rowSel >= nRows) rowSel = nRows - 1;
@@ -656,11 +692,16 @@ static void pickProfile(int i) {
     prof = &profs[i >= 0 && i < nProfs ? i : 0];
     saveText("profile.txt", prof->id);
 }
+// quiet: tải lại thư viện ngầm (vd quay về từ trình duyệt) — không đổi màn hình, giữ trang phim đang mở, lỗi thì bỏ qua
+static volatile bool quiet;
+static char detKey[180];
+static Uint32 bootAt;
 static int bootThread(void* _) {
     Mem m = {0};
     long code = apiCall("GET", "api/status?boot=1", NULL, &m);
     json_t* j = code == 200 ? json_loads(m.buf, 0, NULL) : NULL;
     free(m.buf);
+    if (quiet && (!j || !json_is_true(json_object_get(j, "authed")) || !json_object_get(j, "boot"))) { json_decref(j); quiet = false; return 0; }
     if (!code) { snprintf(errMsg, sizeof errMsg, "Không kết nối được máy chủ — kiểm tra Wi-Fi rồi thử lại"); screen = S_ERROR; busy = false; return 0; }
     if (!j || !json_is_true(json_object_get(j, "authed")) || !json_object_get(j, "boot")) { json_decref(j); screen = S_LOGIN; busy = false; return 0; }
     SDL_LockMutex(dataLock);
@@ -670,7 +711,9 @@ static int bootThread(void* _) {
     char pid[64]; loadText("profile.txt", pid, sizeof pid);
     int pi = 0; for (int i = 0; i < nProfs; i++) if (!strcmp(profs[i].id, pid)) pi = i;
     pickProfile(pi);
-    json_decref(progress); progress = json_object(); nFavs = 0;
+    if (quiet) detTitle = *detKey ? findTitle(detKey) : -1;          // thứ tự phim đổi → tìm lại trang phim đang mở
+    else { json_decref(progress); progress = json_object(); nFavs = 0; }
+    bootAt = SDL_GetTicks();
     SDL_UnlockMutex(dataLock);
     threadProf = prof;
     loadStateThread(NULL);
@@ -678,7 +721,8 @@ static int bootThread(void* _) {
     busy = false;
     return 0;
 }
-static void startBoot(void) { busy = true; screen = S_LOADING; SDL_DetachThread(SDL_CreateThread(bootThread, "boot", NULL)); }
+static void startBoot(void) { busy = true; quiet = false; screen = S_LOADING; SDL_DetachThread(SDL_CreateThread(bootThread, "boot", NULL)); }
+static void quietBoot(void) { if (busy || quiet) return; quiet = true; SDL_DetachThread(SDL_CreateThread(bootThread, "boot", NULL)); }
 
 static int loginThread(void* _) {
     json_t* b = json_pack("{s:s, s:s}", "username", loginUser, "password", loginPass);
@@ -871,6 +915,7 @@ static void drawCard(Row* r, int i, int x, int y, bool focus) {
         drawWrap(fBold, t->name, x + 12, y + h - 66, w - 24, 2, 0xffffff);
     }
     cornerMask(x, y, w, h, 12, C_BG);
+    if (!r->wide && t->created > (double)time(NULL) * 1000.0 - 3 * 86400000.0) chip("MỚI", x + 8, y + 8, C_RED, 255, 0xffffff);   // lên trong 3 ngày qua
     if (r->wide) {
         Cont* c = &conts[r->items[i]];
         roundRect(x + 14, y + h - 16, w - 28, 6, 3, 0x000000, 150);
@@ -883,6 +928,18 @@ static void drawCard(Row* r, int i, int x, int y, bool focus) {
     if (focus) ring(x - 7, y - 7, w + 14, h + 14, 18, 4, 0xffffff, 255);
 }
 
+// Ảnh lớn bên phải: đổi phim → ảnh mới hiện dần lên trên ảnh cũ (ảnh mới chưa tải xong thì giữ ảnh cũ, không chớp đen)
+static char heroNow[260], heroOld[260]; static Uint32 heroAt;
+static void drawHero(const char* url) {
+    if (!url || !*url) { heroNow[0] = heroOld[0] = 0; return; }
+    if (strcmp(url, heroNow) && image(url, 960, 540)) { snprintf(heroOld, sizeof heroOld, "%s", heroNow); snprintf(heroNow, sizeof heroNow, "%s", url); heroAt = SDL_GetTicks(); }
+    float a = (SDL_GetTicks() - heroAt) / 300.0f; if (a > 1) a = 1;
+    SDL_Rect d = { W - HERO_W, 0, HERO_W, HERO_H };
+    SDL_Texture* o = a < 1 && *heroOld ? image(heroOld, 960, 540) : NULL;
+    SDL_Texture* n = *heroNow ? image(heroNow, 960, 540) : NULL;
+    if (o) SDL_RenderCopy(R, o, NULL, &d);
+    if (n) { SDL_SetTextureAlphaMod(n, (Uint8)(255 * a)); SDL_RenderCopy(R, n, NULL, &d); SDL_SetTextureAlphaMod(n, 255); }
+}
 static void drawHome(void) {
     fillRect(0, 0, W, H, C_BG, 255);
     Row* r = nRows ? &rows[rowSel] : NULL;
@@ -891,8 +948,7 @@ static void drawHome(void) {
     // Ảnh lớn của phim đang chọn (bên phải), mờ dần sang trái và xuống dưới
     if (t) {
         const char* hu = r->wide && *vids[conts[r->items[r->sel]].vid].thumb ? vids[conts[r->items[r->sel]].vid].thumb : (*t->thumb ? t->thumb : t->poster);
-        SDL_Texture* hero = image(hu, 960, 540);
-        if (hero) SDL_RenderCopy(R, hero, NULL, &(SDL_Rect){ W - HERO_W, 0, HERO_W, HERO_H });
+        drawHero(hu);
     }
     SDL_RenderCopy(R, gLeft, NULL, &(SDL_Rect){ W - HERO_W, 0, 560, HERO_H });
     SDL_RenderCopy(R, gBottom, NULL, &(SDL_Rect){ 0, HERO_H - 230, W, 230 });
@@ -942,6 +998,9 @@ static void drawHome(void) {
                 int x = MARGIN + i * (w + GAP) - (int)(rw->scroll + 0.5f);
                 if (x > W || x + w < -20) continue;
                 drawCard(rw, i, x, y + 44, ri == rowSel && i == rw->sel && !overlay);
+                int ch = rw->wide ? WIDE_H : POSTER_H, cy = y + 44 < ROWS_Y ? ROWS_Y : y + 44;
+                int cb = y + 44 + ch < H - 84 ? y + 44 + ch : H - 84;           // thanh gợi ý dưới cùng che phần dưới
+                if (cb > cy) addHit(x, cy, w, cb - cy, HK_CARD, ri, i);
             }
         }
         y += rh;
@@ -966,8 +1025,7 @@ static void drawHome(void) {
 static void drawDetail(void) {
     Title* t = &titles[detTitle];
     fillRect(0, 0, W, H, C_BG, 255);
-    SDL_Texture* hero = image(*t->thumb ? t->thumb : t->poster, 960, 540);
-    if (hero) SDL_RenderCopy(R, hero, NULL, &(SDL_Rect){ W - HERO_W, 0, HERO_W, HERO_H });
+    drawHero(*t->thumb ? t->thumb : t->poster);
     SDL_RenderCopy(R, gLeft, NULL, &(SDL_Rect){ W - HERO_W, 0, 560, HERO_H });
     SDL_RenderCopy(R, gBottom, NULL, &(SDL_Rect){ 0, HERO_H - 230, W, 230 });
     int px = MARGIN, py = 92, pw = 200, ph = 300;
@@ -1003,9 +1061,11 @@ static void drawDetail(void) {
     if (has) snprintf(b, sizeof b, t->show && vids[t->eps[re]].episode ? "Xem tiếp tập %d" : "Xem tiếp", vids[t->eps[re]].episode);
     else if (t->show) snprintf(b, sizeof b, "Xem tập %d", vids[t->eps[0]].episode ? vids[t->eps[0]].episode : 1);
     else snprintf(b, sizeof b, "Xem phim");
-    int bx = x + pill(b, 1, x, y + 8, true, detFocus == 0 && detBtn == 0) + 18;
+    int pw0 = pill(b, 1, x, y + 8, true, detFocus == 0 && detBtn == 0), bx = x + pw0 + 18;
+    addHit(x, y + 8, pw0, 56, HK_DBTN, 0, 0);
     bool fav = isFav(t->key);
-    pill(fav ? "Trong danh sách" : "Danh sách", fav ? 3 : 2, bx, y + 8, false, detFocus == 0 && detBtn == 1);
+    int pw1 = pill(fav ? "Trong danh sách" : "Danh sách", fav ? 3 : 2, bx, y + 8, false, detFocus == 0 && detBtn == 1);
+    addHit(bx, y + 8, pw1, 56, HK_DBTN, 1, 0);
     // Các tập
     if (t->show) {
         int y0 = 410;
@@ -1021,6 +1081,7 @@ static void drawDetail(void) {
             Vid* v = &vids[t->eps[e]];
             SDL_Texture* im = image(*v->thumb ? v->thumb : t->thumb, EP_W, EP_H);
             if (im) SDL_RenderCopy(R, im, NULL, &(SDL_Rect){ ex, ey, EP_W, EP_H }); else roundRect(ex, ey, EP_W, EP_H, 12, C_CARD, 255);
+            addHit(ex, ey, EP_W, EP_H + 34, HK_EP, e, 0);
             cornerMask(ex, ey, EP_W, EP_H, 12, C_BG);
             if (v->episode) { snprintf(b, sizeof b, "Tập %d", v->episode); chip(b, ex + 10, ey + 10, 0x000000, 190, 0xffffff); }
             double lf = 0; float pc = vidPct(t->eps[e], &lf, NULL);
@@ -1029,7 +1090,9 @@ static void drawDetail(void) {
             if (f) ring(ex - 7, ey - 7, EP_W + 14, EP_H + 14, 18, 4, 0xffffff, 255);
             else if (has && e == re) ring(ex - 3, ey - 3, EP_W + 6, EP_H + 6, 14, 3, C_RED, 255);
             char d[60]; durText(pc > 0 ? lf : v->duration, d, sizeof d);
-            if (pc > 0.9f) snprintf(b, sizeof b, "Đã xem"); else if (pc > 0) snprintf(b, sizeof b, "Đang xem · còn %s", *d ? d : "ít phút"); else snprintf(b, sizeof b, "%s", d);
+            bool named = *v->title && strncasecmp(v->title, "Tập", 4) && strcmp(v->title, t->name);   // tên tập riêng (không phải "Tập 3")
+            if (pc > 0.9f) snprintf(b, sizeof b, "Đã xem"); else if (pc > 0) snprintf(b, sizeof b, "Đang xem · còn %s", *d ? d : "ít phút");
+            else if (named) snprintf(b, sizeof b, *d ? "%s · %s" : "%s", v->title, d); else snprintf(b, sizeof b, "%s", d);
             drawFit(fSmall, b, ex, ey + EP_H + 8, EP_W, f ? 0xffffff : C_SUB, 0);
         }
     }
@@ -1040,6 +1103,7 @@ static void drawDetail(void) {
 }
 static void openDetail(int ti) {
     detTitle = ti; detFocus = 0; detBtn = 0; detScroll = 0;
+    snprintf(detKey, sizeof detKey, "%s", titles[ti].key);
     bool has; detEp = resumeEp(&titles[ti], &has);
     screen = S_DETAIL;
 }
@@ -1055,6 +1119,7 @@ static void drawLogin(void) {
         int x = W / 2 - 270, y = 290 + i * 96;
         bool f = loginFocus == i;
         roundRect(x, y, 540, 76, 16, f ? 0x26272f : C_CARD, 255);
+        addHit(x, y, 540, 76, HK_FIELD, i, 0);
         if (f) ring(x - 5, y - 5, 550, 86, 20, 3, 0xffffff, 255);
         draw(fTiny, lab[i], x + 24, y + 10, C_DIM, 0);
         char shown[70];
@@ -1064,6 +1129,7 @@ static void drawLogin(void) {
     }
     int bx = W / 2 - 270, by = 492;
     roundRect(bx, by, 540, 66, 16, C_RED, 255);
+    addHit(bx, by, 540, 66, HK_FIELD, 2, 0);
     if (loginFocus == 2) ring(bx - 5, by - 5, 550, 76, 20, 3, 0xffffff, 255);
     if (busy) spinner(W / 2, by + 33, 14); else draw(fBold, "Đăng nhập", W / 2, by + 19, 0xffffff, 1);
     if (*loginErr) drawFit(fSmall, loginErr, W / 2, 580, 900, 0xff6b73, 1);
@@ -1092,6 +1158,7 @@ static void drawOverlay(void) {
         for (int i = 0; i < NMENU; i++) {
             int y = my + 92 + i * 66; bool f = ovSel == i;
             if (f) roundRect(mx + 20, y, 520, 56, 14, C_RED, 255);
+            addHit(mx + 20, y, 520, 56, HK_MENU, i, 0);
             draw(fBody, menuItems[i], mx + 44, y + 13, 0xffffff, 0);
             char b[80] = "";
             if (i == 0) snprintf(b, sizeof b, uState == U_AVAILABLE ? "Có bản %s" : "Bản %s", uState == U_AVAILABLE ? uVersion : VERSION);
@@ -1106,6 +1173,7 @@ static void drawOverlay(void) {
         for (int i = 0; i < nProfs; i++) {
             int x = mx + (w - nProfs * 176) / 2 + i * 176 + 28, y = my + 104;
             roundRect(x, y, 120, 120, 26, profs[i].color, 255);
+            addHit(x, y, 120, 160, HK_PROF, i, 0);
             char ini[8]; initial(profs[i].name, ini);
             draw(fHero, ini, x + 60, y + 26, 0xffffff, 1);
             if (ovSel == i) ring(x - 7, y - 7, 134, 134, 32, 4, 0xffffff, 255);
@@ -1149,10 +1217,50 @@ static void drawOverlay(void) {
 
 // ============================================================ Vòng chính ============================================================
 static Uint32 doneAt;
+static int tapX = -1, tapY = -1, swipeDX, swipeDY;     // chạm / vuốt vừa xong (toạ độ 1280×720)
 static bool appFrame(u64 k, bool* relaunch) {
     tsec = SDL_GetTicks() / 1000.0f;
     SDL_LockMutex(dataLock);
-    if (bootReady) { bootReady = false; stateReady = false; buildRows(); screen = S_HOME; detTitle = -1; }
+    if (bootReady) {
+        bootReady = false; stateReady = false; buildRows();
+        if (quiet) { quiet = false; if (screen == S_DETAIL && (detTitle < 0 || detTitle >= nTitles)) screen = S_HOME; }
+        else { screen = S_HOME; detTitle = -1; }
+    }
+    // Chạm: tìm vùng bấm trên cùng (vẽ sau cùng) ở khung trước → chọn mục rồi giả lập nút A, hoặc bấm nút ở thanh gợi ý
+    if (tapX >= 0) {
+        int x = tapX, y = tapY; tapX = -1;
+        for (int i = nHits - 1; i >= 0; i--) {
+            Hit* h = &hits[i];
+            if (x < h->r.x || y < h->r.y || x >= h->r.x + h->r.w || y >= h->r.y + h->r.h) continue;
+            if (h->kind == HK_PAD) k |= (u64)h->a;
+            else if (h->kind == HK_CARD && !overlay && screen == S_HOME && h->a < nRows && h->b < rows[h->a].n) { rowSel = (int)h->a; rows[h->a].sel = h->b; k |= HidNpadButton_A; }
+            else if (h->kind == HK_DBTN && !overlay && screen == S_DETAIL) { detFocus = 0; detBtn = (int)h->a; k |= HidNpadButton_A; }
+            else if (h->kind == HK_EP && !overlay && screen == S_DETAIL) { detFocus = 1; detEp = (int)h->a; k |= HidNpadButton_A; }
+            else if (h->kind == HK_FIELD && !overlay && screen == S_LOGIN) { loginFocus = (int)h->a; k |= HidNpadButton_A; }
+            else if (h->kind == HK_MENU && overlay == 1) { ovSel = (int)h->a; k |= HidNpadButton_A; }
+            else if (h->kind == HK_PROF && overlay == 2) { ovSel = (int)h->a; k |= HidNpadButton_A; }
+            else continue;
+            break;
+        }
+    }
+    // Vuốt ngang: lướt poster / tập theo độ dài vuốt; vuốt dọc: đổi hàng
+    if (swipeDX || swipeDY) {
+        int dx = swipeDX, dy = swipeDY; swipeDX = swipeDY = 0;
+        if (!overlay && screen == S_HOME && nRows) {
+            Row* r = &rows[rowSel];
+            if (abs(dx) > abs(dy)) {
+                int step = (int)lroundf(-dx / (float)((r->wide ? WIDE_W : POSTER_W) + GAP)); if (!step) step = dx > 0 ? -1 : 1;
+                int n = r->sel + step; r->sel = n < 0 ? 0 : n >= r->n ? (r->n ? r->n - 1 : 0) : n;
+            } else if (dy < 0 && rowSel < nRows - 1) rowSel++;
+            else if (dy > 0 && rowSel > 0) rowSel--;
+        } else if (!overlay && screen == S_DETAIL && detTitle >= 0 && detTitle < nTitles && titles[detTitle].show && abs(dx) > abs(dy)) {
+            Title* t = &titles[detTitle];
+            int step = (int)lroundf(-dx / (float)(EP_W + GAP)); if (!step) step = dx > 0 ? -1 : 1;
+            int n = detEp + step;
+            detFocus = 1; detEp = n < 0 ? 0 : n >= t->nEps ? t->nEps - 1 : n;
+        }
+    }
+    nHits = 0;                                                        // khung này vẽ lại các vùng bấm
     if (stateReady) { stateReady = false; if (screen == S_HOME) buildRows(); }
     if (openReady) {
         openReady = false; busy = false;
@@ -1160,6 +1268,7 @@ static bool appFrame(u64 k, bool* relaunch) {
         Result rc = webOpen(openUrl);
         SDL_LockMutex(dataLock);
         if (R_FAILED(rc)) say(appMode ? "Không mở được trình duyệt — thử lại nhé" : "Mở lại app bằng cách giữ R khi mở một game");
+        else if (SDL_GetTicks() - bootAt > 5 * 60 * 1000) quietBoot();   // xem lâu → tải lại cả thư viện (tập mới) ngầm
         else refreshState();                                      // xem xong → cập nhật hàng Xem tiếp
     }
     if (overlay == 3 && uState == U_DONE) { if (!doneAt) doneAt = SDL_GetTicks(); if (SDL_GetTicks() - doneAt > 900) { *relaunch = true; SDL_UnlockMutex(dataLock); return false; } }
@@ -1367,6 +1476,7 @@ int main(int argc, char* argv[]) {
     padConfigureInput(1, HidNpadStyleSet_NpadStandard);
     PadState pad;
     padInitializeDefault(&pad);
+    hidInitializeTouchScreen();
     appInit();
 
     bool relaunch = false;
@@ -1379,6 +1489,16 @@ int main(int argc, char* argv[]) {
         if (k & dirs) { held = k & dirs; repeatAt = SDL_GetTicks() + 380; }
         else if (held && (h & held) && SDL_GetTicks() > repeatAt) { k |= h & held; repeatAt = SDL_GetTicks() + 95; }
         else if (!(h & held)) held = 0;
+        // Màn hình cảm ứng (cầm tay): nhấc tay → chạm (di < 24 điểm) hoặc vuốt
+        static bool touching; static int sx, sy, lx, ly;
+        HidTouchScreenState ts = {0};
+        if (hidGetTouchScreenStates(&ts, 1)) {
+            if (ts.count) { int x = ts.touches[0].x, y = ts.touches[0].y; if (!touching) { touching = true; sx = x; sy = y; } lx = x; ly = y; }
+            else if (touching) {
+                touching = false;
+                if (abs(lx - sx) < 24 && abs(ly - sy) < 24) { tapX = lx; tapY = ly; } else { swipeDX = lx - sx; swipeDY = ly - sy; }
+            }
+        }
         SDL_Event ev; while (SDL_PollEvent(&ev)) {}
         if (!appFrame(k, &relaunch)) break;
     }

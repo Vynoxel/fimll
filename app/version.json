@@ -10,22 +10,22 @@
  "bytes": {
   "NetChill.apk": 3177866,
   "NetChill-Switch.apk": 3145102,
-  "NetChill.nro": 9777743
+  "NetChill.nro": 9781839
  },
  "nro": {
-  "version": "1.7.0",
-  "code": 8,
-  "bytes": 9777743,
-  "notes": "• Ảnh poster tải nhanh hơn (dùng ảnh nhỏ của máy chủ)\n• Tự dọn ảnh cũ trên thẻ nhớ, không còn phình mãi\n• Sửa phiên bản hiện sai trong Homebrew Menu; tập không đánh số không còn ghi \"Tập 0\""
+  "version": "1.8.0",
+  "code": 9,
+  "bytes": 9781839,
+  "notes": "• Chạm màn hình khi cầm tay: chạm poster / tập / nút để mở, vuốt ngang lướt phim, vuốt dọc đổi hàng\n• Thêm hàng phim theo thể loại; nhãn MỚI cho phim lên trong 3 ngày\n• Ảnh lớn chuyển mượt khi đổi phim; thẻ tập ghi tên tập\n• Xem xong quay lại: tự tải lại thư viện (có tập mới là thấy ngay)"
  },
  "updated": {
   "NetChill-Switch.apk": 1792843020387,
   "NetChill.apk": 1792843020387,
-  "NetChill.nro": 1792928045542
+  "NetChill.nro": 1792929748592
  },
  "sha256": {
   "NetChill-Switch.apk": "fd4a20e25ec3e4dd15ff460cd1c037b605242299435034da95597b5ab032861b",
   "NetChill.apk": "07066e6da0dd3876aa460bc6f37b1b3fa4fe476cbe31cc64c2d25402d6a8b2a8",
-  "NetChill.nro": "7fa99c199c93358392f60482143c0d125fdb7465a0cd551752ce7893c1077560"
+  "NetChill.nro": "c623866fe1d16b7a98ab014b5021fc7d882cd82bb9745f9dac1f3fe2747e250d"
  }
 }
