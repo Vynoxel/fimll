@@ -589,15 +589,20 @@ window.Cloud = (() => {
   function pumpSqueeze() {
     while (squeezing < squeezeLanes()) {
       const job = queue.find((j) => j.squeeze && !j.squeezed && !j.squeezeBusy && !j.error && !j.cancelled && !j.ai);
-      if (!job) return;
+      if (!job) break;
       squeezing++;
       job.squeezeBusy = true;
       runSqueeze(job).finally(() => { squeezing--; job.squeezeBusy = false; pumpSqueeze(); pump(); });
     }
+    // Việc chờ nén: ghi rõ thứ tự (máy nén lần lượt từng phim)
+    const wait = queue.filter((j) => j.squeeze && !j.squeezed && !j.squeezeBusy && !j.error && !j.cancelled && !j.ai);
+    wait.forEach((j, i) => { j.state = `${j.nxOf ? "Chờ nén bản Switch" : j.squeeze.cut ? "Chờ cắt quảng cáo" : "Chờ nén"} · thứ ${i + 1} — máy đang nén ${squeezing} phim (lần lượt từng phim)`; });
+    if (wait.length) paintUploads();
   }
   async function runSqueeze(job) {
     keepAwake();
     const title = job.title || fileTitle(job.file.name);
+    let dog = 0;
     try {
       if (job.squeeze.cut) { // cắt quảng cáo: ghép lại không nén → file thay thế
         job.state = "Đang cắt quảng cáo…"; paintUploads();
@@ -620,15 +625,23 @@ window.Cloud = (() => {
       const label = C.PRESETS[job.squeeze.preset]?.label || "";
       job.abort = new AbortController();
       const t0 = Date.now();
+      // Treo: 3 phút không nhích (mạng / máy chủ không trả dữ liệu…) → dừng việc này để hàng chờ chạy tiếp
+      let tick = Date.now();
+      dog = setInterval(() => {
+        if (Date.now() - tick < 180_000 || job.cancelled) return;
+        clearInterval(dog); job.stalled = true; job.abort?.abort();
+      }, 15_000);
       const r = await C.compress(job.src || job.file, {
         preset: job.squeeze.preset, name: job.file.name, signal: job.abort.signal, force: !!job.squeeze.force,
         onProgress: ({ pct, speed, left, hw, cool }) => {
+          if (pct > (job.pct || 0) + 0.05) tick = Date.now();
           job.pct = pct = Math.max(job.pct || 0, pct);
           job.state = `Đang nén ${label}${hw ? " (chip đồ hoạ)" : ""}${cool ? " · mát máy" : ""} · ${pct.toFixed(0)}%` + (speed ? ` · nhanh gấp ${speed.toFixed(1)} lần thời lượng phim` : "") +
             (left != null && Date.now() - t0 > 4000 ? ` · còn ${fmtDur(left) || "vài giây"}` : "");
           paintUploads();
         },
       });
+      clearInterval(dog);
       if (job.cancelled) { r.cleanup(); return; }
       job.orig = job.file;
       job.squeezeDone = r;
@@ -645,6 +658,7 @@ window.Cloud = (() => {
       job.pct = 0;
       job.state = `Đã nén ${fmtSize(job.orig.size)} → ${fmtSize(r.file.size)} · chờ tải lên…`;
     } catch (e) {
+      if (job.stalled && !job.cancelled) { job.error = true; job.state = "Dừng: 3 phút không nhích (mạng / máy chủ không phản hồi) — bấm Đóng rồi tạo lại sau"; return; }
       if (e.cancelled || job.cancelled) return;
       if (job.parent || job.nxOf) { // phim đã có trên web: không nén / cắt được thì thôi, phim vẫn giữ nguyên
         job.error = true;
@@ -658,6 +672,7 @@ window.Cloud = (() => {
       job.state = "Đang chờ…";
       F().toast(`“${title}”: ${e.message} — tải bản gốc lên`, { error: !e.skip, type: e.skip ? "info" : undefined });
     } finally {
+      clearInterval(dog);
       job.abort = null;
       if (!job.cancelled) job.squeezed = true;
       paintUploads();
@@ -2121,10 +2136,12 @@ window.Cloud = (() => {
   const nextEpisode = (series) => Math.max(0, ...episodesOf(series)) + 1;
 
   async function pump() {
-    if (starting) return;
+    // Nén / phụ đề / dò quảng cáo / chuyển kho chạy độc lập với tải lên: trước đây gọi sau "if (starting) return" → một phim
+    // đang kẹt ở bước chuẩn bị tải lên làm cả hàng nén đứng im ở "Chờ nén…"
     pumpSqueeze();
     pumpAi();
     pumpMove();
+    if (starting) return;
     // Số phim tải cùng lúc: mạng tải lên của máy là có hạn — chia cho 5 phim thì phim nào cũng rùa bò, không phim nào xong sớm.
     // Tải ít phim một lúc: mỗi phim nhanh gấp mấy lần, tập nào xong là lên web luôn (tổng thời gian không đổi)
     const parallel = Math.min(Math.max(1, storages?.length || 1), fileLanes());
