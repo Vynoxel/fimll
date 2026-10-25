@@ -5,27 +5,27 @@
  "size": {
   "NetChill.apk": "3,0 MB",
   "NetChill-Switch.apk": "3,0 MB",
-  "NetChill.nro": "9,3 MB"
+  "NetChill.nro": "28,8 MB"
  },
  "bytes": {
   "NetChill.apk": 3177866,
   "NetChill-Switch.apk": 3145102,
-  "NetChill.nro": 9781839
+  "NetChill.nro": 30212687
  },
  "nro": {
-  "version": "1.8.0",
-  "code": 9,
-  "bytes": 9781839,
-  "notes": "• Chạm màn hình khi cầm tay: chạm poster / tập / nút để mở, vuốt ngang lướt phim, vuốt dọc đổi hàng\n• Thêm hàng phim theo thể loại; nhãn MỚI cho phim lên trong 3 ngày\n• Ảnh lớn chuyển mượt khi đổi phim; thẻ tập ghi tên tập\n• Xem xong quay lại: tự tải lại thư viện (có tập mới là thấy ngay)"
+  "version": "2.0.0",
+  "code": 10,
+  "bytes": 30212687,
+  "notes": "• Xem phim ngay trong ứng dụng, không mở trình duyệt (giải mã phần cứng của Switch)\n• Điều khiển: A dừng / phát · ←→ tua 10 giây · L R tua 1 phút · ↑ xem thời gian · Y đổi phụ đề · B thoát; chạm để dừng, vuốt ngang để tua\n• Tự lưu chỗ đang xem, hết tập tự sang tập tiếp theo\n• Mở phim bằng trình duyệt như cũ: Menu (+) → Mở phim bằng"
  },
  "updated": {
   "NetChill-Switch.apk": 1792843020387,
   "NetChill.apk": 1792843020387,
-  "NetChill.nro": 1792929748592
+  "NetChill.nro": 1792931715390
  },
  "sha256": {
   "NetChill-Switch.apk": "fd4a20e25ec3e4dd15ff460cd1c037b605242299435034da95597b5ab032861b",
   "NetChill.apk": "07066e6da0dd3876aa460bc6f37b1b3fa4fe476cbe31cc64c2d25402d6a8b2a8",
-  "NetChill.nro": "c623866fe1d16b7a98ab014b5021fc7d882cd82bb9745f9dac1f3fe2747e250d"
+  "NetChill.nro": "a7ffe9d9b2da2c346863951dcbb5125af6a832d964cd3c80d93517ff7af1cfd4"
  }
 }
