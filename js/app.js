@@ -5584,7 +5584,7 @@
     else if (page === "party") partyJoin(arg);
     else if (page === "stats") renderStats();
     else if (page === "liked") renderLiked();
-    else if (page === "users") Cloud.renderUsers(app);
+    else if (page === "users") Cloud.renderUsers(app, arg);
     else if (page === "premiere") Cloud.renderPremiere(app);
     else if (page === "subs") Cloud.renderSubs(app, arg);
     else if (page === "chillx") renderChillx();

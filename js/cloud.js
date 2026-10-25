@@ -2839,8 +2839,16 @@ window.Cloud = (() => {
   const ACC_REQ_KEY = "fimll:accReq";
   const accReqGet = () => { try { return JSON.parse(localStorage.getItem(ACC_REQ_KEY) || "null"); } catch { return null; } };
   const accReqSet = (v) => { try { v ? localStorage.setItem(ACC_REQ_KEY, JSON.stringify(v)) : localStorage.removeItem(ACC_REQ_KEY); } catch {} };
+  const accReqTo = () => window.NETCHILL_CONFIG?.contactEmail || "lienhe@netchill.id.vn";
+  // Mail khách gửi cho quản trị viên: có link duyệt riêng — quản trị viên mở link thì yêu cầu mới hiện trong trang duyệt
+  const accReqMailto = (r) => `mailto:${accReqTo()}?subject=${encodeURIComponent(`Xin cấp tài khoản Net & Chill: ${r.username}`)}&body=${encodeURIComponent(
+    `Chào quản trị viên,\n\nMình xin cấp tài khoản Net & Chill:\n- Họ tên: ${r.name}\n- Tên đăng nhập: ${r.username}\n- Liên hệ: ${r.contact}\n` +
+    (r.note ? `- Lời nhắn: ${r.note}\n` : "") + `\nBấm link này để xem và duyệt: ${location.origin}/#/users/${r.id}\n\nCảm ơn!`)}`;
   function accReqBoxHtml(st) {
     const r = accReqGet(), I = F().icon;
+    if (r && (st || r.status) === "mail") return `<div class="acc-wait bad">${I("send")}<span><b>Chưa gửi mail yêu cầu “${esc(r.username)}”</b>
+      <small>Yêu cầu chỉ tới quản trị viên khi bạn gửi mail. Bấm Gửi Mail, rồi bấm Gửi trong ứng dụng mail.</small></span>
+      <a class="login-link" href="${esc(accReqMailto(r))}">Gửi Mail</a></div>`;
     if (r && (st || r.status) === "pending") return `<div class="acc-wait">${I("clock")}<span><b>Đã gửi yêu cầu cấp tài khoản “${esc(r.username)}”</b>
       <small>Đang chờ quản trị viên duyệt. Duyệt xong bạn đăng nhập bằng tên và mật khẩu đã chọn.</small></span>
       <button type="button" class="login-link" data-acc-req-check>Kiểm tra</button></div>`;
@@ -2858,6 +2866,7 @@ window.Cloud = (() => {
       const st = (await api(`/api/acc-request?id=${encodeURIComponent(r.id)}`)).status;
       if (st === "gone") { accReqSet(null); box.innerHTML = accReqBoxHtml(); return; }
       box.innerHTML = accReqBoxHtml(st);
+      if (st === "pending" && r.status !== "pending") accReqSet({ ...r, status: "pending" });
       if (st === "approved") { const u = document.querySelector('#login-form [name="username"]'); if (u && !u.value) u.value = r.username; accReqSet(null); }
       if (st === "rejected") accReqSet(null);
       if (manual && st === "pending") F().toast("Vẫn đang chờ duyệt", { type: "info" });
@@ -2867,7 +2876,7 @@ window.Cloud = (() => {
     F().openModal(`
       <form class="form-pad acc-req-form" id="acc-req-form">
         <h2>Xin Cấp Tài Khoản</h2>
-        <p class="muted">Điền thông tin để quản trị viên duyệt. Duyệt xong bạn đăng nhập bằng tên và mật khẩu chọn dưới đây.</p>
+        <p class="muted">Điền thông tin rồi gửi mail cho quản trị viên (bắt buộc). Duyệt xong bạn đăng nhập bằng tên và mật khẩu chọn dưới đây.</p>
         <label class="field"><span>Họ tên</span><input name="name" maxlength="60" required autocomplete="name" /></label>
         <label class="field"><span>Liên hệ</span><input name="contact" maxlength="120" required placeholder="Email, số điện thoại hoặc Zalo" /></label>
         <label class="field"><span>Tên đăng nhập</span><input name="username" maxlength="32" required pattern="[a-z0-9._\-]{2,32}" autocapitalize="none" spellcheck="false" autocomplete="username"
@@ -2875,7 +2884,7 @@ window.Cloud = (() => {
         <label class="field"><span>Mật khẩu</span><input type="password" name="password" minlength="6" maxlength="200" required autocomplete="new-password" placeholder="Ít nhất 6 ký tự" /></label>
         <label class="field"><span>Lời nhắn</span><textarea name="note" rows="3" maxlength="500" placeholder="Bạn là ai, biết trang qua đâu… (không bắt buộc)"></textarea></label>
         <p class="form-error" id="acc-req-error"></p>
-        <div class="btns"><button class="btn btn-red btn-sm">Gửi Yêu Cầu</button><button type="button" class="btn btn-gray btn-sm" data-close>Huỷ</button></div>
+        <div class="btns"><button class="btn btn-red btn-sm">${F().icon("send")} Gửi Yêu Cầu Qua Mail</button><button type="button" class="btn btn-gray btn-sm" data-close>Huỷ</button></div>
       </form>`, { narrow: true });
   }
   document.addEventListener("click", (e) => {
@@ -2891,18 +2900,18 @@ window.Cloud = (() => {
     btn.disabled = true;
     try {
       const r = await post("/api/acc-request", body);
-      accReqSet({ id: r.id, username: body.username, status: "pending" });
+      const saved = { id: r.id, name: body.name, contact: body.contact, note: body.note, username: body.username, status: "mail" };
+      accReqSet(saved);
       const box = document.querySelector("[data-acc-req-box]");
-      if (box) box.innerHTML = accReqBoxHtml("pending");
-      // Báo quản trị viên bằng mail của chính khách (mở ứng dụng mail, nội dung điền sẵn — không tốn phí gửi mail từ máy chủ)
-      const to = window.NETCHILL_CONFIG?.contactEmail || "lienhe@netchill.id.vn";
-      const mail = `mailto:${to}?subject=${encodeURIComponent(`Xin cấp tài khoản Net & Chill: ${body.username}`)}&body=${encodeURIComponent(
-        `Chào quản trị viên,\n\nMình vừa gửi yêu cầu cấp tài khoản trên Net & Chill:\n- Họ tên: ${body.name}\n- Tên đăng nhập: ${body.username}\n- Liên hệ: ${body.contact}\n` +
-        (body.note ? `- Lời nhắn: ${body.note}\n` : "") + `\nDuyệt tại: ${location.origin}/#/users\n\nCảm ơn!`)}`;
-      form.innerHTML = `<h2>Đã Gửi Yêu Cầu</h2>
-        <p class="muted">Quản trị viên sẽ duyệt sớm. Bấm nút dưới để gửi mail báo tới <b>${esc(to)}</b> cho nhanh (nội dung đã điền sẵn, chỉ cần bấm Gửi).</p>
-        <div class="btns"><a class="btn btn-red btn-sm" href="${esc(mail)}">${F().icon("send")} Gửi Mail Báo Quản Trị Viên</a>
-          <button type="button" class="btn btn-gray btn-sm" data-close>Đóng</button></div>`;
+      if (box) box.innerHTML = accReqBoxHtml("mail");
+      // Bắt buộc gửi mail: yêu cầu chỉ hiện với quản trị viên khi họ mở link duyệt trong mail này
+      const mail = accReqMailto(saved);
+      form.innerHTML = `<h2>Bước Cuối: Gửi Mail</h2>
+        <p class="muted">Ứng dụng mail đang mở với nội dung điền sẵn gửi tới <b>${esc(accReqTo())}</b> — bấm <b>Gửi</b>.
+          Yêu cầu chỉ tới quản trị viên khi bạn gửi mail này. Không thấy ứng dụng mail mở thì bấm nút dưới.</p>
+        <div class="btns"><a class="btn btn-red btn-sm" href="${esc(mail)}">${F().icon("send")} Mở Lại Mail</a>
+          <button type="button" class="btn btn-gray btn-sm" data-close>Đã Gửi Xong</button></div>`;
+      location.href = mail;
     } catch (err) { document.getElementById("acc-req-error").textContent = err.message; btn.disabled = false; }
   });
 
@@ -2965,7 +2974,7 @@ window.Cloud = (() => {
       messagePage(app, "Phim của tôi", "Worker chưa gắn cơ sở dữ liệu D1 (binding <code>DB</code>). Xem README.");
       return true;
     }
-    if (!status.authed) { renderLogin(app); return true; }
+    if (!status.authed) { renderLogin(app, location.hash); return true; } // đăng nhập xong quay lại đúng trang (vd link duyệt trong mail)
     if (!canEdit()) {
       messagePage(app, "Không có quyền", `Tài khoản <b>${esc(status.user?.username || "")}</b> chỉ có quyền xem phim, không quản lý được phim hay cài đặt.`);
       return true;
@@ -7162,8 +7171,14 @@ window.Cloud = (() => {
     return m < 2 ? "vừa xong" : m < 60 ? `${m} phút trước` : m < 1440 ? `${Math.round(m / 60)} giờ trước` : m < 43_200 ? `${Math.round(m / 1440)} ngày trước` : new Date(t).toLocaleDateString("vi-VN");
   };
   const userHue = (name) => [...name].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7);
-  async function renderUsers(app) {
+  async function renderUsers(app, arg = "") {
     if (await gate(app)) return;
+    // Mở từ link trong mail khách gửi (#/users/<mã yêu cầu>) → yêu cầu hiện trong mục duyệt
+    if (/^[a-z0-9]{24}$/.test(arg)) {
+      await post(`/api/acc-requests/${arg}/seen`, {}).catch(() => {});
+      usersCache = null;
+      setTimeout(() => document.querySelector(`[data-acr="${arg}"]`)?.scrollIntoView({ block: "center", behavior: "smooth" }), 600);
+    }
     const shown = usersCache ? JSON.stringify(usersCache) : null;
     if (usersCache) paintUsers(app); else app.innerHTML = pageSkeleton("Quản lý tài khoản", 6);
     try { await loadUsers(); } catch (err) { if (!shown && onUsersPage()) messagePage(app, "Quản lý tài khoản", esc(err.message)); return; }

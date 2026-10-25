@@ -262,13 +262,14 @@ export async function newAccountRequest(d, body, ip, newId) {
   checkNewPassword(body.password);
   const [taken, pending, mine] = await Promise.all([
     d.prepare("SELECT 1 FROM users WHERE username = ?").bind(username).first(),
-    d.prepare("SELECT 1 FROM acc_requests WHERE username = ? AND status = 'pending'").bind(username).first(),
-    d.prepare("SELECT COUNT(*) AS n FROM acc_requests WHERE ip = ? AND status = 'pending' AND created > ?").bind(ip, Date.now() - 86_400_000).first(),
+    d.prepare("SELECT 1 FROM acc_requests WHERE username = ? AND (status = 'pending' OR (status = 'mail' AND created > ?))").bind(username, Date.now() - 2 * 86_400_000).first(),
+    d.prepare("SELECT COUNT(*) AS n FROM acc_requests WHERE ip = ? AND status IN ('pending', 'mail') AND created > ?").bind(ip, Date.now() - 86_400_000).first(),
   ]);
   if (taken || pending) throw Object.assign(new Error("Tên đăng nhập này đã có người dùng — chọn tên khác"), { status: 409 });
   if ((mine?.n || 0) >= 3) throw Object.assign(new Error("Bạn đã gửi nhiều yêu cầu — chờ quản trị viên duyệt nhé"), { status: 429 });
   const id = newId() + newId();
-  await d.prepare("INSERT INTO acc_requests (id, name, username, pass, contact, note, ip, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+  // Trạng thái "mail": chưa tới quản trị viên — khách phải gửi mail (có link duyệt); quản trị viên mở link trong mail → "pending"
+  await d.prepare("INSERT INTO acc_requests (id, name, username, pass, contact, note, ip, created, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'mail')")
     .bind(id, name, username, await hashPassword(body.password), contact, note || null, ip, Date.now()).run();
   return { id, name, username, contact, note };
 }
@@ -277,8 +278,13 @@ export async function accountRequestStatus(d, id) {
   return r ? { username: r.username, status: r.status } : { status: "gone" };
 }
 export async function listAccountRequests(d) {
-  return (await d.prepare("SELECT id, name, username, contact, note, created, status, decided FROM acc_requests WHERE status = 'pending' OR decided > ? ORDER BY created DESC LIMIT 200")
+  return (await d.prepare("SELECT id, name, username, contact, note, created, status, decided FROM acc_requests WHERE status = 'pending' OR (status != 'mail' AND decided > ?) ORDER BY created DESC LIMIT 200")
     .bind(Date.now() - 7 * 86_400_000).all()).results;
+}
+// Quản trị viên mở link trong mail khách gửi → yêu cầu hiện trong trang duyệt
+export async function seenAccountRequest(d, id) {
+  await d.prepare("UPDATE acc_requests SET status = 'pending' WHERE id = ? AND status = 'mail'").bind(id).run();
+  return await d.prepare("SELECT id, status FROM acc_requests WHERE id = ?").bind(id).first();
 }
 // Duyệt → tạo tài khoản Thành Viên với đúng tên + mật khẩu khách đã chọn; từ chối → chỉ ghi lại
 export async function decideAccountRequest(d, id, approve, newId) {

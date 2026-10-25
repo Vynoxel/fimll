@@ -2170,6 +2170,8 @@ async function handleApi(request, env, url) {
   // Yêu cầu cấp tài khoản: danh sách / duyệt / từ chối / duyệt tất cả
   if (path === "/api/acc-requests" && method === "GET") return json(await auth.listAccountRequests(d));
   const arm = path.match(/^\/api\/acc-requests\/([a-z0-9]{24})$/);
+  const arms = path.match(/^\/api\/acc-requests\/([a-z0-9]{24})\/seen$/);
+  if (arms && method === "POST") return json(await auth.seenAccountRequest(d, arms[1]));
   if (arm && method === "POST") return json(await auth.decideAccountRequest(d, arm[1], (await readJson(request)).approve !== false, newId).catch(asHttp));
   if (path === "/api/acc-requests/approve-all" && method === "POST") {
     const ids = (await d.prepare("SELECT id FROM acc_requests WHERE status = 'pending' ORDER BY created").all()).results.map((r) => r.id);
