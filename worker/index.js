@@ -993,7 +993,8 @@ async function handleApi(request, env, url) {
   const method = request.method;
   chillx.useEnv(env);
   // Góc 18+ trên ứng dụng (Android "android", trang Switch "nx") đang tắt: không gửi phim 18+, chặn mọi API 18+
-  const fromApp = !ADULT_IN_APPS && !!request.headers.get("x-fimll-app");
+  // Nhận cả ứng dụng NetChill.nro / trình duyệt Switch qua User-Agent (bản NRO không gửi x-fimll-app → trước đây vẫn nhận phim 18+)
+  const fromApp = !ADULT_IN_APPS && (!!request.headers.get("x-fimll-app") || /NetChillNX|Nintendo/i.test(request.headers.get("user-agent") || ""));
   if (fromApp && (path.startsWith("/api/adult/") || path.startsWith("/api/account/adult"))) throw new HttpError(403, "Góc 18+ không có trên ứng dụng");
   // Chống giả mạo yêu cầu từ trang web khác (CSRF): thao tác ghi phải đến từ chính trang này
   if (method !== "GET" && method !== "HEAD" && path !== "/api/pay/sepay") {
