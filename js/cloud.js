@@ -1850,11 +1850,11 @@ window.Cloud = (() => {
     if (fx) {
       const ranges = crAskRanges(box);
       if (!ranges) return F().toast("Giờ chưa đúng dạng (vd 15:38 hoặc 15:38,5)", { error: true });
-      if (!confirm(`Khôi phục bản gốc rồi cắt lại ${ranges.length} đoạn (${ranges.map(([a, b]) => `${clockD(a)}–${clockD(b)}`).join(", ")})?`)) return;
+      if (!confirm(`Cắt lại từ bản gốc ${ranges.length} đoạn (${ranges.map(([a, b]) => `${clockD(a)}–${clockD(b)}`).join(", ")})?`)) return;
       if (await redoCut(fx, fx.dataset.crFix, ranges)) {
         F().toast("Đang cắt lại phim này — duyệt tiếp các phim khác được");
-        const v2 = videos.find((x) => x.id === fx.dataset.crFix); // đã khôi phục: phim đang là bản gốc
-        if (v2) learnCut(v2, v2.video, ranges);
+        const v2 = videos.find((x) => x.id === fx.dataset.crFix);
+        if (v2?.backup) learnCut(v2, v2.backup.video, ranges);
       }
       paintRedoAll();
       return;
@@ -1986,7 +1986,7 @@ window.Cloud = (() => {
       const btns = [...document.querySelectorAll('#cuts-review [data-cut-redo][data-sure="1"]:not(:disabled)')];
       if (!btns.length) return;
       const names = btns.map((b) => b.closest(".cut-item")?.querySelector(".cut-head b")?.textContent || "").filter(Boolean);
-      if (!confirm(`Khôi phục bản gốc rồi cắt lại theo mép chuẩn ${btns.length} phim?\n\n${names.join("\n")}`)) return;
+      if (!confirm(`Cắt lại từ bản gốc theo mép chuẩn ${btns.length} phim?\n\n${names.join("\n")}`)) return;
       all.disabled = true;
       let ok = 0;
       for (const b of btns) if (await redoCut(b)) ok++;
@@ -1997,7 +1997,7 @@ window.Cloud = (() => {
     const redo = e.target.closest?.("[data-cut-redo]");
     if (redo) {
       const ranges = JSON.parse(redo.dataset.ranges);
-      if (!confirm(`Khôi phục bản gốc rồi cắt lại ${ranges.length} đoạn theo mép chuẩn (${ranges.map(([a, b]) => `${clock(a)}–${clock(b)}`).join(", ")})?`)) return;
+      if (!confirm(`Cắt lại từ bản gốc ${ranges.length} đoạn theo mép chuẩn (${ranges.map(([a, b]) => `${clock(a)}–${clock(b)}`).join(", ")})?`)) return;
       if (await redoCut(redo)) F().toast("Đang cắt lại phim này — duyệt tiếp các phim khác được");
       paintRedoAll();
       return;
@@ -2028,31 +2028,26 @@ window.Cloud = (() => {
     bar.querySelector(".redo-all-note")?.remove();
     if (unsure) btn.insertAdjacentHTML("afterend", `<small class="muted redo-all-note">${unsure} phim mép chưa chắc — duyệt riêng từng phim</small>`);
   }
-  // Khôi phục bản gốc rồi cắt lại theo đề xuất của một nút "Cắt lại theo mép chuẩn" → true nếu đã bắt đầu
+  // Cắt lại từ bản gốc theo đề xuất của một nút "Cắt lại theo mép chuẩn" → true nếu đã bắt đầu
+  // Cắt lại theo mép chuẩn: cắt thẳng từ bản gốc đang lưu, xong mới thay bản đã cắt (không khôi phục trước) —
+  // máy chủ quá tải / mất mạng / lỗi giữa chừng thì phim vẫn là bản đã cắt cũ, không lộ quảng cáo; bấm cắt lại lần nữa là được
   async function redoCut(redo, id = redo.dataset.cutRedo, ranges = JSON.parse(redo.dataset.ranges)) {
-    {
-      redo.disabled = true;
-      try {
-        // Máy chủ quá tải lúc khôi phục: có thể đã khôi phục xong → xem lại danh sách, chưa xong thì thử lại một lần
-        try { await post(`/api/videos/${id}/restore`); } catch (e) {
-          if (![502, 503, 504].includes(e.status)) throw e;
-          await new Promise((r) => setTimeout(r, 3000));
-          await loadVideos();
-          if (videos.find((x) => x.id === id)?.backup) await post(`/api/videos/${id}/restore`);
-        }
-        await loadVideos(); emit();
-        const v = videos.find((x) => x.id === id);
-        startCut(id, ranges, { hq: !!v?.hq, mode: "review", notes: ranges.map(() => "Cắt lại theo mép chuẩn") });
-        // Giữ hộp mở để duyệt tiếp phim khác; phim này ghi "đang cắt lại"
-        const sec = redo.closest(".cut-item");
-        if (sec) {
-          crPill(sec, "wait", "Đang cắt lại", "Xem tiến độ ở Phim của tôi — cắt xong máy tự kiểm tra chỗ nối");
-          sec.querySelector(".cut-fix").innerHTML = `<small class="muted">Cắt lại ${ranges.map(([a, b]) => `${clock(a)}–${clock(b)}`).join(", ")} · xem tiến độ ở Phim của tôi</small>`;
-          sec.querySelectorAll(".cr-btns button").forEach((b) => { b.disabled = true; });
-        }
-        return true;
-      } catch (err) { redo.disabled = false; F().toast(err.message, { error: true }); return false; }
-    }
+    redo.disabled = true;
+    try {
+      if (queue.some((j) => j.recut && j.parent === id && !j.error && !j.cancelled)) throw new Error("Phim này đang được cắt lại");
+      await loadVideos(); // lấy link bản gốc mới nhất
+      const v = videos.find((x) => x.id === id);
+      if (!v?.backup) throw new Error("Không còn bản gốc để cắt lại");
+      startCut(id, ranges, { hq: !!v.hq, mode: "review", notes: ranges.map(() => "Cắt lại theo mép chuẩn"), recut: true });
+      // Giữ hộp mở để duyệt tiếp phim khác; phim này ghi "đang cắt lại"
+      const sec = redo.closest(".cut-item");
+      if (sec) {
+        crPill(sec, "wait", "Đang cắt lại", "Xem tiến độ ở Phim của tôi — lỗi giữa chừng thì phim vẫn giữ bản đã cắt cũ");
+        sec.querySelector(".cut-fix").innerHTML = `<small class="muted">Cắt lại ${ranges.map(([a, b]) => `${clock(a)}–${clock(b)}`).join(", ")} · xem tiến độ ở Phim của tôi</small>`;
+        sec.querySelectorAll(".cr-btns button").forEach((b) => { b.disabled = true; });
+      }
+      return true;
+    } catch (err) { redo.disabled = false; F().toast(err.message, { error: true }); return false; }
   }
   document.addEventListener("click", (e) => {
     const b = e.target.closest?.("[data-cut-play]");
@@ -2084,16 +2079,17 @@ window.Cloud = (() => {
   }
 
   // mode: auto (dò sâu tự cắt) | keyword (dò theo từ khoá) | smart (dò thông minh, bản cũ) | review (duyệt đoạn AI tìm) | manual; notes: chữ quảng cáo đọc được từng đoạn → lịch sử cắt
-  function startCut(id, ranges, { hq = false, mode = "manual", notes = [] } = {}) {
+  // recut: cắt lại từ bản gốc đang lưu (đoạn theo giờ bản gốc), xong mới thay bản đã cắt — lỗi giữa chừng phim vẫn là bản đã cắt cũ
+  function startCut(id, ranges, { hq = false, mode = "manual", notes = [], recut = false } = {}) {
     const v = videos.find((x) => x.id === id);
-    if (!v) return;
+    if (!v || (recut && !v.backup)) return false;
     const add = (vid, url, size, title, height) => queue.push({
-      key: Math.random().toString(36).slice(2), file: { name: title + ".mp4", size: size || 0 }, pct: 0, state: "Chờ cắt quảng cáo…",
-      single: true, squeeze: { cut: ranges }, cutMode: mode, cutNotes: notes, parent: vid, title, src: { url: new URL(url, location.href).href, size: size || 0 },
-      probe: { thumb: null, duration: v.duration || null, height: height || null },
+      key: Math.random().toString(36).slice(2), file: { name: title + ".mp4", size: size || 0 }, pct: 0, state: recut ? "Chờ cắt lại từ bản gốc…" : "Chờ cắt quảng cáo…",
+      single: true, squeeze: { cut: ranges }, cutMode: mode, cutNotes: notes, recut, parent: vid, title, src: { url: new URL(url, location.href).href, size: size || 0 },
+      probe: { thumb: null, duration: (recut ? null : v.duration) || null, height: height || null },
     });
-    add(v.id, v.video, v.size, v.title, v.res);
-    if (hq && v.hq) add(v.hq.id, v.hq.video, v.hq.size, v.title + " (bản chất lượng cao)", v.hq.res);
+    add(v.id, recut ? v.backup.video : v.video, recut ? v.backup.size : v.size, v.title, v.res);
+    if (hq && v.hq && (!recut || v.hq.backup)) add(v.hq.id, recut ? v.hq.backup.video : v.hq.video, v.hq.size, v.title + " (bản chất lượng cao)", v.hq.res);
     paintUploads(); pump();
   }
 
@@ -2385,7 +2381,16 @@ window.Cloud = (() => {
         if (job.parent) {
           try {
             if (job.cutInfo) {
-              const r = await post(`/api/videos/${job.parent}/replace`, { with: job.start.id, ...job.cutInfo, mode: job.cutMode, notes: job.cutNotes });
+              const body = { with: job.start.id, ...job.cutInfo, mode: job.cutMode, notes: job.cutNotes, recut: !!job.recut };
+              // Máy chủ quá tải lúc thay file: thử lại sau 3 giây; lần đầu thực ra đã xong (file tạm đã thuộc phim) thì coi như xong
+              const r = await post(`/api/videos/${job.parent}/replace`, body).catch(async (e) => {
+                if (![502, 503, 504].includes(e.status)) throw e;
+                await new Promise((res) => setTimeout(res, 3000));
+                return post(`/api/videos/${job.parent}/replace`, body).catch((e2) => {
+                  if (e2.status === 400 && /không thuộc/.test(e2.message)) return {};
+                  throw e2;
+                });
+              });
               verifyCut(job.parent, job.cutInfo.cuts); // kiểm tra file mới còn sót quảng cáo quanh chỗ nối không (chạy ngầm)
               // Phim có bản Switch: cắt tiếp bản Switch cùng các đoạn (ghép không nén) để hai bản khớp giờ phụ đề
               if (r?.nxPending) { await loadVideos().catch(() => {}); cutNx(job.parent).catch(() => {}); }

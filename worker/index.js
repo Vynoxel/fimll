@@ -927,8 +927,11 @@ async function videoList(d, { admin = true, adult = admin, user = null } = {}) {
     // Đã cắt quảng cáo: bản gốc còn giữ tới hạn (chỉ quản trị viên phát được)
     if (bu) out.backup = { id: bu.id, cuts: parseCutsJson(bu.cuts), size: bu.size, created: bu.created, until: bu.created + BACKUP_DAYS * 86_400_000,
       video: `/media/${bu.id}/video?v=${bu.updated}` };
-    if (h) out.hq = { id: h.id, title: h.title, size: h.size, res: h.res || null, storageName: h.storage === "link" ? "Liên kết" : names[h.storage] || "?",
-      video: `/media/${h.id}/video?v=${h.updated}` };
+    if (h) {
+      const hb = backups.get(h.id);
+      out.hq = { id: h.id, title: h.title, size: h.size, res: h.res || null, storageName: h.storage === "link" ? "Liên kết" : names[h.storage] || "?",
+        video: `/media/${h.id}/video?v=${h.updated}`, ...(hb ? { backup: { video: `/media/${hb.id}/video?v=${hb.updated}` } } : {}) };
+    }
     return out;
   });
 }
@@ -3216,6 +3219,49 @@ async function handleApi(request, env, url) {
       if (!a || !c || c.hq_of !== id) throw new HttpError(400, "File thay thế không thuộc phim này");
       const cuts = (Array.isArray(b.cuts) ? b.cuts : []).filter((x) => Array.isArray(x) && Number.isFinite(x[0]) && Number.isFinite(x[1]) && x[1] > x[0]).slice(0, 200);
       const dur = Number(b.duration);
+      // Cắt lại từ bản gốc (soát mép): file mới cắt thẳng từ bản gốc đang lưu, đoạn cắt theo giờ bản gốc → thay bản đã cắt,
+      // bản gốc giữ nguyên. Không khôi phục trước nên lỗi giữa chừng thì phim vẫn là bản đã cắt cũ (không lộ quảng cáo)
+      if (b.recut) {
+        const bu = await d.prepare("SELECT * FROM videos WHERE status = 'backup' AND backup_of = ?").bind(id).first();
+        if (!bu) throw new HttpError(409, "Không còn bản gốc để cắt lại");
+        if (!cuts.length) throw new HttpError(400, "Chưa có đoạn cắt");
+        const now0 = Date.now();
+        const shiftT = (t) => { let n = t; for (const [x, y] of cuts) { if (t >= y) n -= y - x; else if (t > x) n -= t - x; } return Math.max(0, n); };
+        const oi = parseCutsJson(bu.intro);
+        const skips = parseCutsJson(bu.ad_skip).map(([x, y]) => [shiftT(x), shiftT(y)]).filter(([x, y]) => y - x >= 1);
+        for (const x of (Array.isArray(b.skips) ? b.skips : []).slice(0, 200)) if (Array.isArray(x) && Number.isFinite(x[0]) && Number.isFinite(x[1]) && x[1] - x[0] >= 0.05 && x[0] >= 0) skips.push([+x[0], +x[1]]);
+        skips.sort((x, y) => x[0] - y[0]);
+        for (let i = 1; i < skips.length; i++) if (skips[i][0] <= skips[i - 1][1] + 0.05) { skips[i - 1][1] = Math.max(skips[i - 1][1], skips[i][1]); skips.splice(i--, 1); }
+        await d.batch([
+          d.prepare("UPDATE videos SET cuts = ? WHERE id = ?").bind(JSON.stringify(cuts), bu.id),
+          d.prepare(`UPDATE videos SET storage = ?, ref = ?, url = ?, type = ?, size = ?, duration = COALESCE(?, duration), subtitle = ?, ai_sub = ?, ai_src = ?, intro = ?, credits = ?, ad_skip = ?, ad_clean = ?, updated = ? WHERE id = ?`)
+            .bind(c.storage, c.ref, c.url, c.type, c.size, Number.isFinite(dur) && dur > 0 ? dur : null, ai.cutVtt(bu.subtitle, cuts), ai.cutVtt(bu.ai_sub, cuts), ai.cutVtt(bu.ai_src, cuts),
+              oi.length === 2 ? JSON.stringify([shiftT(oi[0]), shiftT(oi[1])]) : null, bu.credits ? shiftT(bu.credits) : null, skips.length ? JSON.stringify(skips) : null, now0, now0, id),
+          d.prepare("DELETE FROM videos WHERE id = ?").bind(c.id),
+          d.prepare("DELETE FROM uploads WHERE video = ?").bind(c.id),
+          ...(!a.hq_of ? [
+            d.prepare("UPDATE cut_log SET restored_at = ? WHERE video = ? AND restored_at IS NULL").bind(now0, id), // lần cắt cũ được thay
+            d.prepare(`INSERT INTO cut_log (id, video, title, at, user_id, username, mode, cuts, orig, notes, dur_before, dur_after, size_before, size_after)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(newId(), id, a.series ? `${a.series} · Tập ${a.episode ?? "?"}` : a.title, now0 + 1, user.id, user.username,
+              ["auto", "smart", "keyword", "review", "manual"].includes(b.mode) ? b.mode : "review", JSON.stringify(cuts), JSON.stringify(cuts),
+              JSON.stringify((Array.isArray(b.notes) ? b.notes : []).slice(0, 200).map((x) => String(x || "").slice(0, 80))),
+              bu.duration || null, Number.isFinite(dur) && dur > 0 ? dur : null, bu.size || null, c.size || null),
+          ] : []),
+        ]);
+        mediaVideo.clear();
+        if (a.storage !== "link" && a.ref && a.ref !== c.ref && a.ref !== bu.ref) { // file bản đã cắt cũ
+          const st = await loadStorage(d, a.storage).catch(() => null);
+          if (st) await providerFor(st.kind, env).remove(st.config, a.ref).catch(() => {});
+        }
+        // Bản Switch: đã cắt theo lần cắt cũ → giờ lệch, bỏ (như khi khôi phục); còn nguyên quảng cáo → cắt tiếp theo đoạn mới
+        let nxPending = false;
+        if (!a.hq_of) {
+          const nx = await d.prepare("SELECT nx_need FROM videos WHERE id = ?").bind(id).first();
+          if (!nx?.nx_need) await purgeNx(d, env, [id]).catch(() => {});
+          else nxPending = !!(await d.prepare("SELECT 1 FROM videos WHERE nx_of = ? AND status = 'nx' LIMIT 1").bind(id).first());
+        }
+        return json({ ok: true, nxPending });
+      }
       // Giữ bản gốc (mặc định): lần cắt đầu → file cũ thành bản lưu; đã có bản lưu (cắt thêm lần nữa) → gộp đoạn cắt, xoá file trung gian
       const keep = b.keepBackup !== false;
       const old = keep && await d.prepare("SELECT id, cuts FROM videos WHERE status = 'backup' AND backup_of = ?").bind(id).first();
