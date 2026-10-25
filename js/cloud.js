@@ -2712,7 +2712,8 @@ window.Cloud = (() => {
   }
   document.addEventListener("change", (e) => {
     if (e.target.form?.id === "move-form" && !e.target.closest(".sq-pick")) { syncSqueezePick(e.target.form); return; }
-    if (["squeeze-form", "adscan-form", "aisub-form", "sched-form", "move-form", "subx-form"].includes(e.target.form?.id) && e.target.closest(".sq-pick")) {
+    // Mọi bảng chọn phim / tập (nén, dò quảng cáo, phụ đề AI, hẹn giờ, chuyển kho, xuất phụ đề, kiểm tra định dạng, tập sạch quảng cáo…)
+    if (e.target.form && e.target.closest(".sq-pick")) {
       const t = e.target, form = t.form;
       if (t.matches("[data-sq-all]")) form.querySelectorAll('.sq-pick input[name="v"]').forEach((b) => { b.checked = t.checked; });
       if (t.matches("[data-sq-group]")) t.closest(".sq-pick-group").querySelectorAll('input[name="v"]').forEach((b) => { b.checked = t.checked; });
@@ -7370,8 +7371,8 @@ window.Cloud = (() => {
       const r = mbps(v);
       const on = checked ? checked(v) : all || r == null || r >= 1;
       return `<label class="sq-pick-row"><input type="checkbox" name="v" value="${v.id}" ${on ? "checked" : ""} />
-        <span class="sq-pick-name">${esc(v.series ? `Tập ${v.episode ?? "?"}${v.title && v.title !== `Tập ${v.episode}` ? ` · ${v.title}` : ""}` : v.title)}</span>
-        <small class="muted">${fmtSize(v.size || 0)}${v.res ? ` · ${resLabel(v.res)}` : ""}${r != null ? ` · ${r.toFixed(1)} Mbps` : ""}</small></label>`;
+        <span class="sq-pick-txt"><span class="sq-pick-name">${esc(v.series ? `Tập ${v.episode ?? "?"}${v.title && v.title !== `Tập ${v.episode}` ? ` · ${v.title}` : ""}` : v.title)}</span>
+        <small class="muted">${fmtSize(v.size || 0)}${v.res ? ` · ${resLabel(v.res)}` : ""}${r != null ? ` · ${r.toFixed(1)} Mbps` : ""}</small></span></label>`;
     };
     const keys = [...groups.keys()].sort((a, b) => (!a) - (!b) || natural(a, b));
     return `<div class="sq-pick">
