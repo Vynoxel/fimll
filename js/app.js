@@ -2296,7 +2296,7 @@
               <span class="vp-cur">00:00</span>
               <div class="vp-seek">
                 <i class="vp-track"><i class="vp-buf"></i><i class="vp-played"></i></i><i class="vp-knob"></i>
-                <span class="vp-tip" hidden></span>
+                <span class="vp-tip" hidden><canvas class="vp-tip-img" width="192" height="108" hidden></canvas><b class="vp-tip-t"></b></span>
                 <input type="range" min="0" max="1000" step="1" value="0" aria-label="Tua phim" />
               </div>
               <span class="vp-dur">--:--</span>
@@ -2634,20 +2634,52 @@
     video.addEventListener("timeupdate", () => paintSeek());
     video.addEventListener("loadedmetadata", () => paintSeek());
     video.addEventListener("progress", paintBuf);
+    // Xem trước khung hình khi kéo / rê chuột trên thanh tua: một <video> ẩn cùng link phim, tua tới giờ đó rồi vẽ ra ảnh nhỏ.
+    // Chỉ một lượt tua mỗi lúc (kéo nhanh thì lấy giờ mới nhất); tắt khi bật tiết kiệm dữ liệu / mạng 2G hoặc phim phát qua blob
+    const tipT = tip.querySelector(".vp-tip-t"), tipImg = tip.querySelector(".vp-tip-img");
+    let pv = null, pvBusy = false, pvWant = null;
+    const pvOk = () => !navigator.connection?.saveData && !/2g/.test(navigator.connection?.effectiveType || "") && /^https?:/.test(video.currentSrc || "");
+    const pvRun = () => {
+      if (pvBusy || pvWant == null) return;
+      if (!pv) {
+        pv = Object.assign(document.createElement("video"), { muted: true, preload: "metadata", playsInline: true, src: video.currentSrc });
+        pv.addEventListener("seeked", () => {
+          try { tipImg.getContext("2d").drawImage(pv, 0, 0, tipImg.width, tipImg.height); tipImg.hidden = false; } catch {}
+          pvBusy = false; pvRun();
+        });
+        pv.addEventListener("error", () => { pvBusy = false; tipImg.hidden = true; });
+      } else if (pv.src !== video.currentSrc) { pv.src = video.currentSrc; } // đổi tập / đổi chất lượng
+      pvBusy = true;
+      pv.currentTime = pvWant; pvWant = null;
+    };
+    const showTip = (frac) => {
+      const d = video.duration || 0, t = frac * d;
+      tipT.textContent = fmtTime(t);
+      const w = range.getBoundingClientRect().width || 1, half = (tipImg.hidden ? 30 : 100) / w * 100;
+      tip.style.left = Math.min(100 - half, Math.max(half, frac * 100)) + "%";
+      tip.hidden = false;
+      if (d && pvOk()) { pvWant = t; pvRun(); }
+    };
+    const hideTip = () => { tip.hidden = true; pvWant = null; };
     range.addEventListener("input", () => {
       dragging = true;
       const t = (range.value / 1000) * (video.duration || 0);
       paintSeek(t);
-      tip.textContent = fmtTime(t);
-      tip.style.left = range.value / 10 + "%";
-      tip.hidden = false;
+      showTip(range.value / 1000);
       showUi();
     });
     range.addEventListener("change", () => {
       video.currentTime = (range.value / 1000) * (video.duration || 0);
       dragging = false;
-      tip.hidden = true;
+      hideTip();
     });
+    // Máy tính: rê chuột trên thanh tua cũng hiện giờ + khung hình
+    range.addEventListener("pointermove", (e) => {
+      if (dragging || e.pointerType !== "mouse") return;
+      const r = range.getBoundingClientRect();
+      showTip(Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)));
+    });
+    range.addEventListener("pointerleave", () => { if (!dragging) hideTip(); });
 
     // ---------- Âm lượng & tốc độ: nhớ giữa các lần xem ----------
     const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2, ...(Cloud.chillx() ? [2.5, 3] : [])]; // ChillX: tới 3x
@@ -3801,6 +3833,7 @@
       clearInterval(stallTick); removeEventListener("offline", onOffline); removeEventListener("online", onOnline);
       night?.ctx.close?.().catch?.(() => {});
       stopCompare(); upscaler?.destroy();
+      if (pv) { pv.removeAttribute("src"); pv.load(); pv = null; } // video xem trước khung hình: dừng tải
       if (ms) {
         ms.metadata = null;
         for (const k of ["play", "pause", "seekbackward", "seekforward", "seekto", "previoustrack", "nexttrack"]) { try { ms.setActionHandler(k, null); } catch {} }

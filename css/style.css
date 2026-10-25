@@ -3916,3 +3916,10 @@ body.adm-area #app .page.reports details summary, body.adm-area #app .page.repor
 .acr-done .acr-card { margin-top: 8px; }
 .acr-card .cr-pill { margin-left: 0; }
 .acr-card .acr-id small { margin-left: auto; }
+.sf-col a[href^="mailto"] { text-transform: none; }
+/* Xem trước khung hình trên thanh tua */
+.vp-tip { display: grid; justify-items: center; gap: 4px; padding: 4px; }
+.vp-tip-img { display: block; width: 192px; height: 108px; border-radius: 6px; background: #000; box-shadow: 0 4px 16px rgba(0,0,0,.5); }
+.vp-tip-img[hidden] { display: none; }
+.vp-tip-t { font-weight: 600; font-size: .85rem; padding: 0 4px; }
+@media (max-width: 600px) { .vp-tip-img { width: 160px; height: 90px; } }
