@@ -3859,3 +3859,7 @@ body.adm-area #app .page.reports details summary, body.adm-area #app .page.repor
 .cr-ask-btns .btn:disabled { opacity: .45; }
 @media (max-width: 480px) { .cr-ask-t > .muted { display: none; } .cr-edge { width: 100%; } .cr-edge input { flex: 1; } }
 .cr-lbl { font-size: .74rem; color: var(--muted); width: 30px; flex: none; }
+/* Nút dài (Cắt lại tất cả N phim…) xuống dòng trong khung, không tràn ra ngoài trên điện thoại */
+.cr-sum { min-width: 0; overflow-wrap: anywhere; }
+.cr-actions .btn { max-width: 100%; white-space: normal; text-align: center; line-height: 1.25; }
+@media (max-width: 480px) { .cr-actions .btn { flex: 1 1 100%; justify-content: center; } }

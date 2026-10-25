@@ -135,10 +135,16 @@ window.Cloud = (() => {
   const emit = () => { document.dispatchEvent(new CustomEvent("cloud:change")); paintCheck(); };
 
   async function api(path, opts = {}) {
-    const res = await fetch(path, { credentials: "same-origin", ...opts });
-    const data = await res.json().catch(() => ({}));
-    // 502/503/504 không kèm lời báo: Cloudflare chặn (máy chủ quá tải / vượt giới hạn xử lý) — nói rõ thay vì "Lỗi 503"
-    const busy = !data.error && [502, 503, 504].includes(res.status);
+    let res, data, busy;
+    // 502/503/504 không kèm lời báo: Cloudflare chặn (máy chủ quá tải / vượt giới hạn xử lý) — thường chỉ thoáng qua.
+    // Đọc (GET) thì tự thử lại 2 lần (1,5 rồi 4 giây) trước khi báo; ghi thì không (có thể đã làm xong ở máy chủ)
+    for (let k = 0; ; k++) {
+      res = await fetch(path, { credentials: "same-origin", ...opts });
+      data = await res.json().catch(() => ({}));
+      busy = !data.error && [502, 503, 504].includes(res.status);
+      if (!busy || k >= 2 || (opts.method && opts.method !== "GET")) break;
+      await new Promise((r) => setTimeout(r, k ? 4000 : 1500));
+    }
     if (!res.ok) throw Object.assign(new Error(data.error || (busy ? `Máy chủ đang quá tải (${res.status}) — thử lại sau ít phút` : "Lỗi " + res.status)), { status: res.status, quota: !!data.quota });
     return data;
   }
@@ -194,7 +200,7 @@ window.Cloud = (() => {
         videos = v;
         seriesMeta = Object.fromEntries(sm.map((x) => [x.name.toLowerCase(), x]));
       } else { videos = []; seriesMeta = {}; }
-    } catch (e) { if (e.status === 401 && status) status.authed = false; videos = []; }
+    } catch (e) { if (e.status === 401) { if (status) status.authed = false; videos = []; } } // lỗi thoáng qua: giữ danh sách cũ
   }
   async function loadStorages() {
     try { storages = await api("/api/storages"); } catch { storages = []; }
@@ -2027,7 +2033,13 @@ window.Cloud = (() => {
     {
       redo.disabled = true;
       try {
-        await post(`/api/videos/${id}/restore`);
+        // Máy chủ quá tải lúc khôi phục: có thể đã khôi phục xong → xem lại danh sách, chưa xong thì thử lại một lần
+        try { await post(`/api/videos/${id}/restore`); } catch (e) {
+          if (![502, 503, 504].includes(e.status)) throw e;
+          await new Promise((r) => setTimeout(r, 3000));
+          await loadVideos();
+          if (videos.find((x) => x.id === id)?.backup) await post(`/api/videos/${id}/restore`);
+        }
         await loadVideos(); emit();
         const v = videos.find((x) => x.id === id);
         startCut(id, ranges, { hq: !!v?.hq, mode: "review", notes: ranges.map(() => "Cắt lại theo mép chuẩn") });
