@@ -3877,3 +3877,6 @@ body.adm-area #app .page.reports details summary, body.adm-area #app .page.repor
 .nt-empty b, .cut-segs .chip, .row-title a, .see-all { text-transform: capitalize; }
 .btn small, .btn .muted { text-transform: none; }
 .ac-stat b, .acc-alert em { text-transform: capitalize; }
+.ac-item b, .ac-sec h2, .vp-ok, .vp-ghost, .vp-cancel, .vp-cmp-done, .vp-menu button, .vp-menu b, .vp-menu h4 { text-transform: capitalize; } /* tài khoản, trình phát */
+.ac-item b, .cx-color span, .dl-link, .dl-pick, .toggle-row > span, .who.manage h1, .kids-pill, .who-item .who-name { text-transform: capitalize; }
+.acc-alert b { text-transform: capitalize; }
