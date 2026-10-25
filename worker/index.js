@@ -3931,6 +3931,29 @@ async function announce(env) {
 
 // Proxy gọi Gemini từ Mỹ (locationHint "wnam" khi tạo lần đầu): chỉ chuyển tiếp yêu cầu tới generativelanguage.googleapis.com
 import { DurableObject } from "cloudflare:workers";
+// File tĩnh lớn hơn 25 MB (giới hạn mỗi file của Cloudflare, vd NetChill.nro có trình phát mpv ~30 MB): lưu thành nhiều phần
+// <base>.0, <base>.1… (tools/app-version.py tự chia) rồi ghép liền khi tải — ứng dụng cũ vẫn tải đúng link /app/NetChill.nro
+async function serveParts(request, env, url, base) {
+  const parts = [];
+  for (let i = 0; i < 8; i++) {
+    const r = await env.ASSETS.fetch(new Request(new URL(`${base}.${i}`, url.origin)));
+    if (!r.ok) { r.body?.cancel(); break; }
+    parts.push(r);
+  }
+  if (!parts.length) return new Response("Không tìm thấy", { status: 404 });
+  const lens = parts.map((r) => Number(r.headers.get("content-length") || 0)), total = lens.every(Boolean) ? lens.reduce((n, x) => n + x, 0) : 0;
+  const name = url.pathname.split("/").pop();
+  const headers = { "content-type": "application/octet-stream", "content-disposition": `attachment; filename="${name}"`, "cache-control": "no-cache",
+    ...(total ? { "content-length": String(total) } : {}) };
+  if (request.method === "HEAD") { for (const r of parts) r.body?.cancel(); return new Response(null, { headers }); }
+  const { readable, writable } = total ? new FixedLengthStream(total) : new TransformStream();
+  (async () => {
+    try { for (const r of parts) await r.body.pipeTo(writable, { preventClose: true }); await writable.close(); }
+    catch (e) { await writable.abort(e).catch(() => {}); }
+  })();
+  return new Response(readable, { headers });
+}
+
 export class GeminiProxy extends DurableObject {
   async fetch(request) {
     const u = new URL(request.url);
@@ -3970,6 +3993,7 @@ export default {
         return request.method === "GET" && ETAG_PATHS.test(url.pathname) ? await withEtag(request, res) : res;
       }
       if (url.pathname.startsWith("/media/")) return await handleMedia(request, env, url);
+      if (url.pathname === "/app/NetChill.nro") return await serveParts(request, env, url, "/app/nro/NetChill.nro");
       return env.ASSETS.fetch(request);
     } catch (e) {
       if (e instanceof HttpError) return e.quota ? json({ error: e.message, quota: true }, e.status) : err(e.status, e.message);

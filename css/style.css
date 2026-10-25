@@ -3947,3 +3947,4 @@ body.on-login #login-btn { display: none; }
 .sq-pick-txt .sq-pick-name { flex: 1 1 130px; white-space: normal; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-height: 1.3; }
 .sq-pick-txt small { flex: none; }
 .sq-pick-head b { min-width: 0; }
+.up-bulk { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 10px; } .up-bulk .btn { text-transform: capitalize; }

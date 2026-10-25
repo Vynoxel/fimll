@@ -22,12 +22,25 @@ j = json.load(open(VJ, encoding="utf-8")) if os.path.exists(VJ) else {}
 for k in ("size", "bytes", "updated", "sha256"):
     j.setdefault(k, {})
 now = int(time.time() * 1000)
-for f in sorted(os.listdir(APP)):
-    if not f.endswith((".apk", ".nro")):
-        continue
-    p = os.path.join(APP, f)
-    n = os.path.getsize(p)
-    h = hashlib.sha256(open(p, "rb").read()).hexdigest()
+# Cloudflare giới hạn mỗi file tĩnh 25 MB → NRO lớn hơn thì chia thành app/nro/NetChill.nro.0, .1… (máy chủ ghép lại khi tải)
+PARTS = os.path.join(APP, "nro")
+big = os.path.join(APP, "NetChill.nro")
+if os.path.exists(big):
+    data = open(big, "rb").read()
+    os.makedirs(PARTS, exist_ok=True)
+    for f in os.listdir(PARTS):
+        os.remove(os.path.join(PARTS, f))
+    CH = 20 * 1024 * 1024
+    for i in range(0, len(data), CH):
+        open(os.path.join(PARTS, f"NetChill.nro.{i // CH}"), "wb").write(data[i:i + CH])
+    os.remove(big)
+files = {f: open(os.path.join(APP, f), "rb").read() for f in os.listdir(APP) if f.endswith((".apk", ".nro"))}
+if os.path.isdir(PARTS):
+    names = sorted(os.listdir(PARTS), key=lambda f: int(f.rsplit(".", 1)[1]))
+    files["NetChill.nro"] = b"".join(open(os.path.join(PARTS, f), "rb").read() for f in names)
+for f in sorted(files):
+    n = len(files[f])
+    h = hashlib.sha256(files[f]).hexdigest()
     if j["sha256"].get(f) != h:
         j["updated"][f] = now
         j["sha256"][f] = h

@@ -2785,7 +2785,10 @@ window.Cloud = (() => {
   function uploadsHtml() {
     const active = queue.some((j) => !j.error && !j.cancelled && !j.bg);
     const list = queue.filter(jobShown);
-    return (active ? `<p class="upload-hint">${F().icon("info")} Giữ trang này mở và màn hình sáng cho tới khi tải xong.
+    const waiting = queue.filter(jobWaiting), nxWait = waiting.filter((j) => j.nxOf);
+    return (waiting.length > 1 ? `<div class="up-bulk">${nxWait.length > 1 ? `<button class="btn btn-gray btn-sm" data-cloud="cancel-waiting" data-nx="1">${F().icon("close")} Huỷ ${nxWait.length} bản Switch đang chờ</button>` : ""}
+      <button class="btn btn-gray btn-sm" data-cloud="cancel-waiting">${F().icon("close")} Huỷ cả ${waiting.length} việc đang chờ</button></div>` : "") +
+      (active ? `<p class="upload-hint">${F().icon("info")} Giữ trang này mở và màn hình sáng cho tới khi tải xong.
       Nếu bị gián đoạn, phim sẽ nằm ở mục “Phim tải dở” để tải tiếp — không mất phần đã tải.</p>` : "") +
       (!list.length && mineFilter === "running" ? `<p class="empty">Không có việc nào đang chạy.</p>` : !list.length && mineFilter === "waiting" ? `<p class="empty">Không có việc nào đang chờ.</p>` : "") + list.map((j) => `
       <div class="upload-item ${j.error ? "failed" : ""}" data-up="${j.key}">
@@ -5289,6 +5292,12 @@ window.Cloud = (() => {
         paintPending();
         await loadStorages();
         F().rerender();
+      } else if (action === "cancel-waiting") {
+        const list = queue.filter((j) => jobWaiting(j) && (!btn.dataset.nx || j.nxOf));
+        if (!list.length || !confirm(`Huỷ ${list.length} việc đang chờ? Việc đang chạy vẫn tiếp tục.`)) return;
+        for (const j of list) { j.cancelled = true; queue.splice(queue.indexOf(j), 1); }
+        paintUploads(); keepAwake();
+        F().toast(`Đã huỷ ${list.length} việc đang chờ`);
       } else if (action === "cancel" || action === "dismiss") {
         const job = queue.find((j) => j.key === btn.dataset.job);
         if (!job) return;

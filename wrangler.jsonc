@@ -6,7 +6,7 @@
   "assets": {
     "directory": ".",
     "binding": "ASSETS",
-    "run_worker_first": ["/api/*", "/media/*"]
+    "run_worker_first": ["/api/*", "/media/*", "/app/NetChill.nro"]
   },
   // Cơ sở dữ liệu lưu thư viện phim và cấu hình nguồn lưu.
   // Không cần database_id: Wrangler tự tạo database khi triển khai lần đầu.
