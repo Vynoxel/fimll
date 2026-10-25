@@ -81,7 +81,7 @@ async function alter(env, sql) {
 let schemaReady = false, schemaRun = null;
 // Phiên bản cấu trúc cơ sở dữ liệu — TĂNG mỗi khi thêm bảng / cột bên dưới.
 // Máy chủ mới khởi động chỉ cần 1 câu lệnh đọc phiên bản (thay vì ~30 câu kiểm tra) nếu đã đúng phiên bản.
-const SCHEMA_V = "2026-11-08b";
+const SCHEMA_V = "2026-11-09a";
 async function db(env) {
   if (!env.DB) throw new HttpError(503, "Chưa gắn cơ sở dữ liệu D1 (binding DB). Xem README.");
   if (!schemaReady) {
@@ -224,6 +224,8 @@ async function migrate(env) {
     if (!cols.includes("backup_of")) await alter(env, "ALTER TABLE videos ADD COLUMN backup_of TEXT"); // bản gốc trước khi cắt quảng cáo (status 'backup')
     if (!cols.includes("cuts")) await alter(env, "ALTER TABLE videos ADD COLUMN cuts TEXT"); // các đoạn đã cắt (giây, theo bản gốc) — JSON
     if (!cols.includes("nx_need")) await alter(env, "ALTER TABLE videos ADD COLUMN nx_need INTEGER"); // bản Switch bị bỏ sau khi cắt quảng cáo → cần tạo lại
+    // Ảnh nhỏ cho thẻ phim (máy quản trị viên thu nhỏ rồi gửi lên): key = đường dẫn ảnh gốc + phiên bản
+    await env.DB.prepare("CREATE TABLE IF NOT EXISTS img_small (key TEXT PRIMARY KEY, path TEXT NOT NULL, img BLOB NOT NULL, created INTEGER NOT NULL)").run();
     if (!cols.includes("cut_ok")) await alter(env, "ALTER TABLE videos ADD COLUMN cut_ok INTEGER"); // bản gốc: lúc soát mép báo chuẩn / người xem xác nhận (đoạn cắt đổi → xoá)
     if (!cols.includes("ad_clean")) await alter(env, "ALTER TABLE videos ADD COLUMN ad_clean INTEGER"); // lúc đánh dấu "đã xoá quảng cáo" — không hiện trong Dò quảng cáo nữa
     if (!cols.includes("intro")) await alter(env, "ALTER TABLE videos ADD COLUMN intro TEXT"); // đoạn mở đầu [a, b] (giây) — tự nhận
@@ -2167,6 +2169,32 @@ async function handleApi(request, env, url) {
     mediaAuth.clear(); mediaChillx.clear(); auth.clearSessionMemo();
     return withCookies(json({ ok: true }), await auth.logout(request, d, url, { all: true, user }));
   }
+  // Ảnh nhỏ cho thẻ phim: danh sách ảnh chưa có bản nhỏ (máy quản trị viên tự thu nhỏ ngầm) / gửi bản nhỏ lên
+  if (path === "/api/img-small/missing" && method === "GET") {
+    const [vs, ss, have] = await Promise.all([
+      d.prepare("SELECT id, updated, thumb IS NOT NULL AS t, poster_v IS NOT NULL AS p FROM videos WHERE status = 'ready' AND (thumb IS NOT NULL OR poster_v IS NOT NULL)").all(),
+      d.prepare("SELECT name, updated, poster IS NOT NULL AS t, poster_v IS NOT NULL AS p FROM series WHERE poster IS NOT NULL OR poster_v IS NOT NULL").all(),
+      d.prepare("SELECT key FROM img_small").all(),
+    ]);
+    const got = new Set(have.results.map((r) => r.key)), out = [];
+    const add = (path, name, v, tall) => { const key = `${path}|${name}|${v}`; if (!got.has(key)) out.push({ key, tall, url: `${path}?${name ? `name=${encodeURIComponent(name)}&` : ""}v=${v}` }); };
+    for (const r of vs.results) { if (r.t) add(`/media/${r.id}/thumb.jpg`, "", r.updated, false); if (r.p) add(`/media/${r.id}/vposter.jpg`, "", r.updated, true); }
+    for (const r of ss.results) { if (r.t) add("/media/series-poster", r.name, r.updated, false); if (r.p) add("/media/series-vposter", r.name, r.updated, true); }
+    return json({ total: out.length, items: out.slice(0, 60) });
+  }
+  if (path === "/api/img-small" && method === "PUT") {
+    const key = String(url.searchParams.get("key") || "");
+    const m = /^(\/media\/(?:series-poster|series-vposter|[a-z0-9]{12}\/(?:thumb|vposter)\.jpg))\|/.exec(key);
+    if (!m || key.length > 400) throw new HttpError(400, "Khoá ảnh không hợp lệ");
+    const buf = await request.arrayBuffer();
+    if (!buf.byteLength || buf.byteLength > 400_000) throw new HttpError(413, "Ảnh nhỏ quá lớn");
+    const prefix = key.slice(0, key.lastIndexOf("|") + 1); // cùng ảnh, phiên bản cũ → xoá
+    await d.batch([
+      d.prepare("DELETE FROM img_small WHERE path = ? AND substr(key, 1, ?) = ? AND key != ?").bind(m[1], prefix.length, prefix, key),
+      d.prepare("INSERT OR REPLACE INTO img_small (key, path, img, created) VALUES (?, ?, ?, ?)").bind(key, m[1], buf, Date.now()),
+    ]);
+    return json({ ok: true });
+  }
   // Yêu cầu cấp tài khoản: danh sách / duyệt / từ chối / duyệt tất cả
   if (path === "/api/acc-requests" && method === "GET") return json(await auth.listAccountRequests(d));
   const arm = path.match(/^\/api\/acc-requests\/([a-z0-9]{24})$/);
@@ -3440,17 +3468,67 @@ async function handleMedia(request, env, url) {
   const pm = !authed && /^\/media\/([a-z0-9]{12})\/(?:video|thumb\.jpg|sub\.vtt)$/.exec(url.pathname);
   if (pm && url.searchParams.get("pt")) authed = !!(await checkTicket(env, await db(env), pm[1], url.searchParams.get("pt")));
   if (!authed && !(isImage && (await publicCatalogOn(env)))) throw new HttpError(401, "Cần đăng nhập");
+  // Ảnh bìa / poster: link có ?v=<lần sửa> → nội dung không bao giờ đổi. Lưu đệm ở trạm Cloudflare (sau khi đã kiểm tra đăng nhập)
+  // → lần sau không đọc cơ sở dữ liệu; trình duyệt giữ 1 năm. Chỉ đọc đúng cột ảnh (trước đây đọc cả dòng phim kèm phụ đề)
+  if (isImage && url.searchParams.get("s") === "1") return smallImage(env, url);
+  if (isImage) return cachedImage(url, () => imageResponse(env, url));
+  const m = url.pathname.match(/^\/media\/([a-z0-9]{12})\/(video|enc|thumb\.jpg|vposter\.jpg|sub\.vtt|ai\.vtt|src\.vtt)$/);
+  if (!m) throw new HttpError(404, "Không tìm thấy");
+  return mediaRest(request, env, url, m);
+}
+const IMG_KEEP = "private, max-age=31536000, immutable";
+// Ảnh nhỏ (?s=1): thẻ phim chỉ rộng vài trăm điểm ảnh → ảnh 480px nhẹ hơn ảnh gốc 1280px nhiều lần. Chưa có bản nhỏ → trả ảnh gốc
+// (không lưu đệm lâu, để khi có bản nhỏ thì dùng ngay)
+const smallKey = (url) => `${url.pathname}|${url.searchParams.get("name") || ""}|${url.searchParams.get("v") || ""}`;
+async function smallImage(env, url) {
+  const full = new URL(url); full.searchParams.delete("s");
+  if (!url.searchParams.has("v")) return cachedImage(full, () => imageResponse(env, full));
+  const ck = typeof caches !== "undefined" ? new Request(`${url.origin}${url.pathname}?${new URLSearchParams([...url.searchParams].filter(([k]) => k !== "pt"))}`) : null;
+  if (ck) {
+    const hit = await caches.default.match(ck).catch(() => null);
+    if (hit) return new Response(hit.body, { headers: { "content-type": "image/jpeg", "cache-control": IMG_KEEP, "x-cache": "HIT" } });
+  }
+  const row = await (await db(env)).prepare("SELECT img FROM img_small WHERE key = ?").bind(smallKey(url)).first();
+  if (!row) {
+    const res = await cachedImage(full, () => imageResponse(env, full));
+    return new Response(res.body, { headers: { "content-type": res.headers.get("content-type") || "image/jpeg", "cache-control": "private, max-age=120", "x-small": "miss" } });
+  }
+  const body = new Uint8Array(row.img);
+  if (ck) await caches.default.put(ck, new Response(body, { headers: { "content-type": "image/jpeg", "cache-control": "public, max-age=31536000" } })).catch(() => {});
+  return new Response(body, { headers: { "content-type": "image/jpeg", "cache-control": IMG_KEEP } });
+}
+async function cachedImage(url, make) {
+  const versioned = url.searchParams.has("v");
+  const key = versioned && typeof caches !== "undefined" ? new Request(`${url.origin}${url.pathname}?${new URLSearchParams([...url.searchParams].filter(([k]) => k !== "pt"))}`) : null;
+  if (key) {
+    const hit = await caches.default.match(key).catch(() => null);
+    if (hit) return new Response(hit.body, { headers: { "content-type": hit.headers.get("content-type") || "image/jpeg", "cache-control": IMG_KEEP, "x-cache": "HIT" } });
+  }
+  const res = await make();
+  if (!versioned) return res;
+  const body = await res.arrayBuffer(), type = res.headers.get("content-type") || "image/jpeg";
+  if (key) await caches.default.put(key, new Response(body, { headers: { "content-type": type, "cache-control": "public, max-age=31536000" } })).catch(() => {});
+  return new Response(body, { headers: { "content-type": type, "cache-control": IMG_KEEP } });
+}
+async function imageResponse(env, url) {
+  const d = await db(env);
   if (url.pathname === "/media/series-poster" || url.pathname === "/media/series-vposter") {
     const col = url.pathname.endsWith("vposter") ? "poster_v" : "poster";
-    const row = await (await db(env)).prepare(`SELECT ${col} AS img FROM series WHERE name = ?`)
+    const row = await d.prepare(`SELECT ${col} AS img FROM series WHERE name = ?`)
       .bind(String(url.searchParams.get("name") || "")).first();
     if (!row?.img) throw new HttpError(404, "Chưa có ảnh");
     return new Response(new Uint8Array(row.img), {
       headers: { "content-type": imageType(row.img), "cache-control": "private, max-age=86400" },
     });
   }
-  const m = url.pathname.match(/^\/media\/([a-z0-9]{12})\/(video|enc|thumb\.jpg|vposter\.jpg|sub\.vtt|ai\.vtt|src\.vtt)$/);
-  if (!m) throw new HttpError(404, "Không tìm thấy");
+  const [, id, what] = url.pathname.match(/^\/media\/([a-z0-9]{12})\/(thumb|vposter)\.jpg$/);
+  const col = what === "thumb" ? "thumb" : "poster_v";
+  const row = await d.prepare(`SELECT ${col} AS img FROM videos WHERE id = ? AND status = 'ready'`).bind(id).first();
+  if (!row) throw new HttpError(404, "Không tìm thấy phim");
+  if (!row.img) throw new HttpError(404, what === "thumb" ? "Chưa có ảnh bìa" : "Chưa có poster");
+  return new Response(new Uint8Array(row.img), { headers: { "content-type": imageType(row.img), "cache-control": "private, max-age=86400" } });
+}
+async function mediaRest(request, env, url, m) {
   const [, id, what] = m;
   const d = await db(env);
   if (what === "video") return streamVideo(request, env, d, id);
@@ -3469,14 +3547,6 @@ async function handleMedia(request, env, url) {
     }
   }
 
-  if (what === "thumb.jpg") {
-    if (!v.thumb) throw new HttpError(404, "Chưa có ảnh bìa");
-    return new Response(new Uint8Array(v.thumb), { headers: { "content-type": imageType(v.thumb), ...cache } });
-  }
-  if (what === "vposter.jpg") {
-    if (!v.poster_v) throw new HttpError(404, "Chưa có poster");
-    return new Response(new Uint8Array(v.poster_v), { headers: { "content-type": imageType(v.poster_v), ...cache } });
-  }
   if (what === "ai.vtt") {
     if (!(await auth.currentUser(request, env, d))?.chillx) throw new HttpError(403, "Phụ đề AI dành cho tài khoản ChillX");
     if (!v.ai_sub) throw new HttpError(404, "Chưa có phụ đề AI");

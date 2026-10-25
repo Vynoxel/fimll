@@ -657,13 +657,19 @@
       if (!e.isIntersecting) continue;
       const el = e.target;
       lazyIO.unobserve(el);
-      const img = new Image();
-      img.onload = () => { el.style.backgroundImage = `url('${el.dataset.bg}')`; el.classList.add("loaded"); };
+      const img = new Image(), src = smallSrc(el.dataset.bg, el);
+      img.onload = () => { el.style.backgroundImage = `url('${src}')`; el.classList.add("loaded"); };
       // Poster dọc lỗi → dùng ảnh ngang thay
       img.onerror = () => { el.style.backgroundImage = `url('${el.dataset.fb || el.dataset.bg}')`; el.classList.add("loaded"); };
-      img.src = el.dataset.bg;
+      img.src = src;
     }
   }, { rootMargin: "300px 600px" }) : null;
+  // Thẻ phim nhỏ (≤ ~560 điểm ảnh thật) → xin ảnh bản nhỏ (?s=1) của ảnh trong kho: nhẹ hơn ảnh gốc nhiều lần trên 4G
+  function smallSrc(url, el) {
+    if (!/^\/media\/.+[?&]v=/.test(url || "") || /[?&]s=1/.test(url)) return url;
+    const px = (el.offsetWidth || 200) * Math.min(3, devicePixelRatio || 1);
+    return px <= 560 ? url + "&s=1" : url;
+  }
   function lazyScan() {
     document.querySelectorAll(".lazy[data-bg]:not([data-lz])").forEach((el) => {
       el.dataset.lz = "1";

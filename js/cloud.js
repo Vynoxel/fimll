@@ -254,6 +254,7 @@ window.Cloud = (() => {
       ready = true;
       updateChrome();
       emit();
+      setTimeout(shrinkImages, 15000); // quản trị viên: thu nhỏ ảnh thẻ phim còn thiếu (chạy ngầm)
     })();
     return readyPromise;
   }
@@ -7280,6 +7281,37 @@ window.Cloud = (() => {
     if (onUsersPage()) paintUsers(document.getElementById("app"));
     try { await send(); } catch (err) { usersCache = before; if (onUsersPage()) paintUsers(document.getElementById("app")); throw err; }
     loadUsers().then(() => { if (onUsersPage() && !document.querySelector(".ua-more[open]")) paintUsers(document.getElementById("app")); }).catch(() => {});
+  }
+  // Thu nhỏ ảnh cho thẻ phim (chạy ngầm trên máy quản trị viên, mỗi lần mở trang tối đa 240 ảnh): ảnh ngang 540px, poster dọc 400px
+  let shrinking = false;
+  async function shrinkImages() {
+    if (shrinking || !canEdit() || navigator.connection?.saveData) return;
+    shrinking = true;
+    try {
+      for (let round = 0; round < 4; round++) {
+        const { items = [] } = await api("/api/img-small/missing");
+        if (!items.length) break;
+        let next = 0, done = 0;
+        await Promise.all([0, 1].map(async () => {
+          while (next < items.length) {
+            const it = items[next++];
+            try {
+              const res = await fetch(it.url, { credentials: "same-origin" });
+              if (!res.ok) continue;
+              const bmp = await createImageBitmap(await res.blob());
+              const maxW = it.tall ? 400 : 540, k = Math.min(1, maxW / bmp.width);
+              const c = Object.assign(document.createElement("canvas"), { width: Math.round(bmp.width * k), height: Math.round(bmp.height * k) });
+              c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
+              bmp.close?.();
+              const blob = await new Promise((r) => c.toBlob(r, "image/jpeg", 0.8));
+              if (blob) { await api(`/api/img-small?key=${encodeURIComponent(it.key)}`, { method: "PUT", body: blob }); done++; }
+            } catch {}
+            await new Promise((r) => setTimeout(r, 150)); // nhẹ nhàng, không làm chậm máy
+          }
+        }));
+        if (!done) break;
+      }
+    } catch {} finally { shrinking = false; }
   }
   const prefetchUsers = () => { if (canEdit() && status?.authed) loadUsers().catch(() => {}); };
 
