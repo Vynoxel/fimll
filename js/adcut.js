@@ -665,7 +665,7 @@ function makeRefiner({ small, big, total, keywords = [], signal, needPool }) {
     const ce = await colorEdges(small, a, b, total, signal, (f) => say(0.3 * f, "Đo độ rực màu"));
     // Nhanh: độ rực ra đủ hai mép, chỉ lệch đoạn cũ ≤ 3 giây (trường hợp thường gặp) → không cần đọc chữ đối chiếu
     // (đối chiếu chữ để chặn cảnh phim rực màu bị nuốt — chỉ cần khi mép dời xa)
-    if (ce?.a != null && ce?.b != null && Math.abs(ce.a - a) <= 3 && Math.abs(ce.b - b) <= 3) return { a, b, na: ce.a, nb: ce.b, sure: true, color: true };
+    if (ce?.a != null && ce?.b != null && Math.abs(ce.a - a) <= 3 && Math.abs(ce.b - b) <= 3) return { a, b, na: ce.a, nb: ce.b, sure: true, sa: true, sb: true, color: true };
     // Đọc cả đoạn và 13 giây ra mỗi bên; chữ còn chạm mép vùng đọc thì đọc tiếp ra ngoài (tới 40 giây)
     say(0.3, "Đọc chữ quảng cáo");
     onText = (d, n) => say(0.3 + 0.6 * (d / n), "Đọc chữ quảng cáo");
@@ -675,7 +675,7 @@ function makeRefiner({ small, big, total, keywords = [], signal, needPool }) {
     for (let hi = b + 13; hits.length && Math.max(...hits) >= hi - 1.5 && hi < b + 40 && hi < total; hi += 13) hits.push(...(await textAt(hi + 1, hi + 13)));
     hits = steady(hits);
     if (!hits.length) { // không đọc được chữ quảng cáo → không đoán (mép nào đo được bằng độ rực thì vẫn dùng)
-      return ce ? { a, b, na: ce.a ?? a, nb: ce.b ?? b, sure: false, color: true } : { a, b, na: null, nb: null, noText: true };
+      return ce ? { a, b, na: ce.a ?? a, nb: ce.b ?? b, sure: false, sa: ce.a != null, sb: ce.b != null, color: true } : { a, b, na: null, nb: null, noText: true, sa: false, sb: false };
     }
     const ta = Math.min(...hits), tb = Math.max(...hits);
     say(0.9, "Tìm chỗ nối");
@@ -696,7 +696,10 @@ function makeRefiner({ small, big, total, keywords = [], signal, needPool }) {
     if (ce?.b != null && !(tight && ce.b > tb + 6.5)) nb = ce.b;
     // sure: mép đã được xác minh (độ rực / chữ phủ kín / cả hai mép theo mối nối sát chữ)
     const sure = tight || (sp && !sp.guess && na === sp.a && nb === sp.b) || (ce?.a != null && ce?.b != null && na === ce.a && nb === ce.b);
-    return { a, b, na, nb, text: true, sure };
+    // Từng mép: đã xác minh (để người xem chỉ phải xem mép chưa chắc)
+    const sa = tight || (sp && !sp.guess && na === sp.a) || (ce?.a != null && na === ce.a);
+    const sb = tight || (sp && !sp.guess && nb === sp.b) || (ce?.b != null && nb === ce.b);
+    return { a, b, na, nb, text: true, sure, sa: !!sa, sb: !!sb };
   };
   // Mép chưa chắc → xác minh thêm hai cách, cách nào khớp thì mép chắc chắn:
   // 1. Mẫu quảng cáo đã học (cùng quảng cáo ở tập trước, giờ đầu / cuối đã được duyệt): khớp hình cả đoạn → đúng đầu / cuối của mẫu
@@ -720,7 +723,7 @@ function makeRefiner({ small, big, total, keywords = [], signal, needPool }) {
         if (!t.ok && (Math.abs(m.a - a) > 1 || Math.abs(m.b - b) > 1)) continue; // mẫu tự học (chưa duyệt) chỉ dùng để xác nhận, không dời mép
         const na = await sceneEdge(small, Math.max(0, m.a - 1), m.a + 1, m.a, signal, 0.1);
         const nb = await sceneEdge(small, m.b - 1, Math.min(total, m.b + 1), m.b, signal, 0.1);
-        return { ...r, na, nb, sure: true, tpl: t.raw || true };
+        return { ...r, na, nb, sure: true, sa: true, sb: true, tpl: t.raw || true };
       }
     }
     const ea = await sceneEdge(small, Math.max(0, a - 0.5), a + 0.5, null, signal, 0.1);
@@ -730,7 +733,7 @@ function makeRefiner({ small, big, total, keywords = [], signal, needPool }) {
     for await (const wc of small.canvasesAtTimestamps([Math.max(0, ea - 0.01), ea, eb - 0.01, eb])) g.push(wc ? lumaGrid(wc.canvas) : null);
     if (g.length < 4 || g.some((x) => !x)) return r;
     const cont = gridDiff(g[0], g[3]), cutA = gridDiff(g[0], g[1]), cutB = gridDiff(g[2], g[3]);
-    if (cont <= CONT_MAX && Math.min(cutA, cutB) >= CUT_MIN && cont * 2.5 < Math.min(cutA, cutB)) return { ...r, na: ea, nb: eb, sure: true, join: true };
+    if (cont <= CONT_MAX && Math.min(cutA, cutB) >= CUT_MIN && cont * 2.5 < Math.min(cutA, cutB)) return { ...r, na: ea, nb: eb, sure: true, sa: true, sb: true, join: true };
     return r;
   };
   return async (a, b, step) => confirm(await core(a, b, step), step);

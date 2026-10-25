@@ -3845,3 +3845,17 @@ body.adm-area #app .page-head > .btn, body.adm-area #app .page-head > .btns, bod
 body.adm-area #app .page h2 { letter-spacing: .01em; }
 /* Nội dung người dùng gửi (tiêu đề báo lỗi…) giữ nguyên chữ */
 body.adm-area #app .page.reports details summary, body.adm-area #app .page.reports h3 { text-transform: none; }
+/* Xác nhận mép chưa chắc (soát mép) */
+.cr-ask { display: grid; gap: 6px; padding: 8px; border-radius: 8px; background: rgba(255,190,85,.07); }
+.cr-ask small { font-size: .78rem; color: #c9c9d1; }
+.cr-ask small b { color: #ffbe55; }
+.cr-ask-t { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.cr-edge { display: inline-flex; align-items: center; gap: 4px; }
+.cr-edge input { width: 74px; padding: 5px 6px; border-radius: 8px; border: 1px solid rgba(255,255,255,.18); background: #111; color: #fff; font: inherit; font-size: .84rem; text-align: center; }
+.cr-edge.q input { border-color: rgba(255,190,85,.7); box-shadow: 0 0 0 1px rgba(255,190,85,.25); }
+.cr-edge .ad-nudge button { padding: 4px 7px; }
+.cr-ask-btns { display: flex; flex-wrap: wrap; gap: 6px; }
+.cr-ask-btns .btn { flex: 1 1 auto; justify-content: center; text-transform: capitalize; }
+.cr-ask-btns .btn:disabled { opacity: .45; }
+@media (max-width: 480px) { .cr-ask-t > .muted { display: none; } .cr-edge { width: 100%; } .cr-edge input { flex: 1; } }
+.cr-lbl { font-size: .74rem; color: var(--muted); width: 30px; flex: none; }

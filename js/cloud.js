@@ -1807,6 +1807,89 @@ window.Cloud = (() => {
         <div class="btns"><button type="button" class="btn btn-gray btn-sm" data-close>Đóng</button></div>
       </div>`);
   }
+  // Xác nhận mép chưa chắc (soát mép): mỗi đoạn chưa chắc một ô giờ đầu / cuối (giờ trên bản gốc), mép chưa chắc tô vàng
+  const crAsk = (x) => x.na == null || x.sure === false || x.guess;
+  function crAskBox(v, r, ranges) {
+    const need = r.some((x, i) => Math.abs(ranges[i][0] - x.a) >= 0.5 || Math.abs(ranges[i][1] - x.b) >= 0.5);
+    const edge = (x, k, t, ok) => `<span class="cr-edge${ok ? "" : " q"}"><span class="cr-lbl">${k === "a" ? "Đầu" : "Cuối"}</span><button type="button" class="cr-ib sm" data-cr-edge title="Xem 4 giây quanh mép">${F().icon("play")}</button>
+      <input name="${k}" value="${clockD(t)}" data-orig="${t}" aria-label="${k === "a" ? "Bắt đầu" : "Kết thúc"}" /><span class="ad-nudge"><button type="button" data-cr-nudge="${k}" data-d="-1">−1</button><button type="button" data-cr-nudge="${k}" data-d="1">+1</button></span></span>`;
+    const items = r.map((x, i) => {
+      if (!crAsk(x)) return "";
+      const [a, b] = ranges[i], qa = !x.sa, qb = !x.sb;
+      const which = qa && qb ? "cả hai mép" : qa ? "mép đầu" : "mép cuối";
+      return `<div class="cr-ask" data-i="${i}"><small>Đoạn ${clock(x.a)}–${clock(x.b)} · <b>${which}</b> chưa chắc${x.na == null ? " (không đọc được chữ / màu quảng cáo)" : ""}</small>
+        <div class="cr-ask-t">${edge(x, "a", a, !qa)}<span class="muted">→</span>${edge(x, "b", b, !qb)}</div></div>`;
+    }).join("");
+    return items + `<div class="cr-ask-btns"><button type="button" class="btn btn-white btn-sm" data-cr-ok="${v.id}">${F().icon("check")} Đúng Rồi</button>
+      <button type="button" class="btn btn-red btn-sm" data-cr-fix="${v.id}" data-ranges='${JSON.stringify(ranges)}' ${need ? 'data-need="1"' : "disabled"}>${F().icon("trash")} Cắt Lại Theo Giờ Này</button></div>`;
+  }
+  document.addEventListener("click", async (e) => {
+    const box = e.target.closest?.("#cuts-review .cut-fix");
+    if (!box) return;
+    const v = videos.find((x) => x.id === box.dataset.fix), vid = document.querySelector("#cuts-review .ad-preview");
+    const ask = e.target.closest(".cr-ask"), at = (k) => unclock(ask?.querySelector(`input[name="${k}"]`)?.value);
+    const show = (t) => { if (!v?.backup || !vid || !(t >= 0)) return; vid.hidden = false; vid.src = `${v.backup.video}#t=${Math.max(0, t - 4)},${t + 4}`; vid.play().catch(() => {}); vid.scrollIntoView({ block: "nearest", behavior: "smooth" }); };
+    const pl = e.target.closest("[data-cr-edge]");
+    if (pl) return show(at(pl.closest(".cr-edge").querySelector("input").name));
+    const nd = e.target.closest("[data-cr-nudge]");
+    if (nd) {
+      const inp = ask.querySelector(`input[name="${nd.dataset.crNudge}"]`), t = unclock(inp.value);
+      if (!(t >= 0)) return;
+      inp.value = clockD(Math.max(0, t + Number(nd.dataset.d)));
+      crAskDirty(box);
+      return show(unclock(inp.value));
+    }
+    // Cắt lại theo giờ trong các ô (đoạn chắc chắn giữ theo đề xuất)
+    const fx = e.target.closest("[data-cr-fix]");
+    if (fx) {
+      const ranges = crAskRanges(box);
+      if (!ranges) return F().toast("Giờ chưa đúng dạng (vd 15:38 hoặc 15:38,5)", { error: true });
+      if (!confirm(`Khôi phục bản gốc rồi cắt lại ${ranges.length} đoạn (${ranges.map(([a, b]) => `${clockD(a)}–${clockD(b)}`).join(", ")})?`)) return;
+      if (await redoCut(fx, fx.dataset.crFix, ranges)) {
+        F().toast("Đang cắt lại phim này — duyệt tiếp các phim khác được");
+        const v2 = videos.find((x) => x.id === fx.dataset.crFix); // đã khôi phục: phim đang là bản gốc
+        if (v2) learnCut(v2, v2.video, ranges);
+      }
+      paintRedoAll();
+      return;
+    }
+    const ok = e.target.closest("[data-cr-ok]");
+    if (ok && v) { // mép cũ đúng → ghi nhận, học mẫu để tập sau tự xác minh
+      const sec = box.closest(".cut-item"), ranges = crAskRanges(box) || [];
+      crPill(sec, "ok", "Đã xác nhận", "Bạn đã xem và xác nhận mép đúng");
+      box.hidden = true; box.innerHTML = "";
+      if (v.backup) learnCut(v, v.backup.video, ranges);
+    }
+  });
+  function crAskDirty(box) {
+    const changed = [...box.querySelectorAll(".cr-ask input")].some((i) => Math.abs((unclock(i.value) ?? -99) - Number(i.dataset.orig)) >= 0.05);
+    const fx = box.querySelector("[data-cr-fix]");
+    fx.disabled = !changed && fx.dataset.need !== "1";
+    box.querySelector("[data-cr-ok]").disabled = changed;
+  }
+  function crAskRanges(box) {
+    const fx = box.querySelector("[data-cr-fix]");
+    if (!fx) return null;
+    const ranges = JSON.parse(fx.dataset.ranges);
+    for (const el of box.querySelectorAll(".cr-ask")) {
+      const a = unclock(el.querySelector('input[name="a"]').value), b = unclock(el.querySelector('input[name="b"]').value);
+      if (!(a >= 0 && b > a + 1)) return null;
+      ranges[Number(el.dataset.i)] = [a, b];
+    }
+    return ranges;
+  }
+  // Học mẫu quảng cáo từ đoạn người xem đã xác nhận (trên bản gốc) → tập sau soát / dò tự nhận ra
+  async function learnCut(v, url, ranges) {
+    if (!url || !ranges.length) return;
+    try {
+      const A = await import(new URL("js/adcut.js", document.baseURI).href);
+      const name = v.series ? `${v.series} · Tập ${v.episode ?? "?"}` : v.title;
+      const learned = await A.learnAds({ url: new URL(url, location.href).href, ranges: ranges.map(([a, b]) => ({ a, b, word: "", label: `Quảng cáo trong ${name}`.slice(0, 80) })) });
+      if (learned.length) { await syncAdTpl(A, true); F().toast(`Đã học ${learned.length} mẫu quảng cáo — tập sau tự xác minh mép`, { type: "info" }); }
+    } catch {}
+  }
+  document.addEventListener("input", (e) => { const box = e.target.closest?.("#cuts-review .cut-fix"); if (box && e.target.closest(".cr-ask")) crAskDirty(box); });
+
   // Soát lại mép các phim đã cắt: dò mối nối trên bản gốc, đề xuất đoạn chuẩn
   let refining = false;
   document.addEventListener("click", async (e) => {
@@ -1870,6 +1953,12 @@ window.Cloud = (() => {
               (miss >= 0.5 ? `Còn sót ${fmtS(miss)} quảng cáo. ` : "") + (over >= 0.5 ? `Cắt lẹm ${fmtS(over)} phim. ` : "") + (sure ? "" : "Mép đề xuất chưa chắc — xem trước khi cắt."));
             box.innerHTML = need ? rows + `<button type="button" class="btn btn-red btn-sm cr-redo" data-cut-redo="${v.id}" data-sure="${sure ? 1 : 0}" data-ranges='${JSON.stringify(ranges)}'>${F().icon("trash")} Cắt lại theo mép chuẩn</button>` : "";
             box.hidden = !need;
+            // Mép chưa chắc / không đọc được → hiện ngay để người xem xác nhận: mép nào chưa chắc, giờ (sửa được ±1 giây), nút xem quanh mép
+            if (r.some(crAsk)) {
+              crPill(sec, "warn", "Cần xác nhận", "Máy chưa chắc mép — xem quanh mép rồi bấm Đúng hoặc sửa giờ và cắt lại");
+              box.innerHTML = crAskBox(v, r, ranges);
+              box.hidden = false;
+            }
             paintRedoAll();
           } catch (err) {
             const nf = /\b404\b/.test(err.message);
@@ -1934,9 +2023,8 @@ window.Cloud = (() => {
     if (unsure) btn.insertAdjacentHTML("afterend", `<small class="muted redo-all-note">${unsure} phim mép chưa chắc — duyệt riêng từng phim</small>`);
   }
   // Khôi phục bản gốc rồi cắt lại theo đề xuất của một nút "Cắt lại theo mép chuẩn" → true nếu đã bắt đầu
-  async function redoCut(redo) {
+  async function redoCut(redo, id = redo.dataset.cutRedo, ranges = JSON.parse(redo.dataset.ranges)) {
     {
-      const id = redo.dataset.cutRedo, ranges = JSON.parse(redo.dataset.ranges);
       redo.disabled = true;
       try {
         await post(`/api/videos/${id}/restore`);
