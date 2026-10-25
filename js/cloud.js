@@ -2892,10 +2892,17 @@ window.Cloud = (() => {
     try {
       const r = await post("/api/acc-request", body);
       accReqSet({ id: r.id, username: body.username, status: "pending" });
-      F().closeModal?.();
       const box = document.querySelector("[data-acc-req-box]");
       if (box) box.innerHTML = accReqBoxHtml("pending");
-      F().toast("Đã gửi yêu cầu — chờ quản trị viên duyệt nhé", { duration: 6000 });
+      // Báo quản trị viên bằng mail của chính khách (mở ứng dụng mail, nội dung điền sẵn — không tốn phí gửi mail từ máy chủ)
+      const to = window.NETCHILL_CONFIG?.contactEmail || "lienhe@netchill.id.vn";
+      const mail = `mailto:${to}?subject=${encodeURIComponent(`Xin cấp tài khoản Net & Chill: ${body.username}`)}&body=${encodeURIComponent(
+        `Chào quản trị viên,\n\nMình vừa gửi yêu cầu cấp tài khoản trên Net & Chill:\n- Họ tên: ${body.name}\n- Tên đăng nhập: ${body.username}\n- Liên hệ: ${body.contact}\n` +
+        (body.note ? `- Lời nhắn: ${body.note}\n` : "") + `\nDuyệt tại: ${location.origin}/#/users\n\nCảm ơn!`)}`;
+      form.innerHTML = `<h2>Đã Gửi Yêu Cầu</h2>
+        <p class="muted">Quản trị viên sẽ duyệt sớm. Bấm nút dưới để gửi mail báo tới <b>${esc(to)}</b> cho nhanh (nội dung đã điền sẵn, chỉ cần bấm Gửi).</p>
+        <div class="btns"><a class="btn btn-red btn-sm" href="${esc(mail)}">${F().icon("send")} Gửi Mail Báo Quản Trị Viên</a>
+          <button type="button" class="btn btn-gray btn-sm" data-close>Đóng</button></div>`;
     } catch (err) { document.getElementById("acc-req-error").textContent = err.message; btn.disabled = false; }
   });
 

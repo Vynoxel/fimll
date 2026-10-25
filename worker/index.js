@@ -1084,12 +1084,11 @@ async function handleApi(request, env, url) {
     return withCookies(json({ ok: true }), await auth.logout(request, d, url));
   }
 
-  // Xin cấp tài khoản (khách chưa đăng nhập): gửi yêu cầu → chờ quản trị viên duyệt; báo về mail liên hệ của trang
+  // Xin cấp tài khoản (khách chưa đăng nhập): gửi yêu cầu → chờ quản trị viên duyệt (khách tự gửi mail báo từ máy mình)
   if (path === "/api/acc-request" && method === "POST") {
     const d = await db(env);
     const ip = request.headers.get("cf-connecting-ip") || "";
     const r = await auth.newAccountRequest(d, await readJson(request), ip, newId).catch(asHttp);
-    await mailAccountRequest(env, url, r).catch(() => {}); // gửi mail lỗi (chưa bật Email Service) không chặn yêu cầu
     return json({ ok: true, id: r.id });
   }
   if (path === "/api/acc-request" && method === "GET") return json(await auth.accountRequestStatus(await db(env), url.searchParams.get("id")));
@@ -3859,22 +3858,6 @@ async function announce(env) {
 
 // Proxy gọi Gemini từ Mỹ (locationHint "wnam" khi tạo lần đầu): chỉ chuyển tiếp yêu cầu tới generativelanguage.googleapis.com
 import { DurableObject } from "cloudflare:workers";
-// Báo yêu cầu cấp tài khoản mới về mail liên hệ (Cloudflare Email Service, binding EMAIL; chưa bật thì bỏ qua —
-// yêu cầu vẫn hiện ở Quản trị → Tài khoản để duyệt)
-const CONTACT_MAIL = "lienhe@netchill.id.vn";
-async function mailAccountRequest(env, url, r) {
-  if (!env.EMAIL?.send) return;
-  const e = (x) => String(x ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
-  const link = `${url.origin}/#/users`;
-  await env.EMAIL.send({
-    to: CONTACT_MAIL, from: { email: "noreply@netchill.id.vn", name: "Net & Chill" }, replyTo: /@/.test(r.contact) ? r.contact : undefined,
-    subject: `Xin cấp tài khoản: ${r.name} (${r.username})`,
-    text: `Có yêu cầu cấp tài khoản mới:\nHọ tên: ${r.name}\nTên đăng nhập: ${r.username}\nLiên hệ: ${r.contact}\nLời nhắn: ${r.note || "(không)"}\n\nDuyệt tại: ${link}`,
-    html: `<h2>Yêu cầu cấp tài khoản mới</h2><p><b>Họ tên:</b> ${e(r.name)}<br><b>Tên đăng nhập:</b> ${e(r.username)}<br><b>Liên hệ:</b> ${e(r.contact)}<br><b>Lời nhắn:</b> ${e(r.note || "(không)")}</p>
-      <p><a href="${e(link)}" style="display:inline-block;padding:10px 18px;background:#e50914;color:#fff;border-radius:8px;text-decoration:none">Mở trang duyệt</a></p>`,
-  });
-}
-
 export class GeminiProxy extends DurableObject {
   async fetch(request) {
     const u = new URL(request.url);
