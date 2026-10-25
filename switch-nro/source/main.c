@@ -12,6 +12,7 @@
 #include <math.h>
 #include <time.h>
 #include <sys/stat.h>
+#include <dirent.h>
 #include <switch.h>
 #include <SDL2/SDL.h>
 #include <SDL2/SDL_ttf.h>
@@ -28,8 +29,8 @@
 #ifndef ASSET_DIR
 #define ASSET_DIR "romfs:/"
 #endif
-#define VERSION "1.6.0"
-#define VERSION_CODE 7
+#define VERSION "1.7.0"
+#define VERSION_CODE 8
 #define W 1280
 #define H 720
 
@@ -309,7 +310,8 @@ static int imgThread(void* _) {
 // Ảnh (đường dẫn của máy chủ) đã thu về cỡ w×h; chưa có thì xếp hàng tải và trả NULL
 static SDL_Texture* image(const char* url, int w, int h) {
     if (!url || !*url) return NULL;
-    char key[260]; snprintf(key, sizeof key, "%s", url[0] == '/' ? url + 1 : url);
+    // Ô ảnh nhỏ (poster, thẻ tập) → xin bản ảnh nhỏ của máy chủ (?s=1, ~540px) thay ảnh gốc 1280px: tải nhanh, giải mã nhẹ
+    char key[260]; snprintf(key, sizeof key, "%s%s", url[0] == '/' ? url + 1 : url, w <= 560 && strstr(url, "v=") && !strstr(url, "s=1") ? "&s=1" : "");
     Uint32 now = SDL_GetTicks();
     SDL_LockMutex(imgLock);
     Img* hit = NULL; int freeSlot = -1, oldest = -1;
@@ -874,7 +876,7 @@ static void drawCard(Row* r, int i, int x, int y, bool focus) {
         roundRect(x + 14, y + h - 16, w - 28, 6, 3, 0x000000, 150);
         roundRect(x + 14, y + h - 16, (int)((w - 28) * (c->pct > 1 ? 1 : c->pct < 0.03f ? 0.03f : c->pct)), 6, 3, C_RED, 255);
         char lab[200];
-        if (t->show) snprintf(lab, sizeof lab, "%s · Tập %d", t->name, vids[c->vid].episode);
+        if (t->show && vids[c->vid].episode) snprintf(lab, sizeof lab, "%s · Tập %d", t->name, vids[c->vid].episode);
         else snprintf(lab, sizeof lab, "%s", t->name);
         drawFit(fSmall, lab, x, y + h + 10, w, focus ? 0xffffff : C_SUB, 0);
     }
@@ -912,7 +914,7 @@ static void drawHome(void) {
             roundRect(MARGIN, y + 10, 200, 6, 3, 0xffffff, 60);
             roundRect(MARGIN, y + 10, (int)(200 * (c->pct > 1 ? 1 : c->pct < 0.03f ? 0.03f : c->pct)), 6, 3, C_RED, 255);
             char d[60]; durText(lf, d, sizeof d);
-            if (t->show) snprintf(b, sizeof b, "Tập %d · còn %s", vids[c->vid].episode, *d ? d : "ít phút"); else snprintf(b, sizeof b, "Còn %s", *d ? d : "ít phút");
+            if (t->show && vids[c->vid].episode) snprintf(b, sizeof b, "Tập %d · còn %s", vids[c->vid].episode, *d ? d : "ít phút"); else snprintf(b, sizeof b, "Còn %s", *d ? d : "ít phút");
             draw(fSmall, b, MARGIN + 216, y, 0xd7d7de, 0);
         } else if (*t->desc) {
             char d[300]; snprintf(d, sizeof d, "%s", t->desc);
@@ -993,12 +995,12 @@ static void drawDetail(void) {
         roundRect(x, y + 10, 180, 6, 3, 0xffffff, 60);
         roundRect(x, y + 10, (int)(180 * (pc > 1 ? 1 : pc < 0.03f ? 0.03f : pc)), 6, 3, C_RED, 255);
         char d[60]; durText(lf, d, sizeof d);
-        if (t->show) snprintf(b, sizeof b, "Tập %d · còn %s", vids[t->eps[re]].episode, *d ? d : "ít phút"); else snprintf(b, sizeof b, "Còn %s", *d ? d : "ít phút");
+        if (t->show && vids[t->eps[re]].episode) snprintf(b, sizeof b, "Tập %d · còn %s", vids[t->eps[re]].episode, *d ? d : "ít phút"); else snprintf(b, sizeof b, "Còn %s", *d ? d : "ít phút");
         draw(fSmall, b, x + 196, y, 0xd7d7de, 0);
         y += 36;
     }
     if (y > 340) y = 340;
-    if (has) snprintf(b, sizeof b, t->show ? "Xem tiếp tập %d" : "Xem tiếp", vids[t->eps[re]].episode);
+    if (has) snprintf(b, sizeof b, t->show && vids[t->eps[re]].episode ? "Xem tiếp tập %d" : "Xem tiếp", vids[t->eps[re]].episode);
     else if (t->show) snprintf(b, sizeof b, "Xem tập %d", vids[t->eps[0]].episode ? vids[t->eps[0]].episode : 1);
     else snprintf(b, sizeof b, "Xem phim");
     int bx = x + pill(b, 1, x, y + 8, true, detFocus == 0 && detBtn == 0) + 18;
@@ -1020,7 +1022,7 @@ static void drawDetail(void) {
             SDL_Texture* im = image(*v->thumb ? v->thumb : t->thumb, EP_W, EP_H);
             if (im) SDL_RenderCopy(R, im, NULL, &(SDL_Rect){ ex, ey, EP_W, EP_H }); else roundRect(ex, ey, EP_W, EP_H, 12, C_CARD, 255);
             cornerMask(ex, ey, EP_W, EP_H, 12, C_BG);
-            snprintf(b, sizeof b, "Tập %d", v->episode); chip(b, ex + 10, ey + 10, 0x000000, 190, 0xffffff);
+            if (v->episode) { snprintf(b, sizeof b, "Tập %d", v->episode); chip(b, ex + 10, ey + 10, 0x000000, 190, 0xffffff); }
             double lf = 0; float pc = vidPct(t->eps[e], &lf, NULL);
             if (pc > 0) { roundRect(ex + 12, ey + EP_H - 16, EP_W - 24, 6, 3, 0x000000, 150); roundRect(ex + 12, ey + EP_H - 16, (int)((EP_W - 24) * (pc > 1 ? 1 : pc < 0.03f ? 0.03f : pc)), 6, 3, C_RED, 255); }
             bool f = detFocus == 1 && e == detEp;
@@ -1288,9 +1290,37 @@ static TTF_Font* font(void* buf, size_t n, int size) {
     return f;
 }
 
+// Dọn bộ nhớ ảnh trên thẻ nhớ: ảnh đổi phiên bản (?v=) để lại file cũ → quá 1500 file hoặc 150 MB thì xoá file cũ nhất cho tới còn một nửa
+typedef struct { char name[24]; time_t at; off_t size; } CacheF;
+static int cacheCmp(const void* a, const void* b) { time_t x = ((const CacheF*)a)->at, y = ((const CacheF*)b)->at; return x < y ? -1 : x > y; }
+static int pruneThread(void* _) {
+    DIR* d = opendir(DATA_DIR "/cache");
+    if (!d) return 0;
+    int n = 0, cap = 256; CacheF* fs = malloc(sizeof(CacheF) * cap); long long total = 0;
+    struct dirent* e; char p[320]; struct stat st;
+    while (fs && (e = readdir(d))) {
+        if (e->d_name[0] == '.' || strlen(e->d_name) >= sizeof fs->name) continue;
+        snprintf(p, sizeof p, DATA_DIR "/cache/%s", e->d_name);
+        if (stat(p, &st)) continue;
+        if (n == cap) { CacheF* nf = realloc(fs, sizeof(CacheF) * (cap *= 2)); if (!nf) break; fs = nf; }
+        snprintf(fs[n].name, sizeof fs[n].name, "%s", e->d_name); fs[n].at = st.st_mtime; fs[n].size = st.st_size; total += st.st_size; n++;
+    }
+    closedir(d);
+    if (fs && (n > 1500 || total > 150LL * 1024 * 1024)) {
+        qsort(fs, n, sizeof(CacheF), cacheCmp);
+        for (int i = 0; i < n && (n - i > 750 || total > 75LL * 1024 * 1024); i++) {
+            snprintf(p, sizeof p, DATA_DIR "/cache/%s", fs[i].name);
+            if (!remove(p)) total -= fs[i].size;
+        }
+    }
+    free(fs);
+    return 0;
+}
+
 static void appInit(void) {
     mkdir(DATA_DIR, 0777);
     mkdir(DATA_DIR "/cache", 0777);
+    SDL_DetachThread(SDL_CreateThread(pruneThread, "prune", NULL));
     netLock = SDL_CreateMutex(); imgLock = SDL_CreateMutex(); imgCond = SDL_CreateCond(); dataLock = SDL_CreateMutex();
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "1");
     SDL_SetRenderDrawBlendMode(R, SDL_BLENDMODE_BLEND);
