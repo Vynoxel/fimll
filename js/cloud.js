@@ -625,16 +625,19 @@ window.Cloud = (() => {
       const label = C.PRESETS[job.squeeze.preset]?.label || "";
       job.abort = new AbortController();
       const t0 = Date.now();
-      // Treo: 3 phút không nhích (mạng / máy chủ không trả dữ liệu…) → dừng việc này để hàng chờ chạy tiếp
-      let tick = Date.now();
+      // Treo thật: 10 phút liền bộ nén không báo gì (mạng / máy chủ không trả dữ liệu) → dừng việc này để hàng chờ chạy tiếp.
+      // Trang bị ẩn / tắt màn hình thì trình duyệt cho chạy chậm lại → không tính (trước đây 3 phút + tính theo % → dừng nhầm phim nén chậm)
+      let tick = Date.now(), hiddenAt = 0;
       dog = setInterval(() => {
-        if (Date.now() - tick < 180_000 || job.cancelled) return;
+        if (document.hidden) { hiddenAt ||= Date.now(); return; }
+        if (hiddenAt) { tick += Date.now() - hiddenAt; hiddenAt = 0; }
+        if (Date.now() - tick < 600_000 || job.cancelled) return;
         clearInterval(dog); job.stalled = true; job.abort?.abort();
       }, 15_000);
       const r = await C.compress(job.src || job.file, {
         preset: job.squeeze.preset, name: job.file.name, signal: job.abort.signal, force: !!job.squeeze.force,
         onProgress: ({ pct, speed, left, hw, cool }) => {
-          if (pct > (job.pct || 0) + 0.05) tick = Date.now();
+          tick = Date.now();
           job.pct = pct = Math.max(job.pct || 0, pct);
           job.state = `Đang nén ${label}${hw ? " (chip đồ hoạ)" : ""}${cool ? " · mát máy" : ""} · ${pct.toFixed(0)}%` + (speed ? ` · nhanh gấp ${speed.toFixed(1)} lần thời lượng phim` : "") +
             (left != null && Date.now() - t0 > 4000 ? ` · còn ${fmtDur(left) || "vài giây"}` : "");
@@ -658,7 +661,7 @@ window.Cloud = (() => {
       job.pct = 0;
       job.state = `Đã nén ${fmtSize(job.orig.size)} → ${fmtSize(r.file.size)} · chờ tải lên…`;
     } catch (e) {
-      if (job.stalled && !job.cancelled) { job.error = true; job.state = "Dừng: 3 phút không nhích (mạng / máy chủ không phản hồi) — bấm Đóng rồi tạo lại sau"; return; }
+      if (job.stalled && !job.cancelled) { job.error = true; job.state = "Dừng: 10 phút không nhận được dữ liệu phim (mạng / máy chủ không phản hồi) — bấm Đóng rồi tạo lại sau"; return; }
       if (e.cancelled || job.cancelled) return;
       if (job.parent || job.nxOf) { // phim đã có trên web: không nén / cắt được thì thôi, phim vẫn giữ nguyên
         job.error = true;

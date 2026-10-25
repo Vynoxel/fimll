@@ -3948,3 +3948,18 @@ body.on-login #login-btn { display: none; }
 .sq-pick-txt small { flex: none; }
 .sq-pick-head b { min-width: 0; }
 .up-bulk { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 10px; } .up-bulk .btn { text-transform: capitalize; }
+/* Ảnh lớn trên màn hình rộng (máy tính, máy tính bảng, điện thoại bật "trang cho máy tính"): khối chữ nằm trong luồng, đáy cố định —
+   tên phim 2 dòng + mô tả dài không còn đẩy lên đè thanh menu (trước đây neo bottom: 30% của ảnh cao 56vw → tràn lên trên) */
+@media (min-width: 800px) {
+  .billboard { height: auto; max-height: none; min-height: min(56.25vw, 88vh); display: flex; align-items: flex-end;
+    padding: calc(var(--header-h) + 40px) var(--gutter) calc(6vw + 70px); }
+  .billboard-info { position: relative; left: auto; bottom: auto; }
+  .billboard-desc { -webkit-line-clamp: 3; }
+}
+/* Màn hình rộng vừa (800–1200px): thanh menu cuộn ngang được, không đẩy tìm kiếm / chuông / hồ sơ ra ngoài màn hình */
+@media (min-width: 800px) and (max-width: 1200px) {
+  .nav { flex: 1 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; -webkit-mask-image: linear-gradient(90deg, #000 92%, transparent); mask-image: linear-gradient(90deg, #000 92%, transparent); }
+  .nav::-webkit-scrollbar { display: none; }
+  .nav > a { flex: none; }
+  .top-right { flex: none; }
+}
