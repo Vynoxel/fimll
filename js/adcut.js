@@ -726,14 +726,36 @@ function makeRefiner({ small, big, total, keywords = [], signal, needPool }) {
         return { ...r, na, nb, sure: true, sa: true, sb: true, tpl: t.raw || true };
       }
     }
-    const ea = await sceneEdge(small, Math.max(0, a - 0.5), a + 0.5, null, signal, 0.1);
-    const eb = await sceneEdge(small, b - 0.5, Math.min(total, b + 0.5), null, signal, 0.1);
-    if (ea == null || eb == null || eb - ea < 5) return r;
-    const g = [];
-    for await (const wc of small.canvasesAtTimestamps([Math.max(0, ea - 0.01), ea, eb - 0.01, eb])) g.push(wc ? lumaGrid(wc.canvas) : null);
-    if (g.length < 4 || g.some((x) => !x)) return r;
-    const cont = gridDiff(g[0], g[3]), cutA = gridDiff(g[0], g[1]), cutB = gridDiff(g[2], g[3]);
-    if (cont <= CONT_MAX && Math.min(cutA, cutB) >= CUT_MIN && cont * 2.5 < Math.min(cutA, cutB)) return { ...r, na: ea, nb: eb, sure: true, sa: true, sb: true, join: true };
+    // Dò chỗ chuyển cảnh từng 0,1 giây quanh hai mép (mép cũ có thể sót / lố 1–3 giây) rồi tìm cặp đầu–cuối liền cảnh
+    const shots = async (from, to) => {
+      const ts = []; for (let t = Math.max(0, from); t <= Math.min(total - 0.05, to); t += 0.1) ts.push(t);
+      const out = []; let prev = null;
+      for await (const wc of small.canvasesAtTimestamps(ts)) {
+        if (signal?.aborted) throw cancelled();
+        if (!wc) continue;
+        const g = lumaGrid(wc.canvas);
+        if (prev && gridDiff(prev.g, g) >= CUT_MIN) out.push({ t: wc.timestamp, t0: prev.t, pre: prev.g, post: g, d: gridDiff(prev.g, g) });
+        prev = { g, t: wc.timestamp };
+      }
+      return out;
+    };
+    const SA = await shots(a - 3, a + 2.5), SB = await shots(b - 2.5, b + 3);
+    let best = null;
+    for (const x of SA) for (const y of SB) {
+      if (y.t - x.t < 5) continue;
+      const cont = gridDiff(x.pre, y.post);
+      if (cont > CONT_MAX || cont * 2.5 >= Math.min(x.d, y.d)) continue;
+      const score = cont + 0.3 * (Math.abs(x.t - a) + Math.abs(y.t - b)); // ưu tiên mối nối giống nhất, sát mép cũ nhất
+      if (!best || score < best.score) best = { score, x, y };
+    }
+    if (!best) return r;
+    // Lấy đúng khung đầu tiên của cảnh mới (mẫu 0,1 giây có thể trễ 1–2 khung)
+    const exact = async (x) => {
+      const ts = []; for (let t = x.t0 + 0.02; t < x.t; t += 0.02) ts.push(t);
+      for await (const wc of small.canvasesAtTimestamps(ts)) if (wc && gridDiff(x.pre, lumaGrid(wc.canvas)) >= CUT_MIN) return wc.timestamp;
+      return x.t;
+    };
+    return { ...r, na: await exact(best.x), nb: await exact(best.y), sure: true, sa: true, sb: true, join: true };
     return r;
   };
   return async (a, b, step) => confirm(await core(a, b, step), step);
