@@ -1727,7 +1727,7 @@ window.Cloud = (() => {
       return `
           <section class="cut-item cr-card" data-id="${v.id}">
             <div class="cr-head"><b>${esc(crName(v))}</b>${left?.length
-              ? `<span class="cr-pill warn" title="Kiểm tra sau khi cắt">Còn sót QC</span>` : `<span class="cr-pill info">Đã cắt</span>`}</div>
+              ? `<span class="cr-pill warn" title="Kiểm tra sau khi cắt">Còn sót QC</span>` : v.backup.ok ? `<span class="cr-pill ok" title="Đã soát mép: chuẩn / đã xác nhận">Chuẩn</span>` : `<span class="cr-pill info">Chờ soát</span>`}</div>
             <div class="cr-meta">bớt ${fmtDur(removed(v)) || Math.round(removed(v)) + " giây"} · bản gốc còn ${crDays(v.backup.until)} ngày</div>
             <div class="cut-segs">${v.backup.cuts.map(([a, b]) => `<button type="button" class="chip" data-cut-play="${v.id}" data-a="${a}" data-b="${b}" title="Xem lại đoạn đã cắt">${F().icon("play")} ${clock(a)} – ${clock(b)}</button>`).join("")}</div>
             <div class="cut-fix" data-fix="${v.id}" hidden></div>
@@ -1815,6 +1815,17 @@ window.Cloud = (() => {
   }
   // Xác nhận mép chưa chắc (soát mép): mỗi đoạn chưa chắc một ô giờ đầu / cuối (giờ trên bản gốc), mép chưa chắc tô vàng
   const crAsk = (x) => x.na == null || x.sure === false || x.guess;
+  // Mô tả thẻ "Đã cắt quảng cáo": phim chưa soát mép (số đỏ) / đã soát chuẩn
+  function cutsNote(total, unchecked) {
+    if (!total) return "Xem lại, soát mép, khôi phục";
+    return unchecked ? `${unchecked} phim chờ soát mép${total > unchecked ? ` · ${total - unchecked} đã chuẩn` : ""}` : `${total} phim đã soát chuẩn`;
+  }
+  // Ghi nhận đã soát (mép chuẩn / người xem xác nhận) → không đếm vào số đỏ nữa
+  function markCutOk(v) {
+    if (!v?.backup || v.backup.ok) return;
+    v.backup.ok = true;
+    post(`/api/videos/${v.id}/cutok`, { on: true }).catch(() => { v.backup.ok = false; });
+  }
   function crAskBox(v, r, ranges) {
     const need = r.some((x, i) => Math.abs(ranges[i][0] - x.a) >= 0.5 || Math.abs(ranges[i][1] - x.b) >= 0.5);
     const edge = (x, k, t, ok) => `<span class="cr-edge${ok ? "" : " q"}"><span class="cr-lbl">${k === "a" ? "Đầu" : "Cuối"}</span><button type="button" class="cr-ib sm" data-cr-edge title="Xem 4 giây quanh mép">${F().icon("play")}</button>
@@ -1851,7 +1862,7 @@ window.Cloud = (() => {
       const ranges = crAskRanges(box);
       if (!ranges) return F().toast("Giờ chưa đúng dạng (vd 15:38 hoặc 15:38,5)", { error: true });
       if (!confirm(`Cắt lại từ bản gốc ${ranges.length} đoạn (${ranges.map(([a, b]) => `${clockD(a)}–${clockD(b)}`).join(", ")})?`)) return;
-      if (await redoCut(fx, fx.dataset.crFix, ranges)) {
+      if (await redoCut(fx, fx.dataset.crFix, ranges, true)) {
         F().toast("Đang cắt lại phim này — duyệt tiếp các phim khác được");
         const v2 = videos.find((x) => x.id === fx.dataset.crFix);
         if (v2?.backup) learnCut(v2, v2.backup.video, ranges);
@@ -1865,6 +1876,7 @@ window.Cloud = (() => {
       crPill(sec, "ok", "Đã xác nhận", "Bạn đã xem và xác nhận mép đúng");
       box.hidden = true; box.innerHTML = "";
       if (v.backup) learnCut(v, v.backup.video, ranges);
+      markCutOk(v); emit();
     }
   });
   function crAskDirty(box) {
@@ -1959,6 +1971,7 @@ window.Cloud = (() => {
               (miss >= 0.5 ? `Còn sót ${fmtS(miss)} quảng cáo. ` : "") + (over >= 0.5 ? `Cắt lẹm ${fmtS(over)} phim. ` : "") + (sure ? "" : "Mép đề xuất chưa chắc — xem trước khi cắt."));
             box.innerHTML = need ? rows + `<button type="button" class="btn btn-red btn-sm cr-redo" data-cut-redo="${v.id}" data-sure="${sure ? 1 : 0}" data-ranges='${JSON.stringify(ranges)}'>${F().icon("trash")} Cắt lại theo mép chuẩn</button>` : "";
             box.hidden = !need;
+            if (!need && !unsure && !unread) markCutOk(v); // soát báo chuẩn → không đếm vào số đỏ nữa
             // Mép chưa chắc / không đọc được → hiện ngay để người xem xác nhận: mép nào chưa chắc, giờ (sửa được ±1 giây), nút xem quanh mép
             if (r.some(crAsk)) {
               crPill(sec, "warn", "Cần xác nhận", "Máy chưa chắc mép — xem quanh mép rồi bấm Đúng hoặc sửa giờ và cắt lại");
@@ -1978,7 +1991,7 @@ window.Cloud = (() => {
         // Số phiên bản cách soát (đổi khi sửa thuật toán) — để biết máy đang chạy bản nào (bộ nhớ đệm cũ cho kết quả cũ)
         // Soát một phim: nhãn trên thẻ đã đủ; soát tất cả: báo tổng
         if (!one) F().toast(fixable ? `${fixable} phim nên cắt lại cho chuẩn — xem các thẻ có nhãn vàng` : "Đã soát xong — không phim nào cần cắt lại", { type: "info" });
-      } finally { refining = false; go.disabled = false; }
+      } finally { refining = false; go.disabled = false; emit(); } // cập nhật số đỏ "chờ soát mép"
       return;
     }
     const all = e.target.closest?.("[data-cut-redo-all]");
@@ -2031,14 +2044,14 @@ window.Cloud = (() => {
   // Cắt lại từ bản gốc theo đề xuất của một nút "Cắt lại theo mép chuẩn" → true nếu đã bắt đầu
   // Cắt lại theo mép chuẩn: cắt thẳng từ bản gốc đang lưu, xong mới thay bản đã cắt (không khôi phục trước) —
   // máy chủ quá tải / mất mạng / lỗi giữa chừng thì phim vẫn là bản đã cắt cũ, không lộ quảng cáo; bấm cắt lại lần nữa là được
-  async function redoCut(redo, id = redo.dataset.cutRedo, ranges = JSON.parse(redo.dataset.ranges)) {
+  async function redoCut(redo, id = redo.dataset.cutRedo, ranges = JSON.parse(redo.dataset.ranges), verified = null) { // verified: giờ cắt đã soát chuẩn / người xem chọn
     redo.disabled = true;
     try {
       if (queue.some((j) => j.recut && j.parent === id && !j.error && !j.cancelled)) throw new Error("Phim này đang được cắt lại");
       await loadVideos(); // lấy link bản gốc mới nhất
       const v = videos.find((x) => x.id === id);
       if (!v?.backup) throw new Error("Không còn bản gốc để cắt lại");
-      startCut(id, ranges, { hq: !!v.hq, mode: "review", notes: ranges.map(() => "Cắt lại theo mép chuẩn"), recut: true });
+      startCut(id, ranges, { hq: !!v.hq, mode: "review", notes: ranges.map(() => "Cắt lại theo mép chuẩn"), recut: true, verified: verified ?? redo.dataset.sure === "1" });
       // Giữ hộp mở để duyệt tiếp phim khác; phim này ghi "đang cắt lại"
       const sec = redo.closest(".cut-item");
       if (sec) {
@@ -2080,12 +2093,12 @@ window.Cloud = (() => {
 
   // mode: auto (dò sâu tự cắt) | keyword (dò theo từ khoá) | smart (dò thông minh, bản cũ) | review (duyệt đoạn AI tìm) | manual; notes: chữ quảng cáo đọc được từng đoạn → lịch sử cắt
   // recut: cắt lại từ bản gốc đang lưu (đoạn theo giờ bản gốc), xong mới thay bản đã cắt — lỗi giữa chừng phim vẫn là bản đã cắt cũ
-  function startCut(id, ranges, { hq = false, mode = "manual", notes = [], recut = false } = {}) {
+  function startCut(id, ranges, { hq = false, mode = "manual", notes = [], recut = false, verified = false } = {}) {
     const v = videos.find((x) => x.id === id);
     if (!v || (recut && !v.backup)) return false;
     const add = (vid, url, size, title, height) => queue.push({
       key: Math.random().toString(36).slice(2), file: { name: title + ".mp4", size: size || 0 }, pct: 0, state: recut ? "Chờ cắt lại từ bản gốc…" : "Chờ cắt quảng cáo…",
-      single: true, squeeze: { cut: ranges }, cutMode: mode, cutNotes: notes, recut, parent: vid, title, src: { url: new URL(url, location.href).href, size: size || 0 },
+      single: true, squeeze: { cut: ranges }, cutMode: mode, cutNotes: notes, recut, verified, parent: vid, title, src: { url: new URL(url, location.href).href, size: size || 0 },
       probe: { thumb: null, duration: (recut ? null : v.duration) || null, height: height || null },
     });
     add(v.id, recut ? v.backup.video : v.video, recut ? v.backup.size : v.size, v.title, v.res);
@@ -2381,7 +2394,7 @@ window.Cloud = (() => {
         if (job.parent) {
           try {
             if (job.cutInfo) {
-              const body = { with: job.start.id, ...job.cutInfo, mode: job.cutMode, notes: job.cutNotes, recut: !!job.recut };
+              const body = { with: job.start.id, ...job.cutInfo, mode: job.cutMode, notes: job.cutNotes, recut: !!job.recut, verified: !!job.verified };
               // Máy chủ quá tải lúc thay file: thử lại sau 3 giây; lần đầu thực ra đã xong (file tạm đã thuộc phim) thì coi như xong
               const r = await post(`/api/videos/${job.parent}/replace`, body).catch(async (e) => {
                 if (![502, 503, 504].includes(e.status)) throw e;
@@ -3289,7 +3302,7 @@ window.Cloud = (() => {
             <a class="btn btn-white btn-sm" href="#/settings">Thêm nguồn lưu</a>
           </div>`}
         ${(loadSubsBadge(), "")}${all.length ? (() => {
-          const backups = videos.filter((v) => v.backup).length, noSub = noSubIds().length;
+          const backups = videos.filter((v) => v.backup).length, unchecked = videos.filter((v) => v.backup && !v.backup.ok).length, noSub = noSubIds().length;
           const used = storages.reduce((n, st) => n + (st.usage?.used || 0), 0), cap = storages.reduce((n, st) => n + (st.usage?.limit || 0), 0);
           // Thẻ công cụ: [thuộc tính bấm, biểu tượng, màu, tên, mô tả, số đếm]
           // Số đỏ: chỉ phim 18+ chưa dò lần nào (đã dò mà còn thiếu thông tin thì vẫn bấm được để bổ sung, nhưng không báo số)
@@ -3308,7 +3321,7 @@ window.Cloud = (() => {
           // Quảng cáo (bản trình duyệt) và Định dạng & Switch (bản 720p riêng)
           const browserTools = [
             ['data-cloud="adscan-pick"', "search", "red", "Dò quảng cáo", "Theo từ khoá (9922.com…) & cắt bỏ"],
-            ['data-cloud="cuts-review"', "check", "green", "Đã cắt quảng cáo", backups ? `${backups} phim còn bản gốc · soát mép` : "Xem lại, soát mép, khôi phục", backups],
+            ['data-cloud="cuts-review"', "check", "green", "Đã cắt quảng cáo", cutsNote(backups, unchecked), unchecked], // số đỏ: phim chưa soát mép
             ['data-cloud="cut-log"', "clock", "teal", "Lịch sử cắt", "Mọi lần cắt, khôi phục khi nhầm"],
             ['data-cloud="adclean"', "check", "gray", "Tập sạch quảng cáo", videos.some((v) => v.adClean) ? `${videos.filter((v) => v.adClean).length} tập — bỏ qua khi dò` : "Đánh dấu để khỏi dò lại"],
           ];
@@ -7529,7 +7542,8 @@ window.Cloud = (() => {
     renderMine, renderSettings, renderReports, crashUnseen, renderNew, manageHtml, addEpisodesBtn, logout, renderCheck,
     // Số liệu cho trang Quản trị → Quảng cáo & bản Switch
     adTools: () => ({ adClean: videos.filter((v) => v.adClean).length, nxNeed: videos.filter((v) => v.nxNeed && v.lite).length,
-      nx: videos.filter((v) => v.lite).length, backups: videos.filter((v) => v.backup).length, canSqueeze: canSqueeze() }),
+      nx: videos.filter((v) => v.lite).length, backups: videos.filter((v) => v.backup).length, canSqueeze: canSqueeze(),
+      cutsNote: cutsNote(videos.filter((v) => v.backup).length, videos.filter((v) => v.backup && !v.backup.ok).length) }),
     busy: () => queue.some((j) => !j.error && !j.bg),
     // Việc cần làm của quản trị viên (cho chuông thông báo): phim tải dở, tập thiếu / lỗi đã biết
     alerts: () => (canEdit() ? {

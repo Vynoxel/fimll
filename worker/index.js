@@ -81,7 +81,7 @@ async function alter(env, sql) {
 let schemaReady = false, schemaRun = null;
 // Phiên bản cấu trúc cơ sở dữ liệu — TĂNG mỗi khi thêm bảng / cột bên dưới.
 // Máy chủ mới khởi động chỉ cần 1 câu lệnh đọc phiên bản (thay vì ~30 câu kiểm tra) nếu đã đúng phiên bản.
-const SCHEMA_V = "2026-11-07a";
+const SCHEMA_V = "2026-11-08a";
 async function db(env) {
   if (!env.DB) throw new HttpError(503, "Chưa gắn cơ sở dữ liệu D1 (binding DB). Xem README.");
   if (!schemaReady) {
@@ -224,6 +224,7 @@ async function migrate(env) {
     if (!cols.includes("backup_of")) await alter(env, "ALTER TABLE videos ADD COLUMN backup_of TEXT"); // bản gốc trước khi cắt quảng cáo (status 'backup')
     if (!cols.includes("cuts")) await alter(env, "ALTER TABLE videos ADD COLUMN cuts TEXT"); // các đoạn đã cắt (giây, theo bản gốc) — JSON
     if (!cols.includes("nx_need")) await alter(env, "ALTER TABLE videos ADD COLUMN nx_need INTEGER"); // bản Switch bị bỏ sau khi cắt quảng cáo → cần tạo lại
+    if (!cols.includes("cut_ok")) await alter(env, "ALTER TABLE videos ADD COLUMN cut_ok INTEGER"); // bản gốc: lúc soát mép báo chuẩn / người xem xác nhận (đoạn cắt đổi → xoá)
     if (!cols.includes("ad_clean")) await alter(env, "ALTER TABLE videos ADD COLUMN ad_clean INTEGER"); // lúc đánh dấu "đã xoá quảng cáo" — không hiện trong Dò quảng cáo nữa
     if (!cols.includes("intro")) await alter(env, "ALTER TABLE videos ADD COLUMN intro TEXT"); // đoạn mở đầu [a, b] (giây) — tự nhận
     if (!cols.includes("credits")) await alter(env, "ALTER TABLE videos ADD COLUMN credits REAL"); // giây bắt đầu đoạn kết — tự nhận
@@ -892,7 +893,7 @@ async function adultPaid(d, user, base, kind) {
 async function videoList(d, { admin = true, adult = admin, user = null } = {}) {
   const userId = user?.id || null;
   const [rows0, st, bk, nx] = await Promise.all([videoRows(d), d.prepare("SELECT id, name FROM storages").all(),
-    d.prepare("SELECT id, backup_of, cuts, size, created, updated FROM videos WHERE status = 'backup'").all(),
+    d.prepare("SELECT id, backup_of, cuts, size, created, updated, cut_ok FROM videos WHERE status = 'backup'").all(),
     d.prepare("SELECT nx_of, size, res FROM videos WHERE status = 'nx'").all()]);
   const lite = new Map(nx.results.map((r) => [r.nx_of, r]));
   const backups = new Map(bk.results.map((r) => [r.backup_of, r]));
@@ -925,7 +926,7 @@ async function videoList(d, { admin = true, adult = admin, user = null } = {}) {
     }
     if (lt) out.lite = { size: lt.size, res: lt.res || 720 };
     // Đã cắt quảng cáo: bản gốc còn giữ tới hạn (chỉ quản trị viên phát được)
-    if (bu) out.backup = { id: bu.id, cuts: parseCutsJson(bu.cuts), size: bu.size, created: bu.created, until: bu.created + BACKUP_DAYS * 86_400_000,
+    if (bu) out.backup = { id: bu.id, cuts: parseCutsJson(bu.cuts), size: bu.size, created: bu.created, until: bu.created + BACKUP_DAYS * 86_400_000, ok: !!bu.cut_ok,
       video: `/media/${bu.id}/video?v=${bu.updated}` };
     if (h) {
       const hb = backups.get(h.id);
@@ -3027,7 +3028,7 @@ async function handleApi(request, env, url) {
     return json({ ok: true });
   }
 
-  const vm = path.match(/^\/api\/videos\/([a-z0-9]{12})(?:\/(thumb|subtitle|vposter|hq|swap|aisub|replace|restore|backup|marks|skip|publish|move|share|probe|nx|nxcuts))?$/);
+  const vm = path.match(/^\/api\/videos\/([a-z0-9]{12})(?:\/(thumb|subtitle|vposter|hq|swap|aisub|replace|restore|backup|marks|skip|publish|move|share|probe|nx|nxcuts|cutok))?$/);
   if (vm && ID_RE.test(vm[1])) {
     const [, id, sub] = vm;
     const v = await d.prepare("SELECT id, storage, ref FROM videos WHERE id = ?").bind(id).first();
@@ -3210,6 +3211,12 @@ async function handleApi(request, env, url) {
     }
     // Thay file phim bằng bản vừa tải lên (vd đã cắt quảng cáo): { with: id file mới (đang tạm gắn vào phim này), cuts: [[a, b]], duration }
     // Phim giữ nguyên mã / tên / tập / bình luận; file cũ bị xoá; phụ đề (cả phụ đề AI) được cắt + dời giờ cho khớp.
+    // Đánh dấu đã soát mép (soát báo chuẩn / người xem xác nhận): { on } — mục Đã cắt quảng cáo chỉ đếm phim chưa soát
+    if (sub === "cutok" && method === "POST") {
+      const b = await readJson(request);
+      await d.prepare("UPDATE videos SET cut_ok = ? WHERE status = 'backup' AND backup_of = ?").bind(b.on === false ? null : Date.now(), id).run();
+      return json({ ok: true });
+    }
     if (sub === "replace" && method === "POST") {
       const b = await readJson(request);
       const [a, c] = await Promise.all([
@@ -3233,7 +3240,7 @@ async function handleApi(request, env, url) {
         skips.sort((x, y) => x[0] - y[0]);
         for (let i = 1; i < skips.length; i++) if (skips[i][0] <= skips[i - 1][1] + 0.05) { skips[i - 1][1] = Math.max(skips[i - 1][1], skips[i][1]); skips.splice(i--, 1); }
         await d.batch([
-          d.prepare("UPDATE videos SET cuts = ? WHERE id = ?").bind(JSON.stringify(cuts), bu.id),
+          d.prepare("UPDATE videos SET cuts = ?, cut_ok = ? WHERE id = ?").bind(JSON.stringify(cuts), b.verified ? now0 : null, bu.id), // giờ đã soát chuẩn / người xem chọn → coi như đã soát
           d.prepare(`UPDATE videos SET storage = ?, ref = ?, url = ?, type = ?, size = ?, duration = COALESCE(?, duration), subtitle = ?, ai_sub = ?, ai_src = ?, intro = ?, credits = ?, ad_skip = ?, ad_clean = ?, updated = ? WHERE id = ?`)
             .bind(c.storage, c.ref, c.url, c.type, c.size, Number.isFinite(dur) && dur > 0 ? dur : null, ai.cutVtt(bu.subtitle, cuts), ai.cutVtt(bu.ai_sub, cuts), ai.cutVtt(bu.ai_src, cuts),
               oi.length === 2 ? JSON.stringify([shiftT(oi[0]), shiftT(oi[1])]) : null, bu.credits ? shiftT(bu.credits) : null, skips.length ? JSON.stringify(skips) : null, now0, now0, id),
@@ -3267,7 +3274,7 @@ async function handleApi(request, env, url) {
       const old = keep && await d.prepare("SELECT id, cuts FROM videos WHERE status = 'backup' AND backup_of = ?").bind(id).first();
       const now0 = Date.now();
       const backupSql = !keep ? [] : old
-        ? [d.prepare("UPDATE videos SET cuts = ? WHERE id = ?").bind(JSON.stringify(composeCuts(parseCutsJson(old.cuts), cuts)), old.id)]
+        ? [d.prepare("UPDATE videos SET cuts = ?, cut_ok = NULL WHERE id = ?").bind(JSON.stringify(composeCuts(parseCutsJson(old.cuts), cuts)), old.id)]
         : [d.prepare(`INSERT INTO videos (id, title, duration, size, type, storage, ref, url, status, created, updated, subtitle, ai_sub, ai_src, res, backup_of, cuts, intro, credits, ad_skip)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'backup', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
             .bind(newId(), a.title, a.duration, a.size, a.type, a.storage, a.ref, a.url, now0, now0, a.subtitle, a.ai_sub, a.ai_src, a.res, id, JSON.stringify(cuts), a.intro, a.credits, a.ad_skip)];

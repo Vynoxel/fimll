@@ -1215,7 +1215,9 @@
     modal.hidden = true;
     if (modalCard.querySelector("iframe")) modalCard.innerHTML = "";
     document.body.style.overflow = "";
+    if (staleBehind) { staleBehind = false; if (["home", "list", "mine", "new", "title", "history"].includes(currentPage)) rerender(); } // dữ liệu đổi khi hộp đang mở
   }
+  let staleBehind = false;
 
 
   // Thẻ tập: ảnh lớn 16:9, "Tập 01." bên dưới, nút ⋮ chứa các thao tác
@@ -4125,7 +4127,7 @@
           ${ADULT_ZONE ? tile("#/people", "users", "Diễn viên 18+", "Ảnh, đổi tên, gộp tên trùng") : ""}`)}
         ${sec("Quảng cáo & Switch", `
           ${act("adscan-pick", "search", "Dò quảng cáo", "Theo từ khoá (9922.com…) hoặc AI")}
-          ${act("cuts-review", "check", "Đã cắt quảng cáo", ad.backups ? `${ad.backups} phim còn bản gốc · soát mép` : "Xem lại, soát mép, khôi phục")}
+          ${act("cuts-review", "check", "Đã cắt quảng cáo", ad.cutsNote || "Xem lại, soát mép, khôi phục")}
           ${act("cut-log", "clock", "Lịch sử cắt", "Mọi lần cắt, ai cắt, khôi phục")}
           ${act("adclean", "check", "Tập sạch quảng cáo", ad.adClean ? `${ad.adClean} tập — bỏ qua khi dò` : "Đánh dấu để khỏi dò lại")}
           ${act("probe-pick", "search", "Kiểm tra định dạng", ad.nx ? `${ad.nx} tập đã có bản Switch 720p` : "Tạo bản Switch 720p khi cần")}
@@ -5667,7 +5669,7 @@
   document.addEventListener("cloud:change", () => {
     applyAccent();
     paintBell();
-    if (["home", "list", "mine", "new", "title", "history"].includes(currentPage) && modal.hidden) rerender();
+    if (["home", "list", "mine", "new", "title", "history"].includes(currentPage)) { if (modal.hidden) rerender(); else staleBehind = true; }
   });
 
   // ---------- Sự kiện ----------
