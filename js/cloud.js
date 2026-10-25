@@ -1817,6 +1817,7 @@ window.Cloud = (() => {
       const one = go.dataset.cutRefine;
       refining = true; go.disabled = true;
       const A = await import(new URL("js/adcut.js", document.baseURI).href);
+      await syncAdTpl(A, false).catch(() => {}); // mẫu quảng cáo đã học ở máy khác → xác minh mép
       let fixable = 0, fresh = false;
       try {
         // Soát 2 phim cùng lúc (đọc phim qua mạng + đọc chữ chạy song song) — nhanh gần gấp đôi khi soát nhiều phim
@@ -1848,6 +1849,7 @@ window.Cloud = (() => {
             const cl = (t) => { const w = Math.floor(t), d = Math.floor((t - w) * 10 + 1e-6); return clock(w) + (d ? "," + d : ""); };
             const sec = box.closest(".cut-item");
             let miss = 0, over = 0, unsure = false, unread = false;
+            const how = [...new Set(r.map((x) => (x.tpl ? "khớp mẫu quảng cáo đã học" : x.join ? "mối nối liền cảnh" : x.color ? "độ rực màu" : x.text ? "chữ quảng cáo" : "")).filter(Boolean))].join(", ");
             const rows = r.map((x) => {
               if (x.na == null) { unread = true; return ""; }
               const da = x.a - x.na, db = x.nb - x.b; // > 0: quảng cáo còn sót ở phía đó; < 0: đã cắt lẹm vào phim
@@ -1863,7 +1865,7 @@ window.Cloud = (() => {
             const sure = r.every((x) => x.na == null || (x.sure !== false && !x.guess));
             const fmtS = (n) => String(Math.round(n * 10) / 10).replace(".", ",") + "s";
             if (!need) crPill(sec, unread ? "info" : unsure ? "info" : "ok", unread ? "Không đọc được" : unsure ? "Chưa chắc" : "Chuẩn",
-              unread ? "Không đọc được chữ / màu quảng cáo quanh đoạn này — giữ nguyên" : unsure ? "Chữ quảng cáo chỉ hiện một phần — chưa đủ chắc để sửa" : "Mép đã chuẩn");
+              unread ? "Không đọc được chữ / màu quảng cáo quanh đoạn này — giữ nguyên" : unsure ? "Chữ quảng cáo chỉ hiện một phần, không khớp mẫu đã học, mối nối không liền cảnh — chưa đủ chắc để sửa" : "Mép đã chuẩn" + (how ? ` (xác minh bằng ${how})` : ""));
             else crPill(sec, sure ? "warn" : "info", [miss >= 0.5 ? "Sót " + fmtS(miss) : "", over >= 0.5 ? "Lố " + fmtS(over) : ""].filter(Boolean).join(" · ") + (sure ? "" : " ?"),
               (miss >= 0.5 ? `Còn sót ${fmtS(miss)} quảng cáo. ` : "") + (over >= 0.5 ? `Cắt lẹm ${fmtS(over)} phim. ` : "") + (sure ? "" : "Mép đề xuất chưa chắc — xem trước khi cắt."));
             box.innerHTML = need ? rows + `<button type="button" class="btn btn-red btn-sm cr-redo" data-cut-redo="${v.id}" data-sure="${sure ? 1 : 0}" data-ranges='${JSON.stringify(ranges)}'>${F().icon("trash")} Cắt lại theo mép chuẩn</button>` : "";

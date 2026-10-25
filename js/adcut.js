@@ -657,7 +657,7 @@ function makeRefiner({ small, big, total, keywords = [], signal, needPool }) {
   };
   let read = []; // các giây đã đọc chữ (để tính chữ phủ kín theo đúng số khung đã đọc)
   // step({ p: 0–1, stage }) — tiến độ soát đoạn này: đo độ rực 0–30%, đọc chữ 30–90%, tìm mối nối 90–100%
-  return async (a, b, step) => {
+  const core = async (a, b, step) => {
     read = [];
     const say = (p, stage) => step?.({ p: Math.min(1, p), stage });
     say(0, "Đo độ rực màu");
@@ -698,6 +698,42 @@ function makeRefiner({ small, big, total, keywords = [], signal, needPool }) {
     const sure = tight || (sp && !sp.guess && na === sp.a && nb === sp.b) || (ce?.a != null && ce?.b != null && na === ce.a && nb === ce.b);
     return { a, b, na, nb, text: true, sure };
   };
+  // Mép chưa chắc → xác minh thêm hai cách, cách nào khớp thì mép chắc chắn:
+  // 1. Mẫu quảng cáo đã học (cùng quảng cáo ở tập trước, giờ đầu / cuối đã được duyệt): khớp hình cả đoạn → đúng đầu / cuối của mẫu
+  // 2. Mối nối liền cảnh: hai mép đều là chỗ chuyển cảnh, khung phim ngay trước đầu giống khung ngay sau cuối (quảng cáo chèn giữa một cảnh)
+  const tpls = Object.values(loadTpl()).filter((t) => t?.h?.length).sort((x, y) => !!y.ok - !!x.ok);
+  const confirm = async (r, step) => {
+    if (r.sure) return r;
+    const a = r.na ?? r.a, b = r.nb ?? r.b;
+    step?.({ p: 0.99, stage: "Đối chiếu mẫu & mối nối" });
+    const cand = tpls.filter((t) => Math.abs(t.len - (b - a)) <= 15);
+    if (cand.length) {
+      const ts = []; for (let t = Math.max(0, a - 12); t <= Math.min(total - 0.1, b + 12); t += 0.5) ts.push(t);
+      const dense = [];
+      for await (const wc of small.canvasesAtTimestamps(ts)) {
+        if (signal?.aborted) throw cancelled();
+        if (wc) dense.push({ t: wc.timestamp, hash: dhash(wc.canvas) });
+      }
+      for (const t of cand) {
+        const m = alignTpl(t, dense, a, b);
+        if (!m || Math.abs(m.a - a) > MAX_EXT || Math.abs(m.b - b) > MAX_EXT) continue;
+        if (!t.ok && (Math.abs(m.a - a) > 1 || Math.abs(m.b - b) > 1)) continue; // mẫu tự học (chưa duyệt) chỉ dùng để xác nhận, không dời mép
+        const na = await sceneEdge(small, Math.max(0, m.a - 1), m.a + 1, m.a, signal, 0.1);
+        const nb = await sceneEdge(small, m.b - 1, Math.min(total, m.b + 1), m.b, signal, 0.1);
+        return { ...r, na, nb, sure: true, tpl: t.raw || true };
+      }
+    }
+    const ea = await sceneEdge(small, Math.max(0, a - 0.5), a + 0.5, null, signal, 0.1);
+    const eb = await sceneEdge(small, b - 0.5, Math.min(total, b + 0.5), null, signal, 0.1);
+    if (ea == null || eb == null || eb - ea < 5) return r;
+    const g = [];
+    for await (const wc of small.canvasesAtTimestamps([Math.max(0, ea - 0.01), ea, eb - 0.01, eb])) g.push(wc ? lumaGrid(wc.canvas) : null);
+    if (g.length < 4 || g.some((x) => !x)) return r;
+    const cont = gridDiff(g[0], g[3]), cutA = gridDiff(g[0], g[1]), cutB = gridDiff(g[2], g[3]);
+    if (cont <= CONT_MAX && Math.min(cutA, cutB) >= CUT_MIN && cont * 2.5 < Math.min(cutA, cutB)) return { ...r, na: ea, nb: eb, sure: true, join: true };
+    return r;
+  };
+  return async (a, b, step) => confirm(await core(a, b, step), step);
 }
 // Kiểm tra sau khi cắt: quanh mỗi chỗ nối của file mới, còn sót quảng cáo không (khung rực màu liền ngay sau / trước chỗ nối,
 // hoặc chữ quảng cáo hiện liền ≥ 2 giây sát chỗ nối). joins: giờ chỗ nối trong file mới → [{ j, after, before }] (giây sót, ước lượng)
@@ -776,7 +812,8 @@ export async function refineCuts({ url, cuts, keywords = [], signal, onProgress 
 function alignTpl(tpl, dense, a, b) {
   const H = tpl.h.map((x) => (x ? x.split("").map(Number) : null)), len = tpl.len;
   let best = null;
-  for (let s = Math.max(0, b - len - 3); s <= a + 3; s += 0.5) {
+  // Mẫu dài hơn đoạn: đoạn nằm trong mẫu; ngắn hơn (đoạn cũ cắt lố): mẫu nằm trong đoạn — dò cả hai phía ±3 giây
+  for (let s = Math.max(0, Math.min(a, b - len) - 3); s <= Math.max(a, b - len) + 3; s += 0.5) {
     let sum = 0, n = 0;
     for (const x of dense) {
       if (x.t < s || x.t >= s + len) continue;
