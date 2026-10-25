@@ -7089,22 +7089,41 @@ window.Cloud = (() => {
   // ----- Quản lý tài khoản -----
   // Danh sách nhớ trong máy: bấm vào trang là hiện ngay, tải bản mới ngầm; thao tác (khoá, đổi quyền…) đổi giao diện trước rồi mới gửi máy chủ
   let usersCache = null, usersLoading = null, usersQ = "", usersFilter = "all";
-  let accReqs = []; // yêu cầu cấp tài khoản (đang chờ + đã xử lý 7 ngày qua)
+  let accReqs = [], accOpenDone = false; // yêu cầu cấp tài khoản (đang chờ + đã xử lý 7 ngày qua); vừa duyệt → mở sẵn mục Đã Xử Lý để báo khách
   const loadUsers = () => (usersLoading ||= Promise.all([api("/api/users"), api("/api/acc-requests").catch(() => accReqs)])
     .then(([u, r]) => { accReqs = r; return (usersCache = u); }).finally(() => { usersLoading = null; }));
+  // Báo kết quả cho khách bằng mail / tin nhắn của quản trị viên (mở ứng dụng mail / SMS, nội dung điền sẵn — không tốn phí)
+  function accReqNotify(r) {
+    const c = String(r.contact || "").trim(), mail = c.match(/[\w.+-]+@[\w-]+(\.[\w-]+)+/)?.[0], phone = !mail && c.replace(/[^\d+]/g, "");
+    const ok = r.status === "approved";
+    const subject = ok ? "Tài khoản Net & Chill của bạn đã được duyệt" : "Yêu cầu tài khoản Net & Chill";
+    const text = ok
+      ? `Chào ${r.name},\n\nTài khoản Net & Chill của bạn đã được duyệt.\nTên đăng nhập: ${r.username}\nMật khẩu: mật khẩu bạn đã chọn khi gửi yêu cầu.\n\nĐăng nhập tại: ${location.origin}/#/login\n\nChúc bạn xem phim vui vẻ!`
+      : `Chào ${r.name},\n\nRất tiếc yêu cầu cấp tài khoản “${r.username}” trên Net & Chill chưa được duyệt.\nCần hỏi thêm, bạn trả lời mail này nhé.`;
+    if (mail) return `mailto:${mail}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(text)}`;
+    if (phone && phone.length >= 8) return `sms:${phone}?body=${encodeURIComponent(text)}`;
+    return "";
+  }
   function accReqHtml() {
-    const pend = accReqs.filter((r) => r.status === "pending");
-    if (!pend.length) return "";
+    const pend = accReqs.filter((r) => r.status === "pending"), done = accReqs.filter((r) => r.status !== "pending");
+    if (!pend.length && !done.length) return "";
     const I = F().icon, when = (t) => new Date(t).toLocaleString("vi-VN", { hour: "2-digit", minute: "2-digit", day: "2-digit", month: "2-digit" });
+    const notifyBtn = (r) => { const href = accReqNotify(r); return href ? `<a class="btn btn-gray btn-sm" href="${esc(href)}">${I("send")} ${/^mailto/.test(href) ? "Báo Mail Cho Khách" : "Nhắn Tin Cho Khách"}</a>` : `<small class="muted">Liên hệ khách qua: ${esc(r.contact)}</small>`; };
     return `<section class="acr">
-      <div class="acr-head"><b>${I("user")} Yêu Cầu Cấp Tài Khoản <em>${pend.length}</em></b>
+      ${pend.length ? `<div class="acr-head"><b>${I("user")} Yêu Cầu Cấp Tài Khoản <em>${pend.length}</em></b>
         ${pend.length > 1 ? `<button class="btn btn-red btn-sm" data-acr-all>${I("check")} Duyệt Tất Cả</button>` : ""}</div>
       ${pend.map((r) => `<article class="acr-card" data-acr="${r.id}">
         <div class="acr-id"><b>${esc(r.name)}</b><span class="role-pill">${esc(r.username)}</span><small>${when(r.created)}</small></div>
         <div class="acr-info"><span>${I("send")} ${esc(r.contact)}</span>${r.note ? `<q>${esc(r.note)}</q>` : ""}</div>
         <div class="acr-btns"><button class="btn btn-white btn-sm" data-acr-ok="${r.id}">${I("check")} Duyệt</button>
           <button class="btn btn-gray btn-sm" data-acr-no="${r.id}">${I("close")} Từ Chối</button></div>
-      </article>`).join("")}
+      </article>`).join("")}` : ""}
+      ${done.length ? `<details class="acr-done"${pend.length && !accOpenDone ? "" : " open"}><summary>Đã Xử Lý 7 Ngày Qua (${done.length})</summary>
+        ${done.map((r) => `<article class="acr-card ${r.status}">
+          <div class="acr-id"><b>${esc(r.name)}</b><span class="role-pill">${esc(r.username)}</span>
+            <span class="cr-pill ${r.status === "approved" ? "ok" : "bad"}">${r.status === "approved" ? "Đã Duyệt" : "Từ Chối"}</span><small>${when(r.decided || r.created)}</small></div>
+          <div class="acr-btns">${notifyBtn(r)}</div>
+        </article>`).join("")}</details>` : ""}
     </section>`;
   }
   document.addEventListener("click", async (e) => {
@@ -7114,13 +7133,14 @@ window.Cloud = (() => {
     if (no && !confirm("Từ chối yêu cầu này?")) return;
     if (all && !confirm(`Duyệt tất cả ${accReqs.filter((r) => r.status === "pending").length} yêu cầu và tạo tài khoản?`)) return;
     btn.disabled = true;
+    accOpenDone = true;
     try {
       if (all) {
         const r = await post("/api/acc-requests/approve-all", {});
         F().toast(`Đã tạo ${r.ok} tài khoản${r.failed.length ? ` · ${r.failed.length} lỗi: ${r.failed[0]}` : ""}`, { error: !!r.failed.length });
       } else {
         const r = await post(`/api/acc-requests/${(ok || no).dataset[ok ? "acrOk" : "acrNo"]}`, { approve: !!ok });
-        F().toast(ok ? `Đã tạo tài khoản “${r.username}” — khách đăng nhập được ngay` : "Đã từ chối yêu cầu");
+        F().toast((ok ? `Đã tạo tài khoản “${r.username}”` : "Đã từ chối yêu cầu") + " — bấm “Báo Mail Cho Khách” bên dưới để báo kết quả", { duration: 6000 });
       }
     } catch (err) { F().toast(err.message, { error: true }); }
     await loadUsers().catch(() => {});

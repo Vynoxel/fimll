@@ -3910,3 +3910,9 @@ body.adm-area #app .page.reports details summary, body.adm-area #app .page.repor
 .acr-info q { color: #b9b9c2; font-style: italic; }
 .acr-btns { display: flex; gap: 8px; flex-wrap: wrap; }
 .login-submit, .login-box h1 { text-transform: capitalize; }
+.acr-done { display: grid; gap: 8px; }
+.acr-done > summary { cursor: pointer; font-size: .86rem; color: #c9c9d1; padding: 4px 0; }
+.acr-done[open] > summary { margin-bottom: 8px; }
+.acr-done .acr-card { margin-top: 8px; }
+.acr-card .cr-pill { margin-left: 0; }
+.acr-card .acr-id small { margin-left: auto; }
