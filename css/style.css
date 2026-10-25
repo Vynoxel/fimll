@@ -3863,3 +3863,17 @@ body.adm-area #app .page.reports details summary, body.adm-area #app .page.repor
 .cr-sum { min-width: 0; overflow-wrap: anywhere; }
 .cr-actions .btn { max-width: 100%; white-space: normal; text-align: center; line-height: 1.25; }
 @media (max-width: 480px) { .cr-actions .btn { flex: 1 1 100%; justify-content: center; } }
+/* ---------- Toàn trang đồng bộ: tiêu đề, nút, menu, tab, nhãn ô nhập viết hoa đầu mỗi từ (như khu quản trị) ----------
+   Câu mô tả / thông báo / nội dung phim / chuông thông báo giữ nguyên */
+.nav > a, .nav-more-btn, .nav-more-menu a, .dropdown:not(.bell-menu) a, .dropdown:not(.bell-menu) button, .bottom-nav a,
+#app .page h1, #app .page h2, #app .page h3, #app .page h4, .row-title, .modal-card h2, .modal-card h3, .sh-h,
+#app .page legend, #app .page .btn, .modal-card .btn, #app .page summary, .modal-card summary, #app .page th,
+#app .page .chip, .modal-card .chip, .seg button, .seg b, [role="tab"], .tabs a, .tabs button,
+.field > span, label.field > span:first-child, .switch-row > b, .switch-row > span > b { text-transform: capitalize; }
+.crash-row summary, .crash-row summary *, summary small, summary .muted, .btn small, .row-title small { text-transform: none; } /* nhật ký lỗi, chú thích nhỏ: giữ nguyên */
+/* Toàn trang (tiếp): nút, nhãn chip, hành động phim, thanh dưới, mục tài khoản — tên phim / câu mô tả giữ nguyên */
+.btn, .act > span, .bottom-nav span, .quick-chips a, .quick-chips button, .sf-col b, .sf-col a, .bw-kicker, .filter-label,
+.genres span, .acc-pill, .ac-recent-head a, .ac-profiles small, .ac-stat small, .dl-client, .dl-ok, .storage-head b, .provider .free,
+.nt-empty b, .cut-segs .chip, .row-title a, .see-all { text-transform: capitalize; }
+.btn small, .btn .muted { text-transform: none; }
+.ac-stat b, .acc-alert em { text-transform: capitalize; }
