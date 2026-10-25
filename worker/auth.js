@@ -56,6 +56,10 @@ export const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS login_fail (key TEXT PRIMARY KEY, count INTEGER NOT NULL, first INTEGER NOT NULL)`,
   // Chuyển phiên: ứng dụng Switch (đã đăng nhập) mở trình duyệt của máy mà không bắt gõ lại mật khẩu
   `CREATE TABLE IF NOT EXISTS handoffs (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires INTEGER NOT NULL)`,
+  // Xin cấp tài khoản (khách tự điền ở trang đăng nhập, quản trị viên duyệt): mật khẩu lưu dạng băm như tài khoản thật
+  `CREATE TABLE IF NOT EXISTS acc_requests (
+    id TEXT PRIMARY KEY, name TEXT NOT NULL, username TEXT NOT NULL, pass TEXT NOT NULL, contact TEXT NOT NULL, note TEXT,
+    ip TEXT, created INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'pending', decided INTEGER, user_id TEXT)`,
 ];
 
 // Người dùng của request (lưu tạm theo request để không truy vấn lại).
@@ -244,3 +248,54 @@ export async function deleteUser(d, id) {
     d.prepare("DELETE FROM users WHERE id = ?").bind(id),
   ]);
 }
+
+// ---------- Xin cấp tài khoản ----------
+const reqText = (v, max) => String(v ?? "").replace(/[\u0000-\u001f]/g, " ").trim().slice(0, max);
+// Khách gửi yêu cầu: { name, username, password, contact, note } → { id } (mỗi IP tối đa 3 yêu cầu đang chờ)
+export async function newAccountRequest(d, body, ip, newId) {
+  const name = reqText(body.name, 60), contact = reqText(body.contact, 120), note = reqText(body.note, 500);
+  const username = cleanUsername(body.username);
+  if (name.length < 2) throw Object.assign(new Error("Nhập họ tên"), { status: 400 });
+  if (contact.length < 5) throw Object.assign(new Error("Nhập email / số điện thoại / Zalo để quản trị viên liên hệ"), { status: 400 });
+  if (!USERNAME_RE.test(username)) throw Object.assign(new Error("Tên đăng nhập 2–32 ký tự: chữ thường không dấu, số, dấu . _ -"), { status: 400 });
+  if (username === "admin") throw Object.assign(new Error("Tên “admin” dành cho chủ trang"), { status: 400 });
+  checkNewPassword(body.password);
+  const [taken, pending, mine] = await Promise.all([
+    d.prepare("SELECT 1 FROM users WHERE username = ?").bind(username).first(),
+    d.prepare("SELECT 1 FROM acc_requests WHERE username = ? AND status = 'pending'").bind(username).first(),
+    d.prepare("SELECT COUNT(*) AS n FROM acc_requests WHERE ip = ? AND status = 'pending' AND created > ?").bind(ip, Date.now() - 86_400_000).first(),
+  ]);
+  if (taken || pending) throw Object.assign(new Error("Tên đăng nhập này đã có người dùng — chọn tên khác"), { status: 409 });
+  if ((mine?.n || 0) >= 3) throw Object.assign(new Error("Bạn đã gửi nhiều yêu cầu — chờ quản trị viên duyệt nhé"), { status: 429 });
+  const id = newId() + newId();
+  await d.prepare("INSERT INTO acc_requests (id, name, username, pass, contact, note, ip, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+    .bind(id, name, username, await hashPassword(body.password), contact, note || null, ip, Date.now()).run();
+  return { id, name, username, contact, note };
+}
+export async function accountRequestStatus(d, id) {
+  const r = await d.prepare("SELECT username, status FROM acc_requests WHERE id = ?").bind(String(id || "").slice(0, 64)).first();
+  return r ? { username: r.username, status: r.status } : { status: "gone" };
+}
+export async function listAccountRequests(d) {
+  return (await d.prepare("SELECT id, name, username, contact, note, created, status, decided FROM acc_requests WHERE status = 'pending' OR decided > ? ORDER BY created DESC LIMIT 200")
+    .bind(Date.now() - 7 * 86_400_000).all()).results;
+}
+// Duyệt → tạo tài khoản Thành Viên với đúng tên + mật khẩu khách đã chọn; từ chối → chỉ ghi lại
+export async function decideAccountRequest(d, id, approve, newId) {
+  const r = await d.prepare("SELECT * FROM acc_requests WHERE id = ? AND status = 'pending'").bind(id).first();
+  if (!r) throw Object.assign(new Error("Yêu cầu đã được xử lý"), { status: 404 });
+  const now = Date.now();
+  if (!approve) {
+    await d.prepare("UPDATE acc_requests SET status = 'rejected', decided = ? WHERE id = ?").bind(now, id).run();
+    return { status: "rejected" };
+  }
+  if (await d.prepare("SELECT 1 FROM users WHERE username = ?").bind(r.username).first())
+    throw Object.assign(new Error(`Tên “${r.username}” vừa có người dùng — từ chối rồi nhờ khách gửi lại tên khác`), { status: 409 });
+  const uid = newId();
+  await d.batch([
+    d.prepare("INSERT INTO users (id, username, pass, role, disabled, created) VALUES (?, ?, ?, 'viewer', 0, ?)").bind(uid, r.username, r.pass, now),
+    d.prepare("UPDATE acc_requests SET status = 'approved', decided = ?, user_id = ? WHERE id = ?").bind(now, uid, id),
+  ]);
+  return { status: "approved", username: r.username };
+}
+

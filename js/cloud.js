@@ -2834,6 +2834,71 @@ window.Cloud = (() => {
   }
 
   // Đăng nhập (giống ứng dụng Android): tường poster nghiêng trôi chậm, ánh đỏ / tím, khung kính mờ
+  // ---------- Xin cấp tài khoản (khách chưa có tài khoản) ----------
+  // Gửi xong lưu mã yêu cầu trên máy → trang đăng nhập hiện "đang chờ duyệt" / "đã duyệt, đăng nhập được"
+  const ACC_REQ_KEY = "fimll:accReq";
+  const accReqGet = () => { try { return JSON.parse(localStorage.getItem(ACC_REQ_KEY) || "null"); } catch { return null; } };
+  const accReqSet = (v) => { try { v ? localStorage.setItem(ACC_REQ_KEY, JSON.stringify(v)) : localStorage.removeItem(ACC_REQ_KEY); } catch {} };
+  function accReqBoxHtml(st) {
+    const r = accReqGet(), I = F().icon;
+    if (r && (st || r.status) === "pending") return `<div class="acc-wait">${I("clock")}<span><b>Đã gửi yêu cầu cấp tài khoản “${esc(r.username)}”</b>
+      <small>Đang chờ quản trị viên duyệt. Duyệt xong bạn đăng nhập bằng tên và mật khẩu đã chọn.</small></span>
+      <button type="button" class="login-link" data-acc-req-check>Kiểm tra</button></div>`;
+    if (r && st === "approved") return `<div class="acc-wait ok">${I("check")}<span><b>Tài khoản “${esc(r.username)}” đã được duyệt</b>
+      <small>Đăng nhập bằng tên và mật khẩu bạn đã chọn.</small></span></div>`;
+    if (r && st === "rejected") return `<div class="acc-wait bad">${I("info")}<span><b>Yêu cầu “${esc(r.username)}” chưa được duyệt</b>
+      <small>Liên hệ ${esc(window.NETCHILL_CONFIG?.contactEmail || "lienhe@netchill.id.vn")} hoặc gửi lại yêu cầu khác.</small></span>
+      <button type="button" class="login-link" data-acc-req>Gửi lại</button></div>`;
+    return `<p class="login-note">Chưa có tài khoản?</p><button type="button" class="login-req-btn" data-acc-req>${I("user")} Xin Cấp Tài Khoản</button>`;
+  }
+  async function accReqRefresh(manual = false) {
+    const r = accReqGet(), box = document.querySelector("[data-acc-req-box]");
+    if (!r || !box) return;
+    try {
+      const st = (await api(`/api/acc-request?id=${encodeURIComponent(r.id)}`)).status;
+      if (st === "gone") { accReqSet(null); box.innerHTML = accReqBoxHtml(); return; }
+      box.innerHTML = accReqBoxHtml(st);
+      if (st === "approved") { const u = document.querySelector('#login-form [name="username"]'); if (u && !u.value) u.value = r.username; accReqSet(null); }
+      if (st === "rejected") accReqSet(null);
+      if (manual && st === "pending") F().toast("Vẫn đang chờ duyệt", { type: "info" });
+    } catch {}
+  }
+  function accReqDialog() {
+    F().openModal(`
+      <form class="form-pad acc-req-form" id="acc-req-form">
+        <h2>Xin Cấp Tài Khoản</h2>
+        <p class="muted">Điền thông tin để quản trị viên duyệt. Duyệt xong bạn đăng nhập bằng tên và mật khẩu chọn dưới đây.</p>
+        <label class="field"><span>Họ tên</span><input name="name" maxlength="60" required autocomplete="name" /></label>
+        <label class="field"><span>Liên hệ</span><input name="contact" maxlength="120" required placeholder="Email, số điện thoại hoặc Zalo" /></label>
+        <label class="field"><span>Tên đăng nhập</span><input name="username" maxlength="32" required pattern="[a-z0-9._\-]{2,32}" autocapitalize="none" spellcheck="false" autocomplete="username"
+          placeholder="chữ thường không dấu, số, . _ -" /></label>
+        <label class="field"><span>Mật khẩu</span><input type="password" name="password" minlength="6" maxlength="200" required autocomplete="new-password" placeholder="Ít nhất 6 ký tự" /></label>
+        <label class="field"><span>Lời nhắn</span><textarea name="note" rows="3" maxlength="500" placeholder="Bạn là ai, biết trang qua đâu… (không bắt buộc)"></textarea></label>
+        <p class="form-error" id="acc-req-error"></p>
+        <div class="btns"><button class="btn btn-red btn-sm">Gửi Yêu Cầu</button><button type="button" class="btn btn-gray btn-sm" data-close>Huỷ</button></div>
+      </form>`, { narrow: true });
+  }
+  document.addEventListener("click", (e) => {
+    if (e.target.closest?.("[data-acc-req]")) { e.preventDefault(); accReqDialog(); }
+    else if (e.target.closest?.("[data-acc-req-check]")) accReqRefresh(true);
+  });
+  document.addEventListener("submit", async (e) => {
+    const form = e.target;
+    if (form.id !== "acc-req-form") return;
+    e.preventDefault();
+    const btn = form.querySelector("button:not([type])"), f = form.elements;
+    const body = { name: f.name.value.trim(), contact: f.contact.value.trim(), username: f.username.value.trim().toLowerCase(), password: f.password.value, note: f.note.value.trim() };
+    btn.disabled = true;
+    try {
+      const r = await post("/api/acc-request", body);
+      accReqSet({ id: r.id, username: body.username, status: "pending" });
+      F().closeModal?.();
+      const box = document.querySelector("[data-acc-req-box]");
+      if (box) box.innerHTML = accReqBoxHtml("pending");
+      F().toast("Đã gửi yêu cầu — chờ quản trị viên duyệt nhé", { duration: 6000 });
+    } catch (err) { document.getElementById("acc-req-error").textContent = err.message; btn.disabled = false; }
+  });
+
   function renderLogin(app, next = "", reason = "") {
     const I = F().icon;
     app.innerHTML = `
@@ -2854,7 +2919,7 @@ window.Cloud = (() => {
               <button type="button" class="login-eye" data-login-eye aria-label="Hiện mật khẩu" title="Hiện mật khẩu">${I("eye")}</button></label>
             <p class="form-error" id="login-error"></p>
             <button class="login-submit">Đăng nhập ${I("right")}</button>
-            <p class="login-note">Chưa có tài khoản? Nhờ quản trị viên tạo cho bạn nhé.</p>
+            <div class="login-req" data-acc-req-box>${accReqBoxHtml()}</div>
           </form>
           <div class="login-feats">
             <span>${I("star")}4K</span><span>${I("cc")}Phụ đề Việt</span><span>${I("download")}Xem offline</span><span>${I("users")}Xem chung</span>
@@ -2870,6 +2935,7 @@ window.Cloud = (() => {
         `<i style="background-image:url('${esc(pics[(c * 7 + k * 3) % pics.length])}')"></i>`).join("")}</div>`).join("");
       wall.classList.add("on");
     }).catch(() => {});
+    accReqRefresh();
   }
 
   // Trả về true nếu trang đã được hiển thị (chưa sẵn sàng / chưa đăng nhập / lỗi cấu hình).
@@ -7016,7 +7082,43 @@ window.Cloud = (() => {
   // ----- Quản lý tài khoản -----
   // Danh sách nhớ trong máy: bấm vào trang là hiện ngay, tải bản mới ngầm; thao tác (khoá, đổi quyền…) đổi giao diện trước rồi mới gửi máy chủ
   let usersCache = null, usersLoading = null, usersQ = "", usersFilter = "all";
-  const loadUsers = () => (usersLoading ||= api("/api/users").then((u) => (usersCache = u)).finally(() => { usersLoading = null; }));
+  let accReqs = []; // yêu cầu cấp tài khoản (đang chờ + đã xử lý 7 ngày qua)
+  const loadUsers = () => (usersLoading ||= Promise.all([api("/api/users"), api("/api/acc-requests").catch(() => accReqs)])
+    .then(([u, r]) => { accReqs = r; return (usersCache = u); }).finally(() => { usersLoading = null; }));
+  function accReqHtml() {
+    const pend = accReqs.filter((r) => r.status === "pending");
+    if (!pend.length) return "";
+    const I = F().icon, when = (t) => new Date(t).toLocaleString("vi-VN", { hour: "2-digit", minute: "2-digit", day: "2-digit", month: "2-digit" });
+    return `<section class="acr">
+      <div class="acr-head"><b>${I("user")} Yêu Cầu Cấp Tài Khoản <em>${pend.length}</em></b>
+        ${pend.length > 1 ? `<button class="btn btn-red btn-sm" data-acr-all>${I("check")} Duyệt Tất Cả</button>` : ""}</div>
+      ${pend.map((r) => `<article class="acr-card" data-acr="${r.id}">
+        <div class="acr-id"><b>${esc(r.name)}</b><span class="role-pill">${esc(r.username)}</span><small>${when(r.created)}</small></div>
+        <div class="acr-info"><span>${I("send")} ${esc(r.contact)}</span>${r.note ? `<q>${esc(r.note)}</q>` : ""}</div>
+        <div class="acr-btns"><button class="btn btn-white btn-sm" data-acr-ok="${r.id}">${I("check")} Duyệt</button>
+          <button class="btn btn-gray btn-sm" data-acr-no="${r.id}">${I("close")} Từ Chối</button></div>
+      </article>`).join("")}
+    </section>`;
+  }
+  document.addEventListener("click", async (e) => {
+    const ok = e.target.closest?.("[data-acr-ok]"), no = e.target.closest?.("[data-acr-no]"), all = e.target.closest?.("[data-acr-all]");
+    if (!ok && !no && !all) return;
+    const btn = ok || no || all;
+    if (no && !confirm("Từ chối yêu cầu này?")) return;
+    if (all && !confirm(`Duyệt tất cả ${accReqs.filter((r) => r.status === "pending").length} yêu cầu và tạo tài khoản?`)) return;
+    btn.disabled = true;
+    try {
+      if (all) {
+        const r = await post("/api/acc-requests/approve-all", {});
+        F().toast(`Đã tạo ${r.ok} tài khoản${r.failed.length ? ` · ${r.failed.length} lỗi: ${r.failed[0]}` : ""}`, { error: !!r.failed.length });
+      } else {
+        const r = await post(`/api/acc-requests/${(ok || no).dataset[ok ? "acrOk" : "acrNo"]}`, { approve: !!ok });
+        F().toast(ok ? `Đã tạo tài khoản “${r.username}” — khách đăng nhập được ngay` : "Đã từ chối yêu cầu");
+      }
+    } catch (err) { F().toast(err.message, { error: true }); }
+    await loadUsers().catch(() => {});
+    if (onUsersPage()) paintUsers(document.getElementById("app"));
+  });
   const onUsersPage = () => location.hash.replace(/^#\/?/, "").split("/")[0] === "users";
   const USER_FILTERS = [
     ["all", "Tất cả", () => true],
@@ -7092,6 +7194,7 @@ window.Cloud = (() => {
       <div class="page users ua-page">
         <div class="page-head"><h1>Quản lý tài khoản</h1>
           <button class="btn btn-red btn-sm" data-cloud="user-add">${F().icon("plus")} Thêm tài khoản</button></div>
+        ${accReqHtml()}
         <div class="ua-links">
           <a class="ua-link gold" href="#/chillx-admin">${F().icon("spark")}<span>ChillX &amp; thanh toán</span>${F().icon("right")}</a>
           <a class="ua-link" href="#/giftcode-admin">${F().icon("gift")}<span>Giftcode</span>${F().icon("right")}</a>
@@ -7537,6 +7640,7 @@ window.Cloud = (() => {
       if (status?.user) status.user.chillxReq = r.chillxReq;
     },
     renderUsers, prefetchUsers, renderPremiere,
+    accReqCount: async () => (await api("/api/acc-requests")).filter((r) => r.status === "pending").length, // số đỏ ở thẻ Tài khoản (Quản trị)
     async setIntro(name, t) { await setIntro(name, t); await afterChange(t ? `Đã đặt mốc mở đầu ${fmtClock(t)}` : "Đã bỏ mốc mở đầu"); },
     whenReady: () => readyPromise,
     renderMine, renderSettings, renderReports, crashUnseen, renderNew, manageHtml, addEpisodesBtn, logout, renderCheck,

@@ -3880,3 +3880,33 @@ body.adm-area #app .page.reports details summary, body.adm-area #app .page.repor
 .ac-item b, .ac-sec h2, .vp-ok, .vp-ghost, .vp-cancel, .vp-cmp-done, .vp-menu button, .vp-menu b, .vp-menu h4 { text-transform: capitalize; } /* tài khoản, trình phát */
 .ac-item b, .cx-color span, .dl-link, .dl-pick, .toggle-row > span, .who.manage h1, .kids-pill, .who-item .who-name { text-transform: capitalize; }
 .acc-alert b { text-transform: capitalize; }
+/* ---------- Xin cấp tài khoản: trang đăng nhập + duyệt ở Quản lý tài khoản ---------- */
+.login-req { margin-top: 14px; display: grid; gap: 8px; justify-items: center; }
+.login-req .login-note { margin: 0; }
+.login-req-btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; width: 100%; padding: 11px 14px; border-radius: 10px;
+  border: 1px solid rgba(255,255,255,.18); background: rgba(255,255,255,.06); color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
+.login-req-btn:hover { background: rgba(255,255,255,.12); }
+.login-req-btn svg.i { width: 18px; height: 18px; }
+.acc-wait { display: flex; align-items: flex-start; gap: 10px; width: 100%; padding: 12px; border-radius: 10px; background: rgba(110,168,255,.1); border: 1px solid rgba(110,168,255,.3); text-align: left; }
+.acc-wait.ok { background: rgba(70,211,105,.1); border-color: rgba(70,211,105,.35); }
+.acc-wait.bad { background: rgba(229,9,20,.1); border-color: rgba(229,9,20,.35); }
+.acc-wait > svg.i { width: 20px; height: 20px; flex: none; margin-top: 2px; }
+.acc-wait span { flex: 1; min-width: 0; display: grid; gap: 3px; }
+.acc-wait b { font-size: .9rem; }
+.acc-wait small { color: #b9b9c2; font-size: .8rem; line-height: 1.35; }
+.login-link { background: none; border: 0; color: #8ab8ff; font: inherit; font-size: .82rem; font-weight: 600; cursor: pointer; padding: 2px 0; white-space: nowrap; }
+.acc-req-form textarea { resize: vertical; }
+.acr { background: var(--surface-2); border: 1px solid rgba(255,190,85,.35); border-radius: 12px; padding: 12px; display: grid; gap: 10px; margin-bottom: 14px; }
+.acr-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.acr-head b { display: inline-flex; align-items: center; gap: 6px; font-size: 1rem; text-transform: capitalize; }
+.acr-head b em { font-style: normal; background: var(--accent, #e50914); color: #fff; border-radius: 999px; padding: 1px 8px; font-size: .78rem; }
+.acr-head .btn { margin-left: auto; }
+.acr-card { background: rgba(255,255,255,.04); border-radius: 10px; padding: 10px 12px; display: grid; gap: 8px; }
+.acr-id { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.acr-id small { color: var(--muted); margin-left: auto; font-size: .76rem; }
+.acr-info { display: grid; gap: 4px; font-size: .84rem; color: #c9c9d1; overflow-wrap: anywhere; }
+.acr-info span { display: inline-flex; align-items: center; gap: 6px; }
+.acr-info svg.i { width: 14px; height: 14px; }
+.acr-info q { color: #b9b9c2; font-style: italic; }
+.acr-btns { display: flex; gap: 8px; flex-wrap: wrap; }
+.login-submit, .login-box h1 { text-transform: capitalize; }

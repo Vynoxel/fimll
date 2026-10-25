@@ -4133,7 +4133,7 @@
           ${act("probe-pick", "search", "Kiểm tra định dạng", ad.nx ? `${ad.nx} tập đã có bản Switch 720p` : "Tạo bản Switch 720p khi cần")}
           ${act("nx-cut", ad.nxNeed ? "film" : "check", "Cắt bản Switch", ad.nxNeed ? `${ad.nxNeed} tập chờ cắt cho khớp` : "Không có tập nào chờ")}`)}
         ${sec("Thành viên & doanh thu", `
-          ${tile("#/users", "users", "Tài khoản", "Tạo, khoá, phân quyền, mật khẩu")}
+          ${tile("#/users", "users", "Tài khoản", "Tạo, khoá, duyệt xin cấp tài khoản", ` <em class="rp-badge" data-acr-badge hidden></em>`)}
           ${tile("#/chillx-admin", "spark", "ChillX & thanh toán", "Duyệt nâng cấp, nạp Coin, SePay")}
           ${tile("#/giftcode-admin", "gift", "Giftcode", "Tạo mã tặng Coin / ChillX")}`)}
         ${sec("Hệ thống", `
@@ -4142,6 +4142,7 @@
           ${tile("#/download", "download", "Ứng dụng & phiên bản", "Android, LineageOS, Switch (.nro)")}`)}
       </div>`;
     Cloud.crashUnseen?.().then((n) => { const el = app.querySelector("[data-rp-num]"); if (el) el.textContent = n; }).catch(() => {});
+    Cloud.accReqCount?.().then((n) => { const el = app.querySelector("[data-acr-badge]"); if (el) { el.hidden = !n; el.textContent = n ? `${n} chờ duyệt` : ""; } }).catch(() => {});
     paintBadges();
   }
 
