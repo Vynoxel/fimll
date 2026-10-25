@@ -31,8 +31,8 @@
 #ifndef ASSET_DIR
 #define ASSET_DIR "romfs:/"
 #endif
-#define VERSION "2.0.1"
-#define VERSION_CODE 11
+#define VERSION "2.0.2"
+#define VERSION_CODE 12
 #define W 1280
 #define H 720
 
@@ -858,6 +858,7 @@ static bool playing, playEof;
 static int playVi = -1, playTi = -1;
 static char playUrl[1400], playSub[400], playErr[200];
 static double playStart, playLastT, playDur;
+static volatile bool playNx;                          // đang phát bản Switch 720p (false: chưa có bản 720p → bản gốc)
 static volatile int playReq;                          // 0 không, 1 đang xin link, 2 có link, 3 lỗi
 static Uint32 playSaveAt, playEofAt;
 static bool usePlayer = true;                        // Menu → Trình phát: trong ứng dụng / trình duyệt (lưu ở player.txt)
@@ -873,11 +874,13 @@ static void report(const char* what) {
 static void* glAddr(void* _, const char* n) { return SDL_GL_GetProcAddress(n); }
 
 static int playUrlThread(void* _) {
-    char path[120]; snprintf(path, sizeof path, "api/account/app/play/%s", vids[playVi].id);
+    // ?lite=1: có bản Switch 720p thì phát bản đó (nhẹ, mượt, giống khi mở bằng trình duyệt); chưa có thì phát bản gốc
+    char path[140]; snprintf(path, sizeof path, "api/account/app/play/%s?lite=1", vids[playVi].id);
     Mem m = {0};
     long code = apiCall("GET", path, NULL, &m);
     json_t* j = m.buf ? json_loads(m.buf, 0, NULL) : NULL;
     const char* u = jstr(j, "url");
+    playNx = json_is_true(json_object_get(j, "nx"));
     if (code == 200 && *u) {
         if (!strncmp(u, "http", 4)) snprintf(playUrl, sizeof playUrl, "%s", u);
         else snprintf(playUrl, sizeof playUrl, "%s%s", SITE, u[0] == '/' ? u + 1 : u);
@@ -999,7 +1002,7 @@ static bool playerFrame(u64 k, int tapx, int sdx, int sdy) {
             if (*playSub) { const char* c[] = { "sub-add", playSub, "select", "Phụ đề", NULL }; mpv_command_async(mpv, 0, c); }
             Title* t = playTi >= 0 ? &titles[playTi] : NULL; char b[220];
             if (t && t->show && vids[playVi].episode) snprintf(b, sizeof b, "%s · Tập %d", t->name, vids[playVi].episode); else snprintf(b, sizeof b, "%s", t ? t->name : vids[playVi].title);
-            char h[400]; snprintf(h, sizeof h, "%s\nA: dừng / phát · ←→: tua 10 giây · L R: tua 1 phút · Y: phụ đề · B: thoát", b);
+            char h[460]; snprintf(h, sizeof h, "%s · %s\nA: dừng / phát · ←→: tua 10 giây · L R: tua 1 phút · Y: phụ đề · B: thoát", b, playNx ? "bản Switch 720p" : "bản gốc (chưa có bản 720p)");
             const char* c[] = { "show-text", h, "5000", NULL }; mpv_command_async(mpv, 0, c);
         } else if (e->event_id == MPV_EVENT_LOG_MESSAGE) {
             mpv_event_log_message* lm = e->data; size_t n = strlen(mpvLog);

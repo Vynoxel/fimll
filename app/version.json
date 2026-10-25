@@ -13,19 +13,19 @@
   "NetChill.nro": 30212687
  },
  "nro": {
-  "version": "2.0.1",
-  "code": 11,
+  "version": "2.0.2",
+  "code": 12,
   "bytes": 30212687,
-  "notes": "• Xem phim ngay trong ứng dụng (mpv, giải mã phần cứng)\n• Không phát được trong ứng dụng thì báo rõ lý do trên màn hình và gửi báo lỗi cho quản trị viên, rồi mở bằng trình duyệt\n• Thử trình phát cả khi mở từ Album\n• Đổi cách mở phim: Menu (+) → Mở phim bằng"
+  "notes": "• Xem trong ứng dụng cũng phát bản Switch 720p (nhẹ, mượt) giống khi mở bằng trình duyệt; tập chưa có bản 720p thì phát bản gốc\n• Đầu phim ghi rõ đang phát bản 720p hay bản gốc\n• Không phát được trong ứng dụng thì báo rõ lý do và mở bằng trình duyệt"
  },
  "updated": {
   "NetChill-Switch.apk": 1792843020387,
   "NetChill.apk": 1792843020387,
-  "NetChill.nro": 1792933391289
+  "NetChill.nro": 1792967296291
  },
  "sha256": {
   "NetChill-Switch.apk": "fd4a20e25ec3e4dd15ff460cd1c037b605242299435034da95597b5ab032861b",
   "NetChill.apk": "07066e6da0dd3876aa460bc6f37b1b3fa4fe476cbe31cc64c2d25402d6a8b2a8",
-  "NetChill.nro": "5d95b4755b2368c182aba6cfff01b54fcd2001fdaa12a247994051ff1ddc24f6"
+  "NetChill.nro": "b6550e4b4ea858124d8141e22c492d03fe70d6419935e1bb1158b9992960d821"
  }
 }
