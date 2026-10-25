@@ -31,8 +31,8 @@
 #ifndef ASSET_DIR
 #define ASSET_DIR "romfs:/"
 #endif
-#define VERSION "2.0.0"
-#define VERSION_CODE 10
+#define VERSION "2.0.1"
+#define VERSION_CODE 11
 #define W 1280
 #define H 720
 
@@ -861,6 +861,15 @@ static double playStart, playLastT, playDur;
 static volatile int playReq;                          // 0 không, 1 đang xin link, 2 có link, 3 lỗi
 static Uint32 playSaveAt, playEofAt;
 static bool usePlayer = true;                        // Menu → Trình phát: trong ứng dụng / trình duyệt (lưu ở player.txt)
+static char playFail[160], mpvLog[1500];              // lý do trình phát không chạy + nhật ký lỗi của mpv (gửi về Báo lỗi ứng dụng)
+static int reportThread(void* body) { apiCall("POST", "api/account/app/crash", (char*)body, NULL); free(body); return 0; }
+// Gửi báo lỗi về trang quản trị (Báo lỗi ứng dụng) để biết vì sao trình phát không chạy trên máy này
+static void report(const char* what) {
+    char t[2200]; snprintf(t, sizeof t, "%s · chế độ %s · phim %s\n%s", what, appMode ? "ứng dụng" : "Album", playVi >= 0 ? vids[playVi].id : "-", mpvLog);
+    json_t* b = json_pack("{s:s, s:s}", "device", "NetChill.nro " VERSION, "text", t);
+    char* js = json_dumps(b, 0); json_decref(b);
+    if (js) SDL_DetachThread(SDL_CreateThread(reportThread, "report", js));
+}
 static void* glAddr(void* _, const char* n) { return SDL_GL_GetProcAddress(n); }
 
 static int playUrlThread(void* _) {
@@ -930,10 +939,11 @@ static void playerStop(void) {
     SDL_LockMutex(dataLock); buildRows(); SDL_UnlockMutex(dataLock);
 }
 static bool playerStart(void) {
-    playDur = 0; playLastT = 0;
+    playDur = 0; playLastT = 0; playFail[0] = 0; mpvLog[0] = 0;
     saveText("playing.flag", "1");                     // văng ứng dụng khi đang phát → lần mở sau tự chuyển sang trình duyệt
     mpv = mpv_create();
-    if (!mpv) return false;
+    if (!mpv) { snprintf(playFail, sizeof playFail, "mpv_create lỗi"); remove(DATA_DIR "/playing.flag"); return false; }
+    mpv_request_log_messages(mpv, "warn");
     char ck[160] = "";
     SDL_LockMutex(netLock); if (*session) snprintf(ck, sizeof ck, "Cookie: ncs=%s", session); SDL_UnlockMutex(netLock);
     mpv_set_option_string(mpv, "vo", "libmpv");
@@ -942,7 +952,7 @@ static bool playerStart(void) {
     mpv_set_option_string(mpv, "user-agent", "NetChillNX/" VERSION);
     if (*ck) mpv_set_option_string(mpv, "http-header-fields", ck);
     mpv_set_option_string(mpv, "cache", "yes");
-    mpv_set_option_string(mpv, "demuxer-max-bytes", "48MiB");
+    mpv_set_option_string(mpv, "demuxer-max-bytes", appMode ? "48MiB" : "12MiB");   // mở từ Album: ít bộ nhớ
     mpv_set_option_string(mpv, "demuxer-max-back-bytes", "16MiB");
     mpv_set_option_string(mpv, "keep-open", "yes");
     mpv_set_option_string(mpv, "input-default-bindings", "no");
@@ -952,17 +962,19 @@ static bool playerStart(void) {
     mpv_set_option_string(mpv, "sub-border-size", "2.5");
     char st[32]; snprintf(st, sizeof st, "%.1f", playStart > 0 ? playStart - 3 : 0);
     mpv_set_option_string(mpv, "start", st);
-    if (mpv_initialize(mpv) < 0) { mpv_terminate_destroy(mpv); mpv = NULL; remove(DATA_DIR "/playing.flag"); return false; }
+    int ir = mpv_initialize(mpv);
+    if (ir < 0) { snprintf(playFail, sizeof playFail, "mpv_initialize: %s", mpv_error_string(ir)); mpv_terminate_destroy(mpv); mpv = NULL; remove(DATA_DIR "/playing.flag"); return false; }
     uiCtx = SDL_GL_GetCurrentContext();
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
     mpvCtx = SDL_GL_CreateContext(WIN);
-    if (!mpvCtx) { mpv_terminate_destroy(mpv); mpv = NULL; SDL_GL_MakeCurrent(WIN, uiCtx); remove(DATA_DIR "/playing.flag"); return false; }
+    if (!mpvCtx) { snprintf(playFail, sizeof playFail, "Không tạo được OpenGL: %s", SDL_GetError()); mpv_terminate_destroy(mpv); mpv = NULL; SDL_GL_MakeCurrent(WIN, uiCtx); remove(DATA_DIR "/playing.flag"); return false; }
     SDL_GL_MakeCurrent(WIN, mpvCtx);
     mpv_opengl_init_params gp = { glAddr, NULL };
     mpv_render_param ps[] = { { MPV_RENDER_PARAM_API_TYPE, MPV_RENDER_API_TYPE_OPENGL }, { MPV_RENDER_PARAM_OPENGL_INIT_PARAMS, &gp }, { 0 } };
-    if (mpv_render_context_create(&mpvGL, mpv, ps) < 0) { mpvGL = NULL; playing = true; playerStop(); return false; }
+    int rr = mpv_render_context_create(&mpvGL, mpv, ps);
+    if (rr < 0) { snprintf(playFail, sizeof playFail, "mpv_render_context_create: %s", mpv_error_string(rr)); mpvGL = NULL; playing = true; playerStop(); return false; }
     const char* cmd[] = { "loadfile", playUrl, NULL };
     mpv_command_async(mpv, 0, cmd);
     appletSetMediaPlaybackState(true);                  // không tắt màn hình khi đang xem
@@ -989,9 +1001,14 @@ static bool playerFrame(u64 k, int tapx, int sdx, int sdy) {
             if (t && t->show && vids[playVi].episode) snprintf(b, sizeof b, "%s · Tập %d", t->name, vids[playVi].episode); else snprintf(b, sizeof b, "%s", t ? t->name : vids[playVi].title);
             char h[400]; snprintf(h, sizeof h, "%s\nA: dừng / phát · ←→: tua 10 giây · L R: tua 1 phút · Y: phụ đề · B: thoát", b);
             const char* c[] = { "show-text", h, "5000", NULL }; mpv_command_async(mpv, 0, c);
-        } else if (e->event_id == MPV_EVENT_END_FILE && ((mpv_event_end_file*)e->data)->reason == MPV_END_FILE_REASON_ERROR) failed = true;
+        } else if (e->event_id == MPV_EVENT_LOG_MESSAGE) {
+            mpv_event_log_message* lm = e->data; size_t n = strlen(mpvLog);
+            if (n < sizeof mpvLog - 200) snprintf(mpvLog + n, sizeof mpvLog - n, "[%s] %s", lm->prefix, lm->text);
+        } else if (e->event_id == MPV_EVENT_END_FILE && ((mpv_event_end_file*)e->data)->reason == MPV_END_FILE_REASON_ERROR) {
+            failed = true; snprintf(playFail, sizeof playFail, "Không mở được phim: %s", mpv_error_string(((mpv_event_end_file*)e->data)->error));
+        }
     }
-    if (failed) { playerStop(); snprintf(playErr, sizeof playErr, "Trình phát không mở được phim này — mở bằng trình duyệt"); return false; }
+    if (failed) { report(playFail); playerStop(); snprintf(playErr, sizeof playErr, "Trình phát không mở được phim này — mở bằng trình duyệt"); return false; }
     double t = 0, d = 0; int eof = 0;
     if (mpv_get_property(mpv, "time-pos", MPV_FORMAT_DOUBLE, &t) >= 0 && t > 0) playLastT = t;
     if (mpv_get_property(mpv, "duration", MPV_FORMAT_DOUBLE, &d) >= 0 && d > 0) playDur = d;
@@ -1417,7 +1434,12 @@ static bool appFrame(u64 k, bool* relaunch) {
     // Xin link phát xong: bật trình phát; không bật được (bộ nhớ khi mở từ Album, lỗi đồ hoạ…) → mở trình duyệt như trước
     if (playReq == 2) {
         playReq = 0; busy = false;
-        if (!appMode || !usePlayer || !playerStart()) { char h[200]; snprintf(h, sizeof h, "play%%2F%s", vids[playVi].id); openWeb(h); }
+        bool ok = usePlayer && playerStart();
+        if (!ok) {
+            if (!usePlayer) say("Đang mở bằng trình duyệt — xem ngay trong ứng dụng: Menu (+) → Mở phim bằng");
+            else { char m[220]; snprintf(m, sizeof m, "Trình phát chưa chạy được (%s) — mở bằng trình duyệt", playFail); say(m); report(playFail); }
+            char h[200]; snprintf(h, sizeof h, "play%%2F%s", vids[playVi].id); openWeb(h);
+        }
     } else if (playReq == 3) { playReq = 0; busy = false; say(playErr); }
     // Chạm: tìm vùng bấm trên cùng (vẽ sau cùng) ở khung trước → chọn mục rồi giả lập nút A, hoặc bấm nút ở thanh gợi ý
     if (tapX >= 0) {
@@ -1652,6 +1674,7 @@ static void appInit(void) {
     if (pf) {                                          // lần trước văng khi đang phát → dùng trình duyệt cho chắc
         fclose(pf); remove(DATA_DIR "/playing.flag");
         usePlayer = false; saveText("player.txt", "web");
+        report("Ứng dụng văng khi đang phát phim lần trước");
         say("Trình phát gặp lỗi lần trước — đã chuyển sang mở phim bằng trình duyệt (đổi lại ở Menu)");
     }
     char old[FS_MAX_PATH + 8]; snprintf(old, sizeof old, "%s.old", selfPath); remove(old);   // dọn bản cũ sau cập nhật

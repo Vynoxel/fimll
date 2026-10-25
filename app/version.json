@@ -13,19 +13,19 @@
   "NetChill.nro": 30212687
  },
  "nro": {
-  "version": "2.0.0",
-  "code": 10,
+  "version": "2.0.1",
+  "code": 11,
   "bytes": 30212687,
-  "notes": "• Xem phim ngay trong ứng dụng, không mở trình duyệt (giải mã phần cứng của Switch)\n• Điều khiển: A dừng / phát · ←→ tua 10 giây · L R tua 1 phút · ↑ xem thời gian · Y đổi phụ đề · B thoát; chạm để dừng, vuốt ngang để tua\n• Tự lưu chỗ đang xem, hết tập tự sang tập tiếp theo\n• Mở phim bằng trình duyệt như cũ: Menu (+) → Mở phim bằng"
+  "notes": "• Xem phim ngay trong ứng dụng (mpv, giải mã phần cứng)\n• Không phát được trong ứng dụng thì báo rõ lý do trên màn hình và gửi báo lỗi cho quản trị viên, rồi mở bằng trình duyệt\n• Thử trình phát cả khi mở từ Album\n• Đổi cách mở phim: Menu (+) → Mở phim bằng"
  },
  "updated": {
   "NetChill-Switch.apk": 1792843020387,
   "NetChill.apk": 1792843020387,
-  "NetChill.nro": 1792931715390
+  "NetChill.nro": 1792933391289
  },
  "sha256": {
   "NetChill-Switch.apk": "fd4a20e25ec3e4dd15ff460cd1c037b605242299435034da95597b5ab032861b",
   "NetChill.apk": "07066e6da0dd3876aa460bc6f37b1b3fa4fe476cbe31cc64c2d25402d6a8b2a8",
-  "NetChill.nro": "a7ffe9d9b2da2c346863951dcbb5125af6a832d964cd3c80d93517ff7af1cfd4"
+  "NetChill.nro": "5d95b4755b2368c182aba6cfff01b54fcd2001fdaa12a247994051ff1ddc24f6"
  }
 }
