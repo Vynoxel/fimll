@@ -31,8 +31,8 @@
 #ifndef ASSET_DIR
 #define ASSET_DIR "romfs:/"
 #endif
-#define VERSION "2.0.2"
-#define VERSION_CODE 12
+#define VERSION "2.0.3"
+#define VERSION_CODE 13
 #define W 1280
 #define H 720
 
@@ -861,7 +861,8 @@ static double playStart, playLastT, playDur;
 static volatile bool playNx;                          // đang phát bản Switch 720p (false: chưa có bản 720p → bản gốc)
 static volatile int playReq;                          // 0 không, 1 đang xin link, 2 có link, 3 lỗi
 static Uint32 playSaveAt, playEofAt;
-static bool usePlayer = true;                        // Menu → Trình phát: trong ứng dụng / trình duyệt (lưu ở player.txt)
+static bool usePlayer = true;                        // Menu → Mở phim bằng: trong ứng dụng / trình duyệt (chỉ người xem chọn, lưu ở player2.txt)
+static bool flagCleared;                              // đã phát được ≥ 1 giây → bỏ dấu "đang khởi động trình phát"
 static char playFail[160], mpvLog[1500];              // lý do trình phát không chạy + nhật ký lỗi của mpv (gửi về Báo lỗi ứng dụng)
 static int reportThread(void* body) { apiCall("POST", "api/account/app/crash", (char*)body, NULL); free(body); return 0; }
 // Gửi báo lỗi về trang quản trị (Báo lỗi ứng dụng) để biết vì sao trình phát không chạy trên máy này
@@ -943,7 +944,8 @@ static void playerStop(void) {
 }
 static bool playerStart(void) {
     playDur = 0; playLastT = 0; playFail[0] = 0; mpvLog[0] = 0;
-    saveText("playing.flag", "1");                     // văng ứng dụng khi đang phát → lần mở sau tự chuyển sang trình duyệt
+    saveText("playing.flag", "1");                     // văng lúc khởi động trình phát → lần mở sau biết để báo lỗi
+    flagCleared = false;
     mpv = mpv_create();
     if (!mpv) { snprintf(playFail, sizeof playFail, "mpv_create lỗi"); remove(DATA_DIR "/playing.flag"); return false; }
     mpv_request_log_messages(mpv, "warn");
@@ -1013,7 +1015,10 @@ static bool playerFrame(u64 k, int tapx, int sdx, int sdy) {
     }
     if (failed) { report(playFail); playerStop(); snprintf(playErr, sizeof playErr, "Trình phát không mở được phim này — mở bằng trình duyệt"); return false; }
     double t = 0, d = 0; int eof = 0;
-    if (mpv_get_property(mpv, "time-pos", MPV_FORMAT_DOUBLE, &t) >= 0 && t > 0) playLastT = t;
+    if (mpv_get_property(mpv, "time-pos", MPV_FORMAT_DOUBLE, &t) >= 0 && t > 0) {
+        playLastT = t;
+        if (!flagCleared) { flagCleared = true; remove(DATA_DIR "/playing.flag"); saveText("crash.txt", ""); }   // phát được rồi → không phải văng lúc khởi động
+    }
     if (mpv_get_property(mpv, "duration", MPV_FORMAT_DOUBLE, &d) >= 0 && d > 0) playDur = d;
     mpv_get_property(mpv, "eof-reached", MPV_FORMAT_FLAG, &eof);
     if (SDL_GetTicks() - playSaveAt > 20000) { playSaveAt = SDL_GetTicks(); saveProgress(); }
@@ -1501,7 +1506,7 @@ static bool appFrame(u64 k, bool* relaunch) {
             else if (ovSel == 1) { overlay = 2; ovSel = prof ? (int)(prof - profs) : 0; }
             else if (ovSel == 2) { overlay = 0; startBoot(); }
             else if (ovSel == 3) { overlay = 0; apiCall("POST", "api/logout", "{}", NULL); session[0] = 0; saveText("session.txt", ""); screen = S_LOGIN; loginFocus = 1; }
-            else if (ovSel == 4) { usePlayer = !usePlayer; saveText("player.txt", usePlayer ? "app" : "web"); say(usePlayer ? "Xem phim ngay trong ứng dụng" : "Xem phim bằng trình duyệt của Switch"); }
+            else if (ovSel == 4) { usePlayer = !usePlayer; saveText("player2.txt", usePlayer ? "app" : "web"); saveText("crash.txt", ""); say(usePlayer ? "Xem phim ngay trong ứng dụng" : "Xem phim bằng trình duyệt của Switch"); }
             else quit = true;
         }
     } else if (overlay == 2) {
@@ -1672,13 +1677,22 @@ static void appInit(void) {
     progress = json_object();
     loadText("session.txt", session, sizeof session);
     loadText("user.txt", loginUser, sizeof loginUser);
-    char pm[8]; loadText("player.txt", pm, sizeof pm); usePlayer = strcmp(pm, "web");
+    // Mặc định xem ngay trong ứng dụng. (Bản 2.0.0–2.0.2 tự ghi "web" vào player.txt khi tắt app lúc đang xem → kẹt ở trình duyệt;
+    // giờ bỏ file đó, chỉ dùng lựa chọn của người xem ở player2.txt)
+    remove(DATA_DIR "/player.txt");
+    char pm[8]; loadText("player2.txt", pm, sizeof pm); usePlayer = strcmp(pm, "web");
     FILE* pf = fopen(DATA_DIR "/playing.flag", "r");
-    if (pf) {                                          // lần trước văng khi đang phát → dùng trình duyệt cho chắc
+    if (pf) {                                          // lần trước văng ngay lúc khởi động trình phát (chưa kịp phát giây nào)
         fclose(pf); remove(DATA_DIR "/playing.flag");
-        usePlayer = false; saveText("player.txt", "web");
-        report("Ứng dụng văng khi đang phát phim lần trước");
-        say("Trình phát gặp lỗi lần trước — đã chuyển sang mở phim bằng trình duyệt (đổi lại ở Menu)");
+        char ct[40]; loadText("crash.txt", ct, sizeof ct);
+        int n = !strncmp(ct, VERSION ":", strlen(VERSION) + 1) ? atoi(ct + strlen(VERSION) + 1) + 1 : 1;
+        snprintf(ct, sizeof ct, "%s:%d", VERSION, n); saveText("crash.txt", ct);
+        report("Ứng dụng văng lúc khởi động trình phát lần trước");
+        // Văng 2 lần liền với cùng bản → tạm dùng trình duyệt (bản cập nhật sau tự thử lại trình phát)
+        if (n >= 2) { usePlayer = false; say("Trình phát gặp lỗi 2 lần — tạm mở phim bằng trình duyệt (đã báo quản trị viên)"); }
+    } else {
+        char ct[40]; loadText("crash.txt", ct, sizeof ct);
+        if (!strncmp(ct, VERSION ":", strlen(VERSION) + 1) && atoi(ct + strlen(VERSION) + 1) >= 2) usePlayer = false;
     }
     char old[FS_MAX_PATH + 8]; snprintf(old, sizeof old, "%s.old", selfPath); remove(old);   // dọn bản cũ sau cập nhật
     SDL_DetachThread(SDL_CreateThread(imgThread, "img", NULL));
