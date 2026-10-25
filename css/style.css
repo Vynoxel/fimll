@@ -3923,3 +3923,22 @@ body.adm-area #app .page.reports details summary, body.adm-area #app .page.repor
 .vp-tip-img[hidden] { display: none; }
 .vp-tip-t { font-weight: 600; font-size: .85rem; padding: 0 4px; }
 @media (max-width: 600px) { .vp-tip-img { width: 160px; height: 90px; } }
+body.on-login #login-btn { display: none; }
+@media (max-width: 420px) { #login-btn { padding: .4em .65em; font-size: .78rem; } .topbar { min-width: 0; } }
+@media (max-width: 360px) { .menu-toggle { font-size: .9rem; } }
+/* Thanh trên điện thoại hẹp (chưa đăng nhập): nút Đăng Nhập luôn nằm trọn trong màn hình */
+@media (max-width: 430px) {
+  .topbar { gap: 8px; }
+  .top-right { gap: 8px; min-width: 0; }
+  .top-right .icon-btn { padding: 6px; }
+  #login-btn { padding: .42em .7em; font-size: .78rem; flex: none; }
+}
+@media (max-width: 370px) {
+  #login-btn { padding: .4em .55em; font-size: .74rem; }
+  .menu-toggle { padding-inline: 4px; }
+}
+@media (max-width: 380px) { .logo img { height: 16px; } }
+@media (max-width: 340px) { .logo img { height: 13px; } .menu-toggle { font-size: .85rem; } }
+@media (max-width: 430px) { .logo img { height: 18px; } .menu-toggle { font-size: .95rem; } }
+@media (max-width: 380px) { .logo img { height: 15px; } .menu-toggle { font-size: .88rem; } }
+@media (max-width: 340px) { .logo img { height: 12px; } .top-right .icon-btn { padding: 4px; } }
