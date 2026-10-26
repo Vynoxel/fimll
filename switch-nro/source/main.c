@@ -21,6 +21,7 @@
 #include <jansson.h>
 #include <mpv/client.h>
 #include <mpv/render_gl.h>
+#include <mpv/stream_cb.h>
 
 #ifndef SITE
 #define SITE "https://netchill.id.vn/"
@@ -31,8 +32,8 @@
 #ifndef ASSET_DIR
 #define ASSET_DIR "romfs:/"
 #endif
-#define VERSION "2.0.3"
-#define VERSION_CODE 13
+#define VERSION "2.0.4"
+#define VERSION_CODE 14
 #define W 1280
 #define H 720
 
@@ -874,6 +875,95 @@ static void report(const char* what) {
 }
 static void* glAddr(void* _, const char* n) { return SDL_GL_GetProcAddress(n); }
 
+// ---------- Luồng phim qua libcurl ----------
+// ffmpeg của devkitPro không có giao thức https (chỉ http / tls) → mpv không tự mở được link phim https.
+// Link phim được đổi thành "ncs://…" và mpv đọc qua các hàm dưới: mỗi lần tải một khúc 2 MB bằng libcurl (Range), giữ kết nối.
+#define NC_CHUNK (2 * 1024 * 1024)
+typedef struct { CURL* c; char url[1600]; int64_t size, pos, at; char* buf; size_t len; volatile bool cancel; long code; int64_t total; } NcStream;
+static size_t ncWrite(void* p, size_t sz, size_t n, void* u) {
+    NcStream* s = u; size_t k = sz * n;
+    if (s->len + k > NC_CHUNK) k = NC_CHUNK - s->len;            // máy chủ không hỗ trợ Range → chỉ giữ khúc đầu
+    memcpy(s->buf + s->len, p, k); s->len += k;
+    return k == sz * n ? k : 0;
+}
+static size_t ncHeader(char* b, size_t sz, size_t n, void* u) {
+    NcStream* s = u; size_t k = sz * n;
+    if (k > 14 && !strncasecmp(b, "content-range:", 14)) { const char* sl = memchr(b, '/', k); if (sl && sl[1] != '*') s->total = strtoll(sl + 1, NULL, 10); }
+    return k;
+}
+static int ncProgress(void* u, curl_off_t a, curl_off_t b, curl_off_t c, curl_off_t d) { return ((NcStream*)u)->cancel; }
+static bool ncFetch(NcStream* s, int64_t at) {
+    for (int tries = 0; tries < 3 && !s->cancel; tries++) {
+        char r[64]; snprintf(r, sizeof r, "%lld-%lld", (long long)at, (long long)(at + NC_CHUNK - 1));
+        curl_easy_setopt(s->c, CURLOPT_RANGE, r);
+        s->len = 0; s->total = -1; s->code = 0;
+        CURLcode rc = curl_easy_perform(s->c);
+        curl_easy_getinfo(s->c, CURLINFO_RESPONSE_CODE, &s->code);
+        bool whole = s->code == 200 && at == 0;
+        if ((rc == CURLE_OK || (rc == CURLE_WRITE_ERROR && whole)) && (s->code == 206 || whole) && s->len > 0) {
+            s->at = at;
+            if (s->total > 0) s->size = s->total;
+            else if (whole) { curl_off_t cl = -1; curl_easy_getinfo(s->c, CURLINFO_CONTENT_LENGTH_DOWNLOAD_T, &cl); if (cl > 0) s->size = cl; }
+            return true;
+        }
+        if (s->code == 416) { s->len = 0; s->at = at; return true; }      // đọc quá cuối file
+        if (s->code >= 400 && s->code != 429 && s->code < 500) break;     // link hết hạn / không có quyền: thử lại vô ích
+        SDL_Delay(400 * (tries + 1));
+    }
+    return false;
+}
+static int64_t ncRead(void* ck, char* out, uint64_t n) {
+    NcStream* s = ck;
+    if (s->size > 0 && s->pos >= s->size) return 0;
+    if (s->pos < s->at || s->pos >= s->at + (int64_t)s->len) { if (!ncFetch(s, s->pos)) return -1; if (!s->len) return 0; }
+    int64_t off = s->pos - s->at, k = (int64_t)s->len - off;
+    if (k > (int64_t)n) k = n;
+    memcpy(out, s->buf + off, k); s->pos += k;
+    return k;
+}
+static int64_t ncSeek(void* ck, int64_t off) { NcStream* s = ck; if (off < 0 || (s->size > 0 && off > s->size)) return MPV_ERROR_GENERIC; s->pos = off; return off; }
+static int64_t ncSize(void* ck) { NcStream* s = ck; return s->size > 0 ? s->size : MPV_ERROR_UNSUPPORTED; }
+static void ncClose(void* ck) { NcStream* s = ck; curl_easy_cleanup(s->c); free(s->buf); free(s); }
+static void ncCancel(void* ck) { ((NcStream*)ck)->cancel = true; }
+static int ncOpen(void* ud, char* uri, mpv_stream_cb_info* info) {
+    if (strncmp(uri, "ncs://", 6)) return MPV_ERROR_LOADING_FAILED;
+    NcStream* s = calloc(1, sizeof *s);
+    s->buf = malloc(NC_CHUNK);
+    snprintf(s->url, sizeof s->url, "https://%s", uri + 6);
+    s->c = curl_easy_init();
+    curl_easy_setopt(s->c, CURLOPT_URL, s->url);
+    curl_easy_setopt(s->c, CURLOPT_FOLLOWLOCATION, 1L);
+    curl_easy_setopt(s->c, CURLOPT_USERAGENT, "NetChillNX/" VERSION);
+    curl_easy_setopt(s->c, CURLOPT_CONNECTTIMEOUT, 10L);
+    curl_easy_setopt(s->c, CURLOPT_LOW_SPEED_LIMIT, 1L);
+    curl_easy_setopt(s->c, CURLOPT_LOW_SPEED_TIME, 20L);
+    curl_easy_setopt(s->c, CURLOPT_NOSIGNAL, 1L);
+    curl_easy_setopt(s->c, CURLOPT_WRITEFUNCTION, ncWrite);
+    curl_easy_setopt(s->c, CURLOPT_WRITEDATA, s);
+    curl_easy_setopt(s->c, CURLOPT_HEADERFUNCTION, ncHeader);
+    curl_easy_setopt(s->c, CURLOPT_HEADERDATA, s);
+    curl_easy_setopt(s->c, CURLOPT_NOPROGRESS, 0L);
+    curl_easy_setopt(s->c, CURLOPT_XFERINFOFUNCTION, ncProgress);
+    curl_easy_setopt(s->c, CURLOPT_XFERINFODATA, s);
+    // Link của chính trang (qua máy chủ, phụ đề) cần cookie đăng nhập; link kho đã ký sẵn thì không
+    if (!strncmp(s->url, SITE, strlen(SITE))) {
+        char ck[140] = ""; SDL_LockMutex(netLock); if (*session) snprintf(ck, sizeof ck, "ncs=%s", session); SDL_UnlockMutex(netLock);
+        if (*ck) curl_easy_setopt(s->c, CURLOPT_COOKIE, ck);
+    }
+    s->size = -1; s->at = 0; s->len = 0;
+    if (!ncFetch(s, 0)) {
+        char m[200]; snprintf(m, sizeof m, "[ncs] tải khúc đầu lỗi: HTTP %ld\n", s->code);
+        size_t L = strlen(mpvLog); if (L < sizeof mpvLog - 210) strcat(mpvLog, m);
+        ncClose(s); return MPV_ERROR_LOADING_FAILED;
+    }
+    info->cookie = s; info->read_fn = ncRead; info->seek_fn = ncSeek; info->size_fn = ncSize; info->close_fn = ncClose; info->cancel_fn = ncCancel;
+    return 0;
+}
+// "https://…" → "ncs://…" để mpv đọc qua libcurl
+static void ncUrl(char* out, size_t n, const char* url) {
+    if (!strncmp(url, "https://", 8)) snprintf(out, n, "ncs://%s", url + 8); else snprintf(out, n, "%s", url);
+}
+
 static int playUrlThread(void* _) {
     // ?lite=1: có bản Switch 720p thì phát bản đó (nhẹ, mượt, giống khi mở bằng trình duyệt); chưa có thì phát bản gốc
     char path[140]; snprintf(path, sizeof path, "api/account/app/play/%s?lite=1", vids[playVi].id);
@@ -968,6 +1058,7 @@ static bool playerStart(void) {
     char st[32]; snprintf(st, sizeof st, "%.1f", playStart > 0 ? playStart - 3 : 0);
     mpv_set_option_string(mpv, "start", st);
     int ir = mpv_initialize(mpv);
+    if (ir >= 0) mpv_stream_cb_add_ro(mpv, "ncs", NULL, ncOpen);
     if (ir < 0) { snprintf(playFail, sizeof playFail, "mpv_initialize: %s", mpv_error_string(ir)); mpv_terminate_destroy(mpv); mpv = NULL; remove(DATA_DIR "/playing.flag"); return false; }
     uiCtx = SDL_GL_GetCurrentContext();
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
@@ -980,7 +1071,8 @@ static bool playerStart(void) {
     mpv_render_param ps[] = { { MPV_RENDER_PARAM_API_TYPE, MPV_RENDER_API_TYPE_OPENGL }, { MPV_RENDER_PARAM_OPENGL_INIT_PARAMS, &gp }, { 0 } };
     int rr = mpv_render_context_create(&mpvGL, mpv, ps);
     if (rr < 0) { snprintf(playFail, sizeof playFail, "mpv_render_context_create: %s", mpv_error_string(rr)); mpvGL = NULL; playing = true; playerStop(); return false; }
-    const char* cmd[] = { "loadfile", playUrl, NULL };
+    static char ncPlay[1700]; ncUrl(ncPlay, sizeof ncPlay, playUrl);
+    const char* cmd[] = { "loadfile", ncPlay, NULL };
     mpv_command_async(mpv, 0, cmd);
     appletSetMediaPlaybackState(true);                  // không tắt màn hình khi đang xem
     playing = true; playEof = false; playLastT = playStart; playDur = vids[playVi].duration; playSaveAt = SDL_GetTicks(); playEofAt = 0;
@@ -1001,7 +1093,7 @@ static bool playerFrame(u64 k, int tapx, int sdx, int sdy) {
         mpv_event* e = mpv_wait_event(mpv, 0);
         if (e->event_id == MPV_EVENT_NONE) break;
         if (e->event_id == MPV_EVENT_FILE_LOADED) {
-            if (*playSub) { const char* c[] = { "sub-add", playSub, "select", "Phụ đề", NULL }; mpv_command_async(mpv, 0, c); }
+            if (*playSub) { static char ncSub[700]; ncUrl(ncSub, sizeof ncSub, playSub); const char* c[] = { "sub-add", ncSub, "select", "Phụ đề", NULL }; mpv_command_async(mpv, 0, c); }
             Title* t = playTi >= 0 ? &titles[playTi] : NULL; char b[220];
             if (t && t->show && vids[playVi].episode) snprintf(b, sizeof b, "%s · Tập %d", t->name, vids[playVi].episode); else snprintf(b, sizeof b, "%s", t ? t->name : vids[playVi].title);
             char h[460]; snprintf(h, sizeof h, "%s · %s\nA: dừng / phát · ←→: tua 10 giây · L R: tua 1 phút · Y: phụ đề · B: thoát", b, playNx ? "bản Switch 720p" : "bản gốc (chưa có bản 720p)");
