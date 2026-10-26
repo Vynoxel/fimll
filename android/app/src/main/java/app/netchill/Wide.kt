@@ -36,7 +36,7 @@ fun isWide(): Boolean {
     return BuildConfig.SWITCH || (c.screenWidthDp > c.screenHeightDp && c.screenWidthDp >= 600)
 }
 
-private fun durText(sec: Double): String {
+fun durText(sec: Double): String {
     val m = if (sec > 0) (sec / 60).toInt().coerceAtLeast(1) else 0
     return when { m >= 60 -> "${m / 60} giờ ${m % 60} phút"; m > 0 -> "$m phút"; else -> "" }
 }

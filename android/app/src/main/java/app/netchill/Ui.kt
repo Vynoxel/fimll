@@ -444,6 +444,7 @@ fun Poster(state: AppState, t: Title, modifier: Modifier = Modifier) {
 fun DetailScreen(state: AppState, key: String) {
     val ctx = LocalContext.current
     val t = state.titleByKey(key) ?: run { state.back(); return }
+    if (!isWide()) { PhoneDetail(state, t); return }                     // điện thoại: bố cục như trang phim của web
     val (resume, rp) = state.resumeOf(t)
     val wide = isWide()
     LazyColumn(Modifier.fillMaxSize()) {

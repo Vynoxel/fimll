@@ -1,15 +1,15 @@
 {
- "version": "2.5.5",
- "code": 35,
- "notes": "Sửa khoảng trống lớn trong khung nút ở trang phim (Danh Sách, Yêu Thích, Thích, Theo Dõi, Chia Sẻ, Xin Phụ Đề chia đều một hàng)",
+ "version": "2.6.0",
+ "code": 36,
+ "notes": "Trang phim mới giống web: nền ảnh mờ, poster lớn giữa màn hình có nút phát, tên phim và nút Xem đỏ căn giữa, các tập dạng ô 2 cột, khung Thông Tin Phim, hàng Có Thể Bạn Cũng Thích",
  "size": {
   "NetChill.apk": "3,0 MB",
   "NetChill-Switch.apk": "3,0 MB",
   "NetChill.nro": "28,8 MB"
  },
  "bytes": {
-  "NetChill.apk": 3177866,
-  "NetChill-Switch.apk": 3145098,
+  "NetChill.apk": 3194250,
+  "NetChill-Switch.apk": 3145102,
   "NetChill.nro": 30212687
  },
  "nro": {
@@ -19,13 +19,13 @@
   "notes": "• Sửa lỗi: bấm Xem vẫn mở trình duyệt — giờ xem ngay trong ứng dụng (bản Switch 720p)\n• Tắt ứng dụng khi đang xem không còn làm app chuyển hẳn sang trình duyệt\n• Muốn dùng trình duyệt: Menu (+) → Mở phim bằng"
  },
  "updated": {
-  "NetChill-Switch.apk": 1792985330445,
-  "NetChill.apk": 1792985330445,
+  "NetChill-Switch.apk": 1792986206569,
+  "NetChill.apk": 1792986206569,
   "NetChill.nro": 1792967555070
  },
  "sha256": {
-  "NetChill-Switch.apk": "c29c4b6d8e21aeb586410d851bd052c58bbb9ac5681503626ecb393f8c64eb0b",
-  "NetChill.apk": "55744dfa80181949effe07e03210ce1a1edda6240df48d3656523666e2ee351f",
+  "NetChill-Switch.apk": "d9d59d5a698a0d0d92f601fb19f2467a507bba707f0189c6b5f7d6a8e43c90d2",
+  "NetChill.apk": "9a888efa2bb60192d1228824e43a298dc7918ec2c6e981180e3fccef01c5ee19",
   "NetChill.nro": "260018dcac17ad32167c424e0a66b710f8664d3a27b4579e6d5deccb54f4eb7c"
  }
 }
