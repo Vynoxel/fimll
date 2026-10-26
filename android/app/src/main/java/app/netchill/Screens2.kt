@@ -95,7 +95,7 @@ fun CommentsSection(state: AppState, t: Title) {
     var spoiler by remember { mutableStateOf(false) }
     var replyTo by remember { mutableStateOf<JSONObject?>(null) }
     suspend fun load() { list = runCatching { state.api.getArr("/api/comments?title=" + Uri.encode(t.webId)).let { a -> (0 until a.length()).map { a.getJSONObject(it) } } }.getOrDefault(emptyList()) }
-    LaunchedEffect(t.key) { if (!state.offline) load() }
+    LaunchedEffect(t.key, state.commentsRev) { if (!state.offline) load() }
     Column(Modifier.padding(horizontal = 16.dp)) {
         val all = list.orEmpty()
         val reviews = all.filter { it.optString("kind") == "review" }
@@ -118,7 +118,7 @@ fun CommentsSection(state: AppState, t: Title) {
                     scope.launch {
                         val body = JSONObject().put("title", t.webId).put("text", text.trim()).put("spoiler", spoiler).put("author", state.profile?.name ?: state.user?.name ?: "")
                         replyTo?.let { body.put("parent", it.optString("id")) } ?: if (stars > 0) body.put("kind", "review").put("stars", stars) else body
-                        runCatching { state.api.post("/api/comments", body) }.onSuccess { text = ""; stars = 0; spoiler = false; replyTo = null; load(); toast(ctx, "Đã gửi") }
+                        runCatching { state.api.post("/api/comments", body) }.onSuccess { text = ""; stars = 0; spoiler = false; replyTo = null; state.commentsRev++; toast(ctx, "Đã gửi") }
                             .onFailure { toast(ctx, it.message) }
                     }
                 }, enabled = text.isNotBlank() || (stars > 0 && replyTo == null), colors = ButtonDefaults.buttonColors(containerColor = Red)) { Text("Gửi") }

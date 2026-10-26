@@ -1,7 +1,7 @@
 {
- "version": "2.6.1",
- "code": 37,
- "notes": "• Trang phim: thêm khung điểm như web — điểm IMDb / TMDB và điểm Net&Chill (trung bình đánh giá có sao)\n• Hai nút Xem Từ Đầu và Tải Về giờ cùng cỡ",
+ "version": "2.7.0",
+ "code": 38,
+ "notes": "• Trang phim: thêm ô Điểm Của Bạn — chạm sao để chấm 1–10, chấm lại thì thay điểm cũ\n• Giao diện giống web hơn: tiêu đề mục có vạch đỏ, chữ viết hoa đầu, thanh dưới có vạch đỏ ở mục đang chọn\n• Trang chủ: ảnh bìa có nhãn viên đỏ, nút Xem Ngay / Chi Tiết / thêm Danh sách như web\n• Tài Khoản: thẻ chào như web với ô Đang Xem · Trong Danh Sách · ChillX\n• Tìm Kiếm: hiện thời lượng phim lẻ dưới poster",
  "size": {
   "NetChill.apk": "3,0 MB",
   "NetChill-Switch.apk": "3,0 MB",
@@ -19,13 +19,13 @@
   "notes": "• Sửa lỗi: bấm Xem vẫn mở trình duyệt — giờ xem ngay trong ứng dụng (bản Switch 720p)\n• Tắt ứng dụng khi đang xem không còn làm app chuyển hẳn sang trình duyệt\n• Muốn dùng trình duyệt: Menu (+) → Mở phim bằng"
  },
  "updated": {
-  "NetChill-Switch.apk": 1792987346284,
-  "NetChill.apk": 1792987346284,
+  "NetChill-Switch.apk": 1792987977850,
+  "NetChill.apk": 1792987977850,
   "NetChill.nro": 1792967555070
  },
  "sha256": {
-  "NetChill-Switch.apk": "ed63b506f60deb681339cf994e58806de33198d243dcf4c1efbfbe7800d630da",
-  "NetChill.apk": "769f44729aa8d0df3e09641c36b1a463401415b1a13f8e6baa6cc52304128e77",
+  "NetChill-Switch.apk": "b2aafaa5ebc01802a9afc3427f8ad074d5786448aa6622a338f56e6e803b3357",
+  "NetChill.apk": "ee9955583cca22f3b12542c560f75cea1b188d829d84075ad843a5f7728b3c3d",
   "NetChill.nro": "260018dcac17ad32167c424e0a66b710f8664d3a27b4579e6d5deccb54f4eb7c"
  }
 }

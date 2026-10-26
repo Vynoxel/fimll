@@ -75,6 +75,8 @@ class AppState(val api: Api) {
     var ratings by mutableStateOf<Map<String, Int>>(emptyMap())
     var follows by mutableStateOf<Set<String>>(emptySet())
     var likes by mutableStateOf<Map<String, Int>>(emptyMap())
+    /** Tăng khi bình luận / đánh giá đổi để khung điểm và mục bình luận cùng tải lại */
+    var commentsRev by mutableStateOf(0)
     var schedule by mutableStateOf<List<JSONObject>>(emptyList())
     /** Mở Tìm kiếm với bộ lọc có sẵn (bấm "Xem tất cả" ở trang chủ): kind = "show" | "movie" | "", genre */
     var searchKind by mutableStateOf("")

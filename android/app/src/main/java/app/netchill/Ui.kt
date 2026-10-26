@@ -302,8 +302,8 @@ fun ProfilesScreen(state: AppState) {
 // ---------- Khung chính có thanh dưới ----------
 @Composable
 fun MainTabs(state: AppState) {
-    val tabs = listOf(Triple(Screen.Home, Icons.Filled.Home, "Trang chủ"), Triple(Screen.Search, Icons.Filled.Search, "Tìm kiếm"),
-        Triple(Screen.Downloads, Icons.Filled.DownloadForOffline, "Tải xuống"), Triple(Screen.Account, Icons.Filled.Person, "Tài khoản"))
+    val tabs = listOf(Triple(Screen.Home, Icons.Filled.Home, "Trang Chủ"), Triple(Screen.Search, Icons.Filled.Search, "Tìm Kiếm"),
+        Triple(Screen.Downloads, Icons.Filled.DownloadForOffline, "Tải Xuống"), Triple(Screen.Account, Icons.Filled.Person, "Tài Khoản"))
     // Màn ngang (Switch, máy tính bảng): thanh menu dọc bên trái kiểu TV
     if (isWide()) {
         Row(Modifier.fillMaxSize().background(Bg)) {
@@ -410,7 +410,10 @@ fun HomeScreen(state: AppState) {
 }
 
 @Composable
-fun RowTitle(text: String) = Text(text, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(start = 14.dp, top = 22.dp, bottom = 10.dp))
+fun RowTitle(text: String) = Row(Modifier.padding(start = 14.dp, top = 22.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+    if (!isWide()) { Box(Modifier.width(4.dp).height(20.dp).clip(RoundedCornerShape(2.dp)).background(Red)); Spacer(Modifier.width(8.dp)) }
+    Text(text.tc(), fontSize = 19.sp, fontWeight = FontWeight.ExtraBold)
+}
 
 @Composable
 fun PosterRow(state: AppState, title: String, list: List<Title>) {
@@ -626,7 +629,7 @@ fun SearchScreen(state: AppState) {
         val full = { content: @Composable () -> Unit -> item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) { content() } }
         full {
             Column(Modifier.statusBarsPadding().padding(top = 14.dp)) {
-                Text("Tìm kiếm", fontSize = 28.sp, fontWeight = FontWeight.Black, modifier = Modifier.padding(start = 4.dp, bottom = 10.dp))
+                Text("Tìm Kiếm", fontSize = 28.sp, fontWeight = FontWeight.Black, modifier = Modifier.padding(start = 4.dp, bottom = 10.dp))
                 TextField(q, { q = it }, placeholder = { Text("Tên phim, diễn viên, thể loại…", color = Muted) }, singleLine = true,
                     leadingIcon = { Icon(Icons.Filled.Search, null, tint = Muted) },
                     trailingIcon = {
@@ -641,19 +644,19 @@ fun SearchScreen(state: AppState) {
                     modifier = Modifier.fillMaxWidth())
                 // Lọc: loại phim + sắp xếp
                 Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    chip("Tất cả", kind.isEmpty()) { kind = "" }
-                    chip("Phim bộ", kind == "show") { kind = if (kind == "show") "" else "show" }
-                    chip("Phim lẻ", kind == "movie") { kind = if (kind == "movie") "" else "movie" }
+                    chip("Tất Cả", kind.isEmpty()) { kind = "" }
+                    chip("Phim Bộ", kind == "show") { kind = if (kind == "show") "" else "show" }
+                    chip("Phim Lẻ", kind == "movie") { kind = if (kind == "movie") "" else "movie" }
                     Spacer(Modifier.weight(1f))
                     var open by remember { mutableStateOf(false) }
                     Box {
                         Row(Modifier.clip(RoundedCornerShape(18.dp)).focusRing(18).clickable { open = true }.padding(horizontal = 8.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Filled.Sort, null, tint = Muted, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(4.dp))
-                            Text(mapOf("new" to "Mới nhất", "az" to "A–Z", "year" to "Năm")[sort]!!, color = Muted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            Text(mapOf("new" to "Mới Cập Nhật", "az" to "Tên A–Z", "year" to "Năm")[sort]!!, color = Muted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                         }
                         DropdownMenu(open, { open = false }) {
-                            listOf("new" to "Mới cập nhật", "az" to "Tên A–Z", "year" to "Năm phát hành").forEach { (key, label) ->
+                            listOf("new" to "Mới Cập Nhật", "az" to "Tên A–Z", "year" to "Năm Phát Hành").forEach { (key, label) ->
                                 DropdownMenuItem(text = { Text(label, fontWeight = if (sort == key) FontWeight.Bold else FontWeight.Normal) }, onClick = { sort = key; open = false },
                                     leadingIcon = { if (sort == key) Icon(Icons.Filled.Check, null, tint = Red) })
                             }
@@ -662,7 +665,7 @@ fun SearchScreen(state: AppState) {
                 }
                 genre?.let { g ->
                     Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("Thể loại:", color = Muted, fontSize = 13.sp); Spacer(Modifier.width(8.dp))
+                        Text("Thể Loại:", color = Muted, fontSize = 13.sp); Spacer(Modifier.width(8.dp))
                         Row(Modifier.clip(RoundedCornerShape(18.dp)).background(Red).clickable { genre = null }.padding(start = 12.dp, end = 8.dp, top = 5.dp, bottom = 5.dp),
                             verticalAlignment = Alignment.CenterVertically) {
                             Text(g, fontSize = 13.sp, fontWeight = FontWeight.Bold); Icon(Icons.Filled.Close, "Bỏ lọc", modifier = Modifier.padding(start = 4.dp).size(16.dp))
@@ -676,7 +679,7 @@ fun SearchScreen(state: AppState) {
             if (recent.isNotEmpty()) full {
                 Column {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
-                        Text("Tìm gần đây", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.weight(1f))
+                        Text("Tìm Gần Đây", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.weight(1f))
                         Text("Xoá", color = Muted, fontSize = 13.sp, modifier = Modifier.clip(RoundedCornerShape(12.dp)).clickable { recent = emptyList(); saveRecent(ctx, recent) }.padding(8.dp))
                     }
                     recent.forEach { r ->
@@ -691,7 +694,7 @@ fun SearchScreen(state: AppState) {
             }
             if (genreCount.isNotEmpty()) full {
                 Column {
-                    Text("Thể loại", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(top = 8.dp, bottom = 10.dp))
+                    Text("Thể Loại", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(top = 8.dp, bottom = 10.dp))
                     genreCount.take(12).chunked(2).forEach { pair ->
                         Row(Modifier.padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             pair.forEach { (g, n) ->
@@ -714,7 +717,7 @@ fun SearchScreen(state: AppState) {
                     }
                 }
             }
-            full { Text("Gợi ý cho bạn", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(top = 4.dp)) }
+            full { Text("Gợi Ý Cho Bạn", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(top = 4.dp)) }
         } else full {
             Text("${res.size} phim" + if (k.isNotEmpty()) " cho “${q.trim()}”" else "", color = Muted, fontSize = 13.sp, fontWeight = FontWeight.Bold)
         }
@@ -724,7 +727,7 @@ fun SearchScreen(state: AppState) {
                 Poster(state, t)
                 // Phim không có poster dọc: tên đã ghi trên ảnh
                 if (t.poster != null) Text(t.name, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 5.dp, start = 2.dp))
-                Text(listOfNotNull(t.meta?.year?.toString(), if (t.isShow) "${t.episodes.size} tập" else null).joinToString(" · "), fontSize = 11.sp, color = Muted,
+                Text(listOfNotNull(t.meta?.year?.toString(), if (t.isShow) "${t.episodes.size} tập" else durText(t.first.duration).ifEmpty { null }).joinToString(" · "), fontSize = 11.sp, color = Muted,
                     modifier = Modifier.padding(start = 2.dp))
             }
         }
@@ -746,42 +749,48 @@ fun AccountScreen(state: AppState) {
     }
     val pc = parseColor(state.profile?.color ?: "#e50914")
     Column(Modifier.fillMaxSize().verticalScroll(androidx.compose.foundation.rememberScrollState())) {
-        // Đầu trang: nền màu hồ sơ, ảnh đại diện, tên, gói
-        Box(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(pc.copy(alpha = 0.35f), Bg)))) {
-            Column(Modifier.statusBarsPadding().padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 6.dp)) {
-                Text("Tài khoản", fontSize = 28.sp, fontWeight = FontWeight.Black)
-                Spacer(Modifier.height(16.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(64.dp).clip(RoundedCornerShape(18.dp)).background(pc), contentAlignment = Alignment.Center) {
-                        Text((state.profile?.name ?: u?.name ?: "?").take(1).uppercase(), fontSize = 28.sp, fontWeight = FontWeight.Black)
-                    }
-                    Spacer(Modifier.width(14.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(state.profile?.name ?: u?.name.orEmpty(), fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                        Text("@" + u?.name.orEmpty() + if (u?.admin == true) " · quản trị viên" else "", color = Muted, fontSize = 13.sp)
-                    }
-                    if ((state.library?.profiles?.size ?: 0) > 1) Text("Đổi", fontSize = 13.sp, fontWeight = FontWeight.Bold,
-                        modifier = Modifier.clip(RoundedCornerShape(16.dp)).background(Color(0x22FFFFFF)).focusRing(16).clickable { state.tab(Screen.Profiles) }
-                            .padding(horizontal = 14.dp, vertical = 7.dp))
+        // Đầu trang như web: thẻ chào có viền vàng mờ, ảnh đại diện tròn viền đỏ, nhãn ChillX, ô số liệu
+        val cx = u?.chillx == true
+        Column(Modifier.statusBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp).fillMaxWidth().clip(RoundedCornerShape(20.dp))
+            .background(Brush.linearGradient(listOf(pc.copy(alpha = 0.22f), Color(0xFF17171C), Color(0x332A2000))))
+            .border(1.dp, Color(0x55F5C518), RoundedCornerShape(20.dp)).padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(72.dp).clip(CircleShape).background(Color(0xFFE50914)).padding(3.dp).clip(CircleShape).background(Bg).padding(3.dp).clip(CircleShape).background(pc),
+                    contentAlignment = Alignment.Center) {
+                    Text((state.profile?.name ?: u?.name ?: "?").take(1).uppercase(), fontSize = 28.sp, fontWeight = FontWeight.Black)
                 }
-                Spacer(Modifier.height(14.dp))
-                // Thẻ gói
-                val cx = u?.chillx == true
-                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
-                    .background(if (cx) Brush.linearGradient(listOf(Color(0xFF3A2A00), Color(0xFF6B4D00))) else Brush.linearGradient(listOf(Card, Card)))
-                    .then(if (!state.offline && (u?.admin != true || state.api.profileId != null)) Modifier.clickable { state.go(Screen.ChillX) } else Modifier).padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    IconTile(Icons.Filled.WorkspacePremium, Gold, 40)
-                    Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(if (cx) "ChillX đang bật" else "Tài khoản thường", fontWeight = FontWeight.Bold, color = if (cx) Gold else Color.White)
-                        Text(if (cx) (u?.chillxUntil?.let { "Còn ${((it - System.currentTimeMillis()) / 86_400_000).coerceAtLeast(0)} ngày · phim độc quyền, 4K, phụ đề AI" } ?: "Phim độc quyền, 4K, phụ đề AI, tải offline")
-                            else "Nâng cấp ChillX để xem phim độc quyền, bản 4K, phụ đề AI, tải offline", color = Color(0xFFCFCFD4), fontSize = 12.sp, lineHeight = 16.sp)
-                    }
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("Xin chào,", color = Muted, fontSize = 13.sp)
+                    Text(state.profile?.name ?: u?.name.orEmpty(), fontSize = 22.sp, fontWeight = FontWeight.Black, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("@" + u?.name.orEmpty() + if (u?.admin == true) " · Quản Trị Viên" else "", color = Muted, fontSize = 13.sp)
+                    if (cx) Text("ChillX", Modifier.padding(top = 4.dp).clip(RoundedCornerShape(6.dp)).background(Gold).padding(horizontal = 8.dp, vertical = 2.dp),
+                        color = Color.Black, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 }
             }
+            if ((state.library?.profiles?.size ?: 0) > 1) Row(Modifier.padding(top = 14.dp).fillMaxWidth().height(42.dp).clip(RoundedCornerShape(12.dp))
+                .border(1.dp, Color(0x40FFFFFF), RoundedCornerShape(12.dp)).focusRing(12).clickable { state.tab(Screen.Profiles) },
+                horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.SwitchAccount, null, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Đổi Hồ Sơ", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+            }
+            // Ô số liệu: Đang Xem · Trong Danh Sách · ChillX
+            val watching = state.progress.values.count { it.pct in 0.02f..0.92f }
+            Row(Modifier.padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                @Composable fun stat(v: String, k: String, c: Color = Color.White, go: (() -> Unit)?) =
+                    Column(Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(Color(0x59000000)).border(1.dp, Color(0x14FFFFFF), RoundedCornerShape(12.dp))
+                        .then(if (go != null) Modifier.clickable(onClick = go) else Modifier).padding(vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(v, fontWeight = FontWeight.Black, fontSize = 18.sp, color = c, maxLines = 1)
+                        Text(k, color = Muted, fontSize = 11.sp, maxLines = 1)
+                    }
+                stat("$watching", "Đang Xem") { state.go(Screen.History) }
+                stat("${state.favs.size}", "Trong Danh Sách") { state.go(Screen.MyList) }
+                stat(if (!cx) "Chưa Có" else u?.chillxUntil?.let { "${((it - System.currentTimeMillis()) / 86_400_000).coerceAtLeast(0)} Ngày" } ?: "Trọn Đời", "ChillX",
+                    if (cx) Gold else Color.White, if (!state.offline && (u?.admin != true || state.api.profileId != null)) ({ state.go(Screen.ChillX) }) else null)
+            }
+            if (!cx && !state.offline) Text("Nâng cấp ChillX để xem phim độc quyền, bản 4K, phụ đề AI, tải offline", color = Color(0xFFCFCFD4), fontSize = 12.sp,
+                modifier = Modifier.padding(top = 10.dp).clickable { state.go(Screen.ChillX) })
         }
-        SectionCard("Của tôi") {
+        SectionCard("Của Tôi") {
             SettingRow(Icons.AutoMirrored.Filled.List, Color(0xFF4DA3FF), "Danh sách của tôi", "${state.favs.size} phim") { state.go(Screen.MyList) }
             RowDivider()
             SettingRow(Icons.Filled.History, Color(0xFFFF8A3D), "Đang xem", "Các tập xem dở") { state.go(Screen.History) }
@@ -790,7 +799,7 @@ fun AccountScreen(state: AppState) {
                 SettingRow(Icons.Filled.Translate, Color(0xFF34C77B), "Sổ tay ngoại ngữ", badge = "ChillX") { state.go(Screen.Notebook) }
             }
         }
-        if (!state.offline) SectionCard("Khám phá") {
+        if (!state.offline) SectionCard("Khám Phá") {
             SettingRow(Icons.Filled.Event, Color(0xFFB36BFF), "Lịch chiếu", "Tập sắp công chiếu") { state.go(Screen.Schedule) }
             RowDivider()
             SettingRow(Icons.Filled.AutoAwesome, Gold, "Tối nay xem gì?", "AI gợi ý theo sở thích") { state.go(Screen.AiPick) }
@@ -798,7 +807,7 @@ fun AccountScreen(state: AppState) {
             SettingRow(Icons.Filled.Groups, Color(0xFF4DD0E1), "Vào phòng xem chung", "Xem cùng bạn bè, đồng bộ từng giây") { joinParty = true }
             if (state.adultAllowed) { RowDivider(); SettingRow(Icons.Filled.Whatshot, Color(0xFFFF4D57), "Góc 18+", badge = "18+") { state.go(Screen.Adult) } }
         }
-        SectionCard("Cài đặt") {
+        SectionCard("Cài Đặt") {
             SettingRow(Icons.Filled.Notifications, Color(0xFFFF4D57), "Thông báo tập mới", "Bộ đang theo dõi có tập mới / tới giờ công chiếu", trailing = {
                 Switch(notifyOn, { on ->
                     if (on && Build.VERSION.SDK_INT >= 33 && !Notify.allowed(ctx)) askNotify.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -814,7 +823,7 @@ fun AccountScreen(state: AppState) {
                 })
             }
         }
-        SectionCard("Ứng dụng") {
+        SectionCard("Ứng Dụng") {
             // Cập nhật ngay trong ứng dụng (bản Switch tải đúng file Switch)
             SettingRow(Icons.Filled.SystemUpdate, Color(0xFF4DA3FF), "Cập nhật ứng dụng",
                 "Bản ${BuildConfig.VERSION_NAME}" + (Updater.info?.let { " · có bản mới ${it.version}" } ?: ""), badge = Updater.info?.let { "MỚI" }, badgeColor = Red) {

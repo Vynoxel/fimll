@@ -60,7 +60,7 @@ fun QuickChips(state: AppState) {
                 verticalAlignment = Alignment.CenterVertically) {
                 Icon(ic, null, tint = if (label == "AI gợi ý") Gold else Color(0xFFD0D0D6), modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text(label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Text(label.tc(), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             }
         }
     }
@@ -70,10 +70,12 @@ fun QuickChips(state: AppState) {
 @Composable
 fun SectionHead(title: String, onAll: (() -> Unit)? = null) {
     Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 6.dp, top = 20.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(title, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        // Vạch đỏ đầu tiêu đề như web
+        Box(Modifier.width(4.dp).height(20.dp).clip(RoundedCornerShape(2.dp)).background(Red)); Spacer(Modifier.width(8.dp))
+        Text(title.tc(), fontSize = 19.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
         onAll?.let {
             Row(Modifier.clip(RoundedCornerShape(14.dp)).focusRing(14).clickable(onClick = it).padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Xem tất cả", color = Muted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Text("Xem Tất Cả", color = Muted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 Icon(Icons.Filled.ChevronRight, null, tint = Muted, modifier = Modifier.size(18.dp))
             }
         }
@@ -92,7 +94,7 @@ fun PosterSection(state: AppState, title: String, list: List<Title>, onAll: (() 
 /** Top 10: số thứ tự lớn viền chữ cạnh poster */
 @Composable
 fun Top10Row(state: AppState, list: List<Title>) {
-    SectionHead("Top 10 được yêu thích")
+    SectionHead("Top 10 Được Yêu Thích")
     LazyRow(contentPadding = PaddingValues(horizontal = 6.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
         itemsIndexed(list.take(10), key = { _, t -> t.key }) { i, t ->
             Row(verticalAlignment = Alignment.Bottom) {

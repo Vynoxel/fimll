@@ -32,7 +32,7 @@ val Muted = Color(0xFF9A9AA2)
 @Composable
 fun ScreenTitle(text: String, sub: String? = null) {
     Column(Modifier.padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 8.dp)) {
-        Text(text, fontSize = 28.sp, fontWeight = FontWeight.Black)
+        Text(text.tc(), fontSize = 28.sp, fontWeight = FontWeight.Black)
         sub?.let { Text(it, color = Muted, fontSize = 13.sp, modifier = Modifier.padding(top = 2.dp)) }
     }
 }
@@ -49,7 +49,7 @@ fun IconTile(icon: ImageVector, tint: Color, size: Int = 36) {
 @Composable
 fun SectionCard(title: String? = null, content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
-        title?.let { Text(it.uppercase(), color = Muted, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp, modifier = Modifier.padding(start = 6.dp, bottom = 6.dp, top = 8.dp)) }
+        title?.let { Text(it.tc(), color = Color(0xFFB9B9C2), fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 4.dp, bottom = 8.dp, top = 10.dp)) }
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Card), content = content)
     }
 }
@@ -66,7 +66,7 @@ fun SettingRow(icon: ImageVector, tint: Color, label: String, sub: String? = nul
         IconTile(icon, tint)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(label, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = labelColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(label.tc(), fontSize = 15.sp, fontWeight = FontWeight.Medium, color = labelColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
             sub?.let { Text(it, color = Muted, fontSize = 12.sp, lineHeight = 16.sp) }
         }
         badge?.let {
@@ -80,7 +80,7 @@ fun SettingRow(icon: ImageVector, tint: Color, label: String, sub: String? = nul
     }
 }
 
-/** Thanh menu dưới gọn (64dp): mục đang chọn có biểu tượng đỏ trong nền mờ */
+/** Thanh menu dưới như web: mục đang chọn có vạch đỏ phía trên, biểu tượng đỏ trong nền mờ, chữ viết hoa đầu */
 @Composable
 fun AppBottomBar(items: List<Triple<Screen, ImageVector, String>>, current: Screen, onPick: (Screen) -> Unit) {
     Column(Modifier.fillMaxWidth().background(Color(0xF20B0B0E))) {
@@ -88,14 +88,17 @@ fun AppBottomBar(items: List<Triple<Screen, ImageVector, String>>, current: Scre
         Row(Modifier.fillMaxWidth().navigationBarsPadding().height(62.dp), verticalAlignment = Alignment.CenterVertically) {
             items.forEach { (s, ic, label) ->
                 val on = current == s
-                Column(Modifier.weight(1f).fillMaxHeight().focusRing(12).clickable { onPick(s) }, horizontalAlignment = Alignment.CenterHorizontally,
+                Box(Modifier.weight(1f).fillMaxHeight()) {
+                if (on) Box(Modifier.align(Alignment.TopCenter).width(28.dp).height(2.5.dp).clip(RoundedCornerShape(bottomStart = 2.dp, bottomEnd = 2.dp)).background(Red))
+                Column(Modifier.fillMaxSize().focusRing(12).clickable { onPick(s) }, horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center) {
                     Box(Modifier.width(52.dp).height(28.dp).clip(RoundedCornerShape(14.dp)).background(if (on) Red.copy(alpha = 0.18f) else Color.Transparent),
                         contentAlignment = Alignment.Center) {
                         Icon(ic, label, tint = if (on) Color(0xFFFF4D57) else Color(0xFF8E8E96), modifier = Modifier.size(22.dp))
                     }
-                    Text(label, fontSize = 11.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium, color = if (on) Color.White else Color(0xFF8E8E96),
+                    Text(label.tc(), fontSize = 11.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium, color = if (on) Color.White else Color(0xFF8E8E96),
                         modifier = Modifier.padding(top = 2.dp))
+                }
                 }
             }
         }
@@ -111,7 +114,7 @@ fun BackHead(title: String, onBack: () -> Unit, sub: String? = null) {
         }
         Spacer(Modifier.width(12.dp))
         Column {
-            Text(title, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(title.tc(), fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             sub?.let { Text(it, color = Muted, fontSize = 12.sp) }
         }
     }
@@ -122,7 +125,7 @@ fun BackHead(title: String, onBack: () -> Unit, sub: String? = null) {
 fun EmptyState(icon: ImageVector, title: String, sub: String) {
     Column(Modifier.fillMaxWidth().padding(vertical = 48.dp, horizontal = 32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.size(84.dp).clip(CircleShape).background(Card), contentAlignment = Alignment.Center) { Icon(icon, null, tint = Muted, modifier = Modifier.size(40.dp)) }
-        Text(title, fontWeight = FontWeight.Bold, fontSize = 17.sp, modifier = Modifier.padding(top = 14.dp))
+        Text(title.tc(), fontWeight = FontWeight.Bold, fontSize = 17.sp, modifier = Modifier.padding(top = 14.dp))
         Text(sub, color = Muted, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
     }
 }

@@ -32,6 +32,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import kotlinx.coroutines.launch
 
 // ---------- Trang phim trên điện thoại: bố cục như trang phim của web ----------
 // Nền ảnh mờ · poster lớn giữa màn hình (nút phát đỏ ở góc) · nhãn PHIM BỘ / PHIM LẺ · tên phim · nhãn năm / chất lượng / thời lượng ·
@@ -200,15 +201,47 @@ private fun fmtVotes(n: Int) = if (n >= 1_000_000) "%.1f triệu".format(n / 1e6
 
 @Composable
 fun ScoreMeter(state: AppState, t: Title) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
     var nc by remember(t.webId) { mutableStateOf<Pair<Double, Int>?>(null) }
-    LaunchedEffect(t.webId) {
-        nc = runCatching { state.api.getArr("/api/comments?title=" + android.net.Uri.encode(t.webId)) }.getOrNull()?.let { a ->
-            val st = (0 until a.length()).map { a.getJSONObject(it) }.filter { it.optString("kind") == "review" && it.optInt("stars") > 0 && it.isNull("parent") }.map { it.optInt("stars") }
-            if (st.isEmpty()) null else st.average() to st.size
-        }
+    var mine by remember(t.webId) { mutableStateOf<org.json.JSONObject?>(null) }
+    var pick by remember(t.webId) { mutableIntStateOf(0) }
+    var sending by remember { mutableStateOf(false) }
+    LaunchedEffect(t.webId, state.commentsRev) {
+        val all = runCatching { state.api.getArr("/api/comments?title=" + android.net.Uri.encode(t.webId)) }.getOrNull()?.let { a -> (0 until a.length()).map { a.getJSONObject(it) } } ?: return@LaunchedEffect
+        val rv = all.filter { it.optString("kind") == "review" && it.optInt("stars") > 0 }
+        nc = rv.map { it.optInt("stars") }.takeIf { it.isNotEmpty() }?.let { it.average() to it.size }
+        mine = rv.firstOrNull { it.optBoolean("mine") }
+        pick = mine?.optInt("stars") ?: 0
     }
     val cards = t.meta?.scores.orEmpty().map { (v, src, votes) -> Triple(v, src, if (votes > 0) "${fmtVotes(votes)} lượt chấm" else "trên thang 10") } +
         listOfNotNull(nc?.let { (v, n) -> Triple(v, "Net&Chill", "$n đánh giá") })
+    // Điểm của bạn: chạm sao để chấm (1–10) — giống ô chấm điểm của web, chấm lại thì thay điểm cũ, giữ lời đánh giá
+    if (!state.offline) Column(Modifier.padding(top = 16.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Card)
+        .border(1.dp, if (mine != null) Color(0x59F5C518) else Color(0x14FFFFFF), RoundedCornerShape(14.dp)).padding(horizontal = 12.dp, vertical = 10.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Điểm Của Bạn", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, modifier = Modifier.weight(1f))
+            Text(if (pick > 0) "$pick/10 · ${scoreWord(pick.toDouble())}" else "Chạm sao để chấm", color = if (pick > 0) scoreColor(pick.toDouble()) else Color.Gray,
+                fontSize = 13.sp, fontWeight = if (pick > 0) FontWeight.Bold else FontWeight.Normal)
+        }
+        Row(Modifier.padding(top = 6.dp).fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            for (i in 1..10) Box(Modifier.size(30.dp).clip(CircleShape).clickable(enabled = !sending) {
+                if (mine?.optInt("stars") == i) return@clickable
+                val old = mine; pick = i; sending = true
+                scope.launch {
+                    val body = org.json.JSONObject().put("title", t.webId).put("kind", "review").put("stars", i)
+                        .put("text", old?.optString("text").orEmpty()).put("spoiler", old?.optBoolean("spoiler") == true)
+                        .put("author", state.profile?.name ?: state.user?.name ?: "")
+                    runCatching { state.api.post("/api/comments", body) }
+                        .onSuccess { state.commentsRev++; toast(ctx, if (old == null) "Đã chấm $i/10" else "Đã đổi thành $i/10") }
+                        .onFailure { pick = old?.optInt("stars") ?: 0; toast(ctx, it.message) }
+                    sending = false
+                }
+            }, contentAlignment = Alignment.Center) {
+                Icon(if (i <= pick) Icons.Filled.Star else Icons.Filled.StarBorder, "$i sao", tint = if (i <= pick) Gold else Color(0x80FFFFFF), modifier = Modifier.size(24.dp))
+            }
+        }
+    }
     if (cards.isEmpty()) return
     // Hai thẻ mỗi hàng cho vừa màn hình điện thoại
     Column(Modifier.padding(top = 16.dp)) { cards.chunked(2).forEach { pair -> Row(Modifier.padding(bottom = 10.dp).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -242,3 +275,5 @@ fun ScoreMeter(state: AppState, t: Title) {
         if (pair.size == 1) Spacer(Modifier.weight(1f))
     } } }
 }
+
+private fun toast(ctx: android.content.Context, t: String?) = android.widget.Toast.makeText(ctx, t ?: "Lỗi", android.widget.Toast.LENGTH_SHORT).show()

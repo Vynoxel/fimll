@@ -45,14 +45,6 @@ fun ProgressBar(pct: Float, modifier: Modifier, track: Color = Color(0x44FFFFFF)
 /** Phim mới (≤ 3 ngày) */
 fun Title.isFresh() = System.currentTimeMillis() - updated < 3L * 86_400_000
 
-@Composable
-private fun SideAction(icon: ImageVector, label: String, tint: Color = Color.White, click: () -> Unit) =
-    Column(Modifier.width(76.dp).clip(RoundedCornerShape(10.dp)).focusRing(10).clickable(onClick = click).padding(vertical = 6.dp),
-        horizontalAlignment = Alignment.CenterHorizontally) {
-        Icon(icon, null, tint = tint, modifier = Modifier.size(24.dp))
-        Text(label, fontSize = 11.sp, color = Color(0xFFD0D0D6), maxLines = 1)
-    }
-
 /** Ảnh bìa trang chủ trên điện thoại: vuốt ngang đổi phim, tự đổi sau 8 giây */
 @Composable
 fun PhoneHero(state: AppState, picks: List<Title>, continuing: Set<String>) {
@@ -69,8 +61,10 @@ fun PhoneHero(state: AppState, picks: List<Title>, continuing: Set<String>) {
         }
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color(0xAA000000), 0.22f to Color.Transparent, 0.5f to Color.Transparent, 0.82f to Bg.copy(alpha = 0.92f), 1f to Bg)))
         Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(if (t.key in continuing) "ĐANG XEM DỞ" else if (t.isFresh()) "MỚI CẬP NHẬT" else "NỔI BẬT", color = Color(0xFFFF5A63),
-                fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
+            // Nhãn viên đỏ như web: ĐANG XEM DỞ / MỚI CẬP NHẬT / PHIM BỘ / PHIM LẺ
+            Text((if (t.key in continuing) "Đang xem dở" else if (t.isFresh()) "Mới cập nhật" else if (t.isShow) "Phim bộ" else "Phim lẻ").uppercase(),
+                Modifier.clip(RoundedCornerShape(20.dp)).background(Color(0x2EE50914)).border(1.dp, Color(0x59E50914), RoundedCornerShape(20.dp)).padding(horizontal = 12.dp, vertical = 4.dp),
+                color = Color(0xFFFF5A63), fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
             Text(t.name, fontSize = 30.sp, fontWeight = FontWeight.Black, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center, lineHeight = 34.sp,
                 modifier = Modifier.padding(vertical = 6.dp))
             TitleChips(t)
@@ -79,19 +73,26 @@ fun PhoneHero(state: AppState, picks: List<Title>, continuing: Set<String>) {
                 Spacer(Modifier.width(8.dp))
                 Text((if (t.isShow) "Tập ${resume.episode ?: "?"} · " else "") + leftText(resume, rp.pct), color = Color(0xFFD7D7DE), fontSize = 12.sp)
             }
-            Spacer(Modifier.height(12.dp))
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceEvenly, modifier = Modifier.fillMaxWidth()) {
+            Spacer(Modifier.height(14.dp))
+            // Hàng nút như web: Xem Ngay (trắng) · Chi Tiết (xám) · nút vuông thêm vào Danh sách
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                Row(Modifier.weight(1.2f).height(46.dp).clip(RoundedCornerShape(10.dp)).background(Color.White).focusRing(10).clickable { playVideo(ctx, resume) },
+                    horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Filled.PlayArrow, null, tint = Color.Black); Spacer(Modifier.width(4.dp))
+                    Text(when { rp != null && t.isShow -> "Tiếp Tập ${resume.episode ?: "?"}"; rp != null -> "Xem Tiếp"; else -> "Xem Ngay" }, color = Color.Black,
+                        fontWeight = FontWeight.Bold, fontSize = 16.sp, maxLines = 1)
+                }
+                Row(Modifier.weight(1f).height(46.dp).clip(RoundedCornerShape(10.dp)).background(Color(0x40FFFFFF)).focusRing(10).clickable { state.go(Screen.Detail(t.key)) },
+                    horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Outlined.Info, null, tint = Color.White, modifier = Modifier.size(20.dp)); Spacer(Modifier.width(6.dp))
+                    Text("Chi Tiết", fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1)
+                }
                 val fav = state.isFav(t)
-                SideAction(if (fav) Icons.Filled.Check else Icons.Filled.Add, if (fav) "Đã lưu" else "Danh sách", if (fav) Gold else Color.White) {
+                Box(Modifier.size(46.dp).clip(RoundedCornerShape(10.dp)).background(Color(0x40FFFFFF)).focusRing(10).clickable {
                     scope.launch { android.widget.Toast.makeText(ctx, if (state.toggleFav(t)) "Đã thêm vào Danh sách của tôi" else "Đã bỏ khỏi Danh sách", android.widget.Toast.LENGTH_SHORT).show() }
+                }, contentAlignment = Alignment.Center) {
+                    Icon(if (fav) Icons.Filled.Check else Icons.Filled.Add, if (fav) "Đã lưu" else "Thêm vào Danh sách", tint = if (fav) Gold else Color.White)
                 }
-                Button(onClick = { playVideo(ctx, resume) }, modifier = Modifier.height(46.dp).focusRing(10), shape = RoundedCornerShape(10.dp),
-                    contentPadding = PaddingValues(horizontal = 22.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black)) {
-                    Icon(Icons.Filled.PlayArrow, null); Spacer(Modifier.width(4.dp))
-                    Text(when { rp != null && t.isShow -> "Tập ${resume.episode ?: "?"}"; rp != null -> "Xem tiếp"; else -> "Phát" }, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                }
-                SideAction(Icons.Outlined.Info, "Thông tin") { state.go(Screen.Detail(t.key)) }
             }
             if (picks.size > 1) Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 picks.indices.forEach { k ->
