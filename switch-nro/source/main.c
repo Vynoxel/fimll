@@ -32,8 +32,8 @@
 #ifndef ASSET_DIR
 #define ASSET_DIR "romfs:/"
 #endif
-#define VERSION "2.3.0"
-#define VERSION_CODE 18
+#define VERSION "2.4.0"
+#define VERSION_CODE 19
 #define W 1280
 #define H 720
 
@@ -1083,6 +1083,11 @@ static bool playerStart(void) {
     if (mpv_set_option_string(mpv, "hwdec", "nvtegra-copy,auto-copy") < 0) mpv_set_option_string(mpv, "hwdec", "auto-copy");
     mpv_set_option_string(mpv, "user-agent", "NetChillNX/" VERSION);
     if (*ck) mpv_set_option_string(mpv, "http-header-fields", ck);
+    // Tiếng: gộp về 2 kênh (loa Switch / tai nghe), kênh giữa (lời thoại) giữ nguyên mức thay vì -3 dB → phim 5.1 / 7.1 không bị mất thoại
+    mpv_set_option_string(mpv, "audio-channels", "stereo");
+    mpv_set_option_string(mpv, "audio-swresample-o", "center_mix_level=1.0,surround_mix_level=0.6");
+    mpv_set_option_string(mpv, "audio-normalize-downmix", "no");
+    mpv_set_option_string(mpv, "volume-max", "200");
     mpv_set_option_string(mpv, "cache", "yes");
     mpv_set_option_string(mpv, "demuxer-max-bytes", appMode ? "48MiB" : "12MiB");   // mở từ Album: ít bộ nhớ
     mpv_set_option_string(mpv, "demuxer-max-back-bytes", "16MiB");
@@ -1133,15 +1138,17 @@ enum { PB_PLAY, PB_PREV, PB_NEXT, PB_SUB, PB_AUDIO, PB_SPEED, PB_FIT, PB_EPS, PB
 static int subSize = 1; static const char* SUBSZ[] = { "38", "46", "58" }; static const char* SUBSZN[] = { "Nhỏ", "Vừa", "Lớn" };
 static bool autoSkip, skippedOnce, optPanel, prefsLoaded; static int optSel, sleepMode; static Uint32 sleepAt;
 static const char* SLEEPN[] = { "Tắt", "15 Phút", "30 Phút", "60 Phút", "Hết Tập Này" }; static const int SLEEPM[] = { 0, 15, 30, 60, 0 };
-#define NOPT 7
+#define NOPT 9
+static int volIdx; static const int VOLS[] = { 100, 130, 160, 200 }; static bool dialog = true;   // âm lượng · lời thoại rõ (chuẩn hoá tiếng)
+#define DIALOG_AF "lavfi=[dynaudnorm=f=100:g=9:m=6:p=0.9]"
 static void loadPrefs(void) {
     if (prefsLoaded) return; prefsLoaded = true;
     char b[64]; loadText("player_prefs.txt", b, sizeof b);
-    int sp = 1, fi = 0, ss = 1, as = 0;
-    if (sscanf(b, "%d %d %d %d", &sp, &fi, &ss, &as) >= 1) { spIdx = sp >= 0 && sp < 5 ? sp : 1; fillMode = fi; subSize = ss >= 0 && ss < 3 ? ss : 1; autoSkip = as; }
+    int sp = 1, fi = 0, ss = 1, as = 0, vo = 0, dl = 1;
+    if (sscanf(b, "%d %d %d %d %d %d", &sp, &fi, &ss, &as, &vo, &dl) >= 1) { spIdx = sp >= 0 && sp < 5 ? sp : 1; fillMode = fi; subSize = ss >= 0 && ss < 3 ? ss : 1; autoSkip = as; volIdx = vo >= 0 && vo < 4 ? vo : 0; dialog = dl; }
 }
 static void playerReset(void) { loadPrefs(); skippedOnce = false; optPanel = false; epPanel = false; seekTarget = -1; }
-static void savePrefs(void) { char b[64]; snprintf(b, sizeof b, "%d %d %d %d", spIdx, fillMode, subSize, autoSkip); saveText("player_prefs.txt", b); }
+static void savePrefs(void) { char b[64]; snprintf(b, sizeof b, "%d %d %d %d %d %d", spIdx, fillMode, subSize, autoSkip, volIdx, dialog); saveText("player_prefs.txt", b); }
 static void drawStatus(void);
 static int nextEp(void) {
     if (playTi < 0 || playTi >= nTitles) return -1;
@@ -1212,11 +1219,14 @@ static void optChange(int i, int dir) {
     case 0: pAction(PB_SUB); break;
     case 1: subSize = (subSize + dir + 3) % 3; mpv_set_property_string(mpv, "sub-font-size", SUBSZ[subSize]); savePrefs(); break;
     case 2: pAction(PB_AUDIO); break;
-    case 3: spIdx = (spIdx + dir + 5) % 5; snprintf(v, sizeof v, "%.2f", SPEEDS[spIdx]); mpv_set_property_string(mpv, "speed", v); savePrefs(); break;
-    case 4: pAction(PB_FIT); break;
-    case 5: sleepMode = (sleepMode + dir + 5) % 5; sleepAt = SLEEPM[sleepMode] ? SDL_GetTicks() + SLEEPM[sleepMode] * 60000u : 0;
+    case 3: volIdx = (volIdx + dir + 4) % 4; snprintf(v, sizeof v, "%d", VOLS[volIdx]); mpv_set_property_string(mpv, "volume", v); savePrefs(); break;
+    case 4: dialog = !dialog; mpv_set_property_string(mpv, "af", dialog ? DIALOG_AF : ""); savePrefs();
+        osd(dialog ? "Lời thoại rõ: Bật (tiếng nhỏ được nâng lên)" : "Lời thoại rõ: Tắt"); break;
+    case 5: spIdx = (spIdx + dir + 5) % 5; snprintf(v, sizeof v, "%.2f", SPEEDS[spIdx]); mpv_set_property_string(mpv, "speed", v); savePrefs(); break;
+    case 6: pAction(PB_FIT); break;
+    case 7: sleepMode = (sleepMode + dir + 5) % 5; sleepAt = SLEEPM[sleepMode] ? SDL_GetTicks() + SLEEPM[sleepMode] * 60000u : 0;
         if (sleepMode) { char m[80]; snprintf(m, sizeof m, "Hẹn giờ tắt: %s", SLEEPN[sleepMode]); osd(m); } else osd("Đã tắt hẹn giờ"); break;
-    case 6: autoSkip = !autoSkip; savePrefs(); osd(autoSkip ? "Tự bỏ qua giới thiệu: Bật" : "Tự bỏ qua giới thiệu: Tắt"); break;
+    case 8: autoSkip = !autoSkip; savePrefs(); osd(autoSkip ? "Tự bỏ qua giới thiệu: Bật" : "Tự bỏ qua giới thiệu: Tắt"); break;
     }
 }
 static void playerUI(double pos, double dur, bool paused, bool buffering, double cached) {
@@ -1334,22 +1344,24 @@ static void playerUI(double pos, double dur, bool paused, bool buffering, double
         fillRect(px, 0, pw, H, 0x101116, 245);
         draw(fTitle, "Tùy Chọn", px + 28, 26, 0xffffff, 0);
         char sid[16] = ""; propStr("sid", sid, sizeof sid);
-        const char* names[NOPT] = { "Phụ Đề", "Cỡ Phụ Đề", "Âm Thanh", "Tốc Độ", "Khung Hình", "Hẹn Giờ Tắt", "Tự Bỏ Qua Giới Thiệu" };
+        const char* names[NOPT] = { "Phụ Đề", "Cỡ Phụ Đề", "Luồng Âm Thanh", "Âm Lượng", "Lời Thoại Rõ", "Tốc Độ", "Khung Hình", "Hẹn Giờ Tắt", "Tự Bỏ Qua Giới Thiệu" };
         char vals[NOPT][32];
         snprintf(vals[0], 32, "%s", !*sid || !strcmp(sid, "no") ? "Tắt" : "Bật");
         snprintf(vals[1], 32, "%s", SUBSZN[subSize]);
         char aid[16] = ""; propStr("aid", aid, sizeof aid); snprintf(vals[2], 32, "Luồng %s", *aid && strcmp(aid, "no") ? aid : "1");
-        snprintf(vals[3], 32, "%gx", SPEEDS[spIdx]);
-        snprintf(vals[4], 32, "%s", fillMode ? "Lấp Đầy" : "Vừa Khung");
-        snprintf(vals[5], 32, "%s", SLEEPN[sleepMode]);
-        snprintf(vals[6], 32, "%s", autoSkip ? "Bật" : "Tắt");
+        snprintf(vals[3], 32, "%d%%", VOLS[volIdx]);
+        snprintf(vals[4], 32, "%s", dialog ? "Bật" : "Tắt");
+        snprintf(vals[5], 32, "%gx", SPEEDS[spIdx]);
+        snprintf(vals[6], 32, "%s", fillMode ? "Lấp Đầy" : "Vừa Khung");
+        snprintf(vals[7], 32, "%s", SLEEPN[sleepMode]);
+        snprintf(vals[8], 32, "%s", autoSkip ? "Bật" : "Tắt");
         for (int i = 0; i < NOPT; i++) {
-            int y = 84 + i * 72; bool f = i == optSel;
-            roundRect(px + 16, y, pw - 32, 62, 12, f ? 0xffffff : 0x1b1c22, 255);
-            draw(fBold, names[i], px + 34, y + 17, f ? C_BG : 0xffffff, 0);
+            int y = 80 + i * 64; bool f = i == optSel;
+            roundRect(px + 16, y, pw - 32, 56, 12, f ? 0xffffff : 0x1b1c22, 255);
+            draw(fBold, names[i], px + 34, y + 14, f ? C_BG : 0xffffff, 0);
             char vv[48]; snprintf(vv, sizeof vv, "‹  %s  ›", vals[i]);
-            draw(fSmall, vv, px + pw - 34, y + 18, f ? C_RED : C_SUB, 2);
-            addHit(px + 16, y, pw - 32, 62, HK_MENU, i, 0);
+            draw(fSmall, vv, px + pw - 34, y + 15, f ? C_RED : C_SUB, 2);
+            addHit(px + 16, y, pw - 32, 56, HK_MENU, i, 0);
         }
         draw(fTiny, "←→ / A: Đổi · B: Đóng", px + 28, H - 34, C_SUB, 0);
     }
@@ -1369,6 +1381,8 @@ static bool playerFrame(u64 k, int tapx, int tapy, int sdx, int sdy) {
             if (*playSub) { static char ncSub[700]; ncUrl(ncSub, sizeof ncSub, playSub); const char* c[] = { "sub-add", ncSub, "select", "Phụ đề", NULL }; mpv_command_async(mpv, 0, c); }
             if (spIdx != 1) { char v[16]; snprintf(v, sizeof v, "%.2f", SPEEDS[spIdx]); mpv_set_property_string(mpv, "speed", v); }
             mpv_set_property_string(mpv, "sub-font-size", SUBSZ[subSize]);
+            { char v[8]; snprintf(v, sizeof v, "%d", VOLS[volIdx]); mpv_set_property_string(mpv, "volume", v); }
+            mpv_set_property_string(mpv, "af", dialog ? DIALOG_AF : "");
             if (fillMode) mpv_set_property_string(mpv, "panscan", "1.0");
             showUi();
         } else if (e->event_id == MPV_EVENT_LOG_MESSAGE) {

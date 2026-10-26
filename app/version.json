@@ -13,19 +13,19 @@
   "NetChill.nro": 30216783
  },
  "nro": {
-  "version": "2.3.0",
-  "code": 18,
+  "version": "2.4.0",
+  "code": 19,
   "bytes": 30216783,
-  "notes": "• Trang chủ: hàng Top 10 Được Yêu Thích (số thứ tự lớn) và Điểm Cao — Đáng Xem; poster có điểm ★ như web\n• Trang phim lẻ: hàng Có Thể Bạn Cũng Thích (phim cùng thể loại)\n• Trình phát: giữ ←→ để tua nhanh dần (10 → 30 → 60 giây mỗi nhịp)"
+  "notes": "• Sửa phim mất / nhỏ tiếng thoại (phim 5.1, 7.1): tiếng được gộp về 2 kênh, giữ to kênh lời thoại\n• Tùy Chọn thêm Âm Lượng (tới 200%) và Lời Thoại Rõ (nâng đoạn nói nhỏ, mặc định bật)"
  },
  "updated": {
   "NetChill-Switch.apk": 1792987977850,
   "NetChill.apk": 1792987977850,
-  "NetChill.nro": 1792992221833
+  "NetChill.nro": 1792993337896
  },
  "sha256": {
   "NetChill-Switch.apk": "b2aafaa5ebc01802a9afc3427f8ad074d5786448aa6622a338f56e6e803b3357",
   "NetChill.apk": "ee9955583cca22f3b12542c560f75cea1b188d829d84075ad843a5f7728b3c3d",
-  "NetChill.nro": "751065cddca65f47a5d5a6a35235e1a90668ffea505a0720eb3ebbf1bebb7064"
+  "NetChill.nro": "5db18132a5e6599c353268e1a8f16f1531a3ae8683c94c76b8c88151014e61a5"
  }
 }
