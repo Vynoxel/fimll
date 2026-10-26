@@ -844,12 +844,12 @@ fun AccountScreen(state: AppState) {
 // ---------- Tải về xem offline (ChillX, chỉ có trên ứng dụng) ----------
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
-fun DownloadButton(state: AppState, v: Video, t: Title?) {
+fun DownloadButton(state: AppState, v: Video, t: Title?, pill: Modifier? = null) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val dl = Offline.states[v.id]
     val askNotify = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
-    IconButton(onClick = {
+    val click: () -> Unit = {
         when {
             dl?.done == true -> Toast.makeText(ctx, "Đã tải — vào mục Tải xuống để xem / xoá", Toast.LENGTH_SHORT).show()
             dl != null && !dl.failed -> Toast.makeText(ctx, "Đang tải… ${dl.pct.toInt()}%", Toast.LENGTH_SHORT).show()
@@ -864,7 +864,21 @@ fun DownloadButton(state: AppState, v: Video, t: Title?) {
                 }
             }
         }
-    }) {
+    }
+    // Dạng nút viên có chữ (trang phim điện thoại) — cùng cỡ với các nút viên khác
+    if (pill != null) {
+        Row(pill.clickable { click() }, verticalAlignment = Alignment.CenterVertically) {
+            when {
+                dl?.done == true -> Icon(Icons.Filled.DownloadDone, null, tint = Gold, modifier = Modifier.size(16.dp))
+                dl != null && !dl.failed -> CircularProgressIndicator(progress = { dl.pct / 100f }, Modifier.size(14.dp), color = Gold, strokeWidth = 2.dp, trackColor = Color(0x33FFFFFF))
+                else -> Icon(Icons.Filled.Download, null, tint = Color.White, modifier = Modifier.size(16.dp))
+            }
+            Spacer(Modifier.width(6.dp))
+            Text(when { dl?.done == true -> "Đã Tải Về"; dl != null && !dl.failed -> "Đang Tải ${dl.pct.toInt()}%"; else -> "Tải Về" }, fontSize = 13.sp)
+        }
+        return
+    }
+    IconButton(onClick = click) {
         when {
             dl?.done == true -> Icon(Icons.Filled.DownloadDone, "Đã tải", tint = Gold)
             dl != null && !dl.failed -> CircularProgressIndicator(progress = { dl.pct / 100f }, Modifier.size(22.dp), color = Gold, strokeWidth = 2.5.dp, trackColor = Color(0x33FFFFFF))

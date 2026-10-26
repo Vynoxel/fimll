@@ -112,17 +112,14 @@ fun PhoneDetail(state: AppState, t: Title) {
                             }.tc(), fontWeight = FontWeight.Bold, fontSize = 17.sp, color = Color.White)
                         }
                     }
-                    // Nút phụ nhỏ: Xem từ đầu · Tải về (phim lẻ)
+                    // Nút phụ: Xem từ đầu · Tải về (phim lẻ) — hai nút viên cùng cỡ
+                    val pill = Modifier.height(36.dp).clip(RoundedCornerShape(18.dp)).background(Color(0x1FFFFFFF))
                     if ((rp != null && !locked) || (!t.isShow && !t.adult)) Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (rp != null && !locked) Row(Modifier.clip(RoundedCornerShape(20.dp)).background(Color(0x1FFFFFFF))
-                            .clickable { ctx.startActivity(Intent(ctx, PlayerActivity::class.java).putExtra("id", resume.id).putExtra("fromStart", true)) }
-                            .padding(horizontal = 14.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (rp != null && !locked) Row(pill.clickable { ctx.startActivity(Intent(ctx, PlayerActivity::class.java).putExtra("id", resume.id).putExtra("fromStart", true)) }
+                            .padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Filled.Replay, null, tint = Color.White, modifier = Modifier.size(16.dp)); Spacer(Modifier.width(6.dp)); Text("Xem Từ Đầu", fontSize = 13.sp)
                         }
-                        if (!t.isShow && !t.adult) Row(Modifier.clip(RoundedCornerShape(20.dp)).background(Color(0x1FFFFFFF)).padding(end = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                            DownloadButton(state, t.first, t)
-                            Text(if (Offline.states[t.first.id]?.done == true) "Đã Tải Về" else "Tải Về", fontSize = 13.sp)
-                        }
+                        if (!t.isShow && !t.adult) DownloadButton(state, t.first, t, pill.padding(horizontal = 14.dp))
                     }
                     Spacer(Modifier.height(10.dp))
                     TitleActions(state, t)
@@ -144,6 +141,7 @@ fun PhoneDetail(state: AppState, t: Title) {
                             color = Color(0xFFDDDDDD), fontSize = 12.sp) }
                     }
                 }
+                ScoreMeter(state, t)
                 // Các tập: ô 2 cột như web, tập đang xem đỏ, tập đã xem có vạch tiến độ; nhiều tập thì rút gọn 12 tập đầu
                 if (t.isShow) {
                     Row(Modifier.padding(top = 24.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -185,7 +183,6 @@ fun PhoneDetail(state: AppState, t: Title) {
                     row("Chất lượng", if (res >= 2000) "4K" else if (res >= 1000) "Full HD" else if (res > 0) "${res}p" else null)
                     row("Quốc gia", m?.countries?.joinToString(", "))
                     row("Độ tuổi", m?.age)
-                    row("Điểm", m?.rating?.let { "★ %.1f / 10".format(it) })
                     if (!t.adult) row("Diễn viên", m?.cast?.take(8)?.joinToString(", "))
                 }
             }
@@ -194,4 +191,54 @@ fun PhoneDetail(state: AppState, t: Title) {
         if (similar.isNotEmpty()) item { PosterRow(state, "Có Thể Bạn Cũng Thích", similar) }
         item { Spacer(Modifier.height(36.dp)) }
     }
+}
+
+// ---------- Khung điểm như web: vòng điểm IMDb / TMDB + điểm Net&Chill (trung bình các đánh giá có sao) ----------
+fun scoreColor(v: Double) = Color(if (v >= 8) 0xFF46D369 else if (v >= 6.5) 0xFFF5C518 else if (v >= 5) 0xFFF39C12 else 0xFFE50914)
+fun scoreWord(v: Double) = if (v >= 8.5) "Xuất Sắc" else if (v >= 7.5) "Rất Hay" else if (v >= 6.5) "Khá Hay" else if (v >= 5) "Trung Bình" else "Chưa Hay"
+private fun fmtVotes(n: Int) = if (n >= 1_000_000) "%.1f triệu".format(n / 1e6).replace(",0 ", " ").replace(".0 ", " ") else if (n >= 1000) "${n / 1000} nghìn" else "$n"
+
+@Composable
+fun ScoreMeter(state: AppState, t: Title) {
+    var nc by remember(t.webId) { mutableStateOf<Pair<Double, Int>?>(null) }
+    LaunchedEffect(t.webId) {
+        nc = runCatching { state.api.getArr("/api/comments?title=" + android.net.Uri.encode(t.webId)) }.getOrNull()?.let { a ->
+            val st = (0 until a.length()).map { a.getJSONObject(it) }.filter { it.optString("kind") == "review" && it.optInt("stars") > 0 && it.isNull("parent") }.map { it.optInt("stars") }
+            if (st.isEmpty()) null else st.average() to st.size
+        }
+    }
+    val cards = t.meta?.scores.orEmpty().map { (v, src, votes) -> Triple(v, src, if (votes > 0) "${fmtVotes(votes)} lượt chấm" else "trên thang 10") } +
+        listOfNotNull(nc?.let { (v, n) -> Triple(v, "Net&Chill", "$n đánh giá") })
+    if (cards.isEmpty()) return
+    // Hai thẻ mỗi hàng cho vừa màn hình điện thoại
+    Column(Modifier.padding(top = 16.dp)) { cards.chunked(2).forEach { pair -> Row(Modifier.padding(bottom = 10.dp).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        pair.forEach { (v, src, sub) ->
+            val c = scoreColor(v)
+            Row(Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(Card).border(1.dp, Color(0x14FFFFFF), RoundedCornerShape(14.dp)).padding(10.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(50.dp), contentAlignment = Alignment.Center) {
+                    androidx.compose.foundation.Canvas(Modifier.fillMaxSize().padding(3.dp)) {
+                        val w = 5.dp.toPx()
+                        val st = androidx.compose.ui.graphics.drawscope.Stroke(w, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                        drawCircle(Color(0x26FFFFFF), style = androidx.compose.ui.graphics.drawscope.Stroke(w))
+                        drawArc(c, -90f, (360f * v / 10f).toFloat(), false, style = st)
+                    }
+                    Text("%.1f".format(v), fontWeight = FontWeight.Black, fontSize = 14.sp)
+                }
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(if (src == "Điểm") "★ Điểm" else src, fontSize = 11.sp, fontWeight = FontWeight.Black, maxLines = 1,
+                        color = when (src) { "IMDb" -> Color(0xFF1A1300); "TMDB" -> Color(0xFF032541); else -> Color.White },
+                        modifier = Modifier.clip(RoundedCornerShape(4.dp)).background(when (src) { "IMDb" -> Color(0xFFF5C518); "TMDB" -> Color(0xFF01B4E4); "Net&Chill" -> Red; else -> Color(0x33FFFFFF) })
+                            .padding(horizontal = 6.dp, vertical = 1.dp))
+                    Text(scoreWord(v), fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 3.dp))
+                    Text(sub, color = Color.Gray, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Box(Modifier.padding(top = 5.dp).fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)).background(Color(0x26FFFFFF))) {
+                        Box(Modifier.fillMaxWidth((v / 10).toFloat().coerceIn(0f, 1f)).fillMaxHeight().background(c))
+                    }
+                }
+            }
+        }
+        if (pair.size == 1) Spacer(Modifier.weight(1f))
+    } } }
 }

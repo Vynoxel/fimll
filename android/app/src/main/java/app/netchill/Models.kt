@@ -9,6 +9,8 @@ private fun JSONArray?.strings(): List<String> = if (this == null) emptyList() e
 data class Meta(
     val year: Int?, val genres: List<String>, val age: String?, val rating: Double?, val overview: String?,
     val countries: List<String>, val cast: List<String>, val originalTitle: String?,
+    /** Các thang điểm như web: IMDb, TMDB hoặc điểm nhập tay — (giá trị, nguồn, số lượt chấm) */
+    val scores: List<Triple<Double, String, Int>> = emptyList(),
 ) {
     companion object {
         fun parse(j: JSONObject?): Meta? = j?.let {
@@ -16,6 +18,14 @@ data class Meta(
                 it.optInt("year").takeIf { y -> y > 0 }, it.optJSONArray("genres").strings(), it.str("age"),
                 (it.optDouble("imdbRating").takeIf { r -> !r.isNaN() && r > 0 } ?: it.optDouble("rating").takeIf { r -> !r.isNaN() && r > 0 }),
                 it.str("overview"), it.optJSONArray("countries").strings(), it.optJSONArray("cast").strings(), it.str("originalTitle"),
+                buildList {
+                    fun d(k: String) = it.optDouble(k).takeIf { r -> !r.isNaN() && r > 0 }
+                    d("imdbRating")?.let { r -> add(Triple(r, "IMDb", it.optInt("imdbVotes"))) }
+                    d("rating")?.let { r ->
+                        val tmdb = it.optString("ratingSource") == "tmdb" || it.has("tmdbId") && !it.isNull("tmdbId")
+                        add(if (tmdb) Triple(r, "TMDB", it.optInt("tmdbVotes")) else Triple(r, if (d("imdbRating") == null && it.str("imdbId") != null) "IMDb" else "Điểm", 0))
+                    }
+                },
             )
         }
     }
