@@ -55,11 +55,11 @@ fun TitleActions(state: AppState, t: Title) {
     @Composable fun act(icon: ImageVector, label: String, on: Boolean = false, click: () -> Unit) =
         Column(Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = click).padding(horizontal = 10.dp, vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Icon(icon, null, tint = if (on) Gold else Color.White)
-            Text(label, fontSize = 11.sp, color = if (on) Gold else Color.LightGray)
+            Text(label.tc(), fontSize = 11.sp, color = if (on) Gold else Color.LightGray)
         }
     val needSub = t.episodes.filter { it.subtitle == null && it.aiSub == null }
     var asked by remember(t.key) { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.SpaceAround) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.SpaceAround) {
         val fav = state.isFav(t)
         act(if (fav) Icons.Filled.Check else Icons.Filled.Add, if (fav) "Đã thêm" else "Danh sách", fav) { scope.launch { toast(ctx, if (state.toggleFav(t)) "Đã thêm vào Danh sách của tôi" else "Đã bỏ khỏi Danh sách") } }
         act(Icons.Filled.Favorite, "Yêu thích", state.rating(t) == 3) { scope.launch { state.rate(t, 3) } }

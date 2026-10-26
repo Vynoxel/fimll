@@ -17,6 +17,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
@@ -447,57 +448,95 @@ fun DetailScreen(state: AppState, key: String) {
     val wide = isWide()
     LazyColumn(Modifier.fillMaxSize()) {
         if (wide) item { WideDetailHeader(state, t) }
+        // Điện thoại: ảnh nền cao tràn viền mờ dần xuống nền, poster + tên phim đè lên mép dưới ảnh (giống trang phim trên web)
         else item {
-            Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f)) {
-                AsyncImage(state.api.abs(t.backdrop ?: t.poster), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0x88000000), Color.Transparent, Bg))))
+            Box(Modifier.fillMaxWidth().height(330.dp)) {
+                Box(Modifier.fillMaxWidth().height(260.dp)) {
+                    AsyncImage(state.api.abs(t.backdrop ?: t.poster), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color(0x99000000), 0.35f to Color.Transparent, 0.75f to Color(0xAA0F1014), 1f to Bg)))
+                }
                 IconButton(onClick = { state.back() }, Modifier.statusBarsPadding().padding(4.dp)) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Quay lại", tint = Color.White) }
+            Row(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.Bottom) {
+                Box(Modifier.width(104.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(10.dp)).background(Card).border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(10.dp))) {
+                    AsyncImage(state.api.abs(t.poster ?: t.backdrop), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                }
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f)) {
+                    Text((if (t.isShow) "Phim bộ" else "Phim lẻ").uppercase(), Modifier.clip(RoundedCornerShape(20.dp)).background(Color(0x2EE50914))
+                        .border(1.dp, Color(0x59E50914), RoundedCornerShape(20.dp)).padding(horizontal = 10.dp, vertical = 3.dp),
+                        color = Color(0xFFFF5A63), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
+                    Spacer(Modifier.height(6.dp))
+                    Text(t.name, fontSize = 24.sp, lineHeight = 27.sp, fontWeight = FontWeight.Black, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                }
+            }
             }
         }
         item {
-            Column(Modifier.padding(horizontal = if (wide) 28.dp else 16.dp)) {
-                if (!wide) Text(t.name, fontSize = 26.sp, fontWeight = FontWeight.Black)
+            Column(Modifier.padding(horizontal = if (wide) 28.dp else 16.dp).padding(top = if (wide) 0.dp else 14.dp)) {
                 val m = t.meta
                 if (!wide) {
-                    Spacer(Modifier.height(8.dp)); TitleChips(t)
-                    val extra = listOfNotNull(m?.age, m?.rating?.let { "★ %.1f".format(it) }, m?.countries?.firstOrNull()).joinToString("  ·  ")
-                    if (extra.isNotEmpty()) Text(extra, color = Color.Gray, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
+                    TitleChips(t)
+                    val extra = listOfNotNull(m?.age?.let { "Độ tuổi $it" }, m?.rating?.let { "★ %.1f".format(it) }, m?.countries?.firstOrNull()).joinToString("  ·  ")
+                    if (extra.isNotEmpty()) Text(extra, color = Color(0xFFB9B9C2), fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
+                    Spacer(Modifier.height(14.dp))
                 }
-                if (!wide) Spacer(Modifier.height(8.dp))
                 // Phim độc quyền 18+ chưa mở khoá → nút mở khoá nằm ở khung 18+ bên dưới
                 val locked = t.adult && !resume.unlockWatch
-                if (!wide) Button(onClick = { playVideo(ctx, resume) }, enabled = !locked, modifier = Modifier.fillMaxWidth().height(50.dp), shape = RoundedCornerShape(8.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black)) {
-                    Icon(if (locked) Icons.Filled.Lock else Icons.Filled.PlayArrow, null)
-                    Text(when {
-                        locked -> "Chưa mở khoá"
-                        rp != null && t.isShow -> "Xem tiếp tập ${resume.episode ?: "?"}"
-                        rp != null -> "Xem tiếp"
-                        t.isShow -> "Phát tập ${resume.episode ?: 1}"
-                        else -> "Phát"
-                    }, fontWeight = FontWeight.Bold)
-                }
-                if (rp != null && !wide) {
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
-                        LinearProgressIndicator(progress = { rp.pct }, Modifier.weight(1f).height(3.dp).clip(RoundedCornerShape(2.dp)), color = Red, trackColor = Color(0x33FFFFFF))
-                        Spacer(Modifier.width(10.dp))
-                        Text(leftText(resume, rp.pct), color = Color.LightGray, fontSize = 12.sp)
-                    }
-                    if (!locked) OutlinedButton(onClick = { ctx.startActivity(Intent(ctx, PlayerActivity::class.java).putExtra("id", resume.id).putExtra("fromStart", true)) },
-                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp).height(44.dp), shape = RoundedCornerShape(8.dp)) {
-                        Icon(Icons.Filled.Replay, null, tint = Color.White); Spacer(Modifier.width(6.dp)); Text("Xem từ đầu", color = Color.White)
+                if (!wide) Box(Modifier.fillMaxWidth().height(52.dp).clip(RoundedCornerShape(12.dp))
+                    .background(if (locked) Brush.horizontalGradient(listOf(Color(0xFF3A3B44), Color(0xFF3A3B44))) else Brush.horizontalGradient(listOf(Red, Color(0xFFFF4D3D))))
+                    .clickable(enabled = !locked) { playVideo(ctx, resume) }, contentAlignment = Alignment.Center) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(if (locked) Icons.Filled.Lock else Icons.Filled.PlayArrow, null, tint = Color.White)
+                        Spacer(Modifier.width(6.dp))
+                        Text(when {
+                            locked -> "Chưa mở khoá"
+                            rp != null && t.isShow -> "Xem tiếp tập ${resume.episode ?: "?"}"
+                            rp != null -> "Xem tiếp"
+                            t.isShow -> "Xem tập ${resume.episode ?: 1}"
+                            else -> "Xem ngay"
+                        }.tc(), fontWeight = FontWeight.Bold, fontSize = 16.sp, color = Color.White)
                     }
                 }
-                if (!t.isShow) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
-                    DownloadButton(state, t.first, t)
-                    Text(when (Offline.states[t.first.id]?.done) { true -> "Đã tải — xem được khi không có mạng"; else -> "Tải về xem offline" }, color = Color.LightGray, fontSize = 13.sp)
+                if (rp != null && !wide) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 10.dp)) {
+                    LinearProgressIndicator(progress = { rp.pct }, Modifier.weight(1f).height(4.dp).clip(RoundedCornerShape(2.dp)), color = Red, trackColor = Color(0x33FFFFFF))
+                    Spacer(Modifier.width(10.dp))
+                    Text(leftText(resume, rp.pct), color = Color.LightGray, fontSize = 12.sp)
+                }
+                // Nút phụ: Xem từ đầu · Tải về (phim lẻ)
+                if (!wide && ((rp != null && !locked) || !t.isShow)) Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (rp != null && !locked) Row(Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(10.dp)).background(Card)
+                        .clickable { ctx.startActivity(Intent(ctx, PlayerActivity::class.java).putExtra("id", resume.id).putExtra("fromStart", true)) },
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+                        Icon(Icons.Filled.Replay, null, tint = Color.White, modifier = Modifier.size(20.dp)); Spacer(Modifier.width(6.dp)); Text("Xem Từ Đầu", fontSize = 14.sp)
+                    }
+                    if (!t.isShow) Row(Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(10.dp)).background(Card), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center) {
+                        DownloadButton(state, t.first, t)
+                        Text(if (Offline.states[t.first.id]?.done == true) "Đã Tải Về" else "Tải Về Xem Offline", fontSize = 14.sp, maxLines = 1)
+                    }
                 }
                 if (t.adult) AdultDetailPanel(state, t)
-                TitleActions(state, t)
-                if (t.description.isNotBlank() && !wide) Text(t.description, color = Color(0xFFDDDDDD), fontSize = 14.sp, lineHeight = 20.sp, modifier = Modifier.padding(top = 12.dp))
-                m?.genres?.takeIf { it.isNotEmpty() }?.let { Text("Thể loại: " + it.joinToString(", "), color = Color.Gray, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp)) }
-                if (!t.adult) m?.cast?.takeIf { it.isNotEmpty() }?.let { Text("Diễn viên: " + it.take(6).joinToString(", "), color = Color.Gray, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp)) }
-                if (t.isShow) Text("Các tập", fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 20.dp, bottom = 8.dp))
+                Box(Modifier.padding(top = if (wide) 0.dp else 14.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(if (wide) Color.Transparent else Card)) { TitleActions(state, t) }
+                // Mô tả: bỏ dòng trống thừa (mô tả lấy về hay kèm nhiều dòng trống → khoảng trống lớn), dài thì thu gọn 4 dòng
+                val desc = remember(t.description) { t.description.trim().replace(Regex("\\s*\\n\\s*\\n\\s*"), "\n").replace(Regex("[ \\t]+"), " ") }
+                var more by remember(t.key) { mutableStateOf(false) }
+                if (desc.isNotBlank() && !wide) {
+                    Text(desc, color = Color(0xFFDDDDDD), fontSize = 14.sp, lineHeight = 21.sp, maxLines = if (more) Int.MAX_VALUE else 4, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 14.dp).clickable { more = !more })
+                    if (desc.length > 180) Text(if (more) "Thu Gọn" else "Xem Thêm", color = Color(0xFFFF5A63), fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(top = 4.dp).clickable { more = !more })
+                }
+                m?.genres?.takeIf { it.isNotEmpty() }?.let { gs ->
+                    Row(Modifier.padding(top = 12.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        gs.forEach { g -> Text(g, Modifier.clip(RoundedCornerShape(20.dp)).border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(20.dp)).padding(horizontal = 10.dp, vertical = 4.dp),
+                            color = Color(0xFFDDDDDD), fontSize = 12.sp) }
+                    }
+                }
+                if (!t.adult) m?.cast?.takeIf { it.isNotEmpty() }?.let { Text("Diễn viên: " + it.take(6).joinToString(", "), color = Color.Gray, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(top = 10.dp)) }
+                if (t.isShow) Row(Modifier.padding(top = 22.dp, bottom = 8.dp), verticalAlignment = Alignment.Bottom) {
+                    Text("Các Tập", fontSize = 19.sp, fontWeight = FontWeight.ExtraBold)
+                    Spacer(Modifier.width(8.dp)); Text("${t.episodes.size} tập", color = Color.Gray, fontSize = 13.sp)
+                }
             }
         }
         if (t.isShow && wide) items(t.episodes.chunked(4), key = { it.first().id }) { row -> WideEpisodeRow(state, t, row, 4) }
