@@ -32,8 +32,8 @@
 #ifndef ASSET_DIR
 #define ASSET_DIR "romfs:/"
 #endif
-#define VERSION "2.0.4"
-#define VERSION_CODE 14
+#define VERSION "2.0.5"
+#define VERSION_CODE 15
 #define W 1280
 #define H 720
 
@@ -785,7 +785,7 @@ static Result webOpen(const char* url) {
     webConfigSetUserAgentAdditionalString(&cfg, "NetChillNX/" VERSION);
     return webConfigShow(&cfg, &reply);
 }
-static char openHash[200], openUrl[900], openProf[48];
+static char openHash[200], openUrl[1400], openProf[48];
 static volatile bool openReady;
 // Xin mã chuyển phiên → link /api/handoff?t=…&next=/nx.html?p=<hồ sơ>#/<trang> (đã mã hoá để nằm gọn trong tham số)
 static int handoffThread(void* _) {
@@ -850,7 +850,7 @@ static void toggleFav(Title* t) {
 
 // ============================================================ Trình phát ngay trong ứng dụng (mpv) ============================================================
 // Phát phim bằng mpv, giải mã phần cứng của Switch (nvtegra) — không mở trình duyệt. mpv vẽ bằng một ngữ cảnh OpenGL riêng
-// (giao diện SDL giữ ngữ cảnh của nó, không lẫn trạng thái). Lỗi khởi động / không phát được → mở trình duyệt như trước.
+// (giao diện SDL giữ ngữ cảnh của nó, không lẫn trạng thái). Lỗi → thử link qua máy chủ → vẫn lỗi thì mở thẳng file phim (không qua trang web).
 static SDL_Window* WIN;
 static SDL_GLContext uiCtx, mpvCtx;
 static mpv_handle* mpv;
@@ -860,7 +860,8 @@ static int playVi = -1, playTi = -1;
 static char playUrl[1400], playSub[400], playErr[200];
 static double playStart, playLastT, playDur;
 static volatile bool playNx;                          // đang phát bản Switch 720p (false: chưa có bản 720p → bản gốc)
-static volatile int playReq;                          // 0 không, 1 đang xin link, 2 có link, 3 lỗi
+static volatile int playReq;
+static int playTry;                                   // 0: link thẳng từ kho · 1: link qua máy chủ (?proxy=1)                          // 0 không, 1 đang xin link, 2 có link, 3 lỗi
 static Uint32 playSaveAt, playEofAt;
 static bool usePlayer = true;                        // Menu → Mở phim bằng: trong ứng dụng / trình duyệt (chỉ người xem chọn, lưu ở player2.txt)
 static bool flagCleared;                              // đã phát được ≥ 1 giây → bỏ dấu "đang khởi động trình phát"
@@ -966,7 +967,7 @@ static void ncUrl(char* out, size_t n, const char* url) {
 
 static int playUrlThread(void* _) {
     // ?lite=1: có bản Switch 720p thì phát bản đó (nhẹ, mượt, giống khi mở bằng trình duyệt); chưa có thì phát bản gốc
-    char path[140]; snprintf(path, sizeof path, "api/account/app/play/%s?lite=1", vids[playVi].id);
+    char path[160]; snprintf(path, sizeof path, "api/account/app/play/%s?lite=1%s", vids[playVi].id, playTry ? "&proxy=1" : "");
     Mem m = {0};
     long code = apiCall("GET", path, NULL, &m);
     json_t* j = m.buf ? json_loads(m.buf, 0, NULL) : NULL;
@@ -983,9 +984,15 @@ static int playUrlThread(void* _) {
     json_decref(j); free(m.buf);
     return 0;
 }
+// Mở thẳng file phim bằng trình phát video của trình duyệt Switch (không qua trang web)
+static void openDirect(void) {   // #t=: phát tiếp từ chỗ đang xem dở
+    if (playStart > 5) snprintf(openUrl, sizeof openUrl, "%s#t=%.0f", playUrl, playStart - 3); else snprintf(openUrl, sizeof openUrl, "%s", playUrl);
+    openReady = true;
+}
 // Bấm xem: xin link phát (nền) → khi có link thì bật trình phát
 static void playVideo(int vi, int ti) {
     if (vi < 0 || vi >= nVids) return;
+    if (vi != playVi || !playReq) playTry = 0;
     playVi = vi; playTi = ti;
     double left = 0; float pc = vidPct(vi, &left, NULL);
     playStart = pc > 0 && pc < 0.95f ? vids[vi].duration * pc : 0;
@@ -1105,7 +1112,7 @@ static bool playerFrame(u64 k, int tapx, int sdx, int sdy) {
             failed = true; snprintf(playFail, sizeof playFail, "Không mở được phim: %s", mpv_error_string(((mpv_event_end_file*)e->data)->error));
         }
     }
-    if (failed) { report(playFail); playerStop(); snprintf(playErr, sizeof playErr, "Trình phát không mở được phim này — mở bằng trình duyệt"); return false; }
+    if (failed) { report(playFail); playerStop(); snprintf(playErr, sizeof playErr, "retry"); return false; }
     double t = 0, d = 0; int eof = 0;
     if (mpv_get_property(mpv, "time-pos", MPV_FORMAT_DOUBLE, &t) >= 0 && t > 0) {
         playLastT = t;
@@ -1531,15 +1538,12 @@ static bool appFrame(u64 k, bool* relaunch) {
         if (quiet) { quiet = false; if (screen == S_DETAIL && (detTitle < 0 || detTitle >= nTitles)) screen = S_HOME; }
         else { screen = S_HOME; detTitle = -1; }
     }
-    // Xin link phát xong: bật trình phát; không bật được (bộ nhớ khi mở từ Album, lỗi đồ hoạ…) → mở trình duyệt như trước
+    // Xin link phát xong: bật trình phát; không bật được (bộ nhớ khi mở từ Album, lỗi đồ hoạ…) → mở thẳng file phim
     if (playReq == 2) {
         playReq = 0; busy = false;
         bool ok = usePlayer && playerStart();
-        if (!ok) {
-            if (!usePlayer) say("Đang mở bằng trình duyệt — xem ngay trong ứng dụng: Menu (+) → Mở phim bằng");
-            else { char m[220]; snprintf(m, sizeof m, "Trình phát chưa chạy được (%s) — mở bằng trình duyệt", playFail); say(m); report(playFail); }
-            char h[200]; snprintf(h, sizeof h, "play%%2F%s", vids[playVi].id); openWeb(h);
-        }
+        // Không mở trang web nữa: mở thẳng file phim bằng trình phát video của Switch → bấm Xem là vào phim luôn
+        if (!ok) { if (usePlayer) report(playFail); openDirect(); }
     } else if (playReq == 3) { playReq = 0; busy = false; say(playErr); }
     // Chạm: tìm vùng bấm trên cùng (vẽ sau cùng) ở khung trước → chọn mục rồi giả lập nút A, hoặc bấm nút ở thanh gợi ý
     if (tapX >= 0) {
@@ -1836,8 +1840,11 @@ int main(int argc, char* argv[]) {
         SDL_Event ev; while (SDL_PollEvent(&ev)) {}
         if (playing) {                                     // đang xem phim: trình phát nhận phím / chạm
             int tx = tapX, sdx = swipeDX, sdy = swipeDY; tapX = -1; swipeDX = swipeDY = 0;
-            if (!playerFrame(k, tx, sdx, sdy) && *playErr && !playEof && playVi >= 0 && strstr(playErr, "trình duyệt")) {
-                char h[200]; snprintf(h, sizeof h, "play%%2F%s", vids[playVi].id); playErr[0] = 0; openWeb(h);
+            // Trình phát không mở được link: thử lại bằng link qua máy chủ, vẫn lỗi thì mở thẳng file phim (không qua trang web)
+            if (!playerFrame(k, tx, sdx, sdy) && !strcmp(playErr, "retry") && !playEof && playVi >= 0) {
+                playErr[0] = 0;
+                if (!playTry) { playTry = 1; playReq = 1; busy = true; SDL_DetachThread(SDL_CreateThread(playUrlThread, "play", NULL)); }
+                else { SDL_LockMutex(dataLock); openDirect(); SDL_UnlockMutex(dataLock); }
             }
             continue;
         }

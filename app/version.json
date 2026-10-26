@@ -13,19 +13,19 @@
   "NetChill.nro": 30212687
  },
  "nro": {
-  "version": "2.0.4",
-  "code": 14,
+  "version": "2.0.5",
+  "code": 15,
   "bytes": 30212687,
-  "notes": "• Sửa lỗi bấm Xem bị chuyển sang trình duyệt: trình phát trong ứng dụng giờ tải phim qua kết nối bảo mật (https) của ứng dụng\n• Phụ đề trong trình phát cũng tải được"
+  "notes": "• Bấm Xem là vào phim luôn — không còn hiện trang web Đang mở phim…\n• Trình phát lỗi thì tự thử link qua máy chủ, vẫn lỗi thì mở thẳng file phim bằng trình phát video của Switch (phát tiếp đúng chỗ đang xem)"
  },
  "updated": {
   "NetChill-Switch.apk": 1792987977850,
   "NetChill.apk": 1792987977850,
-  "NetChill.nro": 1792991106756
+  "NetChill.nro": 1792991340326
  },
  "sha256": {
   "NetChill-Switch.apk": "b2aafaa5ebc01802a9afc3427f8ad074d5786448aa6622a338f56e6e803b3357",
   "NetChill.apk": "ee9955583cca22f3b12542c560f75cea1b188d829d84075ad843a5f7728b3c3d",
-  "NetChill.nro": "057be84f0f13c8aad53217bfbc4dd24bc76970cd371eb2e9a51b9434b1b46e7d"
+  "NetChill.nro": "2727c139d75622eb4cfe549f2ffee2e21a9d5b5d1f8e8a533248a5e64043d2d5"
  }
 }
