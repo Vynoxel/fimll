@@ -40,7 +40,7 @@ include $(DEVKITPRO)/libnx/switch_rules
 TARGET		:=	NetChill
 APP_TITLE	:=	Net & Chill
 APP_AUTHOR	:=	Net & Chill
-APP_VERSION	:=	2.0.5
+APP_VERSION	:=	2.1.0
 ICON		:=	icon.jpg
 BUILD		:=	build
 SOURCES		:=	source

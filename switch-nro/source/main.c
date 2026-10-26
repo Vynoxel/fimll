@@ -32,8 +32,8 @@
 #ifndef ASSET_DIR
 #define ASSET_DIR "romfs:/"
 #endif
-#define VERSION "2.0.5"
-#define VERSION_CODE 15
+#define VERSION "2.1.0"
+#define VERSION_CODE 16
 #define W 1280
 #define H 720
 
@@ -125,7 +125,7 @@ static void loadText(const char* name, char* out, size_t n) {
 static const char* jstr(json_t* o, const char* k) { const char* s = json_string_value(json_object_get(o, k)); return s ? s : ""; }
 
 // ============================================================ Thư viện ============================================================
-typedef struct { char id[16], title[160], series[160], thumb[220], vposter[220], desc[400], sub[220]; int episode, res; double duration, created; } Vid;
+typedef struct { char id[16], title[160], series[160], thumb[220], vposter[220], desc[400], sub[220]; int episode, res; double duration, created, intro0, intro1, credits; } Vid;
 typedef struct { char key[180], name[160], poster[220], thumb[220], meta[160], desc[400], genres[120]; bool show; int* eps; int nEps, year, res; double created; } Title;
 typedef struct { int title, vid; float pct; double updated; } Cont;
 typedef struct { char id[48], name[64]; Uint32 color; } Prof;
@@ -196,6 +196,9 @@ static void buildLibrary(json_t* boot) {
         d->res = json_integer_value(json_object_get(v, "res"));
         d->duration = json_number_value(json_object_get(v, "duration"));
         d->created = json_number_value(json_object_get(v, "created"));
+        json_t* in = json_object_get(v, "intro");     // đoạn giới thiệu [a, b] (giây) → nút Bỏ Qua Giới Thiệu
+        if (json_array_size(in) == 2) { d->intro0 = json_number_value(json_array_get(in, 0)); d->intro1 = json_number_value(json_array_get(in, 1)); }
+        d->credits = json_number_value(json_object_get(v, "credits"));   // giây bắt đầu đoạn cuối phim → mời xem tập sau
         char key[180];
         if (*d->series) { char sl[160]; slugify(d->series, sl, sizeof sl); snprintf(key, sizeof key, "s-%s", sl); }
         else snprintf(key, sizeof key, "u-%s", d->id);
@@ -1058,6 +1061,7 @@ static bool playerStart(void) {
     mpv_set_option_string(mpv, "demuxer-max-back-bytes", "16MiB");
     mpv_set_option_string(mpv, "keep-open", "yes");
     mpv_set_option_string(mpv, "input-default-bindings", "no");
+    mpv_set_option_string(mpv, "osd-level", "0");                 // thông báo / thanh tiến độ do giao diện của app vẽ
     mpv_set_option_string(mpv, "osd-font-size", "34");
     mpv_set_option_string(mpv, "osd-bar-h", "2");
     mpv_set_option_string(mpv, "sub-font-size", "46");
@@ -1085,26 +1089,192 @@ static bool playerStart(void) {
     playing = true; playEof = false; playLastT = playStart; playDur = vids[playVi].duration; playSaveAt = SDL_GetTicks(); playEofAt = 0;
     return true;
 }
-static void osd(const char* s) { const char* c[] = { "show-text", s, "2500", NULL }; mpv_command_async(mpv, 0, c); }
+// ---------- Giao diện trình phát (vẽ bằng SDL đè lên khung phim của mpv, giống trình phát web) ----------
+static char ptoast[200]; static Uint32 ptoastUntil;
+static void osd(const char* s) { snprintf(ptoast, sizeof ptoast, "%s", s); ptoastUntil = SDL_GetTicks() + 2200; }
 static void mpvCmd(const char* a, const char* b, const char* c) { const char* v[] = { a, b, c, NULL }; mpv_command_async(mpv, 0, v); }
+static Uint32 uiUntil;                 // thanh điều khiển hiện tới lúc này
+static int pFocus, pBtn;               // pFocus 0: thanh tua · 1: hàng nút
+static double seekTarget = -1; static Uint32 seekAt;   // tua dồn: bấm liên tục cộng dồn, thả tay 0,6 giây mới tua thật
+static bool epPanel; static int epSel;
+static const double SPEEDS[] = { 0.75, 1, 1.25, 1.5, 2 }; static int spIdx = 1;
+static bool fillMode;
+static SDL_Texture *pgTop, *pgBot;
+enum { PB_PLAY, PB_PREV, PB_NEXT, PB_SUB, PB_AUDIO, PB_SPEED, PB_FIT, PB_EPS };
 static int nextEp(void) {
     if (playTi < 0 || playTi >= nTitles) return -1;
     Title* t = &titles[playTi];
     for (int e = 0; e < t->nEps - 1; e++) if (t->eps[e] == playVi) return t->eps[e + 1];
     return -1;
 }
+static int prevEp(void) {
+    if (playTi < 0 || playTi >= nTitles) return -1;
+    Title* t = &titles[playTi];
+    for (int e = 1; e < t->nEps; e++) if (t->eps[e] == playVi) return t->eps[e - 1];
+    return -1;
+}
+static void fmtClock(double t, char* out, size_t n) {
+    int s = t > 0 ? (int)t : 0;
+    if (s >= 3600) snprintf(out, n, "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60); else snprintf(out, n, "%d:%02d", s / 60, s % 60);
+}
+static void showUi(void) { uiUntil = SDL_GetTicks() + 4500; }
+static void seekBy(double d, double pos, double dur) {
+    if (seekTarget < 0) seekTarget = pos;
+    seekTarget += d;
+    if (seekTarget < 0) seekTarget = 0;
+    if (dur > 0 && seekTarget > dur - 2) seekTarget = dur - 2;
+    seekAt = SDL_GetTicks() + 600; showUi();
+}
+static void seekTo(double t) { char b[32]; snprintf(b, sizeof b, "%.2f", t); mpvCmd("seek", b, "absolute"); playLastT = t; seekTarget = -1; }
+// Chuyển tập (lưu tiến độ tập đang xem trước)
+static void switchEp(int vi) { if (vi < 0) return; playerStop(); playEof = true; playVideo(vi, playTi); }
+static int propFlag(const char* n) { int f = 0; mpv_get_property(mpv, n, MPV_FORMAT_FLAG, &f); return f; }
+static void propStr(const char* n, char* out, size_t sz) { char* v = mpv_get_property_string(mpv, n); snprintf(out, sz, "%s", v ? v : ""); if (v) mpv_free(v); }
+static int pButtons(int* ids) {
+    int n = 0; Title* t = playTi >= 0 && playTi < nTitles ? &titles[playTi] : NULL;
+    ids[n++] = PB_PLAY;
+    if (prevEp() >= 0) ids[n++] = PB_PREV;
+    if (nextEp() >= 0) ids[n++] = PB_NEXT;
+    ids[n++] = PB_SUB; ids[n++] = PB_AUDIO; ids[n++] = PB_SPEED; ids[n++] = PB_FIT;
+    if (t && t->show && t->nEps > 1) ids[n++] = PB_EPS;
+    return n;
+}
+static void pAction(int id) {
+    char v[32];
+    switch (id) {
+    case PB_PLAY: mpvCmd("cycle", "pause", NULL); break;
+    case PB_PREV: switchEp(prevEp()); break;
+    case PB_NEXT: switchEp(nextEp()); break;
+    case PB_SUB: mpvCmd("cycle", "sub", NULL); break;
+    case PB_AUDIO: mpvCmd("cycle", "audio", NULL); osd("Đã đổi âm thanh"); break;
+    case PB_SPEED: spIdx = (spIdx + 1) % 5; snprintf(v, sizeof v, "%.2f", SPEEDS[spIdx]); mpv_set_property_string(mpv, "speed", v);
+        snprintf(v, sizeof v, "Tốc độ %gx", SPEEDS[spIdx]); osd(v); break;
+    case PB_FIT: fillMode = !fillMode; mpv_set_property_string(mpv, "panscan", fillMode ? "1.0" : "0.0"); osd(fillMode ? "Lấp đầy màn hình" : "Vừa khung hình"); break;
+    case PB_EPS: { epPanel = true; Title* t = &titles[playTi]; epSel = 0; for (int e = 0; e < t->nEps; e++) if (t->eps[e] == playVi) epSel = e; } break;
+    }
+}
+static void playerUI(double pos, double dur, bool paused, bool buffering, double cached) {
+    Uint32 now = SDL_GetTicks();
+    bool ui = paused || now < uiUntil || seekTarget >= 0 || epPanel;
+    Vid* v = &vids[playVi];
+    Title* t = playTi >= 0 && playTi < nTitles ? &titles[playTi] : NULL;
+    bool inIntro = v->intro1 > v->intro0 && pos >= v->intro0 && pos < v->intro1 - 2;
+    bool credits = v->credits > 0 && pos >= v->credits && nextEp() >= 0 && !playEofAt;
+    if (!pgTop) { pgTop = gradient(0, W, 170, 210, 0, false); pgBot = gradient(0, W, 260, 0, 235, false); }
+    if (ui) {
+        SDL_RenderCopy(R, pgTop, NULL, &(SDL_Rect){ 0, 0, W, 170 });
+        SDL_RenderCopy(R, pgBot, NULL, &(SDL_Rect){ 0, H - 260, W, 260 });
+        // Đầu: tên phim · tập · bản đang phát
+        char b[240];
+        if (t && t->show && v->episode) snprintf(b, sizeof b, "%s", t->name); else snprintf(b, sizeof b, "%s", t ? t->name : v->title);
+        drawFit(fTitle, b, 48, 30, 900, 0xffffff, 0);
+        if (t && t->show && v->episode) { snprintf(b, sizeof b, "Tập %d%s%s", v->episode, *v->title ? " · " : "", v->title); drawFit(fSmall, b, 48, 72, 900, C_SUB, 0); }
+        chip(playNx ? "Bản Switch 720p" : "Bản Gốc", W - 220, 34, 0xffffff, 40, 0xffffff);
+        // Thanh tua: đã xem (đỏ) · đã tải (xám sáng) · điểm đích khi đang tua dồn
+        int bx = 48, bw = W - 96, by = H - 150;
+        double shown = seekTarget >= 0 ? seekTarget : pos;
+        roundRect(bx, by, bw, 6, 3, 0xffffff, 60);
+        if (dur > 0) {
+            if (cached > 0) roundRect(bx, by, (int)(bw * fmin(1, (pos + cached) / dur)), 6, 3, 0xffffff, 110);
+            int px = (int)(bw * fmin(1, shown / dur));
+            roundRect(bx, by, px, 6, 3, C_RED, 255);
+            int r = pFocus == 0 ? 11 : 8;
+            roundRect(bx + px - r, by + 3 - r, r * 2, r * 2, r, C_RED, 255);
+            if (pFocus == 0 && !epPanel) ring(bx + px - r - 4, by + 3 - r - 4, r * 2 + 8, r * 2 + 8, r + 4, 2, 0xffffff, 200);
+            if (seekTarget >= 0) {
+                char ts[32], dl[48]; fmtClock(seekTarget, ts, sizeof ts);
+                double d = seekTarget - pos; snprintf(dl, sizeof dl, "%s  (%s%d giây)", ts, d >= 0 ? "+" : "−", (int)fabs(d));
+                TextC* e = text(fBold, dl, 0xffffff, 0);
+                int tx = bx + px - e->w / 2 - 14; if (tx < 20) tx = 20; if (tx + e->w + 28 > W - 20) tx = W - 20 - e->w - 28;
+                roundRect(tx, by - 58, e->w + 28, 40, 10, 0x000000, 200);
+                draw(fBold, dl, tx + 14, by - 51, 0xffffff, 0);
+            }
+            addHit(bx, by - 22, bw, 50, HK_PAD, -1, 0);
+        }
+        char a[32], c[32], rest[48]; fmtClock(shown, a, sizeof a); fmtClock(dur, c, sizeof c);
+        snprintf(b, sizeof b, "%s / %s", a, c); draw(fSmall, b, bx, by + 18, 0xffffff, 0);
+        if (dur > 0) { fmtClock(dur - shown, rest, sizeof rest); snprintf(b, sizeof b, "Còn %s", rest); draw(fSmall, b, bx + bw, by + 18, C_SUB, 2); }
+        // Hàng nút
+        int ids[8], n = pButtons(ids), x = bx, y = H - 82;
+        if (pBtn >= n) pBtn = n - 1;
+        char sid[16] = "", lab[48];
+        propStr("sid", sid, sizeof sid);
+        for (int i = 0; i < n; i++) {
+            switch (ids[i]) {
+            case PB_PLAY: snprintf(lab, sizeof lab, "%s", paused ? "Phát" : "Tạm Dừng"); break;
+            case PB_PREV: snprintf(lab, sizeof lab, "Tập Trước"); break;
+            case PB_NEXT: snprintf(lab, sizeof lab, "Tập Sau"); break;
+            case PB_SUB: snprintf(lab, sizeof lab, "Phụ Đề: %s", !*sid || !strcmp(sid, "no") ? "Tắt" : "Bật"); break;
+            case PB_AUDIO: snprintf(lab, sizeof lab, "Âm Thanh"); break;
+            case PB_SPEED: snprintf(lab, sizeof lab, "Tốc Độ %gx", SPEEDS[spIdx]); break;
+            case PB_FIT: snprintf(lab, sizeof lab, "%s", fillMode ? "Lấp Đầy" : "Vừa Khung"); break;
+            case PB_EPS: snprintf(lab, sizeof lab, "Các Tập"); break;
+            }
+            bool f = pFocus == 1 && pBtn == i && !epPanel;
+            TextC* e = text(fBold, lab, 0xffffff, 0);
+            int w = e->w + 36;
+            if (x + w > W - 40) break;
+            roundRect(x, y, w, 46, 12, f ? 0xffffff : 0x2c2d35, f ? 255 : 220);
+            draw(fBold, lab, x + 18, y + (46 - e->h) / 2, f ? C_BG : 0xffffff, 0);
+            addHit(x, y, w, 46, HK_DBTN, ids[i], i);
+            x += w + 10;
+        }
+        // Giữa màn hình: nút phát lớn khi dừng
+        if (paused && !buffering && !epPanel) {
+            roundRect(W / 2 - 46, H / 2 - 46, 92, 92, 46, 0x000000, 150);
+            triangle(W / 2 - 14, H / 2 - 22, 44, 0xffffff);
+            addHit(W / 2 - 60, H / 2 - 60, 120, 120, HK_PAD, HidNpadButton_A, 0);
+        }
+    }
+    if (buffering) { roundRect(W / 2 - 40, H / 2 - 40, 80, 80, 40, 0x000000, 140); spinner(W / 2, H / 2, 26); }
+    // Bỏ qua giới thiệu / Tập tiếp theo (nút góc phải, bấm ZR hoặc chạm)
+    if ((inIntro || credits) && !epPanel) {
+        const char* lab = inIntro ? "Bỏ Qua Giới Thiệu" : "Tập Tiếp Theo";
+        TextC* e = text(fBold, lab, C_BG, 0);
+        int w = e->w + 90, x = W - w - 48, y = ui ? H - 250 : H - 120;
+        roundRect(x, y, w, 52, 12, 0xffffff, 240);
+        roundRect(x + 14, y + 12, 44, 28, 8, C_BG, 255); draw(fTiny, "ZR", x + 36, y + 15, 0xffffff, 1);
+        draw(fBold, lab, x + 70, y + (52 - e->h) / 2, C_BG, 0);
+        addHit(x, y, w, 52, HK_PAD, HidNpadButton_ZR, 0);
+    }
+    // Danh sách tập (X): bảng bên phải
+    if (epPanel && t) {
+        int pw = 460, px = W - pw;
+        fillRect(px, 0, pw, H, 0x101116, 245);
+        draw(fTitle, "Các Tập", px + 28, 26, 0xffffff, 0);
+        int rowH = 74, vis = (H - 100) / rowH, first = epSel - vis / 2;
+        if (first > t->nEps - vis) first = t->nEps - vis;
+        if (first < 0) first = 0;
+        for (int i = first; i < t->nEps && i < first + vis; i++) {
+            Vid* e = &vids[t->eps[i]]; int y = 84 + (i - first) * rowH;
+            bool cur = t->eps[i] == playVi, f = i == epSel;
+            roundRect(px + 16, y, pw - 32, rowH - 10, 12, f ? 0xffffff : cur ? 0x3a1013 : 0x1b1c22, 255);
+            char b[200]; snprintf(b, sizeof b, "Tập %d", e->episode ? e->episode : i + 1);
+            draw(fBold, b, px + 34, y + 8, f ? C_BG : cur ? 0xff5a63 : 0xffffff, 0);
+            drawFit(fTiny, *e->title ? e->title : (cur ? "Đang xem" : ""), px + 34, y + 36, pw - 90, f ? 0x3a3b44 : C_SUB, 0);
+            float pc = vidPct(t->eps[i], NULL, NULL);
+            if (pc > 0) { fillRect(px + 34, y + rowH - 18, pw - 100, 3, f ? 0xcccccc : 0x44444c, 255); fillRect(px + 34, y + rowH - 18, (int)((pw - 100) * pc), 3, C_RED, 255); }
+            addHit(px + 16, y, pw - 32, rowH - 10, HK_EP, i, 0);
+        }
+        draw(fTiny, "A: Xem · B / X: Đóng", px + 28, H - 34, C_SUB, 0);
+    }
+    if (now < ptoastUntil) {
+        TextC* e = text(fBold, ptoast, 0xffffff, 0);
+        roundRect(W / 2 - e->w / 2 - 20, 110, e->w + 40, 46, 12, 0x000000, 190);
+        draw(fBold, ptoast, W / 2, 110 + (46 - e->h) / 2, 0xffffff, 1);
+    }
+}
 // Một khung của trình phát; trả false khi người xem thoát (về trang phim)
-static bool playerFrame(u64 k, int tapx, int sdx, int sdy) {
+static bool playerFrame(u64 k, int tapx, int tapy, int sdx, int sdy) {
     bool failed = false;
     for (;;) {
         mpv_event* e = mpv_wait_event(mpv, 0);
         if (e->event_id == MPV_EVENT_NONE) break;
         if (e->event_id == MPV_EVENT_FILE_LOADED) {
             if (*playSub) { static char ncSub[700]; ncUrl(ncSub, sizeof ncSub, playSub); const char* c[] = { "sub-add", ncSub, "select", "Phụ đề", NULL }; mpv_command_async(mpv, 0, c); }
-            Title* t = playTi >= 0 ? &titles[playTi] : NULL; char b[220];
-            if (t && t->show && vids[playVi].episode) snprintf(b, sizeof b, "%s · Tập %d", t->name, vids[playVi].episode); else snprintf(b, sizeof b, "%s", t ? t->name : vids[playVi].title);
-            char h[460]; snprintf(h, sizeof h, "%s · %s\nA: dừng / phát · ←→: tua 10 giây · L R: tua 1 phút · Y: phụ đề · B: thoát", b, playNx ? "bản Switch 720p" : "bản gốc (chưa có bản 720p)");
-            const char* c[] = { "show-text", h, "5000", NULL }; mpv_command_async(mpv, 0, c);
+            if (spIdx != 1) { char v[16]; snprintf(v, sizeof v, "%.2f", SPEEDS[spIdx]); mpv_set_property_string(mpv, "speed", v); }
+            if (fillMode) mpv_set_property_string(mpv, "panscan", "1.0");
+            showUi();
         } else if (e->event_id == MPV_EVENT_LOG_MESSAGE) {
             mpv_event_log_message* lm = e->data; size_t n = strlen(mpvLog);
             if (n < sizeof mpvLog - 200) snprintf(mpvLog + n, sizeof mpvLog - n, "[%s] %s", lm->prefix, lm->text);
@@ -1113,17 +1283,20 @@ static bool playerFrame(u64 k, int tapx, int sdx, int sdy) {
         }
     }
     if (failed) { report(playFail); playerStop(); snprintf(playErr, sizeof playErr, "retry"); return false; }
-    double t = 0, d = 0; int eof = 0;
+    double t = 0, d = 0, cached = 0; int eof = 0;
     if (mpv_get_property(mpv, "time-pos", MPV_FORMAT_DOUBLE, &t) >= 0 && t > 0) {
         playLastT = t;
         if (!flagCleared) { flagCleared = true; remove(DATA_DIR "/playing.flag"); saveText("crash.txt", ""); }   // phát được rồi → không phải văng lúc khởi động
     }
     if (mpv_get_property(mpv, "duration", MPV_FORMAT_DOUBLE, &d) >= 0 && d > 0) playDur = d;
+    mpv_get_property(mpv, "demuxer-cache-duration", MPV_FORMAT_DOUBLE, &cached);
     mpv_get_property(mpv, "eof-reached", MPV_FORMAT_FLAG, &eof);
+    bool paused = propFlag("pause"), buffering = propFlag("paused-for-cache") || (!flagCleared && !paused);
+    double pos = playLastT, dur = playDur;
     if (SDL_GetTicks() - playSaveAt > 20000) { playSaveAt = SDL_GetTicks(); saveProgress(); }
     // Hết phim: phim bộ còn tập sau → tự sang tập sau (5 giây, B để dừng); không thì về trang phim
     if (eof) {
-        if (!playEofAt) { playEofAt = SDL_GetTicks(); if (nextEp() >= 0) osd("Hết tập — 5 giây nữa sang tập tiếp theo (B: dừng)"); }
+        if (!playEofAt) { playEofAt = SDL_GetTicks(); if (nextEp() >= 0) { osd("Hết tập — 5 giây nữa sang tập tiếp theo (B: dừng)"); ptoastUntil = SDL_GetTicks() + 5000; } }
         else if (SDL_GetTicks() - playEofAt > 5000) {
             int nx = nextEp();
             playLastT = playDur; playerStop();
@@ -1131,26 +1304,80 @@ static bool playerFrame(u64 k, int tapx, int sdx, int sdy) {
             return false;
         }
     } else playEofAt = 0;
-    // Điều khiển: A / + dừng-phát · ←/→ tua 10 giây · L/R tua 1 phút · ↑ xem thời gian · Y phụ đề · X âm thanh · B thoát
-    if (k & (HidNpadButton_A | HidNpadButton_Plus)) { mpvCmd("cycle", "pause", NULL); mpvCmd("show-progress", NULL, NULL); }
-    if (k & HidNpadButton_AnyLeft) mpvCmd("seek", "-10", NULL);
-    if (k & HidNpadButton_AnyRight) mpvCmd("seek", "10", NULL);
-    if (k & (HidNpadButton_L | HidNpadButton_ZL)) mpvCmd("seek", "-60", NULL);
-    if (k & (HidNpadButton_R | HidNpadButton_ZR)) mpvCmd("seek", "60", NULL);
-    if (k & HidNpadButton_AnyUp) mpvCmd("show-progress", NULL, NULL);
-    if (k & HidNpadButton_Y) { mpvCmd("cycle", "sub", NULL); osd("Đổi phụ đề"); }
-    if (k & HidNpadButton_X) { mpvCmd("cycle", "audio", NULL); osd("Đổi âm thanh"); }
-    if (k & HidNpadButton_AnyDown) mpvCmd("cycle", "sub-visibility", NULL);
-    if (tapx >= 0) { mpvCmd("cycle", "pause", NULL); mpvCmd("show-progress", NULL, NULL); }
-    if (abs(sdx) > abs(sdy) && abs(sdx) > 40) { char sk[16]; snprintf(sk, sizeof sk, "%d", sdx / 8); mpvCmd("seek", sk, NULL); }
+    Vid* v = &vids[playVi];
+    bool inIntro = v->intro1 > v->intro0 && pos >= v->intro0 && pos < v->intro1 - 2;
+    bool credits = v->credits > 0 && pos >= v->credits && nextEp() >= 0;
+    bool ui = paused || SDL_GetTicks() < uiUntil || seekTarget >= 0;
+    // Chạm: theo vùng bấm của khung trước
+    if (tapx >= 0) {
+        int hit = -1;
+        for (int i = nHits - 1; i >= 0; i--) { SDL_Rect* r = &hits[i].r; if (tapx >= r->x && tapx < r->x + r->w && tapy >= r->y && tapy < r->y + r->h) { hit = i; break; } }
+        if (hit < 0) { if (epPanel) epPanel = false; else if (ui && !paused) uiUntil = 0; else showUi(); }
+        else {
+            Hit* h = &hits[hit];
+            if (h->kind == HK_PAD && h->a == -1 && dur > 0) { seekTo(dur * (tapx - h->r.x) / (double)h->r.w); pFocus = 0; showUi(); }
+            else if (h->kind == HK_PAD) k |= (u64)h->a;
+            else if (h->kind == HK_DBTN) { pFocus = 1; pBtn = h->b; pAction((int)h->a); showUi(); if (!mpv) return false; }
+            else if (h->kind == HK_EP && playTi >= 0) { epPanel = false; Title* tt = &titles[playTi]; if (tt->eps[h->a] != playVi) { switchEp(tt->eps[h->a]); return false; } }
+        }
+    }
+    nHits = 0;
+    if (abs(sdx) > abs(sdy) && abs(sdx) > 40) seekBy(sdx / 6, pos, dur);
+    // Danh sách tập: ↑↓ chọn · A xem · B / X đóng
+    if (epPanel) {
+        Title* tt = &titles[playTi];
+        if (k & HidNpadButton_AnyUp) epSel = epSel > 0 ? epSel - 1 : 0;
+        if (k & HidNpadButton_AnyDown) epSel = epSel < tt->nEps - 1 ? epSel + 1 : epSel;
+        if (k & (HidNpadButton_B | HidNpadButton_X)) epPanel = false;
+        else if (k & HidNpadButton_A) { epPanel = false; if (tt->eps[epSel] != playVi) { switchEp(tt->eps[epSel]); return false; } }
+        k = 0;
+    }
     if (k & HidNpadButton_B) { playerStop(); return false; }
-    // Vẽ khung phim
+    if (k & HidNpadButton_ZR) {
+        if (inIntro) { seekTo(v->intro1); osd("Đã bỏ qua giới thiệu"); }
+        else if (credits) { switchEp(nextEp()); return false; }
+        else seekBy(60, pos, dur);
+    }
+    if (k & HidNpadButton_ZL) seekBy(-60, pos, dur);
+    if (k & HidNpadButton_L) seekBy(-60, pos, dur);
+    if (k & HidNpadButton_R) seekBy(60, pos, dur);
+    if (k & HidNpadButton_Y) { pAction(PB_SUB); showUi(); }
+    if (k & HidNpadButton_X) { int ids[8], n = pButtons(ids); if (ids[n - 1] == PB_EPS) pAction(PB_EPS); else { pAction(PB_AUDIO); } showUi(); }
+    if (k & HidNpadButton_Plus) { pAction(PB_PLAY); showUi(); }
+    if (k & HidNpadButton_Minus) { pAction(PB_SPEED); showUi(); }
+    if (!ui) {
+        // Thanh điều khiển đang ẩn: A dừng/phát · ←→ tua 10 giây · ↑↓ hiện thanh điều khiển
+        if (k & HidNpadButton_A) { pAction(PB_PLAY); showUi(); }
+        if (k & HidNpadButton_AnyLeft) { pFocus = 0; seekBy(-10, pos, dur); }
+        if (k & HidNpadButton_AnyRight) { pFocus = 0; seekBy(10, pos, dur); }
+        if (k & (HidNpadButton_AnyUp | HidNpadButton_AnyDown)) { pFocus = k & HidNpadButton_AnyDown ? 1 : 0; showUi(); }
+    } else if (k) {
+        showUi();
+        int ids[8], n = pButtons(ids);
+        if (pFocus == 0) {
+            if (k & HidNpadButton_AnyLeft) seekBy(-10, pos, dur);
+            if (k & HidNpadButton_AnyRight) seekBy(10, pos, dur);
+            if (k & HidNpadButton_A) pAction(PB_PLAY);
+            if (k & HidNpadButton_AnyDown) pFocus = 1;
+        } else {
+            if (k & HidNpadButton_AnyLeft) pBtn = pBtn > 0 ? pBtn - 1 : 0;
+            if (k & HidNpadButton_AnyRight) pBtn = pBtn < n - 1 ? pBtn + 1 : n - 1;
+            if (k & HidNpadButton_AnyUp) pFocus = 0;
+            if (k & HidNpadButton_A) { pAction(ids[pBtn < n ? pBtn : 0]); if (!mpv) return false; }
+        }
+    }
+    // Tua dồn: thả tay 0,6 giây → tua tới điểm đã chọn
+    if (seekTarget >= 0 && SDL_GetTicks() >= seekAt) seekTo(seekTarget);
+    // Vẽ khung phim (ngữ cảnh mpv) rồi vẽ giao diện bằng SDL (ngữ cảnh giao diện) lên trên
     SDL_GL_MakeCurrent(WIN, mpvCtx);
     int dw = W, dh = H; SDL_GL_GetDrawableSize(WIN, &dw, &dh);
     mpv_opengl_fbo fbo = { 0, dw, dh, 0 }; int flip = 1;
     mpv_render_param rp[] = { { MPV_RENDER_PARAM_OPENGL_FBO, &fbo }, { MPV_RENDER_PARAM_FLIP_Y, &flip }, { 0 } };
     mpv_render_context_render(mpvGL, rp);
-    SDL_GL_SwapWindow(WIN);
+    SDL_GL_MakeCurrent(WIN, uiCtx);
+    tsec = SDL_GetTicks() / 1000.0f;
+    playerUI(pos, dur, paused, buffering, cached);
+    SDL_RenderPresent(R);
     return true;
 }
 
@@ -1839,9 +2066,9 @@ int main(int argc, char* argv[]) {
         }
         SDL_Event ev; while (SDL_PollEvent(&ev)) {}
         if (playing) {                                     // đang xem phim: trình phát nhận phím / chạm
-            int tx = tapX, sdx = swipeDX, sdy = swipeDY; tapX = -1; swipeDX = swipeDY = 0;
+            int tx = tapX, ty = tapY, sdx = swipeDX, sdy = swipeDY; tapX = -1; swipeDX = swipeDY = 0;
             // Trình phát không mở được link: thử lại bằng link qua máy chủ, vẫn lỗi thì mở thẳng file phim (không qua trang web)
-            if (!playerFrame(k, tx, sdx, sdy) && !strcmp(playErr, "retry") && !playEof && playVi >= 0) {
+            if (!playerFrame(k, tx, ty, sdx, sdy) && !strcmp(playErr, "retry") && !playEof && playVi >= 0) {
                 playErr[0] = 0;
                 if (!playTry) { playTry = 1; playReq = 1; busy = true; SDL_DetachThread(SDL_CreateThread(playUrlThread, "play", NULL)); }
                 else { SDL_LockMutex(dataLock); openDirect(); SDL_UnlockMutex(dataLock); }
