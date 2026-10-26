@@ -13,19 +13,19 @@
   "NetChill.nro": 30216783
  },
  "nro": {
-  "version": "2.1.0",
-  "code": 16,
+  "version": "2.2.0",
+  "code": 17,
   "bytes": 30216783,
-  "notes": "• Trình phát mới như web: thanh tua có thời gian đã xem / còn lại, phần đã tải, tua dồn (bấm liên tục cộng dồn rồi mới tua)\n• Hàng nút: Phát / Tạm Dừng, Tập Trước, Tập Sau, Phụ Đề, Âm Thanh, Tốc Độ, Vừa Khung / Lấp Đầy, Các Tập\n• Bỏ Qua Giới Thiệu, Tập Tiếp Theo (ZR), danh sách tập (X), chạm thanh tua để nhảy tới chỗ bất kỳ"
+  "notes": "• Trang phim: điểm IMDb / TMDB, điểm Net&Chill và nút Chấm Điểm (1–10) như web\n• Trình phát: bảng Tùy Chọn — cỡ phụ đề, âm thanh, tốc độ, khung hình, hẹn giờ tắt, tự bỏ qua giới thiệu (nhớ cho lần sau)\n• Trình phát hiện giờ, pin, Wi-Fi; chữ trên giao diện viết hoa đầu như web"
  },
  "updated": {
   "NetChill-Switch.apk": 1792987977850,
   "NetChill.apk": 1792987977850,
-  "NetChill.nro": 1792991788615
+  "NetChill.nro": 1792992089043
  },
  "sha256": {
   "NetChill-Switch.apk": "b2aafaa5ebc01802a9afc3427f8ad074d5786448aa6622a338f56e6e803b3357",
   "NetChill.apk": "ee9955583cca22f3b12542c560f75cea1b188d829d84075ad843a5f7728b3c3d",
-  "NetChill.nro": "da496c8dee043ef5629d477ae83dad4408c68ca419501858163e538493d4b588"
+  "NetChill.nro": "a87cb6cc586d8c2d9b14956edf032c6b6ef0cd93bfe46f7abf6c48b9d2406406"
  }
 }
