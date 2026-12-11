@@ -327,7 +327,7 @@ window.Cloud = (() => {
       description: v.description || "",
       locked: !!v.locked,
       userDescription: v.description || "",
-      video: v.video, poster: v.thumb, subtitle: subOk ? v.subtitle : null, storageName: v.storageName, size: v.size, res: v.res || null,
+      video: v.video, poster: v.thumb, subtitle: subOk ? v.subtitle : null, storageName: v.storageName, embed: v.embed, size: v.size, res: v.res || null,
       aiSub: subOk ? v.aiSub || null : null, // phụ đề AI tiếng Việt (ChillX)
       hasSub: !!(v.subtitle || v.aiSub), subLocked: !subOk,
       backup: v.backup || null, // bản gốc trước khi cắt quảng cáo (giữ 7 ngày)
@@ -4173,9 +4173,9 @@ window.Cloud = (() => {
     F().openModal(`
       <form class="form-pad" id="link-form">
         <h2>Thêm phim bằng liên kết</h2>
-        <p class="muted">Dán đường dẫn trực tiếp tới file video (.mp4, .webm…), ví dụ từ Internet Archive hoặc máy chủ của bạn.
-          Liên kết chia sẻ của Google Drive, TeraBox, Mega… không phải link trực tiếp nên sẽ không phát được.</p>
-        <label class="field"><span>Đường dẫn video</span><input name="url" type="url" required placeholder="https://…/phim.mp4" /></label>
+        <p class="muted">Dán link file video (.mp4, .webm…) để phát bằng trình phát của web, hoặc link trang xem phim / link nhúng (embed)
+          của web khác (YouTube, Google Drive, Vimeo, Dailymotion, hay mã &lt;iframe&gt;) — web sẽ chiếu nguyên trình phát của trang đó.</p>
+        <label class="field"><span>Đường dẫn video</span><input name="url" required placeholder="https://…/phim.mp4 hoặc link trang phim" /></label>
         <label class="field"><span>Tên phim</span><input name="title" maxlength="200" placeholder="Tự lấy từ tên file nếu để trống" /></label>
         <label class="field"><span>Thuộc bộ phim (không bắt buộc)</span><input name="series" maxlength="200" placeholder="Ví dụ: Thanh tra mẫu mực" /></label>
         <label class="field"><span>Tập số</span><input name="episode" type="number" min="1" max="9999" /></label>

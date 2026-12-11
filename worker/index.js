@@ -844,7 +844,7 @@ function composeCuts(prev, next) {
   return out;
 }
 
-const videoRows = async (d) => (await d.prepare(`SELECT id, title, duration, size, type, storage, created, updated,
+const videoRows = async (d) => (await d.prepare(`SELECT id, title, duration, size, type, storage, CASE WHEN storage = 'link' AND type = 'embed' THEN url END AS url, created, updated,
     series, episode, description, meta, source, hq_of, res, vip, vip_until, adult, adult_x, adult_xprice, publish_at, intro, credits, ad_skip, poster_v IS NOT NULL AS has_vposter,
     thumb IS NOT NULL AS has_thumb, subtitle IS NOT NULL AS has_sub, ai_sub IS NOT NULL AS has_ai, ai_src IS NOT NULL AS has_src, ai_lang, ad_clean, nx_need
     FROM videos WHERE status = 'ready' ORDER BY created DESC`).all()).results;
@@ -962,6 +962,20 @@ async function publicCatalogOn(env) {
 
 const parseCutsJson = (t) => { try { const x = JSON.parse(t || "[]"); return Array.isArray(x) ? x : []; } catch { return []; } };
 
+// Trang xem của các web quen → link nhúng chính thức của họ (null = không nhận ra)
+function embedUrl(u) {
+  const h = u.hostname.replace(/^(www|m)\./, "");
+  const yt = h === "youtu.be" ? u.pathname.slice(1) : h.endsWith("youtube.com") ? u.searchParams.get("v") || u.pathname.match(/^\/(?:shorts|live|embed)\/([\w-]+)/)?.[1] : null;
+  if (yt) return `https://www.youtube-nocookie.com/embed/${encodeURIComponent(yt.split("/")[0])}?rel=0`;
+  const gd = h === "drive.google.com" && u.pathname.match(/\/file\/d\/([\w-]+)/)?.[1];
+  if (gd) return `https://drive.google.com/file/d/${gd}/preview`;
+  const vm = h === "vimeo.com" && u.pathname.match(/^\/(\d+)/)?.[1];
+  if (vm) return `https://player.vimeo.com/video/${vm}`;
+  const dm = (h === "dailymotion.com" && u.pathname.match(/\/video\/(\w+)/)?.[1]) || (h === "dai.ly" && u.pathname.slice(1));
+  if (dm) return `https://www.dailymotion.com/embed/video/${dm}`;
+  return null;
+}
+
 function publicVideo(v, storageNames) {
   return {
     id: v.id, title: v.title, duration: v.duration, size: v.size, type: v.type, res: v.res || null,
@@ -972,6 +986,7 @@ function publicVideo(v, storageNames) {
     vposter: v.has_vposter ? `/media/${v.id}/vposter.jpg?v=${v.updated}` : null,
     adult: !!v.adult,
     storage: v.storage, storageName: v.storage === "link" ? "Liên kết" : storageNames[v.storage] || "?",
+    embed: v.storage === "link" && v.type === "embed" ? v.url : undefined, // phát nhúng trang web khác
     created: v.created,
     video: `/media/${v.id}/video?v=${v.updated}`,
     thumb: v.has_thumb ? `/media/${v.id}/thumb.jpg?v=${v.updated}` : null,
@@ -1030,7 +1045,7 @@ async function handleApi(request, env, url) {
     const rows = (await videoRows(d)).filter((v) => !v.hq_of && !unreleased(v) && !adminOnly(v) && !v.adult);
     return json(rows.map((v) => {
       const pv = publicVideo(v, {});
-      delete pv.video; delete pv.subtitle; delete pv.storage; delete pv.storageName; delete pv.size; delete pv.type;
+      delete pv.video; delete pv.subtitle; delete pv.storage; delete pv.storageName; delete pv.size; delete pv.type; delete pv.embed;
       return { ...pv, locked: true };
     }));
   }
@@ -1811,6 +1826,7 @@ async function handleApi(request, env, url) {
     if (unreleased(v) && user.role !== "admin") throw new HttpError(403, "Phim chưa tới giờ công chiếu");
     if (adminOnly(v) && user.role !== "admin") throw new HttpError(404, "Không tìm thấy phim");
     if ((v.hq_of || (v.vip && (!v.vip_until || v.vip_until > Date.now()))) && !user.chillx) throw new HttpError(403, v.hq_of ? "Bản chất lượng cao chỉ dành cho tài khoản ChillX" : "Phim độc quyền ChillX");
+    if (v.storage === "link" && v.type === "embed") throw new HttpError(409, "Phim này chiếu nhúng từ web khác — hãy xem trên trình duyệt (web Net & Chill)");
     // Trang Switch (?codec=1) / ứng dụng tiết kiệm dữ liệu (?lite=1: đang dùng 4G, Switch cầm tay): có bản 720p riêng thì phát bản đó
     let nxv = null;
     if (url.searchParams.get("codec") === "1" || url.searchParams.get("lite") === "1") {
@@ -2511,16 +2527,30 @@ async function handleApi(request, env, url) {
   if (path === "/api/videos/link" && method === "POST") {
     const body = await readJson(request);
     let link;
-    try { link = new URL(String(body.url || "")); } catch { throw new HttpError(400, "Liên kết không hợp lệ"); }
+    // Dán cả mã <iframe src="…"> của trang khác cũng được
+    const raw = String(body.url || "").trim(), src = raw.match(/<iframe[^>]*\ssrc=["']([^"']+)/i)?.[1];
+    try { link = new URL(src || raw); } catch { throw new HttpError(400, "Liên kết không hợp lệ"); }
     if (!/^https?:$/.test(link.protocol)) throw new HttpError(400, "Liên kết phải bắt đầu bằng http:// hoặc https://");
+    // Link trang xem phim của web khác (không phải file video) → phát nhúng (iframe), web mình chỉ là trình chiếu
+    let type = embedUrl(link);
+    if (type) link = new URL(type);
+    else {
+      const r = await fetch(link.href, { headers: { range: "bytes=0-1" }, redirect: "follow", signal: AbortSignal.timeout(10_000) }).catch(() => null);
+      if (r && /text\/html/i.test(r.headers.get("content-type") || "")) {
+        if (/deny|sameorigin/i.test(r.headers.get("x-frame-options") || "") || /frame-ancestors(?![^;]*\*)/i.test(r.headers.get("content-security-policy") || ""))
+          throw new HttpError(400, "Trang này không cho web khác nhúng phim. Hãy dùng link nhúng (embed) của trang hoặc link file video trực tiếp.");
+        type = "embed";
+      }
+      r?.body?.cancel();
+    }
     const title = String(body.title || "").trim().slice(0, MAX_TITLE) ||
-      decodeURIComponent(link.pathname.split("/").pop() || "Phim").replace(/\.[^.]+$/, "");
+      (type ? link.hostname.replace(/^www\./, "") : decodeURIComponent(link.pathname.split("/").pop() || "Phim").replace(/\.[^.]+$/, ""));
     const id = newId(), now = Date.now();
     const { series, episode } = seriesFields(body);
     const adult = body.adult || (series && await d.prepare("SELECT 1 FROM videos WHERE series = ? AND adult = 1 LIMIT 1").bind(series).first()) ? 1 : 0;
-    await d.prepare(`INSERT INTO videos (id, title, duration, storage, url, status, created, updated, series, episode, announced, adult)
-        VALUES (?, ?, ?, 'link', ?, 'ready', ?, ?, ?, ?, 0, ?)`)
-      .bind(id, title, Number(body.duration) || null, link.href, now, now, series, episode, adult).run();
+    await d.prepare(`INSERT INTO videos (id, title, duration, storage, url, status, created, updated, series, episode, announced, adult, type)
+        VALUES (?, ?, ?, 'link', ?, 'ready', ?, ?, ?, ?, 0, ?, ?)`)
+      .bind(id, title, Number(body.duration) || null, link.href, now, now, series, episode, adult, type ? "embed" : null).run();
     return json({ id });
   }
 
@@ -2607,14 +2637,14 @@ async function handleApi(request, env, url) {
   if (path === "/api/videos/check" && method === "POST") {
     const ids = (await readJson(request)).ids;
     if (!Array.isArray(ids) || !ids.length || ids.length > 12 || !ids.every((x) => ID_RE.test(String(x)))) throw new HttpError(400, "Danh sách phim không hợp lệ");
-    const rows = (await d.prepare(`SELECT id, storage, ref, url, size, duration, status FROM videos WHERE id IN (${ids.map(() => "?").join(",")})`)
+    const rows = (await d.prepare(`SELECT id, storage, ref, url, size, duration, status, type AS vtype FROM videos WHERE id IN (${ids.map(() => "?").join(",")})`)
       .bind(...ids).all()).results;
     const stores = new Map();
     const probe = new Request("https://check.local/", { headers: { range: "bytes=0-1" } });
     const results = await Promise.all(rows.map(async (v) => {
       const out = { id: v.id, problems: [] };
       if (v.status !== "ready") out.problems.push("uploading");
-      if (!v.duration) out.problems.push("duration");
+      if (!v.duration && v.vtype !== "embed") out.problems.push("duration");
       try {
         let res;
         // Giới hạn 10 giây mỗi file: nguồn lưu / liên kết không trả lời thì báo lỗi, không treo cả lượt dò
@@ -2634,7 +2664,7 @@ async function handleApi(request, env, url) {
           const total = Number((res.headers.get("content-range") || "").split("/")[1]) || (res.status === 200 ? Number(res.headers.get("content-length")) : 0);
           if (v.storage !== "link" && v.size && total && total !== v.size) out.problems.push("size");
           const type = res.headers.get("content-type") || "";
-          if (v.storage === "link" && /text\/html/i.test(type)) out.problems.push("notvideo");
+          if (v.storage === "link" && v.vtype !== "embed" && /text\/html/i.test(type)) out.problems.push("notvideo");
         }
       } catch (e) { out.problems.push("storage:" + String(e?.message || e).slice(0, 80)); }
       return out;

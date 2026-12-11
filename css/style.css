@@ -3963,3 +3963,8 @@ body.on-login #login-btn { display: none; }
   .nav > a { flex: none; }
   .top-right { flex: none; }
 }
+
+/* Phim nhúng từ web khác: thanh trên + khung iframe phủ phần còn lại */
+.vp-embed { display: flex; flex-direction: column; }
+.vp-embed .vp-top { padding-bottom: 8px; }
+.vp-embed iframe { flex: 1; width: 100%; border: 0; background: #000; }

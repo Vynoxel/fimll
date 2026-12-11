@@ -2239,6 +2239,21 @@
     const epIdx = show ? show.episodes.findIndex((e) => e.id === m.id) : -1;
     const nextEp = show ? show.episodes[epIdx + 1] : null;
     const prevEp = show && epIdx > 0 ? show.episodes[epIdx - 1] : null;
+    // Phim nhúng từ web khác: web mình chỉ là khung chiếu, trình phát (tua, phụ đề…) là của trang kia
+    if (m.embed) {
+      const epLink = (e, ic, label) => (e ? `<a class="vp-bar-btn" href="#/watch/${encodeURIComponent(e.id)}">${icon(ic)}<span>${label}</span></a>` : "");
+      app.innerHTML = `
+      <div class="player-page vp-embed">
+        <div class="vp-top">
+          <button class="vp-ic" data-back aria-label="Đóng">${icon("close")}</button>
+          <div class="vp-title">${show ? `<b>${esc(show.title)}</b> · Tập ${m.episode ?? "?"}` : `<b>${esc(m.title)}</b>`}</div>
+          ${epLink(prevEp, "rew", "Tập trước")}${epLink(nextEp, "fwd", "Tập sau")}
+        </div>
+        <iframe src="${esc(m.embed)}" title="${esc(m.title)}" allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
+          allowfullscreen referrerpolicy="no-referrer"></iframe>
+      </div>`;
+      return;
+    }
     const pip = document.pictureInPictureEnabled;
     const canRotate = isTouch && !!screen.orientation?.lock;
     const canIntro = show && !P.isKids() && Cloud.canEdit();
