@@ -2537,7 +2537,8 @@ async function handleApi(request, env, url) {
     else {
       const r = await fetch(link.href, { headers: { range: "bytes=0-1" }, redirect: "follow", signal: AbortSignal.timeout(10_000) }).catch(() => null);
       if (r && /text\/html/i.test(r.headers.get("content-type") || "")) {
-        if (/deny|sameorigin/i.test(r.headers.get("x-frame-options") || "") || /frame-ancestors(?![^;]*\*)/i.test(r.headers.get("content-security-policy") || ""))
+        // Chỉ tin khi trang mở được: trang chặn bot của Cloudflare (403) cũng có SAMEORIGIN mà trình duyệt người xem lại mở bình thường
+        if (r.ok && (/deny|sameorigin/i.test(r.headers.get("x-frame-options") || "") || /frame-ancestors(?![^;]*\*)/i.test(r.headers.get("content-security-policy") || "")))
           throw new HttpError(400, "Trang này không cho web khác nhúng phim. Hãy dùng link nhúng (embed) của trang hoặc link file video trực tiếp.");
         type = "embed";
       }
