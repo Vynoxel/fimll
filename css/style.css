@@ -3996,6 +3996,9 @@ body.on-login #login-btn { display: none; }
 .hp-ep { min-height:42px; }
 .hp-player { width:100%; aspect-ratio:16/9; background:#000; border-radius:12px; overflow:hidden; }
 .hp-player iframe { width:100%; height:100%; border:0; }
+.hp-player-fallback { aspect-ratio:auto; min-height:0; height:auto; box-sizing:border-box; padding:22px; background:var(--panel,#191a20); border:1px solid var(--line,#343640); color:inherit; }
+.hp-player-fallback h2 { margin:0 0 10px; }
+.hp-player-fallback p { margin:8px 0 16px; line-height:1.55; }
 .hp-player-head { justify-content:flex-start; flex-wrap:wrap; }
 .hp-player-head b { margin-left:auto; }
 @media(max-width:600px) {
