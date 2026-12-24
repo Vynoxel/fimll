@@ -371,3 +371,11 @@ Switch chạy Atmosphère (hệ điều hành gốc): `app/NetChill.nro` — mã
   ứng dụng tải phim trực tiếp từ kho. Nguồn R2 tích hợp / Google Drive → link qua Worker kèm **vé phát** HMAC (theo phim + tài khoản, 6 giờ).
 - Build: cài Android SDK (platform 35, build-tools 35), `cd android && gradle assembleRelease`. Khoá ký đặt trong `android/keystore.properties`
   (không đưa lên git) hoặc biến môi trường `NC_KEYSTORE`, `NC_KEYSTORE_PASSWORD`, `NC_KEY_ALIAS`, `NC_KEY_PASSWORD`. Bản cập nhật phải ký cùng khoá.
+
+
+## Nguồn HHPANDA
+- Mục **HHPANDA** nằm trong menu **Thêm**: xem catalog, tìm kiếm, lịch chiếu, chi tiết phim và danh sách tập.
+- API HHPANDA được gọi từ Cloudflare Worker qua `/api/hhpanda/*` để trình duyệt không phải gọi trực tiếp sang domain HHPANDA (tránh lỗi CORS).
+- Các endpoint proxy: `GET /api/hhpanda/catalog?page=1`, `GET /api/hhpanda/search?q=...`, `GET /api/hhpanda/schedule`, `GET /api/hhpanda/movie/:id`, `POST /api/hhpanda/play`.
+- HHPANDA trả nguồn phát dạng `embed` thì giao diện mở bằng iframe; không chuyển đổi thành URL MP4/HLS.
+- Nguồn HHPANDA là nguồn ngoài, hoạt động độc lập với thư viện video tự tải lên của Net & Chill.

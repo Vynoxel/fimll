@@ -5665,6 +5665,7 @@
       renderBrowse(null);
     }
     else if (page === "explore") Explore.renderExplore(app, arg);
+    else if (page === "hhpanda") HHPanda.render(app, arg);
     else if (page === "t") Explore.renderTitle(app, arg);
     else if (page === "series") renderBrowse("series");
     else if (page === "movies") renderBrowse("movie");

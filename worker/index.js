@@ -8,6 +8,7 @@ import { r2binding, importLegacy, R2B_ID } from "./r2binding.js";
 import { tmdb } from "./tmdb.js";
 import { omdb } from "./omdb.js";
 import { explore } from "./explore.js";
+import { handleHhpanda } from "./hhpanda.js";
 import { moderateImage } from "./moderate.js";
 import * as chillx from "./chillx.js";
 import { fanza, codeOf as fanzaCode, coverByCode, missingImage, IMG_RE as FANZA_IMG } from "./fanza.js";
@@ -1081,6 +1082,9 @@ async function handleApi(request, env, url) {
     const d = await db(env);
     return json(path.endsWith("summary") ? await commentSummary(d) : await recentComments(d));
   }
+  // HHPANDA: nguồn phim ngoài, proxy qua Worker để tránh CORS trên trình duyệt.
+  if (path.startsWith("/api/hhpanda/")) return handleHhpanda(request, path, url);
+
   if (!env.FIMLL_PASSWORD) throw new HttpError(503, "Chưa đặt mật khẩu FIMLL_PASSWORD cho Worker.");
 
   if (path === "/api/login" && method === "POST") {
