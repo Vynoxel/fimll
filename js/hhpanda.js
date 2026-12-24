@@ -105,10 +105,10 @@ window.HHPanda = (() => {
     }
     const url = "https://hhpanda.st/watch-" + movieSlug + "/" + episodeSlug +
       "-sv" + (Number(state.server) || 1) + ".html";
-    shell(\`<div class="hp-player-head"><a href="#/hhpanda/\${encodeURIComponent(m.id)}">‹ \${esc(m.title || "Quay lại danh sách tập")}</a><b>\${esc(episodeSlug)}</b></div>
-      <p class="hp-open-external"><a class="btn btn-red" href="\${esc(url)}" target="_blank" rel="noopener noreferrer">Mở trang phát HHPANDA ↗</a></p>
-      <div class="hp-player"><iframe src="\${esc(url)}" title="\${esc(m.title || "HHPANDA")}" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen referrerpolicy="origin"></iframe></div>
-      <p class="muted small">Đang tải trang phát chính chủ HHPANDA · Server \${Number(state.server) || 1}. Nếu HHPANDA không cho nhúng, hãy mở trang phát ở tab mới.</p>\`);
+    shell(`<div class="hp-player-head"><a href="#/hhpanda/${encodeURIComponent(m.id)}">‹ ${esc(m.title || "Quay lại danh sách tập")}</a><b>${esc(episodeSlug)}</b></div>
+      <p class="hp-open-external"><a class="btn btn-red" href="${esc(url)}" target="_blank" rel="noopener noreferrer">Mở trang phát HHPANDA ↗</a></p>
+      <div class="hp-player"><iframe src="${esc(url)}" title="${esc(m.title || "HHPANDA")}" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen referrerpolicy="origin"></iframe></div>
+      <p class="muted small">Đang tải trang phát chính chủ HHPANDA · Server ${Number(state.server) || 1}. Nếu HHPANDA không cho nhúng, hãy mở trang phát ở tab mới.</p>`);
     bind();
   }
   async function schedule() {
