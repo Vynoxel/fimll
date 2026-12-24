@@ -94,8 +94,9 @@ window.HHPanda = (() => {
       const url = d.play?.url;
       if (!url || !url.startsWith("https://")) throw new Error("Nguồn phát không hợp lệ.");
       shell(`<div class="hp-player-head"><a href="#/hhpanda/${encodeURIComponent(m.id)}">‹ ${esc(m.title || "Quay lại danh sách tập")}</a><b>${esc(d.epName || slug)}</b></div>
+        <p class="hp-open-external"><a class="btn btn-red" href="${esc(url)}" target="_blank" rel="noopener noreferrer">Mở trình phát ở tab mới ↗</a></p>
         <div class="hp-player"><iframe src="${esc(url)}" title="${esc(m.title || "HHPANDA")}" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen referrerpolicy="origin"></iframe></div>
-        <p class="muted small">Nguồn phát: HHPANDA · Server ${Number(d.server) || state.server}. Trình phát được cung cấp dưới dạng nhúng.</p>`);
+        <p class="muted small">Nguồn phát: HHPANDA · Server ${Number(d.server) || state.server}. Nếu khung nhúng bị từ chối, hãy thử mở trình phát ở tab mới.</p>`);
       bind();
     } catch (e) { alert(e.message); }
   }
