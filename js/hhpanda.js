@@ -86,19 +86,30 @@ window.HHPanda = (() => {
       if (sel) sel.onchange = () => { state.server = Number(sel.value); detail(id); };
     } catch (e) { shell(`<p class="empty">${esc(e.message)}</p>`); bind(); }
   }
+  function slugify(value) {
+    return String(value || "").normalize("NFD").replace(/[\\u0300-\\u036f]/g, "")
+      .replace(/đ/g, "d").replace(/Đ/g, "D").toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  }
   async function play(slug) {
     const m = state.movie;
     if (!m) return;
-    try {
-      const d = await api("/api/hhpanda/play", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ postId: m.id, epSlug: slug, server: state.server }) });
-      const url = d.play?.url;
-      if (!url || !url.startsWith("https://")) throw new Error("Nguồn phát không hợp lệ.");
-      shell(`<div class="hp-player-head"><a href="#/hhpanda/${encodeURIComponent(m.id)}">‹ ${esc(m.title || "Quay lại danh sách tập")}</a><b>${esc(d.epName || slug)}</b></div>
-        <p class="hp-open-external"><a class="btn btn-red" href="${esc(url)}" target="_blank" rel="noopener noreferrer">Mở trình phát ở tab mới ↗</a></p>
-        <div class="hp-player"><iframe src="${esc(url)}" title="${esc(m.title || "HHPANDA")}" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen referrerpolicy="origin"></iframe></div>
-        <p class="muted small">Nguồn phát: HHPANDA · Server ${Number(d.server) || state.server}. Nếu khung nhúng bị từ chối, hãy thử mở trình phát ở tab mới.</p>`);
-      bind();
-    } catch (e) { alert(e.message); }
+    // Use the canonical HHPANDA watch page: its own page initializes the
+    // player and quality/source selector, unlike the generic /play embed URL.
+    const movieSlug = m.slug || m.postSlug || m.post_slug || m.post_name ||
+      (m.permalink && m.permalink.match(/\\/watch-([^/]+)/)?.[1]) ||
+      slugify(m.title || m.name);
+    const episodeSlug = String(slug || "").replace(/^\\/+|\\/+$/g, "");
+    if (!movieSlug || !/^[a-z0-9-]+$/i.test(movieSlug) || !/^tap-[a-z0-9-]+$/i.test(episodeSlug)) {
+      alert("Không xác định được đường dẫn tập HHPANDA.");
+      return;
+    }
+    const url = `https://hhpanda.st/watch-${movieSlug}/${episodeSlug}-sv${Number(state.server) || 1}.html`;
+    shell(`<div class="hp-player-head"><a href="#/hhpanda/${encodeURIComponent(m.id)}">‹ ${esc(m.title || "Quay lại danh sách tập")}</a><b>${esc(episodeSlug)}</b></div>
+      <p class="hp-open-external"><a class="btn btn-red" href="${esc(url)}" target="_blank" rel="noopener noreferrer">Mở trang phát HHPANDA ↗</a></p>
+      <div class="hp-player"><iframe src="${esc(url)}" title="${esc(m.title || "HHPANDA")}" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen referrerpolicy="origin"></iframe></div>
+      <p class="muted small">Đang tải trang phát chính chủ HHPANDA · Server ${Number(state.server) || 1}. Nếu HHPANDA không cho nhúng, hãy mở trang phát ở tab mới.</p>`);
+    bind();
   }
   async function schedule() {
     shell('<p class="hp-loading">Đang tải lịch chiếu…</p>');
